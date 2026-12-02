@@ -1,68 +1,47 @@
 # Handoff
 
-Where the project stands, so the next person or AI can continue without re-deriving it.
-Update this file at the end of every working session (newest entry on top in *Log*).
+Phiên mới đọc file này trước, rồi `docs/DEVELOPMENT_PLAN.md`, `docs/ARCHITECTURE.md`, `AGENTS.md`.
+Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong *Log*).
 
-## State (2026-12-02)
-- **Three repositories on GitHub** (`docs/REPOS.md`): this one (editor + `cocos-shared/` in one
-  workspace) = cocos-editor-rust, Dashboard = cocos-dashboard-rust (cloned as `../dashboard`,
-  depends on `../app/cocos-shared`), custom engine = cc-engine-custom (cloned as `../engine`).
-- Builds clean on Windows (GNU toolchain); `cargo test --workspace`: editor 23 unit + 8
-  `editor_flow` + 4 `ui_drag`, cocos-shared 3; Dashboard repository 1 — all pass. Both programs start and draw (`--screenshot` checks).
-- Two programs: **Dashboard** (projects, engine per project, new project from templates, custom
-  engines, which editor program to start; no sign-in) and the **editor** (only opened by the
-  Dashboard with `--project/--engine`).
-- Feature list and dates: `PLAN.md` → *Done*, *Next*, and the dated sections.
+## State (2026-12-03)
 
-## Recently done
-- Dashboard: double-click a project card opens it; drawn trash icon removes it from the list;
-  ⋮ menu (Open / Show in folder / Remove).
-- Fixed prefab drag-and-drop (egui threw away payloads of the wrong type; `presentation/dnd.rs`).
-- Sample prefabs: `sample-project/assets/prefabs/` Slime, Coin, Big Slime (variant of Slime);
-  also in the Dashboard's "2D Sample" template.
-- Prefab Variants (Unity-like), Original-vs-Variant dialog when dropping an instance into Assets.
-- Dirty flag clean again after undoing to the saved state.
-- Unity-style ObjectField for asset/node/component references; Add Component search popup.
-- Scripts dragged onto Hierarchy/Scene add their component (or create a node).
-- Editor API in TypeScript (`@customEditor`, `@customPropertyDrawer`, `@editorWindow`, `@menuItem`,
-  `@header`, `@space`, `@hideInInspector`, `@readOnly`, `@textArea`); editor-only folders.
+- Ba repo: editor + `cocos-shared/` = [cocos-editor-rust](https://github.com/PhuNope/cocos-editor-rust), Dashboard = cocos-dashboard-rust, engine = cc-engine-custom. Layout: `docs/REPOS.md`.
+- Plan đi tiếp vừa được tách khỏi nhật ký feature: `docs/DEVELOPMENT_PLAN.md`. `PLAN.md` vẫn là log đã làm / next cũ.
+- Workflow chủ repo: push `main` liên tục. Chỉ tag và build release khi chủ repo chốt.
+- Editor: clean architecture đủ layer. Prefab + variant đã có. Chưa có prefab edit mode, nested hoàn chỉnh, override từng property, export `.scene` Cocos, preview chạy script.
+- Test lần chốt trước (2026-12-02, máy Windows GNU): editor 23 unit + 8 `editor_flow` + 4 `ui_drag`, cocos-shared 3. Phiên này chỉ thêm docs, không chạy lại test.
 
-## Not verified (needs a person or a real environment)
-- Real mouse use of: the Add Component popup, drag highlights on reference fields, the
-  Original/Variant dialog, Dashboard double-click and trash button (logic is covered by tests or
-  screenshots; the interactive feel isn't).
-- WebStorm auto-import fix (needs WebStorm restarted after "Update API for IDE").
-- Comparison of behaviour with the original Cocos Creator panels: its editor code is in encrypted
-  `.ccc` files and was not read; colours/zoom/keys marked as estimates in `MECHANICS.md`.
-- Running real game scripts in preview (the preview draws the scene; scripts don't execute yet).
+## Phiên này đã làm
 
-## Next steps (suggested order)
-1. Prefab edit mode (open a prefab on its own), nested prefabs, per-property override marks
-   (bold labels + right-click Apply/Revert one property), Variant overrides list in the Inspector.
-2. Run the TypeScript engine in the web preview so scripts execute; Pause/Step in the Game panel.
-3. Export scenes/prefabs to Cocos `.scene`/`.prefab` format for the real engine.
-4. Scene view: vertex snapping, pivot/center and local/global toggles, camera bookmarks.
-5. Asset import settings (.meta), labels, favorites; Animation/Curve/Gradient editors.
-6. Floating extension windows as real OS windows (egui viewports); runtime Rust plugins (dylib/WASM).
+- Thêm `docs/DEVELOPMENT_PLAN.md` (phase 1 → 7, file đụng, tiêu chí xong).
+- Cập nhật handoff này. Không sửa Rust.
 
-## Traps
-See `AGENTS.md` → *Traps we already hit* (drag-and-drop payload type, popups closing on inside
-clicks, missing glyphs, dlltool path, uuid derived from url, editor-only folders).
-User-made file to know about: `sample-project/assets/editor/Enemy.prefab` sits in an editor-only
-folder, so it is not built into the game.
+## Chưa kiểm chứng
+
+- Mọi tương tác chuột thật (Add Component popup, drag highlight, dialog Original/Variant, Dashboard).
+- WebStorm sau "Update API for IDE".
+- Preview chưa chạy script game.
+- Màu, zoom, phím tắt đánh dấu estimate trong `MECHANICS.md`.
+
+## Việc kế (đúng plan)
+
+1. Phase 1.1 Prefab edit mode (`domain/prefab.rs`, `application/context.rs`, `commands.rs`, Hierarchy + Inspector).
+2. 1.2 nested, 1.3 per-property override, 1.4 variant list.
+3. Chưa sang Scene view tool hay export scene trước khi phase 1 xong, trừ khi chủ repo chỉ định khác.
+
+## Bẫy
+
+- `egui` `dnd_release_payload` nuốt payload sai kiểu. Mọi drop dùng `presentation/dnd.rs` `released::<T>()`.
+- Popup đóng khi click bên trong: `PopupCloseBehavior::CloseOnClickOutside`.
+- Glyph emoji thành ô vuông; icon vẽ bằng `cocos_shared::theme`.
+- `.cargo/config.toml` trỏ `dlltool` tuyệt đối máy cũ. Không đổi toolchain sang LLVM dlltool.
+- UUID suy từ url. Folder `editor` hoặc `.editor-only` không được build.
+- `sample-project/assets/editor/Enemy.prefab` nằm folder editor-only.
 
 ## Log
-- 2026-12-02 — Pushed as three repositories: `cocos-shared` moved into this repository
-  (`cocos-shared/`, workspace member), Dashboard and engine are their own repositories;
-  `tools/split-repos.ps1` removed; old `engine/editor-bridge/` dropped.
-- 2026-12-02 — Split prepared (option A): cocos-shared crate (engines, engine features moved from
-  `data/engine-features` to `shared/engine-features`, launch contract, theme), Dashboard crate
-  (`dashboard/`, editor program path setting, finds the editor beside it or in `../app/target`),
-  `tools/split-repos.ps1`, `docs/REPOS.md`, AGENTS/README for each crate.
-- 2026-12-02 — Dashboard double-click/trash icon, drag-and-drop fix, sample prefabs, headless UI
-  tests (`tests/ui_drag.rs`), docs for agents (README, AGENTS, CLAUDE, docs/), generator scripts
-  moved into `tools/`.
-- 2026-12-01 — Prefab variants, dirty-flag fix, ObjectField, Add Component popup, script drops,
-  Dashboard app, editor-only folders, TS editor API, Project Setup preferences, WebStorm limit.
-- Before — see `PLAN.md` *Done* (dock, panels, extensions, ScriptableObjects, build pipeline,
-  prefabs, engine features, IDE integration).
+
+- 2026-12-03 — Thêm development plan + cập nhật handoff. Không đổi code. Quy ước: mỗi lần đẩy code phải sửa `docs/HANDOFF.md`.
+- 2026-12-02 — Ba repo trên GitHub. `cocos-shared` trong repo editor. Dashboard và engine là repo riêng.
+- 2026-12-02 — Dashboard double-click / trash, fix drag-and-drop, sample prefab, `tests/ui_drag.rs`.
+- 2026-12-01 — Prefab variant, dirty flag, ObjectField, Add Component popup, script drop, Dashboard, editor-only folder, TS editor API.
+- Trước đó — xem `PLAN.md` mục *Done*.
