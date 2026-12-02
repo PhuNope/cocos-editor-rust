@@ -5,16 +5,17 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## State (2026-12-03)
 
-- Ba repo: editor + `cocos-shared/` = [cocos-editor-rust](https://github.com/PhuNope/cocos-editor-rust), Dashboard = cocos-dashboard-rust, engine = cc-engine-custom. Layout: `docs/REPOS.md`.
-- Plan đi tiếp vừa được tách khỏi nhật ký feature: `docs/DEVELOPMENT_PLAN.md`. `PLAN.md` vẫn là log đã làm / next cũ.
-- Workflow chủ repo: push `main` liên tục. Chỉ tag và build release khi chủ repo chốt.
+- Ba repo: editor + `cocos-shared/` = [cocos-editor-rust](https://github.com/PhuNope/cocos-editor-rust), Dashboard = cocos-dashboard-rust, engine = cc-engine-custom. Layout dev: `docs/REPOS.md`.
+- Người dùng cuối chỉ tải Dashboard. Dashboard (phase D0) lấy editor từ Release `v*`, git `main`, hoặc folder custom. Tên binary giữ `EDITOR_PROGRAM` (`cocos_editor_rs`). Repo này không làm installer.
+- Plan đi tiếp: `docs/DEVELOPMENT_PLAN.md`. `PLAN.md` vẫn là log đã làm.
+- Workflow chủ repo: push `main` liên tục. Chỉ tag và build release khi chủ repo chốt. Chưa có release nên Dashboard chưa có bản nào để tải.
 - Editor: clean architecture đủ layer. Prefab + variant đã có. Chưa có prefab edit mode, nested hoàn chỉnh, override từng property, export `.scene` Cocos, preview chạy script.
 - Test lần chốt trước (2026-12-02, máy Windows GNU): editor 23 unit + 8 `editor_flow` + 4 `ui_drag`, cocos-shared 3. Phiên này chỉ thêm docs, không chạy lại test.
 
 ## Phiên này đã làm
 
-- Thêm `docs/DEVELOPMENT_PLAN.md` (phase 1 → 7, file đụng, tiêu chí xong).
-- Cập nhật handoff này. Không sửa Rust.
+- Ghi hợp đồng phân phối vào `docs/DEVELOPMENT_PLAN.md`. Cài editor thuộc Dashboard D0, không thêm phase mới trong repo này.
+- Cập nhật handoff. Không sửa Rust.
 
 ## Chưa kiểm chứng
 
@@ -27,7 +28,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 1. Phase 1.1 Prefab edit mode (`domain/prefab.rs`, `application/context.rs`, `commands.rs`, Hierarchy + Inspector).
 2. 1.2 nested, 1.3 per-property override, 1.4 variant list.
-3. Chưa sang Scene view tool hay export scene trước khi phase 1 xong, trừ khi chủ repo chỉ định khác.
+3. Không đổi tên `EDITOR_PROGRAM` trừ khi sửa Dashboard trong cùng đợt.
+4. Chưa tag release.
 
 ## Bẫy
 
@@ -40,7 +42,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Log
 
-- 2026-12-03 — Thêm development plan + cập nhật handoff. Không đổi code. Quy ước: mỗi lần đẩy code phải sửa `docs/HANDOFF.md`.
+- 2026-12-03 — Plan: user chỉ tải Dashboard; editor được lấy theo D0. Không đổi code.
+- 2026-12-03 — Thêm development plan + cập nhật handoff. Không đổi code.
 - 2026-12-02 — Ba repo trên GitHub. `cocos-shared` trong repo editor. Dashboard và engine là repo riêng.
 - 2026-12-02 — Dashboard double-click / trash, fix drag-and-drop, sample prefab, `tests/ui_drag.rs`.
 - 2026-12-01 — Prefab variant, dirty flag, ObjectField, Add Component popup, script drop, Dashboard, editor-only folder, TS editor API.
