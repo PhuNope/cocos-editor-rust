@@ -19,7 +19,10 @@ pub struct MessageRouter {
 
 impl MessageRouter {
     pub fn register(&mut self, name: &str, owner: &str, handler: Handler) {
-        self.routes.entry(name.to_owned()).or_default().push((owner.to_owned(), handler));
+        self.routes
+            .entry(name.to_owned())
+            .or_default()
+            .push((owner.to_owned(), handler));
     }
 
     pub fn on(&mut self, name: &str, owner: &str, f: impl Fn(&mut EditorContext, &Json) + 'static) {
@@ -40,7 +43,10 @@ impl MessageRouter {
 
     /// Message names with the extensions that listen to each.
     pub fn listing(&self) -> Vec<(String, Vec<String>)> {
-        self.routes.iter().map(|(k, v)| (k.clone(), v.iter().map(|(o, _)| o.clone()).collect())).collect()
+        self.routes
+            .iter()
+            .map(|(k, v)| (k.clone(), v.iter().map(|(o, _)| o.clone()).collect()))
+            .collect()
     }
 
     pub fn dispatch(&self, ctx: &mut EditorContext, msg: &Message) -> bool {
@@ -52,7 +58,8 @@ impl MessageRouter {
                 true
             }
             None => {
-                ctx.console.warn(format!("No handler for message '{}'", msg.name));
+                ctx.console
+                    .warn(format!("No handler for message '{}'", msg.name));
                 false
             }
         }
@@ -65,7 +72,8 @@ impl MessageRouter {
             self.dispatch(ctx, &m);
             guard += 1;
             if guard > 1000 {
-                ctx.console.error("Message loop stopped: more than 1000 messages in one frame");
+                ctx.console
+                    .error("Message loop stopped: more than 1000 messages in one frame");
                 break;
             }
         }
@@ -73,7 +81,9 @@ impl MessageRouter {
 }
 
 fn str_arg<'a>(args: &'a Json, key: &str) -> Option<&'a str> {
-    args.get(key).and_then(Json::as_str).or_else(|| args.as_str())
+    args.get(key)
+        .and_then(Json::as_str)
+        .or_else(|| args.as_str())
 }
 
 /// The editor's own messages. Names follow the original's package manifests.
@@ -92,6 +102,13 @@ pub fn register_builtin(r: &mut MessageRouter) {
             c.open_scene(&u.to_owned());
         }
     });
+    r.on("edit-prefab", O, |c, a| {
+        if let Some(u) = str_arg(a, "url") {
+            c.enter_prefab_edit(&u.to_owned());
+        }
+    });
+    r.on("save-prefab-edit", O, |c, _| c.save_prefab_edit());
+    r.on("exit-prefab-edit", O, |c, _| c.exit_prefab_edit(false));
     r.on("remove-node", O, |c, _| c.delete_selected());
     r.on("delete", O, |c, _| c.delete_selected());
     r.on("duplicate-node", O, |c, _| c.duplicate_selected());
@@ -100,7 +117,12 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("paste-node", O, |c, _| c.paste(false));
     r.on("paste-as-child", O, |c, _| c.paste(true));
     r.on("select-all-nodes", O, |c, _| {
-        let all: Vec<NodeId> = c.scene.nodes().map(|n| n.id).filter(|n| *n != c.scene.root).collect();
+        let all: Vec<NodeId> = c
+            .scene
+            .nodes()
+            .map(|n| n.id)
+            .filter(|n| *n != c.scene.root)
+            .collect();
         c.selection.set(super::selection::Selection::Nodes(all));
     });
     r.on("select-clear", O, |c, _| c.selection.clear());
@@ -127,8 +149,10 @@ pub fn register_builtin(r: &mut MessageRouter) {
             .iter()
             .filter_map(|n| c.scene.node(*n))
             .map(|n| {
-                Box::new(super::commands::SetNodeField::new(n.id, super::commands::NodeField::Active(!n.active)))
-                    as Box<dyn super::commands::Command>
+                Box::new(super::commands::SetNodeField::new(
+                    n.id,
+                    super::commands::NodeField::Active(!n.active),
+                )) as Box<dyn super::commands::Command>
             })
             .collect();
         if !cmds.is_empty() {
@@ -146,8 +170,12 @@ pub fn register_builtin(r: &mut MessageRouter) {
             c.ui_requests.push(UiRequest::ClosePanel(p.to_owned()));
         }
     });
-    r.on("reset-layout", O, |c, _| c.ui_requests.push(UiRequest::ResetLayout));
-    r.on("align-view-with-node", O, |c, _| c.ui_requests.push(UiRequest::FrameSelection));
+    r.on("reset-layout", O, |c, _| {
+        c.ui_requests.push(UiRequest::ResetLayout)
+    });
+    r.on("align-view-with-node", O, |c, _| {
+        c.ui_requests.push(UiRequest::FrameSelection)
+    });
     r.on("clear-console", O, |c, _| c.console.clear());
     r.on("build", O, |c, _| {
         let opts = c.build_options.clone();
@@ -155,7 +183,12 @@ pub fn register_builtin(r: &mut MessageRouter) {
     });
     // Preview: in the editor (Game panel) or in the browser.
     r.on("preview", O, |c, a| {
-        let target = str_arg(a, "target").map(str::to_owned).unwrap_or_else(|| c.store_get("previewTarget").as_str().unwrap_or("editor").to_owned());
+        let target = str_arg(a, "target").map(str::to_owned).unwrap_or_else(|| {
+            c.store_get("previewTarget")
+                .as_str()
+                .unwrap_or("editor")
+                .to_owned()
+        });
         if target == "browser" {
             c.preview_in_browser();
         } else {
@@ -179,9 +212,11 @@ pub fn register_builtin(r: &mut MessageRouter) {
         c.update_ide_api();
     });
     r.on("setup-custom-engine", O, |c, _| c.setup_custom_engine());
-    r.on("open-engine-folder", O, |c, _| match c.engine_info.path.clone() {
-        Some(p) => c.open_path(&p),
-        None => c.console.warn("No engine folder yet"),
+    r.on("open-engine-folder", O, |c, _| {
+        match c.engine_info.path.clone() {
+            Some(p) => c.open_path(&p),
+            None => c.console.warn("No engine folder yet"),
+        }
     });
     r.on("log", O, |c, a| {
         let level = super::console::LogLevel::parse(str_arg(a, "level").unwrap_or("log"));

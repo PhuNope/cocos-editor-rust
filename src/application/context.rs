@@ -6,14 +6,16 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::Value as Json;
 
-use super::commands::{AddComponent, Batch, Command, InsertSubtree, RemoveComponent, RemoveNode, Reparent};
+use super::commands::{
+    AddComponent, Batch, Command, InsertSubtree, RemoveComponent, RemoveNode, Reparent,
+};
 use super::console::{Console, LogLevel};
 use super::history::History;
 use super::keymap::Keymap;
 use super::ports::{AssetRepository, SceneRepository, ScriptSchemaParser, SettingsStore};
-use super::settings::{SettingsScope, get_path, set_path};
 use super::profile::EditorProfile;
 use super::selection::{Selection, SelectionService};
+use super::settings::{SettingsScope, get_path, set_path};
 use super::templates::{NodeFactory, TemplateRegistry};
 use crate::domain::asset::{AssetInfo, AssetTypeTable};
 use crate::domain::{NodeId, Scene, SchemaRegistry, Subtree};
@@ -77,7 +79,12 @@ pub struct EditorContext {
     /// What the editor knows about the engine (refreshed periodically).
     pub engine_info: super::engine::EngineInfo,
     /// A running engine job and its progress events.
-    engine_job: Option<(EngineJob, std::sync::mpsc::Receiver<super::engine::EngineEvent>)>,
+    engine_job: Option<(
+        EngineJob,
+        std::sync::mpsc::Receiver<super::engine::EngineEvent>,
+    )>,
+    /// Set while a prefab file is the open graph. The previous scene waits here.
+    prefab_edit: Option<PrefabEditSession>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,8 +93,19 @@ pub enum EngineJob {
     Setup,
 }
 
+struct PrefabEditSession {
+    url: String,
+    scene: Scene,
+    scene_url: Option<String>,
+    history: History,
+}
+
 impl EditorContext {
-    pub fn new(profile: EditorProfile, scenes: Box<dyn SceneRepository>, asset_repo: Box<dyn AssetRepository>) -> Self {
+    pub fn new(
+        profile: EditorProfile,
+        scenes: Box<dyn SceneRepository>,
+        asset_repo: Box<dyn AssetRepository>,
+    ) -> Self {
         let history = History::new(profile.history.limit, profile.history.merge_window_ms);
         let console = Console::new(profile.console.max_entries);
         Self {
@@ -123,6 +141,7 @@ impl EditorContext {
             engine_tools: None,
             engine_info: Default::default(),
             engine_job: None,
+            prefab_edit: None,
         }
     }
 
@@ -130,7 +149,10 @@ impl EditorContext {
 
     /// Queue a message; the shell routes it to every handler registered for its name.
     pub fn post(&mut self, name: &str, args: Json) {
-        self.outbox.push_back(Message { name: name.to_owned(), args });
+        self.outbox.push_back(Message {
+            name: name.to_owned(),
+            args,
+        });
     }
 
     pub fn next_message(&mut self) -> Option<Message> {
@@ -156,16 +178,24 @@ impl EditorContext {
 
     pub fn undo(&mut self) {
         match self.history.undo(&mut self.scene) {
-            Some(l) => self.console.push(LogLevel::Log, "history", format!("Undo: {l}")),
-            None => self.console.push(LogLevel::Log, "history", "Nothing to undo"),
+            Some(l) => self
+                .console
+                .push(LogLevel::Log, "history", format!("Undo: {l}")),
+            None => self
+                .console
+                .push(LogLevel::Log, "history", "Nothing to undo"),
         }
         self.after_structure_change();
     }
 
     pub fn redo(&mut self) {
         match self.history.redo(&mut self.scene) {
-            Some(l) => self.console.push(LogLevel::Log, "history", format!("Redo: {l}")),
-            None => self.console.push(LogLevel::Log, "history", "Nothing to redo"),
+            Some(l) => self
+                .console
+                .push(LogLevel::Log, "history", format!("Redo: {l}")),
+            None => self
+                .console
+                .push(LogLevel::Log, "history", "Nothing to redo"),
         }
         self.after_structure_change();
     }
@@ -179,12 +209,22 @@ impl EditorContext {
 
     /// Parent for new nodes: the first selected node, else the scene root.
     pub fn insertion_parent(&self) -> NodeId {
-        self.selection.nodes().first().copied().filter(|n| self.scene.contains(*n)).unwrap_or(self.scene.root)
+        self.selection
+            .nodes()
+            .first()
+            .copied()
+            .filter(|n| self.scene.contains(*n))
+            .unwrap_or(self.scene.root)
     }
 
-    pub fn create_from_template(&mut self, template_id: &str, parent: Option<NodeId>) -> Option<NodeId> {
+    pub fn create_from_template(
+        &mut self,
+        template_id: &str,
+        parent: Option<NodeId>,
+    ) -> Option<NodeId> {
         let Some(t) = self.templates.get(template_id).cloned() else {
-            self.console.warn(format!("Unknown node template '{template_id}'"));
+            self.console
+                .warn(format!("Unknown node template '{template_id}'"));
             return None;
         };
         let mut parent = parent.unwrap_or_else(|| self.insertion_parent());
@@ -194,7 +234,9 @@ impl EditorContext {
                 Some(c) => parent = c,
                 None => {
                     if let Some(ct) = self.templates.get("canvas").cloned() {
-                        let factory = NodeFactory { schemas: &self.schemas };
+                        let factory = NodeFactory {
+                            schemas: &self.schemas,
+                        };
                         let root = self.scene.root;
                         let tree = factory.build(&mut self.scene, &ct, root);
                         parent = tree.root;
@@ -203,14 +245,19 @@ impl EditorContext {
                 }
             }
         }
-        let factory = NodeFactory { schemas: &self.schemas };
+        let factory = NodeFactory {
+            schemas: &self.schemas,
+        };
         let mut tree = factory.build(&mut self.scene, &t, parent);
         if !self.scene.contains(parent) {
             // Parent is the canvas created in this same batch: it has no children yet.
             tree.index = 0;
         }
         let root = tree.root;
-        cmds.push(Box::new(InsertSubtree::new(&format!("Create {}", t.name), tree)));
+        cmds.push(Box::new(InsertSubtree::new(
+            &format!("Create {}", t.name),
+            tree,
+        )));
         let label = format!("Create {}", t.name);
         if self.execute(Box::new(Batch::new(&label, cmds))) {
             self.selection.select_node(root);
@@ -231,7 +278,10 @@ impl EditorContext {
     }
 
     fn find_any_canvas(&self) -> Option<NodeId> {
-        self.scene.nodes().find(|n| n.component("cc.Canvas").is_some()).map(|n| n.id)
+        self.scene
+            .nodes()
+            .find(|n| n.component("cc.Canvas").is_some())
+            .map(|n| n.id)
     }
 
     /// Top-level selected nodes (children of other selected nodes are skipped).
@@ -249,15 +299,23 @@ impl EditorContext {
         if roots.is_empty() {
             return;
         }
-        let cmds: Vec<Box<dyn Command>> = roots.into_iter().map(|n| Box::new(RemoveNode::new(n)) as Box<dyn Command>).collect();
+        let cmds: Vec<Box<dyn Command>> = roots
+            .into_iter()
+            .map(|n| Box::new(RemoveNode::new(n)) as Box<dyn Command>)
+            .collect();
         self.execute(Box::new(Batch::new("Delete nodes", cmds)));
         self.selection.clear();
         self.after_structure_change();
     }
 
     pub fn copy_selected(&mut self) {
-        self.clipboard = self.selected_roots().into_iter().filter_map(|n| self.scene.snapshot(n)).collect();
-        self.console.log(format!("Copied {} node(s)", self.clipboard.len()));
+        self.clipboard = self
+            .selected_roots()
+            .into_iter()
+            .filter_map(|n| self.scene.snapshot(n))
+            .collect();
+        self.console
+            .log(format!("Copied {} node(s)", self.clipboard.len()));
     }
 
     pub fn cut_selected(&mut self) {
@@ -270,12 +328,27 @@ impl EditorContext {
         if self.clipboard.is_empty() {
             return;
         }
-        let target = self.selection.nodes().first().copied().filter(|n| self.scene.contains(*n));
+        let target = self
+            .selection
+            .nodes()
+            .first()
+            .copied()
+            .filter(|n| self.scene.contains(*n));
         let (parent, index) = match target {
             Some(t) if as_child || t == self.scene.root => (t, usize::MAX),
             Some(t) => {
-                let p = self.scene.node(t).and_then(|n| n.parent).unwrap_or(self.scene.root);
-                (p, self.scene.index_in_parent(t).map(|i| i + 1).unwrap_or(usize::MAX))
+                let p = self
+                    .scene
+                    .node(t)
+                    .and_then(|n| n.parent)
+                    .unwrap_or(self.scene.root);
+                (
+                    p,
+                    self.scene
+                        .index_in_parent(t)
+                        .map(|i| i + 1)
+                        .unwrap_or(usize::MAX),
+                )
             }
             None => (self.scene.root, usize::MAX),
         };
@@ -283,7 +356,11 @@ impl EditorContext {
     }
 
     pub fn duplicate_selected(&mut self) {
-        let snaps: Vec<Subtree> = self.selected_roots().into_iter().filter_map(|n| self.scene.snapshot(n)).collect();
+        let snaps: Vec<Subtree> = self
+            .selected_roots()
+            .into_iter()
+            .filter_map(|n| self.scene.snapshot(n))
+            .collect();
         if let Some(first) = snaps.first() {
             let parent = first.parent.unwrap_or(self.scene.root);
             let index = first.index + snaps.len();
@@ -294,7 +371,12 @@ impl EditorContext {
     fn insert_copies(&mut self, trees: &[Subtree], parent: NodeId, index: usize, label: &str) {
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
         let mut roots = Vec::new();
-        let base = index.min(self.scene.node(parent).map(|p| p.children.len()).unwrap_or(0));
+        let base = index.min(
+            self.scene
+                .node(parent)
+                .map(|p| p.children.len())
+                .unwrap_or(0),
+        );
         for (i, t) in trees.iter().enumerate() {
             let mut copy = self.scene.clone_with_new_ids(t);
             copy.parent = Some(parent);
@@ -316,34 +398,53 @@ impl EditorContext {
 
     /// Add a component (and the components it requires) to a node.
     pub fn add_component(&mut self, node: NodeId, type_id: &str) {
-        let Some(n) = self.scene.node(node).cloned() else { return };
+        let Some(n) = self.scene.node(node).cloned() else {
+            return;
+        };
         if let Some(s) = self.schemas.get(type_id)
             && s.disallow_multiple
             && n.component(type_id).is_some()
         {
-            self.console.warn(format!("{} already has a {}", n.name, s.label()));
+            self.console
+                .warn(format!("{} already has a {}", n.name, s.label()));
             return;
         }
-        let factory = NodeFactory { schemas: &self.schemas };
+        let factory = NodeFactory {
+            schemas: &self.schemas,
+        };
         let comps = factory.with_requirements(&mut self.scene, &n, type_id);
-        let cmds = comps.into_iter().map(|c| Box::new(AddComponent { node, component: c }) as Box<dyn Command>).collect();
+        let cmds = comps
+            .into_iter()
+            .map(|c| Box::new(AddComponent { node, component: c }) as Box<dyn Command>)
+            .collect();
         self.execute(Box::new(Batch::new(&format!("Add {type_id}"), cmds)));
     }
 
     /// Components a script file declares (what dropping it on a node adds).
     pub fn script_components(&self, script: &str) -> Vec<String> {
-        let Some(a) = self.asset(script) else { return Vec::new() };
+        let Some(a) = self.asset(script) else {
+            return Vec::new();
+        };
         let source = format!("script:{}", a.url);
-        self.schemas.components().filter(|s| s.source == source && s.category != "hidden").map(|s| s.id.clone()).collect()
+        self.schemas
+            .components()
+            .filter(|s| s.source == source && s.category != "hidden")
+            .map(|s| s.id.clone())
+            .collect()
     }
 
     /// Unity: a script dropped on a node adds its component(s); dropped on empty space (`on`
     /// is None) it makes a new node named after the class, at the scene root. One undo step.
     pub fn drop_script(&mut self, script: &str, on: Option<NodeId>) -> Option<NodeId> {
-        let name = self.asset(script).map(|a| a.name.clone()).unwrap_or_default();
+        let name = self
+            .asset(script)
+            .map(|a| a.name.clone())
+            .unwrap_or_default();
         let types = self.script_components(script);
         if types.is_empty() {
-            self.console.warn(format!("{name} declares no component (it needs an @ccclass extending Component)"));
+            self.console.warn(format!(
+                "{name} declares no component (it needs an @ccclass extending Component)"
+            ));
             return None;
         }
         match on {
@@ -359,7 +460,13 @@ impl EditorContext {
                     id: format!("script:{short}"),
                     menu: String::new(),
                     name: short.clone(),
-                    components: types.iter().map(|t| crate::application::templates::ComponentSpec { type_id: t.clone(), props: BTreeMap::new() }).collect(),
+                    components: types
+                        .iter()
+                        .map(|t| crate::application::templates::ComponentSpec {
+                            type_id: t.clone(),
+                            props: BTreeMap::new(),
+                        })
+                        .collect(),
                     children: Vec::new(),
                     position: None,
                     needs_canvas: false,
@@ -367,10 +474,15 @@ impl EditorContext {
                     source: String::new(),
                 };
                 let root = self.scene.root;
-                let factory = NodeFactory { schemas: &self.schemas };
+                let factory = NodeFactory {
+                    schemas: &self.schemas,
+                };
                 let tree = factory.build(&mut self.scene, &t, root);
                 let id = tree.root;
-                if self.execute(Box::new(InsertSubtree::new(&format!("Create {short}"), tree))) {
+                if self.execute(Box::new(InsertSubtree::new(
+                    &format!("Create {short}"),
+                    tree,
+                ))) {
                     self.selection.select_node(id);
                     Some(id)
                 } else {
@@ -385,13 +497,16 @@ impl EditorContext {
         if let Some(n) = self.scene.node(node)
             && let Some(c) = n.component_by_id(comp)
         {
-            let needed_by = n
-                .components
-                .iter()
-                .filter(|o| o.id != comp)
-                .find(|o| self.schemas.get(&o.type_id).is_some_and(|s| s.requires.contains(&c.type_id)));
+            let needed_by = n.components.iter().filter(|o| o.id != comp).find(|o| {
+                self.schemas
+                    .get(&o.type_id)
+                    .is_some_and(|s| s.requires.contains(&c.type_id))
+            });
             if let Some(o) = needed_by {
-                self.console.warn(format!("Can't remove {}: {} depends on it", c.type_id, o.type_id));
+                self.console.warn(format!(
+                    "Can't remove {}: {} depends on it",
+                    c.type_id, o.type_id
+                ));
                 return;
             }
         }
@@ -401,6 +516,11 @@ impl EditorContext {
     // ---- scenes ---------------------------------------------------------------------------
 
     pub fn new_scene(&mut self) {
+        if self.prefab_edit.is_some() {
+            self.console
+                .error("Exit prefab edit mode before creating a scene");
+            return;
+        }
         let mut scene = Scene::new("New Scene");
         std::mem::swap(&mut self.scene, &mut scene);
         self.scene_url = None;
@@ -415,6 +535,11 @@ impl EditorContext {
     }
 
     pub fn open_scene(&mut self, url: &str) {
+        if self.prefab_edit.is_some() {
+            self.console
+                .error("Exit prefab edit mode before opening a scene");
+            return;
+        }
         match self.scenes.load(url) {
             Ok(s) => {
                 self.scene = s;
@@ -429,7 +554,14 @@ impl EditorContext {
 
     /// Save to the current url, or to `db://assets/<name>.scene` for a new scene.
     pub fn save_scene(&mut self) {
-        let url = self.scene_url.clone().unwrap_or_else(|| self.free_scene_url(&self.scene.name.clone()));
+        if self.prefab_edit.is_some() {
+            self.save_prefab_edit();
+            return;
+        }
+        let url = self
+            .scene_url
+            .clone()
+            .unwrap_or_else(|| self.free_scene_url(&self.scene.name.clone()));
         self.save_scene_as(&url);
     }
 
@@ -452,7 +584,10 @@ impl EditorContext {
         if !exists(&first) {
             return first;
         }
-        (1..).map(|i| format!("db://assets/{base}-{i:03}.scene")).find(|u| !exists(u)).expect("infinite")
+        (1..)
+            .map(|i| format!("db://assets/{base}-{i:03}.scene"))
+            .find(|u| !exists(u))
+            .expect("infinite")
     }
 
     // ---- assets ---------------------------------------------------------------------------
@@ -468,7 +603,9 @@ impl EditorContext {
     /// Hot reload: re-scan the project; when scripts changed on disk (edited in the IDE, added,
     /// removed), they are re-imported and the Inspector shows the new fields. Call periodically.
     pub fn poll_project_changes(&mut self) {
-        let Ok(assets) = self.asset_repo.scan() else { return };
+        let Ok(assets) = self.asset_repo.scan() else {
+            return;
+        };
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let mut scripts = 0;
@@ -479,13 +616,19 @@ impl EditorContext {
             scripts += 1;
         }
         let fp = h.finish();
-        let assets_changed = assets.len() != self.assets.len() || assets.iter().zip(&self.assets).any(|(a, b)| a.url != b.url || a.size != b.size);
+        let assets_changed = assets.len() != self.assets.len()
+            || assets
+                .iter()
+                .zip(&self.assets)
+                .any(|(a, b)| a.url != b.url || a.size != b.size);
         let scripts_changed = self.scripts_fingerprint.is_some_and(|old| old != fp);
         self.scripts_fingerprint = Some(fp);
         if scripts_changed {
             self.assets = assets;
             self.import_scripts();
-            self.console.info(format!("Scripts changed on disk: re-imported {scripts} script(s)"));
+            self.console.info(format!(
+                "Scripts changed on disk: re-imported {scripts} script(s)"
+            ));
         } else if assets_changed {
             self.assets = assets;
         }
@@ -499,7 +642,9 @@ impl EditorContext {
     /// Register the components and ScriptableObject types declared by the project's scripts,
     /// replacing what the previous import registered.
     pub fn import_scripts(&mut self) {
-        let Some(parser) = &self.script_parser else { return };
+        let Some(parser) = &self.script_parser else {
+            return;
+        };
         let mut found = Vec::new();
         let mut interfaces = std::collections::BTreeSet::new();
         let mut editors = Vec::new();
@@ -512,7 +657,10 @@ impl EditorContext {
         }
         // Editor scripts name their target by TypeScript class: map it to the ccclass id.
         for e in &mut editors {
-            if let Some(s) = found.iter().find(|s| s.script_class.as_deref() == Some(e.target.as_str())) {
+            if let Some(s) = found
+                .iter()
+                .find(|s| s.script_class.as_deref() == Some(e.target.as_str()))
+            {
                 e.target = s.id.clone();
             }
         }
@@ -520,24 +668,27 @@ impl EditorContext {
             self.script_editors = editors;
             self.script_editors_version += 1;
         }
-        self.schemas.remove_where(|s| s.source.starts_with("script:"));
+        self.schemas
+            .remove_where(|s| s.source.starts_with("script:"));
         // Class-typed fields: decide now that every class is known what each one points at.
-        let kinds: BTreeMap<String, (bool, bool)> =
-            self.schemas
-                .iter()
-                .chain(found.iter())
-                .flat_map(|s| {
-                    let v = (s.serializable, s.scriptable);
-                    std::iter::once((s.id.clone(), v)).chain(s.script_class.clone().map(|c| (c, v)))
-                })
-                .collect();
+        let kinds: BTreeMap<String, (bool, bool)> = self
+            .schemas
+            .iter()
+            .chain(found.iter())
+            .flat_map(|s| {
+                let v = (s.serializable, s.scriptable);
+                std::iter::once((s.id.clone(), v)).chain(s.script_class.clone().map(|c| (c, v)))
+            })
+            .collect();
         for s in &mut found {
             for p in &mut s.properties {
                 crate::domain::schema::link_class_reference(p, |t| match kinds.get(t) {
                     Some((true, _)) => Some(crate::domain::schema::ClassRef::Serializable),
                     Some((_, true)) => Some(crate::domain::schema::ClassRef::Scriptable),
                     Some(_) => Some(crate::domain::schema::ClassRef::Component),
-                    None if interfaces.contains(t) => Some(crate::domain::schema::ClassRef::Component),
+                    None if interfaces.contains(t) => {
+                        Some(crate::domain::schema::ClassRef::Component)
+                    }
                     None => None,
                 });
             }
@@ -548,17 +699,118 @@ impl EditorContext {
         let changed = ids != self.script_ids;
         for s in found {
             if let Some(existing) = self.schemas.get(&s.id) {
-                self.console.warn(format!("Script class {} clashes with {} from {}; the script wins", s.id, existing.id, existing.source));
+                self.console.warn(format!(
+                    "Script class {} clashes with {} from {}; the script wins",
+                    s.id, existing.id, existing.source
+                ));
             }
             self.schemas.register(s);
         }
         if changed {
-            self.console.log(format!("Scripts declare {} class(es): {}", ids.len(), ids.join(", ")));
+            self.console.log(format!(
+                "Scripts declare {} class(es): {}",
+                ids.len(),
+                ids.join(", ")
+            ));
             self.script_ids = ids;
         }
     }
 
     // ---- prefabs ------------------------------------------------------------------------------
+
+    /// The prefab file open in edit mode, if any.
+    pub fn prefab_edit_url(&self) -> Option<&str> {
+        self.prefab_edit.as_ref().map(|s| s.url.as_str())
+    }
+
+    /// Open a plain `.prefab` as the whole graph. The scene that was open is kept and restored
+    /// by [`Self::exit_prefab_edit`]. A variant is refused: its changes stay overrides.
+    pub fn enter_prefab_edit(&mut self, url: &str) {
+        if self.prefab_edit.is_some() {
+            self.console
+                .error("Already editing a prefab. Save or exit first.");
+            return;
+        }
+        if self.playing {
+            self.console.error("Stop play mode before editing a prefab");
+            return;
+        }
+        let (info, file) = match self.prefab_file(url) {
+            Ok(v) => v,
+            Err(e) => {
+                self.console.error(e);
+                return;
+            }
+        };
+        let crate::domain::prefab::PrefabFile::Prefab(asset) = file else {
+            self.console.error(
+                "Prefab edit mode opens a prefab file. Edit a variant through its overrides.",
+            );
+            return;
+        };
+        let scene = match Scene::from_prefab(&info.name, asset.root, asset.nodes) {
+            Ok(s) => s,
+            Err(e) => {
+                self.console.error(e);
+                return;
+            }
+        };
+        let parked_scene = std::mem::replace(&mut self.scene, scene);
+        let parked_url = self.scene_url.take();
+        let parked_history = std::mem::replace(
+            &mut self.history,
+            History::new(
+                self.profile.history.limit,
+                self.profile.history.merge_window_ms,
+            ),
+        );
+        self.selection.clear();
+        self.prefab_edit = Some(PrefabEditSession {
+            url: info.url.clone(),
+            scene: parked_scene,
+            scene_url: parked_url,
+            history: parked_history,
+        });
+        self.console.info(format!("Editing prefab {}", info.url));
+    }
+
+    pub fn save_prefab_edit(&mut self) {
+        let Some(url) = self.prefab_edit.as_ref().map(|s| s.url.clone()) else {
+            return;
+        };
+        let (root, nodes) = self.scene.prefab_parts();
+        let asset = crate::domain::prefab::PrefabAsset {
+            kind: "prefab".into(),
+            root,
+            nodes,
+        };
+        match self.asset_repo.write_text(&url, &asset.to_json()) {
+            Ok(()) => {
+                self.history.mark_saved();
+                self.refresh_assets();
+                self.console.info(format!("Saved prefab {url}"));
+            }
+            Err(e) => self.console.error(format!("Can't save prefab {url}: {e}")),
+        }
+    }
+
+    /// Leave prefab edit mode. `save` writes the file first when the prefab is dirty.
+    pub fn exit_prefab_edit(&mut self, save: bool) {
+        if self.prefab_edit.is_none() {
+            return;
+        }
+        if save && self.history.is_dirty() {
+            self.save_prefab_edit();
+        }
+        let Some(session) = self.prefab_edit.take() else {
+            return;
+        };
+        self.scene = session.scene;
+        self.scene_url = session.scene_url;
+        self.history = session.history;
+        self.selection.clear();
+        self.console.info(format!("Closed prefab {}", session.url));
+    }
 
     /// The root of the prefab instance a node belongs to.
     pub fn prefab_root_of(&self, mut id: NodeId) -> Option<NodeId> {
@@ -573,22 +825,44 @@ impl EditorContext {
     }
 
     /// The prefab an asset instantiates as (a variant is resolved onto its base).
-    pub fn load_prefab(&self, url_or_uuid: &str) -> Result<(crate::domain::asset::AssetInfo, crate::domain::prefab::PrefabAsset), String> {
-        let a = self.asset(url_or_uuid).cloned().ok_or_else(|| format!("prefab {url_or_uuid} not found"))?;
+    pub fn load_prefab(
+        &self,
+        url_or_uuid: &str,
+    ) -> Result<
+        (
+            crate::domain::asset::AssetInfo,
+            crate::domain::prefab::PrefabAsset,
+        ),
+        String,
+    > {
+        let a = self
+            .asset(url_or_uuid)
+            .cloned()
+            .ok_or_else(|| format!("prefab {url_or_uuid} not found"))?;
         let p = self.resolve_prefab(&a.uuid, None)?;
         Ok((a, p))
     }
 
     /// A prefab file as stored: a plain prefab or a variant.
-    pub fn prefab_file(&self, url_or_uuid: &str) -> Result<(AssetInfo, crate::domain::prefab::PrefabFile), String> {
-        let a = self.asset(url_or_uuid).cloned().ok_or_else(|| format!("prefab {url_or_uuid} not found"))?;
+    pub fn prefab_file(
+        &self,
+        url_or_uuid: &str,
+    ) -> Result<(AssetInfo, crate::domain::prefab::PrefabFile), String> {
+        let a = self
+            .asset(url_or_uuid)
+            .cloned()
+            .ok_or_else(|| format!("prefab {url_or_uuid} not found"))?;
         let f = crate::domain::prefab::PrefabFile::from_json(&self.asset_repo.read_text(&a.url)?)?;
         Ok((a, f))
     }
 
     /// Follow a variant chain down to its plain prefab and apply each variant's changes on the
     /// way back up. `pending` stands in for one asset's new (resolved) content during an Apply.
-    fn resolve_prefab(&self, uuid: &str, pending: Option<(&str, &crate::domain::prefab::PrefabAsset)>) -> Result<crate::domain::prefab::PrefabAsset, String> {
+    fn resolve_prefab(
+        &self,
+        uuid: &str,
+        pending: Option<(&str, &crate::domain::prefab::PrefabAsset)>,
+    ) -> Result<crate::domain::prefab::PrefabAsset, String> {
         use crate::domain::prefab::PrefabFile;
         let mut chain = Vec::new();
         let mut cur = uuid.to_owned();
@@ -606,17 +880,26 @@ impl EditorContext {
                 PrefabFile::Variant(v) => {
                     chain.push((cur.clone(), v.overrides));
                     // The uuid is the identity; the saved url finds a base whose id changed.
-                    cur = if self.asset(&v.base).is_some() { v.base } else { v.base_url };
+                    cur = if self.asset(&v.base).is_some() {
+                        v.base
+                    } else {
+                        v.base_url
+                    };
                 }
             }
         };
-        Ok(chain.iter().rev().fold(base, |p, (_, o)| crate::domain::prefab::apply_overrides(&p, o)))
+        Ok(chain.iter().rev().fold(base, |p, (_, o)| {
+            crate::domain::prefab::apply_overrides(&p, o)
+        }))
     }
 
     /// The prefab a variant inherits from (None for a plain prefab).
     pub fn prefab_base(&self, url_or_uuid: &str) -> Option<AssetInfo> {
         match self.prefab_file(url_or_uuid).ok()?.1 {
-            crate::domain::prefab::PrefabFile::Variant(v) => self.asset(&v.base).or_else(|| self.asset(&v.base_url)).cloned(),
+            crate::domain::prefab::PrefabFile::Variant(v) => self
+                .asset(&v.base)
+                .or_else(|| self.asset(&v.base_url))
+                .cloned(),
             crate::domain::prefab::PrefabFile::Prefab(_) => None,
         }
     }
@@ -638,7 +921,16 @@ impl EditorContext {
 
     fn unique_asset_name(&self, folder: &str, base: &str, ext: &str) -> String {
         let base = base.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
-        (0..).map(|i| if i == 0 { format!("{base}.{ext}") } else { format!("{base}-{i:03}.{ext}") }).find(|f| self.asset(&format!("{folder}/{f}")).is_none()).expect("infinite")
+        (0..)
+            .map(|i| {
+                if i == 0 {
+                    format!("{base}.{ext}")
+                } else {
+                    format!("{base}-{i:03}.{ext}")
+                }
+            })
+            .find(|f| self.asset(&format!("{folder}/{f}")).is_none())
+            .expect("infinite")
     }
 
     /// Unity: Create > Prefab Variant on a prefab. The variant starts with no changes and
@@ -648,13 +940,26 @@ impl EditorContext {
             self.console.error(format!("prefab {base} not found"));
             return None;
         };
-        let folder = folder.map(str::to_owned).unwrap_or_else(|| b.url.rsplit_once('/').map(|x| x.0.to_owned()).unwrap_or_else(|| "db://assets".into()));
-        let file = self.unique_asset_name(&folder, &format!("{} Variant", b.name.trim_end_matches(".prefab")), "prefab");
+        let folder = folder.map(str::to_owned).unwrap_or_else(|| {
+            b.url
+                .rsplit_once('/')
+                .map(|x| x.0.to_owned())
+                .unwrap_or_else(|| "db://assets".into())
+        });
+        let file = self.unique_asset_name(
+            &folder,
+            &format!("{} Variant", b.name.trim_end_matches(".prefab")),
+            "prefab",
+        );
         let v = crate::domain::prefab::PrefabVariant::new(&b.uuid, &b.url, Default::default());
-        match self.asset_repo.create_file(&folder, &file, v.to_json().as_bytes()) {
+        match self
+            .asset_repo
+            .create_file(&folder, &file, v.to_json().as_bytes())
+        {
             Ok(url) => {
                 self.refresh_assets();
-                self.console.info(format!("Created prefab variant {url} (base {})", b.url));
+                self.console
+                    .info(format!("Created prefab variant {url} (base {})", b.url));
                 Some(url)
             }
             Err(e) => {
@@ -680,14 +985,24 @@ impl EditorContext {
         };
         let mut target = PrefabAsset::from_subtree(&tree);
         // The instance's place and name in this scene aren't part of the variant.
-        if let (Some(r), Some(b)) = (target.nodes.iter_mut().find(|n| n.id == target.root), base.nodes.iter().find(|n| n.id == base.root)) {
+        if let (Some(r), Some(b)) = (
+            target.nodes.iter_mut().find(|n| n.id == target.root),
+            base.nodes.iter().find(|n| n.id == base.root),
+        ) {
             r.position = b.position;
             r.name = b.name.clone();
         }
-        let v = PrefabVariant::new(&base_asset.uuid, &base_asset.url, diff_prefabs(&base, &target));
+        let v = PrefabVariant::new(
+            &base_asset.uuid,
+            &base_asset.url,
+            diff_prefabs(&base, &target),
+        );
         let name = self.scene.node(root)?.name.clone();
         let file = self.unique_asset_name(folder, &format!("{name} Variant"), "prefab");
-        let url = match self.asset_repo.create_file(folder, &file, v.to_json().as_bytes()) {
+        let url = match self
+            .asset_repo
+            .create_file(folder, &file, v.to_json().as_bytes())
+        {
             Ok(u) => u,
             Err(e) => {
                 self.console.error(e);
@@ -700,10 +1015,27 @@ impl EditorContext {
             .nodes
             .iter()
             .zip(target.nodes.iter())
-            .map(|(n, p)| (n.id, Some(PrefabLink { asset: uuid.clone(), url: url.clone(), file_id: p.id.0, root: p.id == target.root })))
+            .map(|(n, p)| {
+                (
+                    n.id,
+                    Some(PrefabLink {
+                        asset: uuid.clone(),
+                        url: url.clone(),
+                        file_id: p.id.0,
+                        root: p.id == target.root,
+                    }),
+                )
+            })
             .collect();
-        self.execute(Box::new(super::commands::SetPrefabLinks::new("Create prefab variant", links)));
-        self.console.info(format!("Created prefab variant {url} ({} change(s) from {})", v.overrides.count(), base_asset.url));
+        self.execute(Box::new(super::commands::SetPrefabLinks::new(
+            "Create prefab variant",
+            links,
+        )));
+        self.console.info(format!(
+            "Created prefab variant {url} ({} change(s) from {})",
+            v.overrides.count(),
+            base_asset.url
+        ));
         Some(url)
     }
 
@@ -717,10 +1049,19 @@ impl EditorContext {
         }
         let base = name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
         let file = (0..)
-            .map(|i| if i == 0 { format!("{base}.prefab") } else { format!("{base}-{i:03}.prefab") })
+            .map(|i| {
+                if i == 0 {
+                    format!("{base}.prefab")
+                } else {
+                    format!("{base}-{i:03}.prefab")
+                }
+            })
             .find(|f| self.asset(&format!("{folder}/{f}")).is_none())
             .expect("infinite");
-        let url = match self.asset_repo.create_file(folder, &file, prefab.to_json().as_bytes()) {
+        let url = match self
+            .asset_repo
+            .create_file(folder, &file, prefab.to_json().as_bytes())
+        {
             Ok(u) => u,
             Err(e) => {
                 self.console.error(e);
@@ -734,15 +1075,33 @@ impl EditorContext {
             .nodes
             .iter()
             .zip(prefab.nodes.iter())
-            .map(|(n, p)| (n.id, Some(crate::domain::prefab::PrefabLink { asset: uuid.clone(), url: url.clone(), file_id: p.id.0, root: p.id == prefab.root })))
+            .map(|(n, p)| {
+                (
+                    n.id,
+                    Some(crate::domain::prefab::PrefabLink {
+                        asset: uuid.clone(),
+                        url: url.clone(),
+                        file_id: p.id.0,
+                        root: p.id == prefab.root,
+                    }),
+                )
+            })
             .collect();
-        self.execute(Box::new(super::commands::SetPrefabLinks::new("Create prefab", links)));
+        self.execute(Box::new(super::commands::SetPrefabLinks::new(
+            "Create prefab",
+            links,
+        )));
         self.console.info(format!("Created prefab {url}"));
         Some(url)
     }
 
     /// Instantiate a prefab under `parent` (default: the selection or the scene root).
-    pub fn instantiate_prefab(&mut self, url_or_uuid: &str, parent: Option<NodeId>, position: Option<crate::domain::Vec3>) -> Option<NodeId> {
+    pub fn instantiate_prefab(
+        &mut self,
+        url_or_uuid: &str,
+        parent: Option<NodeId>,
+        position: Option<crate::domain::Vec3>,
+    ) -> Option<NodeId> {
         let (asset, prefab) = match self.load_prefab(url_or_uuid) {
             Ok(x) => x,
             Err(e) => {
@@ -750,19 +1109,30 @@ impl EditorContext {
                 return None;
             }
         };
-        let mut parent = parent.filter(|p| self.scene.contains(*p)).unwrap_or_else(|| self.insertion_parent());
+        let mut parent = parent
+            .filter(|p| self.scene.contains(*p))
+            .unwrap_or_else(|| self.insertion_parent());
         // A prefab can't contain itself: placing it inside one of its own instances goes to the root.
         let mut up = Some(parent);
         while let Some(p) = up {
             let n = self.scene.node(p);
-            if n.and_then(|n| n.prefab.as_ref()).is_some_and(|l| l.asset == asset.uuid) {
-                self.console.warn(format!("{} can't go inside its own instance; placed at the scene root", asset.name));
+            if n.and_then(|n| n.prefab.as_ref())
+                .is_some_and(|l| l.asset == asset.uuid)
+            {
+                self.console.warn(format!(
+                    "{} can't go inside its own instance; placed at the scene root",
+                    asset.name
+                ));
                 parent = self.scene.root;
                 break;
             }
             up = n.and_then(|n| n.parent);
         }
-        let index = self.scene.node(parent).map(|p| p.children.len()).unwrap_or(0);
+        let index = self
+            .scene
+            .node(parent)
+            .map(|p| p.children.len())
+            .unwrap_or(0);
         let mut tree = prefab.instantiate(&mut self.scene, parent, index, &asset.uuid, &asset.url);
         let root = tree.root;
         let base = asset.name.trim_end_matches(".prefab").to_owned();
@@ -773,7 +1143,10 @@ impl EditorContext {
                 r.position = p;
             }
         }
-        if self.execute(Box::new(super::commands::InsertSubtree::new(&format!("Instantiate {base}"), tree))) {
+        if self.execute(Box::new(super::commands::InsertSubtree::new(
+            &format!("Instantiate {base}"),
+            tree,
+        ))) {
             self.selection.select_node(root);
             Some(root)
         } else {
@@ -785,33 +1158,52 @@ impl EditorContext {
     pub fn prefab_overrides(&self, root: NodeId) -> Option<usize> {
         let link = self.scene.node(root)?.prefab.clone()?;
         let (_, prefab) = self.load_prefab(&link.asset).ok()?;
-        Some(crate::domain::prefab::count_overrides(&self.scene.snapshot(root)?, &prefab))
+        Some(crate::domain::prefab::count_overrides(
+            &self.scene.snapshot(root)?,
+            &prefab,
+        ))
     }
 
     /// Write the instance back into its prefab; other instances in the scene are updated.
     pub fn apply_prefab(&mut self, root: NodeId) {
-        let Some(link) = self.scene.node(root).and_then(|n| n.prefab.clone()) else { return };
-        let Some(tree) = self.scene.snapshot(root) else { return };
+        let Some(link) = self.scene.node(root).and_then(|n| n.prefab.clone()) else {
+            return;
+        };
+        let Some(tree) = self.scene.snapshot(root) else {
+            return;
+        };
         let Some(asset) = self.asset(&link.asset).cloned() else {
-            self.console.error("The prefab asset is missing; unlink the instance or recreate the prefab");
+            self.console
+                .error("The prefab asset is missing; unlink the instance or recreate the prefab");
             return;
         };
         let mut prefab = crate::domain::prefab::PrefabAsset::from_subtree(&tree);
         // The root's place in this scene is not part of the prefab.
         if let Ok((_, old)) = self.load_prefab(&asset.uuid)
-            && let (Some(r), Some(o)) = (prefab.nodes.iter_mut().find(|n| n.id == prefab.root), old.nodes.iter().find(|n| n.id == old.root))
+            && let (Some(r), Some(o)) = (
+                prefab.nodes.iter_mut().find(|n| n.id == prefab.root),
+                old.nodes.iter().find(|n| n.id == old.root),
+            )
         {
             r.position = o.position;
             r.name = o.name.clone();
         }
         // A variant keeps only what differs from its base; the base is left alone.
         let (text, resolved) = match self.prefab_file(&asset.uuid).map(|x| x.1) {
-            Ok(crate::domain::prefab::PrefabFile::Variant(v)) => match self.resolve_prefab(&v.base, None) {
+            Ok(crate::domain::prefab::PrefabFile::Variant(v)) => match self
+                .resolve_prefab(&v.base, None)
+            {
                 Ok(base) => {
                     let o = crate::domain::prefab::diff_prefabs(&base, &prefab);
                     let resolved = crate::domain::prefab::apply_overrides(&base, &o);
-                    let base_url = self.asset(&v.base).map(|a| a.url.clone()).unwrap_or(v.base_url.clone());
-                    (crate::domain::prefab::PrefabVariant::new(&v.base, &base_url, o).to_json(), resolved)
+                    let base_url = self
+                        .asset(&v.base)
+                        .map(|a| a.url.clone())
+                        .unwrap_or(v.base_url.clone());
+                    (
+                        crate::domain::prefab::PrefabVariant::new(&v.base, &base_url, o).to_json(),
+                        resolved,
+                    )
                 }
                 Err(e) => {
                     self.console.error(e);
@@ -823,27 +1215,53 @@ impl EditorContext {
         let saved = prefab;
         let prefab = resolved;
         let before = self.asset_repo.read_text(&asset.url).ok();
-        let mut cmds: Vec<Box<dyn Command>> = vec![Box::new(super::commands::WriteAssetText::new(self.asset_repo.clone(), &asset.url, before, text))];
+        let mut cmds: Vec<Box<dyn Command>> = vec![Box::new(super::commands::WriteAssetText::new(
+            self.asset_repo.clone(),
+            &asset.url,
+            before,
+            text,
+        ))];
         let links: Vec<_> = tree
             .nodes
             .iter()
             .zip(saved.nodes.iter())
-            .map(|(n, p)| (n.id, Some(crate::domain::prefab::PrefabLink { asset: asset.uuid.clone(), url: asset.url.clone(), file_id: p.id.0, root: p.id == saved.root })))
+            .map(|(n, p)| {
+                (
+                    n.id,
+                    Some(crate::domain::prefab::PrefabLink {
+                        asset: asset.uuid.clone(),
+                        url: asset.url.clone(),
+                        file_id: p.id.0,
+                        root: p.id == saved.root,
+                    }),
+                )
+            })
             .collect();
-        cmds.push(Box::new(super::commands::SetPrefabLinks::new("Apply prefab", links)));
+        cmds.push(Box::new(super::commands::SetPrefabLinks::new(
+            "Apply prefab",
+            links,
+        )));
         // Other instances follow the new prefab, and so do instances of its variants.
         let others: Vec<(NodeId, String)> = self
             .scene
             .nodes()
             .filter(|n| n.id != root)
-            .filter_map(|n| n.prefab.as_ref().filter(|l| l.root).map(|l| (n.id, l.asset.clone())))
+            .filter_map(|n| {
+                n.prefab
+                    .as_ref()
+                    .filter(|l| l.root)
+                    .map(|l| (n.id, l.asset.clone()))
+            })
             .filter(|(_, a)| self.prefab_inherits(a, &asset.uuid))
             .collect();
         for (o, other_asset) in &others {
             let (p, a) = if *other_asset == asset.uuid {
                 (prefab.clone(), asset.clone())
             } else {
-                match (self.resolve_prefab(other_asset, Some((&asset.uuid, &prefab))), self.asset(other_asset).cloned()) {
+                match (
+                    self.resolve_prefab(other_asset, Some((&asset.uuid, &prefab))),
+                    self.asset(other_asset).cloned(),
+                ) {
                     (Ok(p), Some(a)) => (p, a),
                     _ => continue,
                 }
@@ -853,11 +1271,20 @@ impl EditorContext {
             }
         }
         if self.execute(Box::new(Batch::new("Apply prefab", cmds))) {
-            self.console.info(format!("Applied to {} ({} other instance(s) updated)", asset.url, others.len()));
+            self.console.info(format!(
+                "Applied to {} ({} other instance(s) updated)",
+                asset.url,
+                others.len()
+            ));
         }
     }
 
-    fn revert_commands(&mut self, root: NodeId, prefab: &crate::domain::prefab::PrefabAsset, asset: &AssetInfo) -> Option<Vec<Box<dyn Command>>> {
+    fn revert_commands(
+        &mut self,
+        root: NodeId,
+        prefab: &crate::domain::prefab::PrefabAsset,
+        asset: &AssetInfo,
+    ) -> Option<Vec<Box<dyn Command>>> {
         let old = self.scene.node(root)?.clone();
         let parent = old.parent?;
         let index = self.scene.index_in_parent(root).unwrap_or(0);
@@ -878,12 +1305,17 @@ impl EditorContext {
             }
         }
         tree.root = root;
-        Some(vec![Box::new(RemoveNode::new(root)), Box::new(InsertSubtree::new("Revert prefab", tree))])
+        Some(vec![
+            Box::new(RemoveNode::new(root)),
+            Box::new(InsertSubtree::new("Revert prefab", tree)),
+        ])
     }
 
     /// Throw away the instance's changes: rebuild it from the prefab.
     pub fn revert_prefab(&mut self, root: NodeId) {
-        let Some(link) = self.scene.node(root).and_then(|n| n.prefab.clone()) else { return };
+        let Some(link) = self.scene.node(root).and_then(|n| n.prefab.clone()) else {
+            return;
+        };
         let (asset, prefab) = match self.load_prefab(&link.asset) {
             Ok(x) => x,
             Err(e) => {
@@ -899,8 +1331,16 @@ impl EditorContext {
 
     /// Make the instance plain nodes again.
     pub fn unlink_prefab(&mut self, root: NodeId) {
-        let links: Vec<_> = self.scene.descendants(root).into_iter().map(|n| (n, None)).collect();
-        self.execute(Box::new(super::commands::SetPrefabLinks::new("Unlink prefab", links)));
+        let links: Vec<_> = self
+            .scene
+            .descendants(root)
+            .into_iter()
+            .map(|n| (n, None))
+            .collect();
+        self.execute(Box::new(super::commands::SetPrefabLinks::new(
+            "Unlink prefab",
+            links,
+        )));
     }
 
     // ---- ScriptableObjects ------------------------------------------------------------------
@@ -910,11 +1350,20 @@ impl EditorContext {
         let schema = self.schemas.get(type_id).filter(|s| s.scriptable)?.clone();
         let base = schema.label().replace(char::is_whitespace, "");
         let name = (0..)
-            .map(|i| if i == 0 { format!("New{base}.asset") } else { format!("New{base}-{i:03}.asset") })
+            .map(|i| {
+                if i == 0 {
+                    format!("New{base}.asset")
+                } else {
+                    format!("New{base}-{i:03}.asset")
+                }
+            })
             .find(|n| self.asset(&format!("{parent}/{n}")).is_none())
             .expect("infinite");
         let asset = crate::domain::scriptable::ScriptableAsset::new(&schema);
-        let url = match self.asset_repo.create_file(parent, &name, asset.to_json().as_bytes()) {
+        let url = match self
+            .asset_repo
+            .create_file(parent, &name, asset.to_json().as_bytes())
+        {
             Ok(u) => u,
             Err(e) => {
                 self.console.error(e);
@@ -927,12 +1376,20 @@ impl EditorContext {
         Some(url)
     }
 
-    pub fn load_scriptable(&self, url: &str) -> Result<crate::domain::scriptable::ScriptableAsset, String> {
+    pub fn load_scriptable(
+        &self,
+        url: &str,
+    ) -> Result<crate::domain::scriptable::ScriptableAsset, String> {
         crate::domain::scriptable::ScriptableAsset::from_json(&self.asset_repo.read_text(url)?)
     }
 
     /// Save a data asset as an undoable step (consecutive edits of one field merge).
-    pub fn save_scriptable(&mut self, url: &str, asset: &crate::domain::scriptable::ScriptableAsset, gesture: Option<u64>) -> bool {
+    pub fn save_scriptable(
+        &mut self,
+        url: &str,
+        asset: &crate::domain::scriptable::ScriptableAsset,
+        gesture: Option<u64>,
+    ) -> bool {
         let before = match self.load_scriptable(url) {
             Ok(b) => b,
             Err(e) => {
@@ -940,12 +1397,19 @@ impl EditorContext {
                 return false;
             }
         };
-        let cmd = super::commands::EditDataAsset::new(self.asset_repo.clone(), url, before, asset.clone());
+        let cmd = super::commands::EditDataAsset::new(
+            self.asset_repo.clone(),
+            url,
+            before,
+            asset.clone(),
+        );
         self.execute_gesture(Box::new(cmd), gesture)
     }
 
     pub fn asset(&self, url_or_uuid: &str) -> Option<&AssetInfo> {
-        self.assets.iter().find(|a| a.url == url_or_uuid || a.uuid == url_or_uuid)
+        self.assets
+            .iter()
+            .find(|a| a.url == url_or_uuid || a.uuid == url_or_uuid)
     }
 
     pub fn assets_repo(&self) -> &dyn AssetRepository {
@@ -953,8 +1417,17 @@ impl EditorContext {
     }
 
     pub fn create_asset_folder(&mut self, parent: &str) {
-        let name = (0..).map(|i| if i == 0 { "New Folder".to_owned() } else { format!("New Folder-{i:03}") });
-        let name = name.into_iter().find(|n| self.asset(&format!("{parent}/{n}")).is_none()).expect("infinite");
+        let name = (0..).map(|i| {
+            if i == 0 {
+                "New Folder".to_owned()
+            } else {
+                format!("New Folder-{i:03}")
+            }
+        });
+        let name = name
+            .into_iter()
+            .find(|n| self.asset(&format!("{parent}/{n}")).is_none())
+            .expect("infinite");
         match self.asset_repo.create_folder(parent, &name) {
             Ok(u) => self.console.log(format!("Created {u}")),
             Err(e) => self.console.error(e),
@@ -966,12 +1439,25 @@ impl EditorContext {
     pub fn set_editor_only(&mut self, folder_url: &str, on: bool) {
         let marker = crate::domain::asset::EDITOR_ONLY_MARKER;
         let r = if on {
-            self.asset_repo.create_file(folder_url, marker, b"This folder is editor-only: not built into the game.\n").map(|_| ())
+            self.asset_repo
+                .create_file(
+                    folder_url,
+                    marker,
+                    b"This folder is editor-only: not built into the game.\n",
+                )
+                .map(|_| ())
         } else {
             self.asset_repo.delete(&format!("{folder_url}/{marker}"))
         };
         match r {
-            Ok(()) => self.console.log(format!("{folder_url} is {}", if on { "editor-only (not built)" } else { "built again" })),
+            Ok(()) => self.console.log(format!(
+                "{folder_url} is {}",
+                if on {
+                    "editor-only (not built)"
+                } else {
+                    "built again"
+                }
+            )),
             Err(e) => self.console.error(e),
         }
         self.refresh_assets();
@@ -1020,7 +1506,11 @@ impl EditorContext {
 
     // ---- build & preview ------------------------------------------------------------------------
 
-    pub fn set_builder(&mut self, b: Box<dyn super::build::Builder>, l: Box<dyn super::build::Launcher>) {
+    pub fn set_builder(
+        &mut self,
+        b: Box<dyn super::build::Builder>,
+        l: Box<dyn super::build::Launcher>,
+    ) {
         self.builder = Some(b);
         self.launcher = Some(l);
     }
@@ -1037,7 +1527,10 @@ impl EditorContext {
     }
 
     /// Run the build pipeline with `opts`; the report is kept in `last_build`.
-    pub fn build(&mut self, opts: &super::build::BuildOptions) -> Option<super::build::BuildReport> {
+    pub fn build(
+        &mut self,
+        opts: &super::build::BuildOptions,
+    ) -> Option<super::build::BuildReport> {
         let Some(builder) = &self.builder else {
             self.console.error("No build pipeline configured");
             return None;
@@ -1048,11 +1541,18 @@ impl EditorContext {
             project_name: self.profile.project.name.clone(),
             scene: &self.scene,
             scene_url: self.scene_url.clone(),
-            design: (self.profile.project.design_width, self.profile.project.design_height),
+            design: (
+                self.profile.project.design_width,
+                self.profile.project.design_height,
+            ),
             interfaces,
             implementations: self.interface_implementations(),
         };
-        let what = if opts.preview { "Preview build" } else { "Build" };
+        let what = if opts.preview {
+            "Preview build"
+        } else {
+            "Build"
+        };
         match builder.build(&input, opts) {
             Ok(r) => {
                 self.console.info(format!(
@@ -1083,12 +1583,16 @@ impl EditorContext {
     pub fn preview_in_browser(&mut self) {
         let mut opts = self.build_options.clone();
         opts.preview = true;
-        let Some(entry) = self.build(&opts).and_then(|r| r.entry) else { return };
+        let Some(entry) = self.build(&opts).and_then(|r| r.entry) else {
+            return;
+        };
         let Some(l) = &self.launcher else { return };
         let p = &self.profile.programs;
         match l.open_in_browser(&entry, &p.browser, &p.browser_args) {
             Ok(what) => self.console.log(format!("Preview opened in {what}")),
-            Err(e) => self.console.error(format!("Can't open the browser: {e} (Preferences > Programs > Browser)")),
+            Err(e) => self.console.error(format!(
+                "Can't open the browser: {e} (Preferences > Programs > Browser)"
+            )),
         }
     }
 
@@ -1102,24 +1606,37 @@ impl EditorContext {
     /// Put the engine features into a custom engine (and its 'cc' exports) when they're missing
     /// or older than the editor's.
     pub fn sync_engine_features(&mut self) {
-        let (super::engine::EngineKind::Custom, Some(p)) = (self.engine_info.kind, self.engine_info.path.clone()) else { return };
+        let (super::engine::EngineKind::Custom, Some(p)) =
+            (self.engine_info.kind, self.engine_info.path.clone())
+        else {
+            return;
+        };
         let Some(t) = &self.engine_tools else { return };
         match t.sync_features(&p) {
             Ok(changed) if !changed.is_empty() => {
-                self.console.info(format!("Engine features updated in {}: {}. Build Engine to compile them into 'cc'.", p.display(), changed.join(", ")));
+                self.console.info(format!(
+                    "Engine features updated in {}: {}. Build Engine to compile them into 'cc'.",
+                    p.display(),
+                    changed.join(", ")
+                ));
                 if p.join("editor-bridge").is_dir() {
                     self.console.log("The old editor-bridge/ folder in the engine is no longer used (now engine-features/); you can delete it.");
                 }
                 self.refresh_engine();
             }
             Ok(_) => {}
-            Err(e) => self.console.warn(format!("Can't update the engine features: {e}")),
+            Err(e) => self
+                .console
+                .warn(format!("Can't update the engine features: {e}")),
         }
     }
 
     pub fn refresh_engine(&mut self) {
         if let Some(t) = &self.engine_tools {
-            self.engine_info = t.locate(&self.profile.project.engine_path, &self.profile.programs.cocos_creator_path);
+            self.engine_info = t.locate(
+                &self.profile.project.engine_path,
+                &self.profile.programs.cocos_creator_path,
+            );
         }
     }
 
@@ -1130,7 +1647,10 @@ impl EditorContext {
     /// Open the project in the code editor (VS Code / WebStorm / custom), optionally at a file.
     /// The IDE files are written first so the editor suggests the engine API.
     pub fn open_in_ide(&mut self, file_url: Option<&str>) {
-        let root = self.assets_repo().absolute_path("db://assets").and_then(|a| a.parent().map(|p| p.to_path_buf()));
+        let root = self
+            .assets_repo()
+            .absolute_path("db://assets")
+            .and_then(|a| a.parent().map(|p| p.to_path_buf()));
         let Some(root) = root else { return };
         // Always refresh: the engine may have been compiled or changed since.
         self.refresh_engine();
@@ -1138,7 +1658,13 @@ impl EditorContext {
         let file = file_url.and_then(|u| self.assets_repo().absolute_path(u));
         let Some(l) = &self.launcher else { return };
         let p = &self.profile.programs;
-        match l.open_in_ide(&root, file.as_deref(), &p.script_editor, &p.script_editor_path, &p.script_editor_args) {
+        match l.open_in_ide(
+            &root,
+            file.as_deref(),
+            &p.script_editor,
+            &p.script_editor_path,
+            &p.script_editor_args,
+        ) {
             Ok(what) => self.console.log(format!("Opened the project in {what}")),
             Err(e) => self.console.error(e),
         }
@@ -1152,7 +1678,11 @@ impl EditorContext {
             super::engine::EngineKind::Builtin => "built-in",
             super::engine::EngineKind::Missing => "(missing)",
         };
-        let note = if self.engine_info.api_from_builtin { " — the custom engine isn't compiled yet, so the API comes from Cocos Creator's built-in engine" } else { "" };
+        let note = if self.engine_info.api_from_builtin {
+            " — the custom engine isn't compiled yet, so the API comes from Cocos Creator's built-in engine"
+        } else {
+            ""
+        };
         match t.update_ide_api(&self.engine_info, &self.profile.ide) {
             Ok(u) => {
                 if !u.written.is_empty() {
@@ -1216,7 +1746,10 @@ impl EditorContext {
         };
         match t.start_setup(source.as_deref(), &target) {
             Ok(rx) => {
-                self.console.info(format!("Setting up the custom engine in {} ...", target.display()));
+                self.console.info(format!(
+                    "Setting up the custom engine in {} ...",
+                    target.display()
+                ));
                 self.profile.project.engine_path = target.to_string_lossy().to_string();
                 self.engine_job = Some((EngineJob::Setup, rx));
             }
@@ -1227,7 +1760,9 @@ impl EditorContext {
     /// Call every frame: forwards job output to the console and finishes jobs.
     /// Returns true while a job runs.
     pub fn poll_engine_job(&mut self) -> bool {
-        let Some((job, rx)) = &self.engine_job else { return false };
+        let Some((job, rx)) = &self.engine_job else {
+            return false;
+        };
         let job = *job;
         let mut done = None;
         let mut lines = Vec::new();
@@ -1244,7 +1779,8 @@ impl EditorContext {
             }
         }
         for l in lines {
-            self.console.push(super::console::LogLevel::Log, "engine", l);
+            self.console
+                .push(super::console::LogLevel::Log, "engine", l);
         }
         let Some(result) = done else { return true };
         self.engine_job = None;
@@ -1264,10 +1800,13 @@ impl EditorContext {
                 self.save_settings(SettingsScope::Project);
                 self.refresh_engine();
                 self.sync_engine_features();
-                self.console.info("Custom engine ready; compile it with Developer > Compile Engine");
+                self.console
+                    .info("Custom engine ready; compile it with Developer > Compile Engine");
                 self.update_ide_api();
             }
-            (EngineJob::Compile, Err(e)) => self.console.error(format!("Engine compile failed: {e}")),
+            (EngineJob::Compile, Err(e)) => {
+                self.console.error(format!("Engine compile failed: {e}"))
+            }
             (EngineJob::Setup, Err(e)) => {
                 self.profile.project.engine_path = String::new();
                 self.console.error(format!("Engine set-up failed: {e}"));
@@ -1325,7 +1864,10 @@ impl EditorContext {
     }
 
     pub fn settings_location(&self, scope: SettingsScope) -> String {
-        self.settings.as_ref().map(|s| s.location(scope)).unwrap_or_else(|| "(not saved)".into())
+        self.settings
+            .as_ref()
+            .map(|s| s.location(scope))
+            .unwrap_or_else(|| "(not saved)".into())
     }
 
     /// A setting value by dotted key (`scene.grid_step`, `project.name`, `store.<key>`).
@@ -1358,7 +1900,11 @@ impl EditorContext {
     }
 
     /// Reset every setting of a scope to the built-in defaults.
-    pub fn reset_settings(&mut self, scope: SettingsScope, defaults: &super::profile::EditorProfile) {
+    pub fn reset_settings(
+        &mut self,
+        scope: SettingsScope,
+        defaults: &super::profile::EditorProfile,
+    ) {
         match scope {
             SettingsScope::Project => self.profile.project = defaults.project.clone(),
             SettingsScope::Preferences => {
@@ -1378,12 +1924,19 @@ impl EditorContext {
                 let mut p = serde_json::to_value(&self.profile).unwrap_or_default();
                 if let Some(o) = p.as_object_mut() {
                     o.remove("project");
-                    let store: serde_json::Map<String, Json> = self.store.iter().filter(|(k, _)| !k.starts_with("__")).map(|(k, v)| (k.clone(), v.clone())).collect();
+                    let store: serde_json::Map<String, Json> = self
+                        .store
+                        .iter()
+                        .filter(|(k, _)| !k.starts_with("__"))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
                     o.insert("store".into(), Json::Object(store));
                 }
                 p
             }
-            SettingsScope::Project => serde_json::to_value(&self.profile.project).unwrap_or_default(),
+            SettingsScope::Project => {
+                serde_json::to_value(&self.profile.project).unwrap_or_default()
+            }
             SettingsScope::Shortcuts => self.keymap.overrides_json(),
             SettingsScope::Layout => return,
         };
@@ -1427,7 +1980,11 @@ impl EditorContext {
     }
 
     fn lookup(&self, key: &str) -> Option<String> {
-        let first = self.selection.nodes().first().and_then(|n| self.scene.node(*n));
+        let first = self
+            .selection
+            .nodes()
+            .first()
+            .and_then(|n| self.scene.node(*n));
         Some(match key {
             "scene.name" => self.scene.name.clone(),
             "scene.nodes" => (self.scene.len() - 1).to_string(),

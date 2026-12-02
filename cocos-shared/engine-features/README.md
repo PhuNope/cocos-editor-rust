@@ -1,6 +1,11 @@
-# Engine features (part of the custom engine)
+# Engine features (source of truth)
 
-These are features of the game engine, exported from module `'cc'` like the rest of the API:
+This folder, in `cocos-editor-rust/cocos-shared/engine-features/`, is the only copy to edit.
+The Dashboard and the editor sync it into `cc-engine-custom/engine-features/`. Do not edit that
+synced copy: the next sync overwrites it.
+
+`exports/base.ts` in the engine re-exports the folder (`export * from '../engine-features'`),
+and `engine-features/index.ts` exports the files below. Games import them from `'cc'`:
 
 ```ts
 import { _decorator, Component, ScriptableObject, ISerializable, ISerializationCallbackReceiver } from 'cc';
@@ -12,10 +17,8 @@ import { _decorator, Component, ScriptableObject, ISerializable, ISerializationC
 | `Serialization.ts` | `ISerializable` (nested data classes edited inline, like `[Serializable]`), `ISerializationCallbackReceiver` hooks, `deserializeValue` / `serializeValue` |
 | `ComponentQuery.ts` | `getComponent<Interface>()`: the editor's build rewrites the call to `getComponentByInterface` and registers which classes implement which interface |
 | `SceneFormat.ts` | Shape of the editor's scene JSON, for loaders |
+| `InspectorAttributes.ts` | Decorator metadata the Inspector reads (`@ccclass`, property hints) |
+| `EditorApi.ts` | TypeScript calls into the editor (`Editor.Message`, selection, asset) |
 
-`Developer > Set Up Custom Engine…` copies this folder into the engine as `engine-features/` and
-adds `export * from '../engine-features';` to `exports/base.ts`, so a compiled engine's `cc.d.ts`
-includes them. Until then the editor gives the IDE `temp/declarations/cc-features.d.ts`, and
+Until a custom engine is compiled, the editor gives the IDE `temp/declarations/cc-features.d.ts`, and
 builds route these imports to a generated copy, so games work with the built-in engine too.
-
-The engine folder is its own git repository, beside the editor (not inside it).

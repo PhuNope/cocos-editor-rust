@@ -111,7 +111,43 @@ impl Scene {
         let root = NodeId(1);
         let mut nodes = BTreeMap::new();
         nodes.insert(root, Self::blank_node(root, name, None));
-        Self { name: name.to_owned(), root, nodes, next_id: 2 }
+        Self {
+            name: name.to_owned(),
+            root,
+            nodes,
+            next_id: 2,
+        }
+    }
+
+    /// A scene whose graph is exactly a prefab's nodes. Used by prefab edit mode.
+    pub fn from_prefab(name: &str, root: NodeId, nodes: Vec<Node>) -> Result<Self, String> {
+        if !nodes.iter().any(|n| n.id == root) {
+            return Err("prefab root is missing".into());
+        }
+        let mut map = BTreeMap::new();
+        let mut next = 2u64;
+        for n in nodes {
+            next = next.max(n.id.0.saturating_add(1));
+            for c in &n.components {
+                next = next.max(c.id.0.saturating_add(1));
+            }
+            if map.insert(n.id, n).is_some() {
+                return Err("prefab has two nodes with the same id".into());
+            }
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            root,
+            nodes: map,
+            next_id: next,
+        })
+    }
+
+    /// Root id and nodes, in id order, to write back as a prefab file.
+    pub fn prefab_parts(&self) -> (NodeId, Vec<Node>) {
+        let mut nodes: Vec<Node> = self.nodes.values().cloned().collect();
+        nodes.sort_by_key(|n| n.id.0);
+        (self.root, nodes)
     }
 
     fn blank_node(id: NodeId, name: &str, parent: Option<NodeId>) -> Node {
@@ -162,12 +198,18 @@ impl Scene {
     }
 
     /// Create an empty child at `index` (or at the end).
-    pub fn create_node(&mut self, parent: NodeId, name: &str, index: Option<usize>) -> Result<NodeId, SceneError> {
+    pub fn create_node(
+        &mut self,
+        parent: NodeId,
+        name: &str,
+        index: Option<usize>,
+    ) -> Result<NodeId, SceneError> {
         if !self.contains(parent) {
             return Err(SceneError::NoSuchNode(parent));
         }
         let id = NodeId(self.alloc_id());
-        self.nodes.insert(id, Self::blank_node(id, name, Some(parent)));
+        self.nodes
+            .insert(id, Self::blank_node(id, name, Some(parent)));
         let siblings = &mut self.nodes.get_mut(&parent).expect("checked").children;
         let at = index.unwrap_or(siblings.len()).min(siblings.len());
         siblings.insert(at, id);
@@ -214,7 +256,12 @@ impl Scene {
         }
         let ids = self.descendants(id);
         let nodes = ids.iter().filter_map(|i| self.nodes.remove(i)).collect();
-        Ok(Subtree { root: id, parent, index, nodes })
+        Ok(Subtree {
+            root: id,
+            parent,
+            index,
+            nodes,
+        })
     }
 
     /// Put a removed subtree back where it was (or under `parent` at `index`).
@@ -260,7 +307,12 @@ impl Scene {
                 c
             })
             .collect();
-        Subtree { root: map[&tree.root], parent: tree.parent, index: tree.index, nodes }
+        Subtree {
+            root: map[&tree.root],
+            parent: tree.parent,
+            index: tree.index,
+            nodes,
+        }
     }
 
     /// Snapshot a subtree without removing it.
@@ -270,12 +322,21 @@ impl Scene {
             root: id,
             parent: node.parent,
             index: self.index_in_parent(id).unwrap_or(0),
-            nodes: self.descendants(id).iter().filter_map(|i| self.node(*i).cloned()).collect(),
+            nodes: self
+                .descendants(id)
+                .iter()
+                .filter_map(|i| self.node(*i).cloned())
+                .collect(),
         })
     }
 
     /// Move `id` under `new_parent` at `index`. Returns the old parent and index.
-    pub fn reparent(&mut self, id: NodeId, new_parent: NodeId, index: usize) -> Result<(NodeId, usize), SceneError> {
+    pub fn reparent(
+        &mut self,
+        id: NodeId,
+        new_parent: NodeId,
+        index: usize,
+    ) -> Result<(NodeId, usize), SceneError> {
         if id == self.root {
             return Err(SceneError::IsRoot);
         }
@@ -285,9 +346,17 @@ impl Scene {
         if !self.contains(new_parent) {
             return Err(SceneError::NoSuchNode(new_parent));
         }
-        let old_parent = self.node(id).ok_or(SceneError::NoSuchNode(id))?.parent.ok_or(SceneError::IsRoot)?;
+        let old_parent = self
+            .node(id)
+            .ok_or(SceneError::NoSuchNode(id))?
+            .parent
+            .ok_or(SceneError::IsRoot)?;
         let old_index = self.index_in_parent(id).unwrap_or(0);
-        self.nodes.get_mut(&old_parent).expect("parent").children.retain(|c| *c != id);
+        self.nodes
+            .get_mut(&old_parent)
+            .expect("parent")
+            .children
+            .retain(|c| *c != id);
         let siblings = &mut self.nodes.get_mut(&new_parent).expect("checked").children;
         siblings.insert(index.min(siblings.len()), id);
         self.nodes.get_mut(&id).expect("node").parent = Some(new_parent);
@@ -310,7 +379,10 @@ impl Scene {
                 None => break,
             }
         }
-        chain.iter().rev().fold(Affine2::IDENTITY, |acc, m| acc.mul(m))
+        chain
+            .iter()
+            .rev()
+            .fold(Affine2::IDENTITY, |acc, m| acc.mul(m))
     }
 
     /// Whether the node and all its ancestors are active.
@@ -330,12 +402,21 @@ impl Scene {
     pub fn unique_child_name(&self, parent: NodeId, base: &str) -> String {
         let names: Vec<&str> = self
             .node(parent)
-            .map(|p| p.children.iter().filter_map(|c| self.node(*c)).map(|n| n.name.as_str()).collect())
+            .map(|p| {
+                p.children
+                    .iter()
+                    .filter_map(|c| self.node(*c))
+                    .map(|n| n.name.as_str())
+                    .collect()
+            })
             .unwrap_or_default();
         if !names.contains(&base) {
             return base.to_owned();
         }
-        (1..).map(|i| format!("{base}-{i:03}")).find(|n| !names.contains(&n.as_str())).expect("infinite")
+        (1..)
+            .map(|i| format!("{base}-{i:03}"))
+            .find(|n| !names.contains(&n.as_str()))
+            .expect("infinite")
     }
 }
 
@@ -362,5 +443,16 @@ mod tests {
         let a = s.create_node(s.root, "a", None).unwrap();
         let b = s.create_node(a, "b", None).unwrap();
         assert_eq!(s.reparent(a, b, 0), Err(SceneError::WouldCycle));
+    }
+
+    #[test]
+    fn prefab_edit_roundtrip_keeps_ids() {
+        let mut s = Scene::new("Hero");
+        let child = s.create_node(s.root, "Body", None).unwrap();
+        let (root, nodes) = s.prefab_parts();
+        let back = Scene::from_prefab("Hero", root, nodes).unwrap();
+        assert_eq!(back.root, s.root);
+        assert_eq!(back.node(child).unwrap().name, "Body");
+        assert!(Scene::from_prefab("x", NodeId(99), vec![]).is_err());
     }
 }

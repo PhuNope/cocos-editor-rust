@@ -47,6 +47,8 @@ Làm hết phase trước rồi mới sang phase sau, trừ khi một task bị 
 
 Mục tiêu: sửa prefab mà không phá scene đang mở, thấy override từng property.
 
+1.1 đã code 2026-12-03: `enter_prefab_edit` / `save_prefab_edit` / `exit_prefab_edit`. Chưa kiểm trên UI thật. 1.2–1.4 chưa làm.
+
 | # | Việc | Chỗ đụng | Xong khi |
 |---|---|---|---|
 | 1.1 | Prefab edit mode | `domain/prefab.rs`, `application/context.rs`, `application/commands.rs`, `presentation/panels/hierarchy.rs`, Inspector prefab bar | Double-click `.prefab` mở cây riêng. Save ghi lại file. Exit trả scene cũ. Một undo stack riêng hoặc một mốc rõ trên history. |

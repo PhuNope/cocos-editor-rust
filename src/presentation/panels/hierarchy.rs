@@ -37,17 +37,40 @@ impl Panel for HierarchyPanel {
         for r in std::mem::take(&mut env.ctx.ui_requests) {
             match r {
                 UiRequest::RenameNode(n) => {
-                    let name = env.ctx.scene.node(n).map(|x| x.name.clone()).unwrap_or_default();
+                    let name = env
+                        .ctx
+                        .scene
+                        .node(n)
+                        .map(|x| x.name.clone())
+                        .unwrap_or_default();
                     self.renaming = Some((n, name, true));
                 }
                 other => env.ctx.ui_requests.push(other),
             }
         }
         ui.horizontal(|ui| {
-            ui.menu_button(RichText::new("+").strong(), |ui| menus::create_node_menu(ui, env.ctx));
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Search nodes (t:Sprite filters by component)").desired_width(f32::INFINITY));
+            ui.menu_button(RichText::new("+").strong(), |ui| {
+                menus::create_node_menu(ui, env.ctx)
+            });
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .hint_text("Search nodes (t:Sprite filters by component)")
+                    .desired_width(f32::INFINITY),
+            );
         });
         ui.separator();
+        if let Some(url) = env.ctx.prefab_edit_url().map(str::to_owned) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Prefab {url}")).strong());
+                if ui.button("Save").clicked() {
+                    env.ctx.save_prefab_edit();
+                }
+                if ui.button("Exit").clicked() {
+                    env.ctx.exit_prefab_edit(false);
+                }
+            });
+            ui.separator();
+        }
         // A pinged node (from an Inspector reference): open its parents so it shows.
         if let Some((n, age)) = crate::presentation::ping::current_node_ping(ui.ctx())
             && age < 0.1
@@ -59,42 +82,66 @@ impl Panel for HierarchyPanel {
             }
         }
         let mut drop: Option<(NodeId, Drop)> = None;
-        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-            let root = env.ctx.scene.root;
-            let scene_name = env.ctx.scene.name.clone();
-            let dirty = if env.ctx.history.is_dirty() { " *" } else { "" };
-            let resp = ui.add(egui::Label::new(RichText::new(format!("🎬 {scene_name}{dirty}")).strong()).sense(Sense::click()));
-            resp.context_menu(|ui| menus::create_node_menu(ui, env.ctx));
-            if let Some(p) = crate::presentation::dnd::released::<NodeDrag>(&resp) {
-                drop = Some((p.0, Drop::Inside(root)));
-            }
-            if let Some(a) = crate::presentation::dnd::released::<AssetDrag>(&resp) {
-                drop_asset(env, &a.0, None);
-            }
-            let kids = env.ctx.scene.node(root).map(|n| n.children.clone()).unwrap_or_default();
-            let filter = self.filter.to_lowercase();
-            for k in kids {
-                self.row(ui, env, k, 1, &filter, &mut drop);
-            }
-            // Empty space: click clears the selection, dropping moves to the end of the root.
-            // The visible space under the last row (a scroll area's own size can be unbounded).
-            let top = ui.cursor().min;
-            let rest_rect = egui::Rect::from_min_max(top, egui::pos2(ui.clip_rect().right().max(top.x + 40.0), ui.clip_rect().bottom().max(top.y + 30.0)));
-            let rest = ui.allocate_rect(rest_rect, Sense::click());
-            if rest.clicked() {
-                env.ctx.selection.clear();
-            }
-            rest.context_menu(|ui| menus::create_node_menu(ui, env.ctx));
-            if let Some(p) = crate::presentation::dnd::released::<NodeDrag>(&rest) {
-                drop = Some((p.0, Drop::Inside(root)));
-            }
-            if let Some(a) = crate::presentation::dnd::released::<AssetDrag>(&rest) {
-                drop_asset(env, &a.0, None);
-            }
-            if rest.dnd_hover_payload::<AssetDrag>().is_some_and(|a| droppable(env, &a.0)) {
-                ui.painter().rect_stroke(rest.rect.shrink(2.0), 3.0, (1.0, theme::palette(ui).focus), egui::StrokeKind::Inside);
-            }
-        });
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let root = env.ctx.scene.root;
+                let scene_name = env.ctx.scene.name.clone();
+                let dirty = if env.ctx.history.is_dirty() { " *" } else { "" };
+                let resp = ui.add(
+                    egui::Label::new(RichText::new(format!("🎬 {scene_name}{dirty}")).strong())
+                        .sense(Sense::click()),
+                );
+                resp.context_menu(|ui| menus::create_node_menu(ui, env.ctx));
+                if let Some(p) = crate::presentation::dnd::released::<NodeDrag>(&resp) {
+                    drop = Some((p.0, Drop::Inside(root)));
+                }
+                if let Some(a) = crate::presentation::dnd::released::<AssetDrag>(&resp) {
+                    drop_asset(env, &a.0, None);
+                }
+                let kids = env
+                    .ctx
+                    .scene
+                    .node(root)
+                    .map(|n| n.children.clone())
+                    .unwrap_or_default();
+                let filter = self.filter.to_lowercase();
+                for k in kids {
+                    self.row(ui, env, k, 1, &filter, &mut drop);
+                }
+                // Empty space: click clears the selection, dropping moves to the end of the root.
+                // The visible space under the last row (a scroll area's own size can be unbounded).
+                let top = ui.cursor().min;
+                let rest_rect = egui::Rect::from_min_max(
+                    top,
+                    egui::pos2(
+                        ui.clip_rect().right().max(top.x + 40.0),
+                        ui.clip_rect().bottom().max(top.y + 30.0),
+                    ),
+                );
+                let rest = ui.allocate_rect(rest_rect, Sense::click());
+                if rest.clicked() {
+                    env.ctx.selection.clear();
+                }
+                rest.context_menu(|ui| menus::create_node_menu(ui, env.ctx));
+                if let Some(p) = crate::presentation::dnd::released::<NodeDrag>(&rest) {
+                    drop = Some((p.0, Drop::Inside(root)));
+                }
+                if let Some(a) = crate::presentation::dnd::released::<AssetDrag>(&rest) {
+                    drop_asset(env, &a.0, None);
+                }
+                if rest
+                    .dnd_hover_payload::<AssetDrag>()
+                    .is_some_and(|a| droppable(env, &a.0))
+                {
+                    ui.painter().rect_stroke(
+                        rest.rect.shrink(2.0),
+                        3.0,
+                        (1.0, theme::palette(ui).focus),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            });
         if let Some((dragged, target)) = drop {
             self.apply_drop(env, dragged, target);
         }
@@ -107,20 +154,38 @@ impl HierarchyPanel {
         if q.is_empty() {
             return true;
         }
-        env.ctx.scene.descendants(id).iter().filter_map(|d| env.ctx.scene.node(*d)).any(|n| q.matches_node(n))
+        env.ctx
+            .scene
+            .descendants(id)
+            .iter()
+            .filter_map(|d| env.ctx.scene.node(*d))
+            .any(|n| q.matches_node(n))
     }
 
-    fn row(&mut self, ui: &mut Ui, env: &mut PanelEnv, id: NodeId, depth: usize, filter: &str, drop: &mut Option<(NodeId, Drop)>) {
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        env: &mut PanelEnv,
+        id: NodeId,
+        depth: usize,
+        filter: &str,
+        drop: &mut Option<(NodeId, Drop)>,
+    ) {
         if !self.matches(env, id, filter) {
             return;
         }
-        let Some(node) = env.ctx.scene.node(id).cloned() else { return };
+        let Some(node) = env.ctx.scene.node(id).cloned() else {
+            return;
+        };
         let selected = env.ctx.selection.is_node_selected(id);
         let has_kids = !node.children.is_empty();
         let open = !self.collapsed.contains(&id) || !filter.is_empty();
         let active = env.ctx.scene.active_in_hierarchy(id);
 
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(160.0), ROW_H), Sense::click_and_drag());
+        let (rect, resp) = ui.allocate_exact_size(
+            vec2(ui.available_width().max(160.0), ROW_H),
+            Sense::click_and_drag(),
+        );
         let pal = theme::palette(ui);
         if selected {
             ui.painter().rect_filled(rect, 0.0, pal.selection);
@@ -131,7 +196,11 @@ impl HierarchyPanel {
             && n == id
         {
             let alpha = ((1.0 - age / 2.0) * 120.0) as u8;
-            ui.painter().rect_filled(rect, 2.0, egui::Color32::from_rgba_unmultiplied(255, 200, 60, alpha));
+            ui.painter().rect_filled(
+                rect,
+                2.0,
+                egui::Color32::from_rgba_unmultiplied(255, 200, 60, alpha),
+            );
             if age < 0.1 {
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
@@ -161,11 +230,20 @@ impl HierarchyPanel {
             (true, false) => pal.text,
             (false, false) => pal.text_weak,
         };
-        ui.painter().text(egui::pos2(x0 + 2.0, rect.center().y), Align2::LEFT_CENTER, icon, FontId::proportional(12.0), pal.icon);
+        ui.painter().text(
+            egui::pos2(x0 + 2.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            icon,
+            FontId::proportional(12.0),
+            pal.icon,
+        );
 
         let renaming_this = matches!(&self.renaming, Some((n, _, _)) if *n == id);
         if renaming_this {
-            let edit_rect = egui::Rect::from_min_max(egui::pos2(x0 + 18.0, rect.top() + 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0));
+            let edit_rect = egui::Rect::from_min_max(
+                egui::pos2(x0 + 18.0, rect.top() + 1.0),
+                egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0),
+            );
             let (_, text, first) = self.renaming.as_mut().expect("checked");
             let te = ui.put(edit_rect, egui::TextEdit::singleline(text));
             if *first {
@@ -179,14 +257,21 @@ impl HierarchyPanel {
             } else if te.lost_focus() || enter {
                 let (_, text, _) = self.renaming.take().expect("checked");
                 if !text.trim().is_empty() && text != node.name {
-                    env.ctx.execute(Box::new(crate::application::commands::SetNodeField::new(
-                        id,
-                        crate::application::commands::NodeField::Name(text.trim().to_owned()),
-                    )));
+                    env.ctx
+                        .execute(Box::new(crate::application::commands::SetNodeField::new(
+                            id,
+                            crate::application::commands::NodeField::Name(text.trim().to_owned()),
+                        )));
                 }
             }
         } else {
-            ui.painter().text(egui::pos2(x0 + 18.0, rect.center().y), Align2::LEFT_CENTER, &node.name, FontId::proportional(12.5), color);
+            ui.painter().text(
+                egui::pos2(x0 + 18.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                &node.name,
+                FontId::proportional(12.5),
+                color,
+            );
         }
 
         // Interaction.
@@ -214,7 +299,11 @@ impl HierarchyPanel {
                 ui.close();
             }
             ui.separator();
-            if ui.button("Create Prefab").on_hover_text("Save this node as a prefab in Assets (or drag it onto a folder)").clicked() {
+            if ui
+                .button("Create Prefab")
+                .on_hover_text("Save this node as a prefab in Assets (or drag it onto a folder)")
+                .clicked()
+            {
                 env.ctx.create_prefab(id, "db://assets");
                 ui.close();
             }
@@ -222,7 +311,11 @@ impl HierarchyPanel {
                 ui.menu_button("Prefab", |ui| {
                     prefab_actions(ui, env, root);
                     ui.separator();
-                    if ui.button("Create Prefab Variant").on_hover_text("Save this instance's changes as a variant of its prefab").clicked() {
+                    if ui
+                        .button("Create Prefab Variant")
+                        .on_hover_text("Save this instance's changes as a variant of its prefab")
+                        .clicked()
+                    {
                         env.ctx.create_variant_from_instance(root, "db://assets");
                         ui.close();
                     }
@@ -233,8 +326,12 @@ impl HierarchyPanel {
         if let Some(a) = crate::presentation::dnd::released::<AssetDrag>(&resp) {
             drop_asset(env, &a.0, Some(id));
         }
-        if resp.dnd_hover_payload::<AssetDrag>().is_some_and(|a| droppable(env, &a.0)) {
-            ui.painter().rect_stroke(rect, 2.0, (1.5, pal.focus), egui::StrokeKind::Inside);
+        if resp
+            .dnd_hover_payload::<AssetDrag>()
+            .is_some_and(|a| droppable(env, &a.0))
+        {
+            ui.painter()
+                .rect_stroke(rect, 2.0, (1.5, pal.focus), egui::StrokeKind::Inside);
         }
 
         // Drop indicator.
@@ -245,11 +342,14 @@ impl HierarchyPanel {
             let t = (pos.y - rect.top()) / rect.height();
             let line = |y: f32| [egui::pos2(x0, y), egui::pos2(rect.right(), y)];
             if t < 0.25 {
-                ui.painter().line_segment(line(rect.top()), (2.0, pal.focus));
+                ui.painter()
+                    .line_segment(line(rect.top()), (2.0, pal.focus));
             } else if t > 0.75 {
-                ui.painter().line_segment(line(rect.bottom()), (2.0, pal.focus));
+                ui.painter()
+                    .line_segment(line(rect.bottom()), (2.0, pal.focus));
             } else {
-                ui.painter().rect_stroke(rect, 2.0, (1.5, pal.focus), egui::StrokeKind::Inside);
+                ui.painter()
+                    .rect_stroke(rect, 2.0, (1.5, pal.focus), egui::StrokeKind::Inside);
             }
         }
         if let Some(p) = crate::presentation::dnd::released::<NodeDrag>(&resp)
@@ -276,34 +376,66 @@ impl HierarchyPanel {
     /// Shift-click: select every visible node between the last selected and this one.
     fn select_range(&self, env: &mut PanelEnv, to: NodeId) {
         let from = env.ctx.selection.nodes().last().copied();
-        let order: Vec<NodeId> = env.ctx.scene.descendants(env.ctx.scene.root).into_iter().skip(1).collect();
-        let (Some(a), Some(b)) = (from.and_then(|f| order.iter().position(|x| *x == f)), order.iter().position(|x| *x == to)) else {
+        let order: Vec<NodeId> = env
+            .ctx
+            .scene
+            .descendants(env.ctx.scene.root)
+            .into_iter()
+            .skip(1)
+            .collect();
+        let (Some(a), Some(b)) = (
+            from.and_then(|f| order.iter().position(|x| *x == f)),
+            order.iter().position(|x| *x == to),
+        ) else {
             env.ctx.selection.select_node(to);
             return;
         };
         let (lo, hi) = (a.min(b), a.max(b));
-        env.ctx.selection.set(Selection::Nodes(order[lo..=hi].to_vec()));
+        env.ctx
+            .selection
+            .set(Selection::Nodes(order[lo..=hi].to_vec()));
     }
 
     fn apply_drop(&mut self, env: &mut PanelEnv, dragged: NodeId, target: Drop) {
         let scene = &env.ctx.scene;
         // Dragging one of several selected nodes moves all of them.
-        let moving: Vec<NodeId> = if env.ctx.selection.is_node_selected(dragged) { env.ctx.selected_roots() } else { vec![dragged] };
+        let moving: Vec<NodeId> = if env.ctx.selection.is_node_selected(dragged) {
+            env.ctx.selected_roots()
+        } else {
+            vec![dragged]
+        };
         let (parent, index) = match target {
             Drop::Inside(p) => (p, scene.node(p).map(|n| n.children.len()).unwrap_or(0)),
-            Drop::Before(t) => (scene.node(t).and_then(|n| n.parent).unwrap_or(scene.root), scene.index_in_parent(t).unwrap_or(0)),
-            Drop::After(t) => (scene.node(t).and_then(|n| n.parent).unwrap_or(scene.root), scene.index_in_parent(t).unwrap_or(0) + 1),
+            Drop::Before(t) => (
+                scene.node(t).and_then(|n| n.parent).unwrap_or(scene.root),
+                scene.index_in_parent(t).unwrap_or(0),
+            ),
+            Drop::After(t) => (
+                scene.node(t).and_then(|n| n.parent).unwrap_or(scene.root),
+                scene.index_in_parent(t).unwrap_or(0) + 1,
+            ),
         };
-        if moving.iter().any(|m| *m == parent || scene.is_ancestor(*m, parent)) {
+        if moving
+            .iter()
+            .any(|m| *m == parent || scene.is_ancestor(*m, parent))
+        {
             env.ctx.console.warn("A node can't be moved inside itself");
             return;
         }
         let mut cmds: Vec<Box<dyn crate::application::commands::Command>> = Vec::new();
         for (i, m) in moving.iter().enumerate() {
-            cmds.push(Box::new(crate::application::commands::Reparent::new(*m, parent, index + i)));
+            cmds.push(Box::new(crate::application::commands::Reparent::new(
+                *m,
+                parent,
+                index + i,
+            )));
         }
         self.collapsed.remove(&parent);
-        env.ctx.execute(Box::new(crate::application::commands::Batch::new("Move nodes", cmds)));
+        env.ctx
+            .execute(Box::new(crate::application::commands::Batch::new(
+                "Move nodes",
+                cmds,
+            )));
     }
 }
 
@@ -312,20 +444,36 @@ pub fn prefab_actions(ui: &mut Ui, env: &mut PanelEnv, root: NodeId) {
     let link = env.ctx.scene.node(root).and_then(|n| n.prefab.clone());
     if ui.button("Select Prefab Asset").clicked() {
         if let Some(l) = &link {
-            let url = env.ctx.asset(&l.asset).map(|a| a.url.clone()).unwrap_or_else(|| l.url.clone());
+            let url = env
+                .ctx
+                .asset(&l.asset)
+                .map(|a| a.url.clone())
+                .unwrap_or_else(|| l.url.clone());
             crate::presentation::ping::ping_asset(ui.ctx(), &url);
         }
         ui.close();
     }
-    if ui.button("Apply").on_hover_text("Write this instance into the prefab (other instances update)").clicked() {
+    if ui
+        .button("Apply")
+        .on_hover_text("Write this instance into the prefab (other instances update)")
+        .clicked()
+    {
         env.ctx.apply_prefab(root);
         ui.close();
     }
-    if ui.button("Revert").on_hover_text("Throw away this instance's changes").clicked() {
+    if ui
+        .button("Revert")
+        .on_hover_text("Throw away this instance's changes")
+        .clicked()
+    {
         env.ctx.revert_prefab(root);
         ui.close();
     }
-    if ui.button("Unlink").on_hover_text("Make these plain nodes").clicked() {
+    if ui
+        .button("Unlink")
+        .on_hover_text("Make these plain nodes")
+        .clicked()
+    {
         env.ctx.unlink_prefab(root);
         ui.close();
     }
@@ -333,7 +481,9 @@ pub fn prefab_actions(ui: &mut Ui, env: &mut PanelEnv, root: NodeId) {
 
 /// Assets the Hierarchy takes: prefabs and scripts.
 fn droppable(env: &PanelEnv, uuid: &str) -> bool {
-    env.ctx.asset(uuid).is_some_and(|a| a.asset_type == "prefab" || a.asset_type == "script")
+    env.ctx
+        .asset(uuid)
+        .is_some_and(|a| a.asset_type == "prefab" || a.asset_type == "script")
 }
 
 /// An asset dropped on the tree (Unity): a prefab is placed under `on` (or the scene root); a
@@ -347,7 +497,10 @@ fn drop_asset(env: &mut PanelEnv, uuid: &str, on: Option<NodeId>) {
         Some(t) if t == "script" => {
             env.ctx.drop_script(uuid, on);
         }
-        Some(t) => env.ctx.console.log(format!("A '{t}' asset can't be placed in the Hierarchy")),
+        Some(t) => env
+            .ctx
+            .console
+            .log(format!("A '{t}' asset can't be placed in the Hierarchy")),
         None => {}
     }
 }
@@ -365,6 +518,13 @@ pub fn node_icon(n: &Node) -> &'static str {
         ("cc.MeshRenderer", "◆"),
         ("cc.ParticleSystem2D", "✨"),
     ];
-    ICONS.iter().find(|(t, _)| n.component(t).is_some()).map(|(_, i)| *i).unwrap_or(if n.components.is_empty() { "○" } else { "●" })
+    ICONS
+        .iter()
+        .find(|(t, _)| n.component(t).is_some())
+        .map(|(_, i)| *i)
+        .unwrap_or(if n.components.is_empty() {
+            "○"
+        } else {
+            "●"
+        })
 }
-
