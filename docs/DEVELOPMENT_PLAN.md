@@ -1,0 +1,115 @@
+# Development plan — cocos-editor-rust
+
+Ngày: 2026-12-03. Đây là plan đi tiếp. Nhật ký feature đã làm nằm ở [PLAN.md](../PLAN.md). Kiến trúc hiện tại: [ARCHITECTURE.md](ARCHITECTURE.md). Context phiên gần nhất: [HANDOFF.md](HANDOFF.md).
+
+## Mục tiêu
+
+Editor desktop kiểu Cocos Creator 3.8, viết bằng Rust (`eframe` / `egui`), dùng thực tế để mở project, sửa scene/prefab, đọc script TypeScript và build web preview. Game logic không được viết lại bằng Rust. Engine runtime vẫn là TypeScript (`cc-engine-custom`).
+
+Lấy cảm hứng từ Cocos Creator 3.8 và Unity Editor. Không sao chép asset, tên sản phẩm hay UI có bản quyền.
+
+## Nguyên tắc (không phá)
+
+- Dependency đi vào trong: `presentation` → `extension` / `infrastructure` → `application` → `domain`.
+- `domain/` thuần dữ liệu, không I/O.
+- Mọi sửa scene đi qua `EditorContext::execute` và một `Command` (undo, merge drag).
+- Panel không gọi panel. Giao tiếp bằng `ctx.post(message)`.
+- Feature built-in đăng ký qua cùng API với extension (`CoreExtension`).
+- Data-first: menu, shortcut, layout, component schema, asset type là JSON khi có thể.
+- Editor và Dashboard không depend crate của nhau. Contract nằm ở `cocos-shared/src/contract.rs`. Đổi contract thì commit editor trước, Dashboard sau.
+- Source of truth của feature TypeScript là `cocos-shared/engine-features/`. Thư mục `engine-features/` trong repo engine là bản sync, không sửa tay ở đó.
+- Push thẳng `main`. Không tạo tag, không build release cho đến khi chủ repo chốt.
+- Mỗi commit (hoặc mỗi phiên đẩy code) cập nhật [HANDOFF.md](HANDOFF.md).
+
+## Baseline đã có
+
+Dock layout, Hierarchy, Scene view 2D, Inspector, Assets, Console, History, Build, Extension Manager, undo/redo, prefab + prefab variant, ScriptableObject, import `@ccclass` / `@property`, editor API TypeScript, web build/preview (vẽ scene, chưa chạy script), hot reload script 2 giây, settings/shortcuts, editor-only folders.
+
+Giới hạn đã chốt: Scene view chỉ 2D; preview chưa execute script; scene nội bộ là JSON của editor, chưa xuất `.scene` Cocos.
+
+## Thứ tự làm
+
+Làm hết phase trước rồi mới sang phase sau, trừ khi một task bị chặn bởi repo khác (ghi rõ trong HANDOFF).
+
+### Phase 1 — Prefab dùng được như Unity
+
+Mục tiêu: sửa prefab mà không phá scene đang mở, thấy override từng property.
+
+| # | Việc | Chỗ đụng | Xong khi |
+|---|---|---|---|
+| 1.1 | Prefab edit mode | `domain/prefab.rs`, `application/context.rs`, `application/commands.rs`, `presentation/panels/hierarchy.rs`, Inspector prefab bar | Double-click `.prefab` mở cây riêng. Save ghi lại file. Exit trả scene cũ. Một undo stack riêng hoặc một mốc rõ trên history. |
+| 1.2 | Nested prefab | `domain/prefab.rs` (`resolve_prefab` đã có chain + loop guard) | Prefab A chứa instance của prefab B. Apply B cập nhật instance trong A và trong scene. Không vòng lặp vô hạn. |
+| 1.3 | Override từng property | Inspector + `diff_prefabs` / `apply_overrides` | Property khác base in đậm. Chuột phải: Apply property / Revert property. Không Apply cả prefab. |
+| 1.4 | Variant override list | Inspector của prefab-variant | Danh sách override (node, component, field). Apply variant chỉ ghi phần `diff` so với base, đúng hành vi hiện có. |
+
+Test: mở rộng `tests/editor_flow.rs`. Drop/UI thì thêm case trong `tests/ui_drag.rs` nếu có drag mới. Không phá `released::<T>()` trong `presentation/dnd.rs`.
+
+### Phase 2 — Scene view 2D đủ công cụ
+
+| # | Việc | Xong khi |
+|---|---|---|
+| 2.1 | Vertex snapping (giữ `V`) | Kéo handle hút vào vertex/cạnh gần nhất của sprite khác. Undo một bước. |
+| 2.2 | Pivot / Center | Toggle trên toolbar scene. Gizmo xoay quanh pivot hoặc tâm bounds. |
+| 2.3 | Local / Global | Move/Rotate/Scale theo local của node hoặc trục scene. |
+| 2.4 | Camera bookmarks | Lưu/nhảy pan+zoom, theo project (`settings/project.json` hoặc store), không hard-code trong UI. |
+
+Scene view 3D không nằm trong phase này.
+
+### Phase 3 — Xuất scene/prefab cho engine TypeScript
+
+Editor giữ format nội bộ để undo/diff. Thêm adapter xuất, không đổi domain thành bản sao serializer của Cocos.
+
+| # | Việc | Chỗ đụng | Xong khi |
+|---|---|---|---|
+| 3.1 | Đặc tả lệch format | `infrastructure/` exporter mới, đối chiếu `cocos-shared/engine-features/SceneFormat.ts` và một `.scene` Cocos 3.8 thật | Tài liệu ngắn trong `docs/` liệt kê field map, phần chưa hỗ trợ. |
+| 3.2 | Export `.scene` | Command hoặc Build step | File load được bởi engine custom (phase engine E2). Node, transform, component built-in đã map, script component giữ type + property. |
+| 3.3 | Export `.prefab` | Cùng exporter | Prefab và variant ra đúng kiểu Cocos hoặc một JSON engine đã nhận, ghi rõ nếu chưa phải byte-compatible. |
+| 3.4 | Round-trip tối thiểu | `tests/editor_flow.rs` | Export rồi đọc lại ra cùng cây node (id có thể đổi; hierarchy + property thì không). |
+
+### Phase 4 — Preview chạy script
+
+Phụ thuộc phase engine E3 (entry preview). Editor không nhúng compiler TypeScript.
+
+| # | Việc | Xong khi |
+|---|---|---|
+| 4.1 | Preview trỏ vào engine đã build | Game panel / Browser mở bản preview có `cc` thật, không chỉ canvas vẽ lại scene. |
+| 4.2 | Pause / Step | Toolbar Game: pause dừng `director.tick`, step một frame. Trạng thái không nằm trong panel khác. |
+| 4.3 | Hot reload khi preview | Đổi script → rebuild nhẹ hoặc reload trang; nếu chưa làm được thì HANDOFF ghi "chưa", không giả vờ xong. |
+
+### Phase 5 — Asset pipeline
+
+| # | Việc | Xong khi |
+|---|---|---|
+| 5.1 | `.meta` theo loại asset | Ảnh, script, scene có importer settings. Sửa meta là command hoặc file write có undo nếu đang là text editor. |
+| 5.2 | Labels | Gán/lọc label trong Assets. Lưu trong meta, không trong scene. |
+| 5.3 | Favorites | Danh sách path/uuid trong project settings. |
+
+### Phase 6 — Animation và drawer
+
+| # | Việc | Xong khi |
+|---|---|---|
+| 6.1 | Curve drawer | Property kiểu curve sửa được trong Inspector, lưu vào `Value`. |
+| 6.2 | Gradient drawer | Cùng kiểu, data-driven đăng ký drawer. |
+| 6.3 | Animation timeline (bản mỏng) | Một clip, vài track transform, scrub. Chưa cần full Dopedsheet của Cocos. |
+
+### Phase 7 — Extension nâng cao
+
+| # | Việc | Xong khi |
+|---|---|---|
+| 7.1 | Cửa sổ extension nổi | `@editorWindow` mở được viewport/OS window, không chỉ dock tab. |
+| 7.2 | Plugin runtime | Một trong hai: dylib hoặc WASM. Chọn một, ghi quyết định vào HANDOFF trước khi code. API vẫn là trait hiện có. |
+
+## Ngoài phạm vi cho đến khi chủ repo đổi ý
+
+- Scene view 3D đầy đủ, terrain, particle editor.
+- Giải mã hoặc nhái `.ccc` của Cocos Creator.
+- Đưa game logic sang Rust.
+- Tag / release build.
+
+## Định nghĩa xong một việc
+
+1. Đúng layer, không `if` đặc biệt trong UI cho rule thuộc application.
+2. `cargo test --workspace` pass.
+3. `PLAN.md` tick hoặc ghi ngày.
+4. `docs/HANDOFF.md` cập nhật: đã làm, chưa kiểm chứng, việc kế, bẫy mới.
+5. Push `main`. Không tag.
