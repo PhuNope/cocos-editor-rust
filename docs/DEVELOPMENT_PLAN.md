@@ -8,6 +8,18 @@ Editor desktop kiểu Cocos Creator 3.8, viết bằng Rust (`eframe` / `egui`),
 
 Lấy cảm hứng từ Cocos Creator 3.8 và Unity Editor. Không sao chép asset, tên sản phẩm hay UI có bản quyền.
 
+Người dùng cuối không clone repo này trước. Họ tải Dashboard. Dashboard lấy editor theo plan D0 của `cocos-dashboard-rust`: một bản Release, git `main`, hoặc một folder custom.
+
+## Phân phối (hợp đồng với Dashboard)
+
+- Tên binary giữ `cocos_shared::contract::EDITOR_PROGRAM` (`cocos_editor_rs`, thêm `.exe` trên Windows). Dashboard chỉ nhận đúng tên đó.
+- Bản "phiên bản" trên Dashboard là GitHub Release `v*` do chủ repo tạo. Repo này không tự tag.
+- Asset của release, khi có, là đúng file exe đó (một file, không bộ cài riêng). Dashboard tải và chạy.
+- "Git mới nhất" là clone nhánh `main` của repo này. Binary dev vẫn là `target/release/cocos_editor_rs`. Không thêm installer vào repo editor.
+- Folder custom là đường dẫn user đã có, trỏ tới exe hoặc tới checkout có `target/{release,debug}`.
+
+Phase 1–7 bên dưới không đổi thứ tự. Việc cài editor là việc của Dashboard.
+
 ## Nguyên tắc (không phá)
 
 - Dependency đi vào trong: `presentation` → `extension` / `infrastructure` → `application` → `domain`.
@@ -25,7 +37,7 @@ Lấy cảm hứng từ Cocos Creator 3.8 và Unity Editor. Không sao chép ass
 
 Dock layout, Hierarchy, Scene view 2D, Inspector, Assets, Console, History, Build, Extension Manager, undo/redo, prefab + prefab variant, ScriptableObject, import `@ccclass` / `@property`, editor API TypeScript, web build/preview (vẽ scene, chưa chạy script), hot reload script 2 giây, settings/shortcuts, editor-only folders.
 
-Giới hạn đã chốt: Scene view chỉ 2D; preview chưa execute script; scene nội bộ là JSON của editor, chưa xuất `.scene` Cocos.
+Giới hạn đã chốt: Scene view chỉ 2D; preview chưa execute script; scene nội bộ là JSON của editor, chưa xuất `.scene` Cocos. Chưa có GitHub Release nào để Dashboard tải.
 
 ## Thứ tự làm
 
@@ -105,6 +117,7 @@ Phụ thuộc phase engine E3 (entry preview). Editor không nhúng compiler Typ
 - Giải mã hoặc nhái `.ccc` của Cocos Creator.
 - Đưa game logic sang Rust.
 - Tag / release build.
+- Tự viết trình cài. Cài editor là việc Dashboard (D0).
 
 ## Định nghĩa xong một việc
 
