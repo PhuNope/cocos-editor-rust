@@ -1,0 +1,173 @@
+# Project plan — Cocos-style editor in Rust
+
+Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (current state) and
+`docs/ARCHITECTURE.md`. Keep this file current: tick items, add dates.
+
+## Goal (from the person)
+- An editor like Cocos Creator 3.8, written in **Rust** (eframe/egui), with **very strong
+  custom-editor support**.
+- Code must be SOLID, use patterns, clean architecture, data driven.
+- **The editor is Rust; the game's core engine stays TypeScript** (Cocos engine). The editor
+  reads TypeScript scripts (`@ccclass` / `@property`) and never re-implements game logic.
+- Add **ScriptableObject (like Unity)** and bring in **Unity editor features**.
+
+## Architecture rules (don't break these)
+- Layers, dependencies point inwards: `domain` (pure data) ← `application` (commands/undo,
+  selection, messages, use cases, ports) ← `infrastructure` (files, manifests, TS reader)
+  and `extension` (custom-editor API) ← `presentation` (egui).
+- Every scene edit is a `Command` through `EditorContext::execute` (undoable, mergeable drags).
+- Features talk by **message name** (`ctx.post`), never by calling panels directly.
+- Built-in features use the same extension API as third parties (`CoreExtension`).
+- Data first: components, node templates, menus, shortcuts, asset types, layout, profile are
+  JSON (`data/`, `extensions/*/package.json`). Rust only for behaviour that can't be data.
+- See `EXTENSIONS.md` (how to write custom editors) and `MECHANICS.md` (values and sources).
+
+## Toolchain (this machine)
+- Rust stable, GNU host (`x86_64-pc-windows-gnu`) — no Visual Studio here.
+- `app/.cargo/config.toml` points `-C dlltool` at MSYS2 binutils in
+  `C:/Users/admin/.cargo/mingw-binutils/mingw64/bin/dlltool.exe`. rustup's bundled dlltool lacks
+  `as.exe`; LLVM's dlltool made binaries crash before `main` — don't switch back.
+- Build: `cargo build` in `app/`. Tests: `cargo test` (unit + `tests/editor_flow.rs` + headless UI `tests/ui_drag.rs`).
+- Check picture: `cargo run -- --screenshot shots/now.png [--select <node name | db://url>]`.
+
+## Done
+- [x] 2026-11-30 Dock layout from data (original's layout-web.json format), resizable, tabs.
+- [x] Hierarchy: tree, multi-select, rename, drag reparent/reorder, context menu, search.
+- [x] Scene view (2D): grid, origin axes, pan/zoom, click/box select, Move/Rotate/Scale/Rect
+      tools, snap with Ctrl, frame selection, drop images to create sprites.
+- [x] Inspector: node transform, components with enable/menu (remove, reset, move, copy/paste
+      values, paste as new), Add Component by category, multi-edit, pin, back/forward,
+      asset inspectors (image preview, text preview, scene open).
+- [x] Assets: tree, create folder/scene/script, rename, delete, drag to fields/scene.
+- [x] Console (levels, search, collapse), History panel, Extension Manager.
+- [x] Undo/redo for everything in the scene, save/open scenes (JSON).
+- [x] Extension system: Rust traits (Panel, PropertyDrawer, ComponentEditor header/body/footer,
+      AssetInspector, SceneDrawer, messages) + JSON-only extensions (components, templates,
+      inspector layouts, simple-json panels, message actions, menus, shortcuts, store).
+- [x] Sample JSON extension `extensions/enemy-editor`.
+- [x] TypeScript script import: `@ccclass` components and `@property` fields (types, enums,
+      min/max/range/slide/tooltip, arrays, asset/node refs, requireComponent, disallowMultiple).
+- [x] ScriptableObject: TS classes `extends ScriptableObject` (or JSON `scriptable_objects`)
+      become data-asset types; Assets > Create > ScriptableObject; Inspector edits save to
+      `.asset` JSON; fields can reference them (`asset_type: "so:<Type>"`); TS runtime base
+      `ScriptableObject.ts` loads them in the game.
+- [x] Unity-style search filters `t:<type>` in Hierarchy and Assets.
+- [x] Decompile pass: editor logic is not in the native exe (see MECHANICS.md, 0x140e61550).
+- [x] `.gitignore`.
+- [x] 2026-12-01 Dock: drag tabs to another group (tab or split left/right/top/bottom) or out to float;
+      × close on every tab, middle-click close; long/many tabs shrink + ellipsize; ⋮ menu per group
+      (Close Panel, Close Others, Float, Tabs in this group, Choose Panel, Reset Layout); layout saved per user.
+- [x] Settings: Preferences + Project Settings windows built from data (`contributions.settings`
+      pages/sections, extensible), Shortcuts window (rebind by pressing keys, unbind, reset, conflicts);
+      saved to %APPDATA%/cocos-editor-rs (prefs, shortcuts, layout) and <project>/settings/project.json.
+      Layers & tags live in Project Settings; the Inspector layer list uses them.
+- [x] 2026-12-02 Engine lives OUTSIDE the editor: a folder `engine` beside the editor/project (own git repo),
+      created by Developer > Set Up Custom Engine… (copies the installed Creator's engine sources without
+      native/node_modules/caches + `editor-bridge/`). Bridge sources' single copy: `app/data/engine-bridge/`.
+      Without a custom engine the installed Creator's built-in engine is used (read-only).
+- [x] Engine button on the toolbar (Compile Engine): npm install + `npm run build:declaration` (or `build`) in the
+      background, output in Console; warns when engine sources changed (fingerprint vs <project>/temp/engine-build.json).
+- [x] Open Project in VS Code / WebStorm / custom (Preferences > Programs); double-click a .ts opens it.
+      IDE API: <project>/tsconfig.json extends temp/tsconfig.cocos.json; temp/declarations/cc.d.ts references the
+      engine's .d.ts (cc/env declared if missing); `engine-bridge/*` and `db://assets/*` path aliases.
+- [x] Web preview opens the system default browser (Windows: https/http UserChoice ProgId → its open command),
+      or Preferences > Programs > Browser path + args. (Before: `explorer page.html` used the .html association = Edge.)
+- [x] ⋮ group menu is a drawn button sized to the tab bar (egui Popup::menu).
+- [x] Build/preview pipeline (Build window, Ctrl+Shift+B): copies assets, transforms scripts, writes
+      `build/web[-preview]/` with index.html + preview runtime; toolbar preview target Editor/Browser + ▶ (Ctrl+P).
+- [x] Game panel (Unity Game view): design resolution, aspect presets, stats, play-in-editor with clickable buttons.
+- [x] Build strips editor code: `// #if EDITOR … #elif/#else … #endif` (defines BUILD, WEB, DEBUG, PREVIEW + custom)
+      and `if (EDITOR) {…} else {…}` / `if (!EDITOR)` blocks; line numbers kept.
+- [x] `getComponent<T>()` (+ getComponents / InChildren): classes → `getComponent(T)`, interfaces →
+      `getComponentByInterface(target, "T")` with a generated interface → classes registry.
+- [x] Custom serialization: TS `@ccclass` classes `implements ISerializable` are nested object fields
+      (also arrays) edited inline; engine side `deserializeValue` + `ISerializationCallbackReceiver`.
+
+## Next — Unity editor features (in priority order)
+1. [x] Undo/redo for ScriptableObject edits (`EditDataAsset` command in the shared history).
+2. [x] Prefabs (2026-12-03): drag a node onto Assets (or Hierarchy menu > Create Prefab) -> `.prefab`; drag/double-click to
+       instantiate (Hierarchy, Scene, Inspector button); blue instances; Inspector bar with override count, Select / Apply
+       (updates other instances) / Revert / Unlink; all undoable. Next: prefab edit mode, nested prefabs, per-property override marks.
+3. [x] Project Settings / Preferences / Shortcuts windows (2026-12-01). Next: physics layers matrix.
+4. [x] Tags & Layers in Project Settings; Inspector Layer and Tag fields (node.tag) use them.
+5. [x] Inspector Debug mode; TS attributes `@header`, `@space`, `@hideInInspector`, `@readOnly`, `@textArea` (2026-12-01).
+       Still to do: `@executeInEditMode`-style previews.
+6. [x] Asset fields: right-click > Locate in Assets (folders open, row flashes); node fields: Select in Hierarchy.
+7. [~] Scene view: Gizmos menu toggles per component type done. Still to do: vertex snapping (V), pivot/center
+       toggle, local/global toggle, scene camera bookmarks.
+8. [~] Game panel + web preview draw the scene (no game scripts yet). Next: run the real custom engine
+       (engine/) in the web preview so TypeScript scripts execute; Pause/Step.
+9. [ ] Export scenes to Cocos `.scene` format so the TS engine loads them directly.
+10. [ ] Asset import settings (.meta) per type, labels, favorites in Assets.
+11. [ ] Animation timeline editor; Curve and Gradient editors as property drawers.
+12. [x] Hot reload: the project is re-scanned every 2 s; changed scripts are re-imported (new fields appear).
+13. [ ] Editor windows from extensions as floating windows (egui viewports), not only docked.
+14. [ ] Rust plugin loading at runtime (dylib or WASM) in addition to compiled-in extensions.
+
+## Engine features (2026-12-03)
+- ScriptableObject, ISerializable / ISerializationCallbackReceiver, getComponent<Interface> helpers and the scene format
+  are ENGINE features: source of truth `cocos-shared/engine-features/` (crate cocos-shared; was `data/engine-features/`), synced into the custom engine as
+  `<engine>/engine-features/` (imports rewritten to the engine's own modules) and re-exported from `exports/base.ts`,
+  so games `import { ScriptableObject, ISerializable } from 'cc'`. Sync runs at editor start and before Build Engine.
+- IDE: `temp/declarations/cc-features.d.ts` declares them in module 'cc' until the compiled engine's cc.d.ts has them.
+- Builds route those 'cc' imports to `__generated__/EngineFeatures` so the built-in engine works too.
+- The old `<engine>/editor-bridge/` folder is no longer used (the editor says so; delete it by hand).
+
+## Dashboard + editor-only code (2026-12-01)
+- Editor-only folders: any folder named `editor` (or marked with a `.editor-only` file, Assets "Editor-only folder"
+  checkbox, "E" badge) is never built; build report lists them and warns when built code imports them.
+- Unity-style editor API is an ENGINE feature (`cocos-shared/engine-features/EditorApi.ts`): `@customEditor(Cls)`,
+  `@customPropertyDrawer(Cls)`, `@editorWindow(title)`, `@menuItem(path)` with declarative static `layout` / actions.
+  The editor reads them from TS (`ts_scripts.rs parse_editors`) and registers them (`data_driven.rs apply_script_editors`,
+  owner `scripts`, replaced on hot reload). Example: `sample-project/assets/editor/PlayerEditor.ts`.
+- Open Project (in IDE) moved to Project menu. Preferences > Project Setup: script editor, WebStorm / VS Code files,
+  excluded folders, raise WebStorm file limit.
+- WebStorm no auto-import / completion inserting only the name: cc.d.ts (3.3 MB) > JetBrains code-insight limit
+  (2500 KB). Update API writes `idea.max.intellisense.filesize=5000` into `%APPDATA%/JetBrains/*/idea.properties`
+  (backup `.cocos-editor.bak`); restart WebStorm. Not verified inside WebStorm.
+- Dashboard (now crate `dashboard/`, `cargo run -p cocos-dashboard`): projects list (engine per project, open, reveal, remove),
+  New Project from `dashboard/data/templates.json`, Engines tab (built-in Creator engines, add/create custom engine).
+  No sign-in. List saved in `%APPDATA%/cocos-editor-rs/dashboard.json`.
+- The editor only opens projects via the Dashboard: `cocos_editor_rs --project <dir> --engine <dir>`; started
+  without `--project` it starts the Dashboard and exits (the small gate window only appears if dashboard.exe is missing). Engine choice/customisation lives in the Dashboard;
+  the editor's Engine button still Updates API for IDE and Build Engine.
+
+## Inspector / Hierarchy polish (2026-12-01)
+- Scripts dragged onto a Hierarchy row (or a node in the Scene view) add their component; onto empty space they
+  make a new node named after the class (`EditorContext::drop_script`, one undo step).
+- Add Component is a popup that stays open on inside clicks (`PopupCloseBehavior::CloseOnClickOutside`): search
+  box focused, categories when empty, flat list when searching, Enter adds the first match.
+- Reference fields use `presentation/object_field.rs` (Unity ObjectField): icon + name + type, `None (Type)`,
+  highlight for a compatible drag, red border + reason + no-drop cursor otherwise, target button opens a search
+  picker (rows virtualised, list built only while open), click pings (asset in Assets, node in Hierarchy),
+  double-click selects a node. Component-typed fields (`PropertySchema.component_type`) only take nodes with it.
+- Prefab Variants: file `__type__: "prefab-variant"` with `base` uuid + `overrides` (per base node: fields,
+  component props by (type, nth), added/removed components; added subtrees; removed nodes) — `domain/prefab.rs
+  diff_prefabs / apply_overrides`, `context.rs resolve_prefab` (chains, loop guard). Create from the Assets menu,
+  the prefab Inspector, the Hierarchy Prefab menu, or by dropping an instance into Assets (Original vs Variant
+  dialog). Apply on a variant writes only its overrides; a base Apply updates instances of its variants too.
+- Drag and drop trap: egui's `dnd_release_payload::<T>()` takes the payload BEFORE checking its type, so checking
+  NodeDrag first threw away a dragged prefab. Every drop target uses `presentation/dnd.rs released::<T>()`.
+  `tests/ui_drag.rs` drives the whole editor headless (`EditorApp::draw`) and checks real drops.
+- Sample prefabs in `sample-project/assets/prefabs/` (Slime, Coin, Big Slime = variant of Slime); also in the
+  Dashboard's 2D Sample template (regenerate with `node tools/make-templates.js "$(pwd)"`; prefabs with `tools/make-prefabs.js`).
+- Dashboard: double-click a project card opens it; trash icon (drawn, no font glyph) removes it from the list;
+  ⋮ menu has Open / Show in folder / Remove.
+- Dirty flag: History tracks a state id per step; undoing back to the saved/loaded state is clean again.
+
+## Three repositories (2026-12-02)
+- [x] Split and pushed: editor + `cocos-shared/` → cocos-editor-rust, Dashboard → cocos-dashboard-rust
+  (depends on `../app/cocos-shared`), engine → cc-engine-custom. Editor and Dashboard never depend on
+  each other. Layout and contract: `docs/REPOS.md`.
+- Dashboard: Engines → Editor program (typed path, or found beside it / in `../app/target`).
+
+## Known limits / decisions
+- Scene view is 2D only (original's 2D mode); 3D objects show as icons.
+- Theme colours, zoom curve, W/E/R/T keys, history limit are estimates (see MECHANICS.md).
+- The original's editor scripts are protected (.ccc); they were not decrypted.
+
+## Build notes
+- Output: `<project>/build/web` or `build/web-preview` (replaced on each build), `build-report.json` inside.
+- Scripts are written as transformed TypeScript for the engine's compiler; the editor does not
+  compile TS (no tsc dependency). Release builds drop `#if DEBUG` regions.
+- Preview in Browser opens `index.html` (works from file://, scene data embedded).

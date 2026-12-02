@@ -1,0 +1,51 @@
+//! Entry point. `--screenshot <file.png>`: open without focus (behind other windows on
+//! Windows), draw about 120 frames, save the window as a PNG and exit.
+//! `--select <node name | db://url>`: start with that selected. `--panel <id>`: open a panel.
+//! `--project <folder> --engine <folder>`: what the Dashboard passes. Started without a project
+//! (and not for a check), the editor starts the Dashboard instead and exits.
+
+use std::path::PathBuf;
+
+use cocos_editor_rs::presentation::app::{EditorApp, GateApp, LaunchOptions};
+
+fn main() -> eframe::Result {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--update-ide-api") {
+        cocos_editor_rs::presentation::app::update_ide_api_headless();
+        return Ok(());
+    }
+    let panel = args.iter().position(|a| a == "--panel").and_then(|i| args.get(i + 1)).cloned();
+    let select = args.iter().position(|a| a == "--select").and_then(|i| args.get(i + 1)).cloned();
+    let screenshot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    let launch = LaunchOptions::from_args(&args);
+    if launch.project.is_none() && screenshot.is_none() {
+        // Projects open from the Dashboard: start it straight away and leave.
+        let dashboard = GateApp::dashboard_exe();
+        if dashboard.is_file() && std::process::Command::new(&dashboard).spawn().is_ok() {
+            return Ok(());
+        }
+        // Only when the Dashboard is missing: say where it was expected.
+        let viewport = egui::ViewportBuilder::default().with_inner_size([520.0, 220.0]).with_resizable(false).with_title("Cocos-style Editor");
+        let options = eframe::NativeOptions { viewport, ..Default::default() };
+        return eframe::run_native("cocos-editor-rs-gate", options, Box::new(|_| Ok(Box::new(GateApp))));
+    }
+
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1440.0, 900.0]).with_min_inner_size([900.0, 560.0]).with_title("Cocos-style Editor (Rust)");
+    if screenshot.is_some() {
+        viewport = viewport.with_active(false);
+        #[cfg(target_os = "windows")]
+        {
+            viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
+        }
+    }
+    #[allow(unused_mut)]
+    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+    #[cfg(target_os = "macos")]
+    if screenshot.is_some() {
+        options.event_loop_builder = Some(Box::new(|b| {
+            use winit::platform::macos::EventLoopBuilderExtMacOS;
+            b.with_activate_ignoring_other_apps(false);
+        }));
+    }
+    eframe::run_native("cocos-editor-rs", options, Box::new(move |cc| Ok(Box::new(EditorApp::new(&cc.egui_ctx, screenshot, select, panel, launch)))))
+}

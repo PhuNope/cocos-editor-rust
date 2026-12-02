@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} — Preview</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1b1b; color: #ccc; font: 12px system-ui, sans-serif; overflow: hidden; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; height: 28px; display: flex; align-items: center; gap: 12px; padding: 0 10px; background: #212121; border-bottom: 1px solid #141414; }
+  #bar b { color: #2491e6; }
+  #stage { position: absolute; top: 29px; left: 0; right: 0; bottom: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #log { position: fixed; right: 8px; bottom: 8px; max-width: 40%; color: #8a8a8a; text-align: right; }
+</style>
+</head>
+<body>
+<div id="bar"><b>Preview</b><span id="info"></span><span style="flex:1"></span><label><input type="checkbox" id="stats"> Stats</label></div>
+<div id="stage"><canvas id="view"></canvas></div>
+<div id="log"></div>
+<script>window.__PREVIEW_DATA__ = {{DATA}};</script>
+<script src="preview-runtime.js"></script>
+</body>
+</html>

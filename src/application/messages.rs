@@ -1,0 +1,196 @@
+//! Message routing (the original's `Editor.Message`): menus, shortcuts, buttons and
+//! extensions all talk by message name, never by calling each other directly. Any number of
+//! handlers can listen to a name, so extensions can extend built-in behaviour.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use serde_json::{Value as Json, json};
+
+use super::context::{EditorContext, Message, UiRequest};
+use crate::domain::NodeId;
+
+pub type Handler = Rc<dyn Fn(&mut EditorContext, &Json)>;
+
+#[derive(Default, Clone)]
+pub struct MessageRouter {
+    routes: BTreeMap<String, Vec<(String, Handler)>>,
+}
+
+impl MessageRouter {
+    pub fn register(&mut self, name: &str, owner: &str, handler: Handler) {
+        self.routes.entry(name.to_owned()).or_default().push((owner.to_owned(), handler));
+    }
+
+    pub fn on(&mut self, name: &str, owner: &str, f: impl Fn(&mut EditorContext, &Json) + 'static) {
+        self.register(name, owner, Rc::new(f));
+    }
+
+    /// Drop every handler an owner registered.
+    pub fn remove_owner(&mut self, owner: &str) {
+        for hs in self.routes.values_mut() {
+            hs.retain(|(o, _)| o != owner);
+        }
+        self.routes.retain(|_, hs| !hs.is_empty());
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.routes.contains_key(name)
+    }
+
+    /// Message names with the extensions that listen to each.
+    pub fn listing(&self) -> Vec<(String, Vec<String>)> {
+        self.routes.iter().map(|(k, v)| (k.clone(), v.iter().map(|(o, _)| o.clone()).collect())).collect()
+    }
+
+    pub fn dispatch(&self, ctx: &mut EditorContext, msg: &Message) -> bool {
+        match self.routes.get(&msg.name) {
+            Some(hs) => {
+                for (_, h) in hs.clone() {
+                    h(ctx, &msg.args);
+                }
+                true
+            }
+            None => {
+                ctx.console.warn(format!("No handler for message '{}'", msg.name));
+                false
+            }
+        }
+    }
+
+    /// Deliver every queued message, including ones handlers post while running.
+    pub fn pump(&self, ctx: &mut EditorContext) {
+        let mut guard = 0;
+        while let Some(m) = ctx.next_message() {
+            self.dispatch(ctx, &m);
+            guard += 1;
+            if guard > 1000 {
+                ctx.console.error("Message loop stopped: more than 1000 messages in one frame");
+                break;
+            }
+        }
+    }
+}
+
+fn str_arg<'a>(args: &'a Json, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Json::as_str).or_else(|| args.as_str())
+}
+
+/// The editor's own messages. Names follow the original's package manifests.
+pub fn register_builtin(r: &mut MessageRouter) {
+    const O: &str = "editor";
+    r.on("undo", O, |c, _| c.undo());
+    r.on("redo", O, |c, _| c.redo());
+    r.on("save-scene", O, |c, _| c.save_scene());
+    r.on("save-as-scene", O, |c, _| {
+        let url = c.free_scene_url(&c.scene.name.clone());
+        c.save_scene_as(&url);
+    });
+    r.on("load-empty-scene", O, |c, _| c.new_scene());
+    r.on("open-scene", O, |c, a| {
+        if let Some(u) = str_arg(a, "url") {
+            c.open_scene(&u.to_owned());
+        }
+    });
+    r.on("remove-node", O, |c, _| c.delete_selected());
+    r.on("delete", O, |c, _| c.delete_selected());
+    r.on("duplicate-node", O, |c, _| c.duplicate_selected());
+    r.on("copy-node", O, |c, _| c.copy_selected());
+    r.on("cut-node", O, |c, _| c.cut_selected());
+    r.on("paste-node", O, |c, _| c.paste(false));
+    r.on("paste-as-child", O, |c, _| c.paste(true));
+    r.on("select-all-nodes", O, |c, _| {
+        let all: Vec<NodeId> = c.scene.nodes().map(|n| n.id).filter(|n| *n != c.scene.root).collect();
+        c.selection.set(super::selection::Selection::Nodes(all));
+    });
+    r.on("select-clear", O, |c, _| c.selection.clear());
+    r.on("rename-node", O, |c, _| {
+        if let Some(n) = c.selection.nodes().first().copied() {
+            c.ui_requests.push(UiRequest::RenameNode(n));
+        }
+    });
+    r.on("create-node", O, |c, a| {
+        let t = str_arg(a, "template").unwrap_or("empty").to_owned();
+        c.create_from_template(&t, None);
+    });
+    r.on("add-component", O, |c, a| {
+        if let Some(t) = str_arg(a, "type").map(str::to_owned) {
+            for n in c.selection.nodes().to_vec() {
+                c.add_component(n, &t);
+            }
+        }
+    });
+    r.on("toggle-active-selected-node", O, |c, _| {
+        let cmds: Vec<Box<dyn super::commands::Command>> = c
+            .selection
+            .nodes()
+            .iter()
+            .filter_map(|n| c.scene.node(*n))
+            .map(|n| {
+                Box::new(super::commands::SetNodeField::new(n.id, super::commands::NodeField::Active(!n.active)))
+                    as Box<dyn super::commands::Command>
+            })
+            .collect();
+        if !cmds.is_empty() {
+            c.execute(Box::new(super::commands::Batch::new("Toggle active", cmds)));
+        }
+    });
+    r.on("refresh-assets", O, |c, _| c.refresh_assets());
+    r.on("open-panel", O, |c, a| {
+        if let Some(p) = str_arg(a, "panel") {
+            c.ui_requests.push(UiRequest::OpenPanel(p.to_owned()));
+        }
+    });
+    r.on("close-panel", O, |c, a| {
+        if let Some(p) = str_arg(a, "panel") {
+            c.ui_requests.push(UiRequest::ClosePanel(p.to_owned()));
+        }
+    });
+    r.on("reset-layout", O, |c, _| c.ui_requests.push(UiRequest::ResetLayout));
+    r.on("align-view-with-node", O, |c, _| c.ui_requests.push(UiRequest::FrameSelection));
+    r.on("clear-console", O, |c, _| c.console.clear());
+    r.on("build", O, |c, _| {
+        let opts = c.build_options.clone();
+        c.build(&opts);
+    });
+    // Preview: in the editor (Game panel) or in the browser.
+    r.on("preview", O, |c, a| {
+        let target = str_arg(a, "target").map(str::to_owned).unwrap_or_else(|| c.store_get("previewTarget").as_str().unwrap_or("editor").to_owned());
+        if target == "browser" {
+            c.preview_in_browser();
+        } else {
+            c.playing = !c.playing;
+            if c.playing {
+                c.ui_requests.push(UiRequest::OpenPanel("game".into()));
+                c.console.info("Preview in editor started (Game panel)");
+            } else {
+                c.console.info("Preview in editor stopped");
+            }
+        }
+    });
+    r.on("stop-preview", O, |c, _| c.playing = false);
+    r.on("open-project-in-ide", O, |c, a| {
+        let file = str_arg(a, "file").map(str::to_owned);
+        c.open_in_ide(file.as_deref());
+    });
+    r.on("compile-engine", O, |c, _| c.compile_engine());
+    r.on("update-ide-api", O, |c, _| {
+        c.refresh_engine();
+        c.update_ide_api();
+    });
+    r.on("setup-custom-engine", O, |c, _| c.setup_custom_engine());
+    r.on("open-engine-folder", O, |c, _| match c.engine_info.path.clone() {
+        Some(p) => c.open_path(&p),
+        None => c.console.warn("No engine folder yet"),
+    });
+    r.on("log", O, |c, a| {
+        let level = super::console::LogLevel::parse(str_arg(a, "level").unwrap_or("log"));
+        let text = c.interpolate(a.get("text").and_then(Json::as_str).unwrap_or(""));
+        c.console.push(level, "message", text);
+    });
+    r.on("set-store", O, |c, a| {
+        if let Some(k) = a.get("key").and_then(Json::as_str) {
+            c.store_set(k, a.get("value").cloned().unwrap_or(json!(null)));
+        }
+    });
+}

@@ -1,0 +1,12 @@
+{
+  "name": "cocos-engine-custom",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Custom Cocos engine (TypeScript) used with the Rust editor.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

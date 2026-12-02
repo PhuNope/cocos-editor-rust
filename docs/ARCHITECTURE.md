@@ -1,0 +1,103 @@
+# Architecture
+
+Clean architecture with dependencies pointing inwards. Three crates in two repositories (see
+`REPOS.md`):
+
+- `cocos_editor_rs` (this folder): the **editor** (`src/main.rs`).
+- `cocos-dashboard` (repository cocos-dashboard-rust, cloned as `../dashboard`): the **Dashboard** program.
+- `cocos-shared` (`cocos-shared/`, in this repository's workspace): what both need — `engines` (Creator discovery, custom engine
+  set-up, `EngineEvent`), `engine_features` (the TS features in `cocos-shared/engine-features/`, sync),
+  `contract` (launch arguments, program names, `config_dir`, `locate_program`), `os`, `style`
+  (`ThemeProfile`), `theme` (egui palette, drawn icons; feature `ui`).
+
+The editor and the Dashboard never depend on each other. Below is the editor crate.
+
+```
+presentation (egui)  ──►  extension (custom-editor API)  ──►  application (use cases)  ──►  domain (data)
+        │                                                          ▲
+        └──────────────►  infrastructure (files, TS reader, build) ┘ implements application ports
+```
+
+## domain/ — pure data, no I/O
+| File | Contents |
+|---|---|
+| `scene.rs` | `Scene`, `Node`, `Component`, `NodeId`, `Subtree` (detached node trees for undo/copy/prefabs) |
+| `value.rs` | `Value` (typed property values) and `ValueKind` |
+| `schema.rs` | `ComponentSchema` / `PropertySchema` (what a component's fields are), `SchemaRegistry`, `link_class_reference` (class-typed TS fields → object / node / component refs; sets `component_type`) |
+| `asset.rs` | `AssetInfo`, `AssetTypeTable`, `uuid_for_url`, editor-only folder rules |
+| `prefab.rs` | `PrefabAsset`, `PrefabLink`, `count_overrides`; **variants**: `PrefabVariant`, `VariantOverrides`, `PrefabFile`, `diff_prefabs`, `apply_overrides` |
+| `scriptable.rs` | ScriptableObject data assets |
+| `math.rs` | `Vec2`, `Vec3`, `Color`, `Affine2` |
+
+## application/ — use cases and ports
+- `context.rs` — **`EditorContext`**, the editor's state and its operations: scene (open/save,
+  create from templates, copy/paste, drop_script), components, assets, prefabs and variants
+  (`load_prefab` resolves variant chains through `resolve_prefab`), ScriptableObjects, script
+  import (`import_scripts`: schemas, interfaces, TS editor declarations), build/preview, engine and
+  IDE files, settings, a key/value `store` for data-driven widgets, `ui_requests` for panels.
+- `commands.rs` — `Command` trait and all edits (`SetProperty`, `InsertSubtree`, `Reparent`,
+  `Batch`, `SetPrefabLinks`, `WriteAssetText`, `EditDataAsset`...). `history.rs` — undo/redo with
+  gesture merging and a saved-state id (dirty flag).
+- `messages.rs` — `MessageRouter`: message name → handler (`undo`, `save-scene`, `open-scene`...).
+  Extensions add handlers; data-driven `actions.rs` turns JSON action lists into handlers.
+- `ports.rs` — `SceneRepository`, `AssetRepository`, `ScriptSchemaParser`, `SettingsStore`;
+  `build.rs` — `Builder`, `Launcher`; `engine.rs` — `EngineTools` (engine sync, IDE files).
+- `templates.rs` (node templates + `NodeFactory`), `selection.rs`, `keymap.rs`, `settings.rs`
+  (settings pages from data), `profile.rs` (`EditorProfile`: theme, scene, programs, IDE, project),
+  `search.rs` (`t:Type` filters), `console.rs`.
+
+## infrastructure/ — adapters
+- `fs_repos.rs` — file-system repositories (assets under `<project>/assets`, `db://` urls),
+  settings store (`%APPDATA%/cocos-editor-rs`, `<project>/settings/project.json`).
+- `ts_scripts.rs` — `TsSchemaParser`: reads `@ccclass` / `@property` (+ `@header`, `@space`,
+  `@hideInInspector`...), ScriptableObjects, ISerializable classes, interfaces and the TS editor API
+  (`@customEditor`, `@customPropertyDrawer`, `@editorWindow`, `@menuItem`).
+- `build/` — web build/preview: copies assets (skips editor-only folders), `ts_transform.rs`
+  strips `#if EDITOR` / `if (EDITOR)` code and rewrites `getComponent<T>()` and `cc` feature imports.
+- `engine.rs` — locates the project's engine (discovery from `cocos-shared`), syncs the shared
+  engine features into a custom engine, compiles it, writes IDE declarations (`temp/declarations`, tsconfig), raises the
+  JetBrains file-size limit. `ide.rs` — IDE exclude files. `programs.rs` — open browser/IDE.
+- `loader.rs` / `manifest.rs` — find `data/` and `extensions/`, parse extension manifests.
+
+## extension/ — the custom-editor API
+- `api.rs` — traits: `Panel`, `PropertyDrawer`, `ComponentEditor` (header/body/footer),
+  `AssetInspector`, `SceneDrawer`; `DrawEnv`, `PanelEnv`, `ComponentView`.
+- `registry.rs` — `Registries` (drawers by kind / ui id / `scripts:object:<Type>`, editors,
+  panels, scene drawers), `EditorExtension` trait, `activate_all`, owner-based removal.
+- `data_driven.rs` — `DataExtension` turns `package.json` contributions into registrations
+  (components, templates, inspectors, simple-json panels, menus, shortcuts, messages); also
+  `apply_script_editors` for editors declared in TypeScript (owner `scripts`, re-applied on hot reload).
+- `widgets.rs` — JSON widgets (`label`, `button`, `property`, `store-*`, `row`, `if`...).
+
+## presentation/ — egui
+- `app.rs` — `EditorApp` (menu bar, toolbar, status bar, workbench; `draw(ui)` is one frame,
+  also used by UI tests), `LaunchOptions` (`--project`, `--engine`), `GateApp` fallback.
+- `workbench.rs` — dock layout from data: groups, tabs, splits, drag tabs, floating panels.
+- `core_extension.rs` — registers the built-in panels/drawers through the public API.
+- `panels/` — `hierarchy`, `scene` (2D view, gizmos, drops), `game`, `inspector` (node, components,
+  Add Component popup, prefab bar, asset inspectors, ScriptableObjects), `assets`, `console`,
+  `build`, `extensions` (manager + history), `settings` (Preferences, Project Settings, Shortcuts).
+- `drawers.rs` — default property drawers; reference fields use `object_field.rs` (Unity-style
+  ObjectField with drag highlight and search picker). `dnd.rs` — type-safe drop helper.
+  `ping.rs` — cross-panel pings (locate asset, ping/select node). `theme.rs` — palette and drawn
+  icons. `menus.rs`, `shortcuts.rs`.
+
+## dashboard/ (crate cocos-dashboard) — project & engine manager (same layering)
+`model.rs` (ProjectEntry, EngineEntry, templates, editor path) → `ports.rs` (DashboardStore,
+EngineCatalog, ProjectScaffolder, EditorLauncher) → `service.rs` (`DashboardService` use cases,
+unit-tested with fakes) → `infra.rs` (JSON store in `config_dir()/dashboard.json`, engines via
+`cocos-shared`, scaffolding from `dashboard/data/templates.json`, starting the editor with
+`EditorArgs`) → `ui.rs`.
+
+## Main flows
+- **Edit**: panel → `ctx.execute(Box<dyn Command>)` → `History` → scene changes → panels redraw.
+- **Menus / shortcuts / buttons** → `ctx.post(name, args)` → `MessageRouter` handler.
+- **Scripts**: assets refresh (every 2 s) → `import_scripts` → schemas + TS-declared editors →
+  `apply_script_editors` registers inspectors/drawers/windows/menus.
+- **Prefabs**: create (node → `.prefab`, node becomes linked instance) → instantiate (fresh ids +
+  `PrefabLink` per node) → Apply (variant: write only `diff_prefabs` vs its base; update other
+  instances and instances of derived variants) / Revert / Unlink.
+- **Open a project**: Dashboard → `cocos_editor_rs --project <dir> --engine <dir> --from-dashboard`
+  (`cocos_shared::contract::EditorArgs`). The editor without `--project` starts the Dashboard
+  (`locate_program`: beside itself or `../dashboard/target/...`).
+- **Build**: Build panel → `FsBuilder` → `<project>/build/web[-preview]/` + `build-report.json`.

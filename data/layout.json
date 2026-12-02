@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "layout": {
+    "direction": "row",
+    "children": [
+      {
+        "percent": 0.25,
+        "direction": "column",
+        "children": [
+          {
+            "panels": [
+              "hierarchy"
+            ]
+          },
+          {
+            "panels": [
+              "assets"
+            ]
+          }
+        ]
+      },
+      {
+        "percent": 0.5,
+        "direction": "column",
+        "children": [
+          {
+            "percent": 0.7,
+            "panels": [
+              "scene",
+              "game"
+            ]
+          },
+          {
+            "percent": 0.3,
+            "panels": [
+              "console",
+              "history",
+              "extensions"
+            ]
+          }
+        ]
+      },
+      {
+        "percent": 0.25,
+        "panels": [
+          "inspector"
+        ]
+      }
+    ]
+  }
+}

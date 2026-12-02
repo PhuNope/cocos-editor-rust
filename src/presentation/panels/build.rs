@@ -1,0 +1,102 @@
+//! Build window: platform, mode, defines, then Build / Preview in Browser, and the last report
+//! (what was stripped and rewritten, warnings, where the output went).
+
+use egui::{RichText, Ui};
+
+use crate::application::build::BuildMode;
+use crate::extension::api::{Panel, PanelEnv};
+use crate::presentation::theme;
+
+#[derive(Default)]
+pub struct BuildPanel {
+    defines_text: Option<String>,
+}
+
+impl Panel for BuildPanel {
+    fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        let pal = theme::palette(ui);
+        let o = &mut env.ctx.build_options;
+        let defines_text = self.defines_text.get_or_insert_with(|| o.defines.join(", "));
+        egui::Grid::new("build-opts").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            ui.label("Platform");
+            egui::ComboBox::from_id_salt("platform").selected_text("Web").show_ui(ui, |ui| {
+                ui.selectable_value(&mut o.platform, "web".to_owned(), "Web");
+            });
+            ui.end_row();
+            ui.label("Mode");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut o.mode, BuildMode::Debug, "Debug");
+                ui.radio_value(&mut o.mode, BuildMode::Release, "Release");
+            });
+            ui.end_row();
+            ui.label("Extra defines").on_hover_text("For // #if NAME ... // #endif in scripts. EDITOR is always off in builds.");
+            if ui.text_edit_singleline(defines_text).changed() {
+                o.defines = defines_text.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+            }
+            ui.end_row();
+            ui.label("Active defines");
+            let d: Vec<String> = o.effective_defines().into_iter().collect();
+            ui.label(RichText::new(d.join(", ")).monospace().small());
+            ui.end_row();
+        });
+        ui.label(
+            RichText::new("Builds remove `if (EDITOR) {…}` blocks and `// #if EDITOR` regions from scripts, and turn `getComponent<T>()` into calls that work at run time (interfaces included).")
+                .small()
+                .color(pal.text_weak),
+        );
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new("Build").strong()).clicked() {
+                env.ctx.post("build", serde_json::Value::Null);
+            }
+            if ui.button("🌐 Preview in Browser").clicked() {
+                env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
+            }
+            if ui.button("▶ Preview in Editor").clicked() {
+                env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
+            }
+        });
+        ui.add_space(6.0);
+        match env.ctx.last_build.clone() {
+            None => {
+                ui.label(RichText::new("Not built yet").color(pal.text_weak));
+            }
+            Some(Err(e)) => {
+                ui.colored_label(pal.error, format!("Build failed: {e}"));
+            }
+            Some(Ok(r)) => {
+                egui::Grid::new("build-report").num_columns(2).striped(true).show(ui, |ui| {
+                    let rows = [
+                        ("Output", r.out_dir.display().to_string()),
+                        ("Time", format!("{} ms", r.millis)),
+                        ("Scripts", r.scripts.to_string()),
+                        ("Files copied", r.files_copied.to_string()),
+                        ("Editor-only folders skipped", r.editor_folders_skipped.to_string()),
+                        ("EDITOR blocks removed", r.editor_blocks_removed.to_string()),
+                        ("#if lines removed", r.directive_lines_removed.to_string()),
+                        ("getComponent<Class>() rewritten", r.generic_calls_rewritten.to_string()),
+                        ("getComponent<Interface>() rewritten", r.interface_calls_rewritten.to_string()),
+                    ];
+                    for (k, v) in rows {
+                        ui.label(RichText::new(k).color(pal.text_weak));
+                        ui.label(v);
+                        ui.end_row();
+                    }
+                });
+                for w in &r.warnings {
+                    ui.colored_label(pal.warn, w);
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Open output folder").clicked() {
+                        env.ctx.open_path(&r.out_dir);
+                    }
+                    if let Some(e) = &r.entry
+                        && ui.button("Open page").clicked()
+                    {
+                        env.ctx.open_path(e);
+                    }
+                });
+            }
+        }
+    }
+}

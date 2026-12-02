@@ -1,0 +1,168 @@
+//! Game panel (like Unity's Game view): the scene as the player sees it — design resolution,
+//! letterboxed in a chosen aspect, the camera's clear colour, no gizmos or editor icons.
+//! While "Preview in Editor" runs, buttons react to clicks and the panel animates.
+
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+
+use crate::domain::{NodeId, Value, Vec2};
+use crate::extension::api::{Panel, PanelEnv, SceneDraw};
+use crate::presentation::theme;
+
+const ASPECTS: [(&str, Option<f32>); 7] = [
+    ("Design resolution", None),
+    ("Free Aspect", Some(0.0)),
+    ("16:9 Landscape", Some(16.0 / 9.0)),
+    ("4:3 Landscape", Some(4.0 / 3.0)),
+    ("9:16 Portrait", Some(9.0 / 16.0)),
+    ("19.5:9 Phone", Some(19.5 / 9.0)),
+    ("1:1", Some(1.0)),
+];
+
+#[derive(Default)]
+pub struct GamePanel {
+    aspect: usize,
+    stats: bool,
+    last_click: Option<String>,
+}
+
+impl Panel for GamePanel {
+    fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        let pal = theme::palette(ui);
+        let (dw, dh) = (env.ctx.profile.project.design_width as f32, env.ctx.profile.project.design_height as f32);
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("game-aspect").selected_text(ASPECTS[self.aspect].0).show_ui(ui, |ui| {
+                for (i, (name, _)) in ASPECTS.iter().enumerate() {
+                    ui.selectable_value(&mut self.aspect, i, *name);
+                }
+            });
+            ui.checkbox(&mut self.stats, "Stats");
+            ui.separator();
+            let label = if env.ctx.playing { "⏹ Stop" } else { "▶ Play in Editor" };
+            if ui.button(label).on_hover_text("Preview in Editor (Ctrl+P)").clicked() {
+                env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
+            }
+            if ui.button("🌐 Preview in Browser").clicked() {
+                env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
+            }
+        });
+        let area = ui.available_rect_before_wrap();
+        let (_, resp) = ui.allocate_exact_size(area.size(), Sense::click());
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, 0.0, Color32::from_rgb(17, 17, 17));
+
+        // Viewport for the chosen aspect, then design space fitted the way the project says.
+        let aspect = match ASPECTS[self.aspect].1 {
+            None => dw / dh,
+            Some(a) if a <= 0.0 => area.width() / area.height().max(1.0),
+            Some(a) => a,
+        };
+        let mut vw = area.width() - 8.0;
+        let mut vh = vw / aspect;
+        if vh > area.height() - 8.0 {
+            vh = area.height() - 8.0;
+            vw = vh * aspect;
+        }
+        let vp = Rect::from_center_size(area.center(), vec2(vw.max(1.0), vh.max(1.0)));
+        let p = &env.ctx.profile.project;
+        let scale = match (p.fit_width, p.fit_height) {
+            (true, false) => vw / dw,
+            (false, true) => vh / dh,
+            _ => (vw / dw).min(vh / dh),
+        };
+        let to_screen = |q: Vec2| -> Pos2 { pos2(vp.center().x + (q.x as f32 - dw / 2.0) * scale, vp.center().y - (q.y as f32 - dh / 2.0) * scale) };
+
+        let clear = env
+            .ctx
+            .scene
+            .nodes()
+            .filter_map(|n| n.component("cc.Camera"))
+            .filter_map(|c| c.get("clearColor").and_then(Value::as_color))
+            .next()
+            .map(|c| Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a))
+            .unwrap_or(Color32::from_rgb(51, 51, 51));
+        let vp_painter = painter.with_clip_rect(vp);
+        vp_painter.rect_filled(vp, 0.0, clear);
+
+        let order: Vec<NodeId> = env.ctx.scene.descendants(env.ctx.scene.root).into_iter().skip(1).collect();
+        let ctx_ref = &*env.ctx;
+        let asset_path = |uuid: &str| ctx_ref.asset(uuid).and_then(|a| ctx_ref.assets_repo().absolute_path(&a.url));
+        let mut drawn = 0;
+        let mut buttons: Vec<(NodeId, String, [Pos2; 4])> = Vec::new();
+        for id in &order {
+            if !ctx_ref.scene.active_in_hierarchy(*id) {
+                continue;
+            }
+            let Some(node) = ctx_ref.scene.node(*id) else { continue };
+            let world = ctx_ref.scene.world_affine(*id);
+            for comp in node.components.iter().filter(|c| c.enabled) {
+                for (_, d) in env.reg.scene_drawers.get(&comp.type_id).map(Vec::as_slice).unwrap_or(&[]) {
+                    if d.only_when_selected() || d.editor_only() {
+                        continue;
+                    }
+                    let sd = SceneDraw {
+                        node,
+                        component: comp,
+                        schema: ctx_ref.schemas.get(&comp.type_id),
+                        world,
+                        to_screen: &to_screen,
+                        zoom: scale,
+                        selected: false,
+                        active: true,
+                        asset_path: &asset_path,
+                    };
+                    d.draw(&vp_painter, &sd);
+                    drawn += 1;
+                }
+            }
+            if node.component("cc.Button").is_some() {
+                let sd_corners = {
+                    let ut = node.component("cc.UITransform");
+                    let size = ut.and_then(|c| c.get("contentSize")).and_then(Value::as_vec2).unwrap_or(Vec2::new(100.0, 40.0));
+                    let a = ut.and_then(|c| c.get("anchorPoint")).and_then(Value::as_vec2).unwrap_or(Vec2::new(0.5, 0.5));
+                    let (x0, y0) = (-a.x * size.x, -a.y * size.y);
+                    [Vec2::new(x0, y0), Vec2::new(x0 + size.x, y0), Vec2::new(x0 + size.x, y0 + size.y), Vec2::new(x0, y0 + size.y)].map(|q| to_screen(world.apply(q)))
+                };
+                buttons.push((*id, node.name.clone(), sd_corners));
+            }
+        }
+
+        // Interaction while previewing: hover highlight and clicks on buttons.
+        if env.ctx.playing {
+            let hover = ui.ctx().pointer_hover_pos().filter(|p| vp.contains(*p));
+            let hit = |p: Pos2| buttons.iter().rev().find(|(_, _, c)| Rect::from_points(c).contains(p));
+            if let Some((_, _, c)) = hover.and_then(hit) {
+                vp_painter.add(egui::Shape::convex_polygon(c.to_vec(), Color32::from_white_alpha(28), Stroke::NONE));
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked()
+                && let Some(p) = resp.interact_pointer_pos()
+                && let Some((_, name, _)) = hit(p)
+            {
+                self.last_click = Some(name.clone());
+                env.ctx.console.log(format!("[preview] Button clicked: {name}"));
+            }
+            painter.rect_stroke(vp.expand(2.0), 0.0, Stroke::new(2.0, pal.focus), egui::StrokeKind::Outside);
+            painter.text(vp.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, "▶ Preview", FontId::proportional(12.0), pal.focus);
+            ui.ctx().request_repaint();
+        }
+
+        if self.stats {
+            let r = Rect::from_min_size(vp.left_top() + vec2(8.0, 22.0), vec2(190.0, 62.0));
+            painter.rect_filled(r, 3.0, Color32::from_black_alpha(160));
+            let dt = ui.input(|i| i.stable_dt).max(1e-4);
+            let lines = [
+                format!("FPS: {:.0}", 1.0 / dt),
+                format!("Draws: {drawn}   Nodes: {}", order.len()),
+                format!("View: {:.0}×{:.0} (scale {:.2})", vw, vh, scale),
+            ];
+            for (i, l) in lines.iter().enumerate() {
+                painter.text(r.left_top() + vec2(8.0, 6.0 + i as f32 * 18.0), Align2::LEFT_TOP, l, FontId::monospace(11.0), Color32::from_rgb(150, 240, 150));
+            }
+        }
+        if let Some(c) = &self.last_click
+            && env.ctx.playing
+        {
+            painter.text(vp.right_bottom() - vec2(6.0, 4.0), Align2::RIGHT_BOTTOM, format!("clicked {c}"), FontId::proportional(11.0), pal.text_weak);
+        }
+    }
+}

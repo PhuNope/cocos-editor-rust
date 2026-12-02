@@ -1,0 +1,38 @@
+{
+  "design_height": 720.0,
+  "design_width": 1280.0,
+  "engine_path": "D:\\Projects\\Cocos\\CocosEditor-Rust\\engine",
+  "fit_height": false,
+  "fit_width": true,
+  "layers": [
+    {
+      "name": "DEFAULT",
+      "value": 1073741824
+    },
+    {
+      "name": "UI_2D",
+      "value": 33554432
+    },
+    {
+      "name": "UI_3D",
+      "value": 8388608
+    },
+    {
+      "name": "GIZMOS",
+      "value": 2097152
+    },
+    {
+      "name": "EDITOR",
+      "value": 1048576
+    },
+    {
+      "name": "IGNORE_RAYCAST",
+      "value": 1
+    }
+  ],
+  "name": "sample-project",
+  "tags": [
+    "Player",
+    "Enemy"
+  ]
+}

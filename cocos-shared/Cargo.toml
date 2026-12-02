@@ -1,0 +1,15 @@
+[package]
+name = "cocos-shared"
+version = "0.1.0"
+edition = "2024"
+description = "Shared by the Cocos-style editor and its Dashboard: engine discovery and set-up, the engine features (TypeScript), the editor/Dashboard launch contract, the theme and drawn icons."
+
+[features]
+default = ["ui"]
+# The egui theme and drawn icons. Without it the crate has no GUI dependency.
+ui = ["dep:egui"]
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+egui = { version = "0.37.0", optional = true }

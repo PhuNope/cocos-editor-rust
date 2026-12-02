@@ -1,0 +1,438 @@
+//! End-to-end: data-driven extensions, templates, message actions and undo, without a window.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use cocos_editor_rs::application::messages::{MessageRouter, register_builtin};
+use cocos_editor_rs::application::ports::{AssetRepository, SceneRepository};
+use cocos_editor_rs::application::profile::EditorProfile;
+use cocos_editor_rs::application::EditorContext;
+use cocos_editor_rs::domain::asset::AssetInfo;
+use cocos_editor_rs::domain::{Scene, Value};
+use cocos_editor_rs::extension::data_driven::DataExtension;
+use cocos_editor_rs::extension::registry::{EditorExtension, Registries, activate_all};
+use cocos_editor_rs::infrastructure::loader::BUILTIN_MANIFEST;
+use cocos_editor_rs::infrastructure::manifest::{ExtensionManifest, LoadedManifest};
+
+#[derive(Default, Clone)]
+struct MemScenes(Rc<RefCell<BTreeMap<String, String>>>);
+
+impl SceneRepository for MemScenes {
+    fn load(&self, url: &str) -> Result<Scene, String> {
+        let t = self.0.borrow().get(url).cloned().ok_or("missing")?;
+        serde_json::from_str(&t).map_err(|e| e.to_string())
+    }
+    fn save(&self, url: &str, scene: &Scene) -> Result<(), String> {
+        self.0.borrow_mut().insert(url.into(), serde_json::to_string(scene).unwrap());
+        Ok(())
+    }
+}
+
+struct NoAssets;
+impl AssetRepository for NoAssets {
+    fn scan(&self) -> Result<Vec<AssetInfo>, String> {
+        Ok(Vec::new())
+    }
+    fn create_folder(&self, _: &str, _: &str) -> Result<String, String> {
+        Err("read-only".into())
+    }
+    fn create_file(&self, _: &str, _: &str, _: &[u8]) -> Result<String, String> {
+        Err("read-only".into())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Err("read-only".into())
+    }
+    fn rename(&self, _: &str, _: &str) -> Result<String, String> {
+        Err("read-only".into())
+    }
+    fn read_text(&self, _: &str) -> Result<String, String> {
+        Err("read-only".into())
+    }
+    fn write_text(&self, _: &str, _: &str) -> Result<(), String> {
+        Err("read-only".into())
+    }
+    fn root_label(&self) -> String {
+        "memory".into()
+    }
+    fn absolute_path(&self, _: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
+fn manifest(text: &str) -> LoadedManifest {
+    LoadedManifest { manifest: serde_json::from_str::<ExtensionManifest>(text).expect("valid manifest"), origin: "test".into(), builtin: false }
+}
+
+fn editor(scenes: MemScenes) -> (EditorContext, MessageRouter, Registries) {
+    let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(scenes), Box::new(NoAssets));
+    let mut router = MessageRouter::default();
+    register_builtin(&mut router);
+    let mut reg = Registries::default();
+    let sample = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/extensions/enemy-editor/package.json")).unwrap();
+    let exts: Vec<Box<dyn EditorExtension>> =
+        vec![Box::new(DataExtension { loaded: manifest(BUILTIN_MANIFEST) }), Box::new(DataExtension { loaded: manifest(&sample) })];
+    activate_all(&exts, &mut reg, &mut router, &mut ctx);
+    (ctx, router, reg)
+}
+
+#[test]
+fn json_extension_drives_components_actions_and_undo() {
+    let (mut ctx, router, reg) = editor(MemScenes::default());
+    assert!(ctx.schemas.get("game.Enemy").is_some(), "component from JSON");
+    assert!(reg.editors_for("game.Enemy").len() == 1, "custom inspector from JSON");
+    assert!(reg.panel("enemy-editor").is_some(), "simple-json panel");
+
+    // The template needs a Canvas: one is created, and the enemy goes inside it.
+    ctx.post("enemy.create", serde_json::Value::Null);
+    router.pump(&mut ctx);
+    let enemy = ctx.selection.nodes()[0];
+    let node = ctx.scene.node(enemy).unwrap();
+    let parent = ctx.scene.node(node.parent.unwrap()).unwrap();
+    assert!(parent.component("cc.Canvas").is_some());
+    assert!(node.component("cc.UITransform").is_some(), "required component added");
+    let hp = |c: &EditorContext| c.scene.node(enemy).unwrap().component("game.Enemy").unwrap().get("hp").cloned();
+    assert_eq!(hp(&ctx), Some(Value::Int(100)));
+
+    ctx.post("enemy.damage", serde_json::Value::Null);
+    ctx.post("enemy.damage", serde_json::Value::Null);
+    router.pump(&mut ctx);
+    assert_eq!(hp(&ctx), Some(Value::Int(80)));
+
+    ctx.undo();
+    assert_eq!(hp(&ctx), Some(Value::Int(90)));
+    ctx.post("enemy.heal", serde_json::Value::Null);
+    router.pump(&mut ctx);
+    assert_eq!(hp(&ctx), Some(Value::Int(100)));
+
+    // Store actions.
+    ctx.post("enemy.next-wave", serde_json::Value::Null);
+    router.pump(&mut ctx);
+    assert_eq!(ctx.store_get("wave").as_f64(), Some(2.0));
+}
+
+#[test]
+fn copy_paste_duplicate_delete_and_save_roundtrip() {
+    let scenes = MemScenes::default();
+    let (mut ctx, router, _) = editor(scenes.clone());
+    let sprite = ctx.create_from_template("sprite", None).unwrap();
+    ctx.post("duplicate-node", serde_json::Value::Null);
+    router.pump(&mut ctx);
+    let dup = ctx.selection.nodes()[0];
+    assert_ne!(dup, sprite);
+    assert_eq!(ctx.scene.node(dup).unwrap().name, "Sprite-001");
+
+    ctx.post("remove-node", serde_json::Value::Null);
+    router.pump(&mut ctx);
+    assert!(!ctx.scene.contains(dup));
+    ctx.undo();
+    assert!(ctx.scene.contains(dup));
+
+    ctx.save_scene_as("db://assets/t.scene");
+    let count = ctx.scene.len();
+    ctx.new_scene();
+    ctx.open_scene("db://assets/t.scene");
+    assert_eq!(ctx.scene.len(), count);
+    assert!(!ctx.history.is_dirty());
+}
+
+/// In-memory project files, enough for scripts and data assets.
+#[derive(Default, Clone)]
+struct MemAssets(Rc<RefCell<BTreeMap<String, String>>>);
+
+impl AssetRepository for MemAssets {
+    fn scan(&self) -> Result<Vec<AssetInfo>, String> {
+        Ok(self
+            .0
+            .borrow()
+            .iter()
+            .map(|(url, text)| {
+                let name = url.rsplit('/').next().unwrap().to_owned();
+                let (asset_type, sub_type) = if url.ends_with(".ts") {
+                    ("script".to_owned(), None)
+                } else if url.ends_with(".prefab") {
+                    ("prefab".to_owned(), None)
+                } else {
+                    let j: serde_json::Value = serde_json::from_str(text).unwrap();
+                    ("scriptable".to_owned(), j["__type__"].as_str().map(str::to_owned))
+                };
+                AssetInfo { uuid: url.clone(), url: url.clone(), name, asset_type, is_dir: false, size: text.len() as u64, children: vec![], sub_type, editor_only: false }
+            })
+            .collect())
+    }
+    fn create_folder(&self, _: &str, _: &str) -> Result<String, String> {
+        Err("no folders".into())
+    }
+    fn create_file(&self, parent: &str, name: &str, contents: &[u8]) -> Result<String, String> {
+        let url = format!("{parent}/{name}");
+        self.0.borrow_mut().insert(url.clone(), String::from_utf8_lossy(contents).into_owned());
+        Ok(url)
+    }
+    fn delete(&self, url: &str) -> Result<(), String> {
+        self.0.borrow_mut().remove(url);
+        Ok(())
+    }
+    fn rename(&self, _: &str, _: &str) -> Result<String, String> {
+        Err("no rename".into())
+    }
+    fn read_text(&self, url: &str) -> Result<String, String> {
+        self.0.borrow().get(url).cloned().ok_or_else(|| "missing".into())
+    }
+    fn write_text(&self, url: &str, text: &str) -> Result<(), String> {
+        self.0.borrow_mut().insert(url.into(), text.into());
+        Ok(())
+    }
+    fn root_label(&self) -> String {
+        "memory".into()
+    }
+    fn absolute_path(&self, _: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
+#[test]
+fn typescript_scriptable_object_create_edit_undo() {
+    let files = MemAssets::default();
+    files.0.borrow_mut().insert(
+        "db://assets/Cfg.ts".into(),
+        "@ccclass('Cfg') export class Cfg extends ScriptableObject { @property({ type: CCInteger, min: 0 }) hp = 7; }\n\
+         @ccclass('Mover') export class Mover extends Component { @property({ type: Cfg }) cfg: Cfg | null = null; @property speed = 2; }"
+            .into(),
+    );
+    let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(MemScenes::default()), Box::new(files.clone()));
+    ctx.set_script_parser(Box::new(cocos_editor_rs::infrastructure::ts_scripts::TsSchemaParser));
+    ctx.refresh_assets();
+    assert!(ctx.schemas.get("Cfg").unwrap().scriptable);
+    assert!(ctx.schemas.components().any(|s| s.id == "Mover"));
+    assert_eq!(ctx.schemas.get("Mover").unwrap().property("cfg").unwrap().asset_type.as_deref(), Some("so:Cfg"));
+
+    let url = ctx.create_scriptable("db://assets", "Cfg").unwrap();
+    assert!(ctx.asset(&url).unwrap().matches(Some("so:Cfg")));
+    let mut a = ctx.load_scriptable(&url).unwrap();
+    assert_eq!(a.props.get("hp"), Some(&Value::Int(7)));
+    a.props.insert("hp".into(), Value::Int(9));
+    assert!(ctx.save_scriptable(&url, &a, Some(1)));
+    assert_eq!(ctx.load_scriptable(&url).unwrap().props.get("hp"), Some(&Value::Int(9)));
+    ctx.undo();
+    assert_eq!(ctx.load_scriptable(&url).unwrap().props.get("hp"), Some(&Value::Int(7)));
+    ctx.redo();
+    assert_eq!(ctx.load_scriptable(&url).unwrap().props.get("hp"), Some(&Value::Int(9)));
+}
+
+#[test]
+fn build_strips_editor_code_and_rewrites_get_component() {
+    use cocos_editor_rs::application::build::BuildOptions;
+    use cocos_editor_rs::infrastructure::build::FsBuilder;
+    use cocos_editor_rs::infrastructure::fs_repos::{FsAssetRepository, FsSceneRepository, ProjectPaths};
+    use cocos_editor_rs::infrastructure::ts_scripts::TsSchemaParser;
+
+    let root = std::env::temp_dir().join(format!("cocos-editor-rs-build-{}", std::process::id()));
+    let scripts = root.join("assets").join("scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/sample-project/assets/scripts/Combat.ts"), scripts.join("Combat.ts")).unwrap();
+    let paths = ProjectPaths { root: root.clone() };
+    let mut ctx = EditorContext::new(
+        EditorProfile::default(),
+        Box::new(FsSceneRepository { paths: paths.clone() }),
+        Box::new(FsAssetRepository { paths: paths.clone(), types: Default::default(), max_entries: 1000 }),
+    );
+    let mut types = cocos_editor_rs::domain::asset::AssetTypeTable::default();
+    types.types.push(serde_json::from_str(r#"{ "id": "script", "label": "TS", "extensions": ["ts"] }"#).unwrap());
+    let mut ctx2 = EditorContext::new(
+        EditorProfile::default(),
+        Box::new(FsSceneRepository { paths: paths.clone() }),
+        Box::new(FsAssetRepository { paths: paths.clone(), types, max_entries: 1000 }),
+    );
+    std::mem::swap(&mut ctx, &mut ctx2);
+    ctx.set_script_parser(Box::new(TsSchemaParser));
+    ctx.set_builder(Box::new(FsBuilder { paths: paths.clone() }), Box::new(cocos_editor_rs::infrastructure::programs::SystemLauncher));
+    ctx.refresh_assets();
+
+    // Serializable class detected and linked as a nested object field.
+    assert!(ctx.schemas.get("Stats").unwrap().serializable);
+    let health = ctx.schemas.get("Health").unwrap();
+    assert_eq!(health.implements, vec!["IDamageable".to_string()]);
+    assert_eq!(health.property("stats").unwrap().kind, cocos_editor_rs::domain::ValueKind::Object);
+    assert!(ctx.script_interfaces.contains("IDamageable"));
+
+    let r = ctx.build(&BuildOptions { mode: cocos_editor_rs::application::build::BuildMode::Release, ..Default::default() }).expect("build");
+    let out = std::fs::read_to_string(r.out_dir.join("scripts").join("scripts").join("Combat.ts")).unwrap();
+    assert!(!out.contains("[editor] Health ready"), "if (EDITOR) block removed");
+    assert!(!out.contains("debug build"), "#if DEBUG region removed in release");
+    assert!(out.contains("getComponentByInterface(this.node, \"IDamageable\")"));
+    assert!(out.contains("this.getComponent(Health)"));
+    let reg = std::fs::read_to_string(r.out_dir.join("scripts").join("__generated__").join("interfaces.gen.ts")).unwrap();
+    assert!(reg.contains("\"IDamageable\": [\"Health\"]"));
+    assert!(r.entry.unwrap().exists());
+}
+
+#[test]
+fn engine_located_and_ide_files_written() {
+    use cocos_editor_rs::application::engine::{EngineKind, EngineTools};
+    use cocos_editor_rs::infrastructure::engine::FsEngineTools;
+    use cocos_editor_rs::infrastructure::fs_repos::ProjectPaths;
+
+    let root = std::env::temp_dir().join(format!("cocos-editor-rs-ide-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    // A custom engine beside the project wins over any installed Creator.
+    let engine = root.join("engine");
+    std::fs::create_dir_all(engine.join("editor-bridge")).unwrap();
+    std::fs::write(engine.join("package.json"), r#"{ "name": "my-engine", "version": "1.2.3", "scripts": { "build": "tsc" } }"#).unwrap();
+    std::fs::create_dir_all(engine.join("bin/.declarations")).unwrap();
+    std::fs::write(engine.join("bin/.declarations/cc.d.ts"), "declare module 'cc' { export class Node {} }").unwrap();
+    let tools = FsEngineTools { project: ProjectPaths { root: root.clone() }, editor_dir: root.clone() };
+    let info = tools.locate("", "");
+    assert_eq!(info.kind, EngineKind::Custom);
+    assert_eq!((info.name.as_str(), info.version.as_str()), ("my-engine", "1.2.3"));
+    assert!(info.changed, "never compiled yet");
+    tools.mark_compiled(&info).unwrap();
+    assert!(!tools.locate("", "").changed);
+    std::fs::write(engine.join("editor-bridge/New.ts"), "export const x = 1;").unwrap();
+    assert!(tools.locate("", "").changed, "a new engine source is noticed");
+
+    // Engine features go into the engine and its 'cc' exports, once.
+    std::fs::create_dir_all(engine.join("exports")).unwrap();
+    std::fs::write(engine.join("exports/base.ts"), "export * from '../cocos/core';\n").unwrap();
+    let changed = tools.sync_features(&engine).unwrap();
+    assert!(changed.iter().any(|c| c.contains("ScriptableObject.ts")));
+    assert!(std::fs::read_to_string(engine.join("exports/base.ts")).unwrap().contains("export * from '../engine-features';"));
+    assert!(tools.sync_features(&engine).unwrap().is_empty(), "second sync changes nothing");
+    // A Cocos engine: features import the engine's own modules, not 'cc'.
+    std::fs::create_dir_all(engine.join("cocos/core")).unwrap();
+    tools.sync_features(&engine).unwrap();
+    let cq = std::fs::read_to_string(engine.join("engine-features/ComponentQuery.ts")).unwrap();
+    assert!(cq.contains("from '../cocos/scene-graph'") && !cq.contains("from 'cc'"));
+
+    let ide = cocos_editor_rs::application::profile::IdeProfile { raise_webstorm_file_limit: false, ..Default::default() };
+    let files = tools.update_ide_api(&info, &ide).unwrap().written;
+    let cc = std::fs::read_to_string(root.join("temp/declarations/cc.d.ts")).unwrap();
+    assert!(cc.contains("./engine/cc.d.ts"), "declarations copied into the project");
+    assert!(std::fs::read_to_string(root.join("temp/declarations/engine/cc.d.ts")).unwrap().contains("declare module 'cc'"));
+    assert!(tools.update_ide_api(&info, &ide).unwrap().written.is_empty(), "nothing rewritten when unchanged");
+    assert!(root.join("temp/declarations/cc.env.d.ts").exists(), "cc/env declared for EDITOR / PREVIEW");
+    let ts: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("temp/tsconfig.cocos.json")).unwrap()).unwrap();
+    assert!(ts["compilerOptions"]["paths"]["db://assets/*"].is_array());
+    assert!(root.join("temp/declarations/cc-features.d.ts").exists(), "engine features declared in 'cc'");
+    assert!(root.join("tsconfig.json").exists());
+    assert!(files.len() >= 4);
+}
+
+#[test]
+fn prefab_create_instantiate_apply_revert_unlink() {
+    let files = MemAssets::default();
+    let (mut ctx, router, _) = {
+        let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(MemScenes::default()), Box::new(files.clone()));
+        let mut router = MessageRouter::default();
+        register_builtin(&mut router);
+        let mut reg = Registries::default();
+        let exts: Vec<Box<dyn EditorExtension>> = vec![Box::new(DataExtension { loaded: manifest(BUILTIN_MANIFEST) })];
+        activate_all(&exts, &mut reg, &mut router, &mut ctx);
+        (ctx, router, reg)
+    };
+    let _ = &router;
+    let sprite = ctx.create_from_template("sprite", None).unwrap();
+    let url = ctx.create_prefab(sprite, "db://assets").expect("prefab written");
+    assert!(url.ends_with("Sprite.prefab"));
+    assert!(ctx.scene.node(sprite).unwrap().prefab.as_ref().is_some_and(|l| l.root));
+    assert_eq!(ctx.prefab_overrides(sprite), Some(0));
+
+    let scene_root = ctx.scene.root;
+    let copy = ctx.instantiate_prefab(&url, Some(scene_root), None).unwrap();
+    assert_ne!(copy, sprite);
+    assert_eq!(ctx.prefab_root_of(copy), Some(copy));
+
+    // Change the first instance, apply: the file and the other instance follow.
+    let cid = ctx.scene.node(sprite).unwrap().component("cc.Sprite").unwrap().id;
+    ctx.execute(Box::new(cocos_editor_rs::application::commands::SetProperty::new(sprite, cid, "grayscale", Value::Bool(true))));
+    assert_eq!(ctx.prefab_overrides(sprite), Some(1));
+    ctx.apply_prefab(sprite);
+    assert_eq!(ctx.prefab_overrides(sprite), Some(0));
+    let other = ctx.scene.node(copy).unwrap().component("cc.Sprite").unwrap().get("grayscale").cloned();
+    assert_eq!(other, Some(Value::Bool(true)), "other instance updated");
+    // Undo the apply: file and instance go back.
+    ctx.undo();
+    assert_eq!(ctx.scene.node(copy).unwrap().component("cc.Sprite").unwrap().get("grayscale").cloned(), Some(Value::Bool(false)));
+
+    // Revert throws away the change; unlink makes plain nodes.
+    ctx.revert_prefab(sprite);
+    assert_eq!(ctx.prefab_overrides(sprite), Some(0));
+    assert!(ctx.scene.contains(sprite), "root keeps its id");
+    ctx.unlink_prefab(copy);
+    assert!(ctx.scene.node(copy).unwrap().prefab.is_none());
+
+    // ---- Prefab Variant: inherits the base, stores only its own changes.
+    let variant = ctx.create_prefab_variant(&url, None).expect("variant written");
+    assert!(variant.ends_with("Sprite Variant.prefab"));
+    assert_eq!(ctx.prefab_base(&variant).map(|a| a.url), Some(url.clone()));
+    let v_inst = ctx.instantiate_prefab(&variant, Some(scene_root), None).unwrap();
+    let vcid = ctx.scene.node(v_inst).unwrap().component("cc.Sprite").unwrap().id;
+    // Override in the variant: the base file stays as it was.
+    let base_text = files.0.borrow()[&url].clone();
+    ctx.execute(Box::new(cocos_editor_rs::application::commands::SetProperty::new(v_inst, vcid, "trim", Value::Bool(false))));
+    ctx.apply_prefab(v_inst);
+    assert_eq!(files.0.borrow()[&url], base_text, "applying a variant never touches its base");
+    assert!(files.0.borrow()[&variant].contains("\"trim\""), "the variant stores the override");
+    assert!(!files.0.borrow()[&variant].contains("grayscale"), "and nothing else");
+    // A base change flows into the variant's instances; the variant's own override stays.
+    let bcid = ctx.scene.node(sprite).unwrap().component("cc.Sprite").unwrap().id;
+    ctx.execute(Box::new(cocos_editor_rs::application::commands::SetProperty::new(sprite, bcid, "grayscale", Value::Bool(true))));
+    ctx.apply_prefab(sprite);
+    let vs = ctx.scene.node(v_inst).unwrap().component("cc.Sprite").unwrap().clone();
+    assert_eq!(vs.get("grayscale"), Some(&Value::Bool(true)), "base edit inherited");
+    assert_eq!(vs.get("trim"), Some(&Value::Bool(false)), "variant override kept");
+
+    // An instance with changes saved as a variant: the instance now links to it.
+    let inst = ctx.instantiate_prefab(&url, Some(scene_root), None).unwrap();
+    ctx.execute(Box::new(cocos_editor_rs::application::commands::SetNodeField::new(
+        inst,
+        cocos_editor_rs::application::commands::NodeField::Scale(cocos_editor_rs::domain::Vec3::new(2.0, 2.0, 1.0)),
+    )));
+    let v2 = ctx.create_variant_from_instance(inst, "db://assets").unwrap();
+    let link = ctx.scene.node(inst).unwrap().prefab.clone().unwrap();
+    assert_eq!(ctx.asset(&link.asset).map(|a| a.url.clone()), Some(v2.clone()));
+    assert_eq!(ctx.prefab_overrides(inst), Some(0), "the instance matches its new variant");
+}
+
+#[test]
+fn hot_reload_picks_up_script_edits() {
+    let files = MemAssets::default();
+    files.0.borrow_mut().insert("db://assets/P.ts".into(), "@ccclass('P') export class P extends Component { @property a = 1; }".into());
+    let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(MemScenes::default()), Box::new(files.clone()));
+    ctx.set_script_parser(Box::new(cocos_editor_rs::infrastructure::ts_scripts::TsSchemaParser));
+    ctx.refresh_assets();
+    ctx.poll_project_changes();
+    assert!(ctx.schemas.get("P").unwrap().property("b").is_none());
+    files.0.borrow_mut().insert("db://assets/P.ts".into(), "@ccclass('P') export class P extends Component { @property a = 1; @property b = 'x'; }".into());
+    ctx.poll_project_changes();
+    assert!(ctx.schemas.get("P").unwrap().property("b").is_some(), "new field after the file changed");
+}
+
+#[test]
+fn script_dropped_on_hierarchy_adds_component_or_makes_node() {
+    let files = MemAssets::default();
+    files.0.borrow_mut().insert(
+        "db://assets/Hero.ts".into(),
+        "@ccclass('game.Hero') export class Hero extends Component { @property({ type: Hero }) buddy: Hero | null = null; }".into(),
+    );
+    let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(MemScenes::default()), Box::new(files.clone()));
+    ctx.set_script_parser(Box::new(cocos_editor_rs::infrastructure::ts_scripts::TsSchemaParser));
+    ctx.refresh_assets();
+    assert_eq!(ctx.script_components("db://assets/Hero.ts"), vec!["game.Hero".to_owned()]);
+    // Component-typed field: remembers which class the node must have.
+    assert_eq!(ctx.schemas.get("game.Hero").unwrap().property("buddy").unwrap().component_type.as_deref(), Some("Hero"));
+
+    // Empty space: a new node named after the class, one undo step.
+    let count = ctx.scene.len();
+    let made = ctx.drop_script("db://assets/Hero.ts", None).unwrap();
+    assert_eq!(ctx.scene.node(made).unwrap().name, "Hero");
+    assert!(ctx.scene.node(made).unwrap().component("game.Hero").is_some());
+    ctx.undo();
+    assert_eq!(ctx.scene.len(), count);
+
+    // On a node: the component is added to it.
+    let made = ctx.drop_script("db://assets/Hero.ts", None).unwrap();
+    let other = ctx.drop_script("db://assets/Hero.ts", None).unwrap();
+    assert_ne!(made, other);
+    ctx.drop_script("db://assets/Hero.ts", Some(made));
+    assert_eq!(ctx.scene.node(made).unwrap().components.iter().filter(|c| c.type_id == "game.Hero").count(), 2);
+}

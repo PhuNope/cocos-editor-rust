@@ -1,0 +1,26 @@
+[package]
+name = "cocos_editor_rs"
+version = "0.1.0"
+edition = "2024"
+default-run = "cocos_editor_rs"
+
+# The editor and the shared crate (also used by the Dashboard repository, see docs/REPOS.md).
+[workspace]
+members = [".", "cocos-shared"]
+
+[dependencies]
+cocos-shared = { path = "cocos-shared" }
+eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = "0.30"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

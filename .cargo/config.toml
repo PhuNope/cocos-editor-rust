@@ -1,0 +1,5 @@
+# The GNU Rust toolchain needs GNU dlltool (with its assembler) for crates that link
+# Windows DLLs directly (raw-dylib). rustup's bundled dlltool ships without `as`, so we point
+# at a full MinGW binutils (dlltool finds `as` in its own folder).
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "dlltool=C:/Users/admin/.cargo/mingw-binutils/mingw64/bin/dlltool.exe"]

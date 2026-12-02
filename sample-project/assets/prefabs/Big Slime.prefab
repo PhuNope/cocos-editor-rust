@@ -1,0 +1,34 @@
+{
+  "__type__": "prefab-variant",
+  "base": "787f854e-292a-8bfd-41e5-a48e0117021c",
+  "base_url": "db://assets/prefabs/Slime.prefab",
+  "overrides": {
+    "nodes": {
+      "1": {
+        "name": "Big Slime",
+        "scale": {
+          "x": 2,
+          "y": 2,
+          "z": 1
+        },
+        "components": [
+          {
+            "type": "cc.Sprite",
+            "nth": 0,
+            "props": {
+              "color": {
+                "t": "color",
+                "v": {
+                  "r": 120,
+                  "g": 60,
+                  "b": 160,
+                  "a": 255
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

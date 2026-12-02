@@ -1,0 +1,12 @@
+//! Built-in panels. Each implements `extension::api::Panel` and is registered by the core
+//! extension, exactly like panels from other extensions.
+
+pub mod assets;
+pub mod build;
+pub mod console;
+pub mod extensions;
+pub mod game;
+pub mod hierarchy;
+pub mod inspector;
+pub mod scene;
+pub mod settings;

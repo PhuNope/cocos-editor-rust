@@ -1,0 +1,10 @@
+//! Infrastructure layer: files, manifests, embedded data. Implements application ports.
+
+pub mod build;
+pub mod engine;
+pub mod fs_repos;
+pub mod ide;
+pub mod loader;
+pub mod manifest;
+pub mod programs;
+pub mod ts_scripts;

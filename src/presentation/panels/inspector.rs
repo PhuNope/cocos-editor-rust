@@ -1,0 +1,675 @@
+//! Inspector panel: node header and transform, then each component with its custom editors
+//! (header / body / footer slots), "Add Component", and asset inspectors for assets.
+
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
+
+use egui::{RichText, Ui};
+use serde_json::Value as Json;
+
+use crate::application::commands::{Batch, Command, MoveComponent, NodeField, SetComponentEnabled, SetNodeField, SetProperty};
+use crate::application::{EditorContext, Selection};
+use crate::domain::schema::EnumItem;
+use crate::domain::{Component, ComponentId, NodeId, PropertySchema, Value, ValueKind};
+use crate::extension::api::{ComponentView, DrawEnv, Panel, PanelEnv};
+use crate::presentation::theme;
+
+#[derive(Default)]
+pub struct InspectorPanel {
+    pinned: Option<Selection>,
+    add_filter: String,
+    /// The Add Component search box takes focus on the frame the popup opens.
+    add_focus: bool,
+    component_clipboard: Option<(String, BTreeMap<String, Value>)>,
+    textures: HashMap<String, egui::TextureHandle>,
+    /// Open ScriptableObject assets (url -> data), saved on every edit.
+    scriptables: HashMap<String, crate::domain::scriptable::ScriptableAsset>,
+    /// History version the cache was read at; undo/redo invalidates it.
+    scriptables_version: u64,
+    /// Debug mode (Unity's Inspector "Debug"): raw node data, ids and links.
+    debug: bool,
+    /// (root, history version) -> overrides, so the prefab file isn't read every frame.
+    prefab_overrides: Option<((u64, u64), Option<usize>)>,
+    prefab_base_cache: Option<((u64, u64), Option<String>)>,
+}
+
+fn gesture(parts: impl Hash) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    parts.hash(&mut h);
+    h.finish()
+}
+
+impl Panel for InspectorPanel {
+    fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        let sel = self.pinned.clone().unwrap_or_else(|| env.ctx.selection.current().clone());
+        ui.horizontal(|ui| {
+            if ui.add_enabled(env.ctx.selection.can_go_back(), egui::Button::new("◀")).on_hover_text("Backward selection").clicked() {
+                env.ctx.selection.go_back();
+            }
+            if ui.add_enabled(env.ctx.selection.can_go_forward(), egui::Button::new("▶")).on_hover_text("Forward selection").clicked() {
+                env.ctx.selection.go_forward();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let pinned = self.pinned.is_some();
+                let tip = if pinned { "Inspect any selected object" } else { "Pin to inspect the current object" };
+                if ui.selectable_label(pinned, "📌").on_hover_text(tip).clicked() {
+                    self.pinned = if pinned { None } else { Some(env.ctx.selection.current().clone()) };
+                }
+                ui.toggle_value(&mut self.debug, "Debug").on_hover_text("Show raw data, ids and prefab links");
+            });
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match sel {
+            Selection::None => {
+                ui.add_space(20.0);
+                ui.vertical_centered(|ui| ui.label(RichText::new("Select a node or an asset to inspect it").weak()));
+            }
+            Selection::Nodes(nodes) => {
+                let nodes: Vec<NodeId> = nodes.into_iter().filter(|n| env.ctx.scene.contains(*n)).collect();
+                if !nodes.is_empty() {
+                    self.node_ui(ui, env, &nodes);
+                }
+            }
+            Selection::Asset(url) => self.asset_ui(ui, env, &url),
+        });
+    }
+}
+
+impl InspectorPanel {
+    fn node_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv, nodes: &[NodeId]) {
+        let first = env.ctx.scene.node(nodes[0]).cloned().expect("filtered");
+        let is_root = first.id == env.ctx.scene.root;
+        // Header: active toggle + name.
+        ui.horizontal(|ui| {
+            let mut active = first.active;
+            if !is_root && ui.checkbox(&mut active, "").on_hover_text("Enable or disable node").changed() {
+                let cmds = nodes.iter().map(|n| Box::new(SetNodeField::new(*n, NodeField::Active(active))) as Box<dyn Command>).collect();
+                env.ctx.execute(Box::new(Batch::new("Toggle active", cmds)));
+            }
+            let mut name = first.name.clone();
+            let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
+            if r.changed() && nodes.len() == 1 {
+                env.ctx.execute_gesture(Box::new(SetNodeField::new(first.id, NodeField::Name(name))), Some(gesture(("name", first.id))));
+            }
+        });
+        if nodes.len() > 1 {
+            ui.label(RichText::new(format!("{} nodes selected — edits apply to all of them", nodes.len())).weak());
+        }
+        if let Some(root) = env.ctx.prefab_root_of(first.id) {
+            self.prefab_bar(ui, env, root);
+        }
+        if is_root {
+            ui.label(RichText::new("Scene root").weak());
+            return;
+        }
+
+        // Node section: transform and layer, drawn with the same drawers as components.
+        let draw_env = DrawEnv { assets: &env.ctx.assets, asset_types: &env.ctx.asset_types, scene: &env.ctx.scene, label_width: env.ctx.profile.theme.label_width, schemas: &env.ctx.schemas, reg: env.reg };
+        let mut node_edits: Vec<NodeField> = Vec::new();
+        egui::CollapsingHeader::new(RichText::new("Node").strong()).default_open(true).show(ui, |ui| {
+            let vec_prop = |name: &str| PropertySchema { step: Some(1.0), ..schema(name, ValueKind::Vec3) };
+            let mut pos = Value::Vec3(first.position);
+            if env.reg.draw_property(ui, &vec_prop("position"), &mut pos, &draw_env)
+                && let Value::Vec3(v) = pos
+            {
+                node_edits.push(NodeField::Position(v));
+            }
+            let mut rot = Value::Vec3(first.rotation);
+            if env.reg.draw_property(ui, &PropertySchema { unit: Some("°".into()), ..vec_prop("rotation") }, &mut rot, &draw_env)
+                && let Value::Vec3(v) = rot
+            {
+                node_edits.push(NodeField::Rotation(v));
+            }
+            let mut sc = Value::Vec3(first.scale);
+            if env.reg.draw_property(ui, &PropertySchema { step: Some(0.01), ..schema("scale", ValueKind::Vec3) }, &mut sc, &draw_env)
+                && let Value::Vec3(v) = sc
+            {
+                node_edits.push(NodeField::Scale(v));
+            }
+            let layers = PropertySchema {
+                // Layers come from Project Settings.
+                enum_list: env.ctx.profile.project.layers.iter().map(|l| EnumItem { name: l.name.clone(), value: l.value }).collect(),
+                ..schema("layer", ValueKind::Enum)
+            };
+            let mut layer = Value::Enum(first.layer);
+            if env.reg.draw_property(ui, &layers, &mut layer, &draw_env)
+                && let Value::Enum(l) = layer
+            {
+                node_edits.push(NodeField::Layer(l));
+            }
+            // Tag (Project Settings > Tags).
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() * draw_env.label_width).clamp(60.0, 220.0);
+                ui.allocate_ui_with_layout(egui::vec2(w, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(w);
+                    ui.label("Tag");
+                });
+                let mut tag = first.tag.clone();
+                egui::ComboBox::from_id_salt("node-tag")
+                    .selected_text(if tag.is_empty() { "Untagged".to_owned() } else { tag.clone() })
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut tag, String::new(), "Untagged");
+                        for t in &env.ctx.profile.project.tags {
+                            ui.selectable_value(&mut tag, t.clone(), t);
+                        }
+                    });
+                if tag != first.tag {
+                    node_edits.push(NodeField::Tag(tag));
+                }
+            });
+        });
+        for e in node_edits {
+            let slot = format!("{e:?}").split('(').next().unwrap_or_default().to_owned();
+            let cmds = nodes.iter().map(|n| Box::new(SetNodeField::new(*n, e.clone())) as Box<dyn Command>).collect();
+            env.ctx.execute_gesture(Box::new(Batch::new("Edit transform", cmds)), Some(gesture((slot, nodes))));
+        }
+
+        // Components.
+        let comps = first.components.clone();
+        for (idx, comp) in comps.iter().enumerate() {
+            ui.push_id(comp.id.0, |ui| self.component_ui(ui, env, nodes, &first.id, comp, idx, comps.len()));
+        }
+
+        ui.add_space(8.0);
+        ui.vertical_centered(|ui| {
+            let btn = ui.add(egui::Button::new(RichText::new("Add Component").strong()).min_size(egui::vec2(ui.available_width().clamp(160.0, 260.0), 24.0)));
+            if btn.clicked() {
+                self.add_filter.clear();
+                self.add_focus = true;
+            }
+            // Clicks inside (the search box, category headers) keep it open; only a click
+            // elsewhere, Escape or a choice closes it.
+            let popup_id = egui::Popup::default_response_id(&btn);
+            let chosen = egui::Popup::from_toggle_button_response(&btn)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .width(btn.rect.width().max(260.0))
+                .show(|ui| self.add_component_menu(ui, env.ctx, nodes))
+                .is_some_and(|r| r.inner);
+            if chosen {
+                egui::Popup::close_id(ui.ctx(), popup_id);
+            }
+        });
+        if self.debug {
+            egui::CollapsingHeader::new(RichText::new("Debug").strong()).default_open(true).show(ui, |ui| {
+                ui.label(RichText::new(format!("node id {}   parent {:?}", first.id.0, first.parent.map(|p| p.0))).monospace().small());
+                if let Some(l) = &first.prefab {
+                    ui.label(RichText::new(format!("prefab {} (file id {}, root {})", l.url, l.file_id, l.root)).monospace().small());
+                }
+                let mut raw = serde_json::to_string_pretty(env.ctx.scene.node(first.id).expect("exists")).unwrap_or_default();
+                ui.add(egui::TextEdit::multiline(&mut raw).code_editor().desired_width(f32::INFINITY).interactive(false));
+            });
+        }
+        ui.add_space(12.0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn component_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv, nodes: &[NodeId], node_id: &NodeId, comp: &Component, idx: usize, count: usize) {
+        let schema = env.ctx.schemas.get(&comp.type_id).cloned();
+        let title = schema.as_ref().map(|s| s.label()).unwrap_or_else(|| comp.type_id.clone());
+        let pal = theme::palette(ui);
+        let id = ui.make_persistent_id(("comp", comp.id.0));
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        let header = ui.horizontal(|ui| {
+            state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+            let mut enabled = comp.enabled;
+            if ui.checkbox(&mut enabled, "").on_hover_text("Enable or disable component").changed() {
+                env.ctx.execute(Box::new(SetComponentEnabled { node: *node_id, component: comp.id, enabled }));
+            }
+            let t = if schema.is_none() { RichText::new(format!("{title} (missing script)")).color(pal.warn) } else { RichText::new(title).strong() };
+            if ui.add(egui::Label::new(t).sense(egui::Sense::click())).clicked() {
+                state.toggle(ui);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button("⚙", |ui| self.component_menu(ui, env.ctx, *node_id, comp, idx, count, schema.as_ref().and_then(|s| s.help.clone())));
+                if let Some(s) = &schema
+                    && !s.source.is_empty()
+                    && s.source != "builtin"
+                {
+                    ui.label(RichText::new(&s.source).small().weak()).on_hover_text("Declared by this extension");
+                }
+            });
+        });
+        let _ = header;
+        state.show_body_unindented(ui, |ui| {
+            let editors = env.reg.editors_for(&comp.type_id).to_vec();
+            let (edits, posts, writes) = {
+            let ctx_ref: &EditorContext = env.ctx;
+            let interp = |s: &str| ctx_ref.interpolate(s);
+            let mut view = ComponentView {
+                node: ctx_ref.scene.node(*node_id).expect("exists"),
+                component: comp,
+                schema: schema.as_ref(),
+                env: DrawEnv { assets: &ctx_ref.assets, asset_types: &ctx_ref.asset_types, scene: &ctx_ref.scene, label_width: ctx_ref.profile.theme.label_width, schemas: &ctx_ref.schemas, reg: env.reg },
+                reg: env.reg,
+                edits: Vec::new(),
+                posts: Vec::new(),
+                store_writes: Vec::new(),
+                store: &ctx_ref.store,
+                interpolate: &interp,
+            };
+            ui.indent("body", |ui| {
+                for (_, e) in &editors {
+                    e.header(ui, &mut view);
+                }
+                let custom = editors.iter().rev().any(|(_, e)| e.body(ui, &mut view));
+                if !custom {
+                    match &schema {
+                        Some(s) => {
+                            let mut current_group: Option<String> = None;
+                            for p in s.ordered_properties() {
+                                if p.group != current_group {
+                                    if let Some(g) = &p.group {
+                                        ui.add_space(2.0);
+                                        ui.label(RichText::new(g).small().color(pal.text_weak));
+                                    }
+                                    current_group = p.group.clone();
+                                }
+                                view.property(ui, &p.name);
+                            }
+                            if s.properties.is_empty() {
+                                ui.label(RichText::new("No editable properties").weak());
+                            }
+                        }
+                        None => {
+                            for (k, v) in &comp.props {
+                                ui.label(format!("{k}: {}", v.to_json()));
+                            }
+                        }
+                    }
+                }
+                for (_, e) in &editors {
+                    e.footer(ui, &mut view);
+                }
+            });
+            (view.edits, view.posts, view.store_writes)
+            };
+            // Apply after drawing: one command per property, across the whole selection.
+            for (prop, value) in edits {
+                let mut cmds: Vec<Box<dyn Command>> = Vec::new();
+                for n in nodes {
+                    let target = if n == node_id { Some(comp.id) } else { env.ctx.scene.node(*n).and_then(|x| x.component(&comp.type_id)).map(|c| c.id) };
+                    if let Some(cid) = target {
+                        cmds.push(Box::new(SetProperty::new(*n, cid, &prop, value.clone())));
+                    }
+                }
+                let g = gesture((comp.id, &prop, nodes));
+                env.ctx.execute_gesture(Box::new(Batch::new(&format!("Set {prop}"), cmds)), Some(g));
+            }
+            for (k, v) in writes {
+                env.ctx.store_set(&k, v);
+            }
+            for (m, a) in posts {
+                let args = if a.is_null() { serde_json::json!({ "node": node_id.0, "component": comp.id.0 }) } else { a };
+                env.ctx.post(&m, args);
+            }
+        });
+        ui.separator();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn component_menu(&mut self, ui: &mut Ui, ctx: &mut EditorContext, node: NodeId, comp: &Component, idx: usize, count: usize, help: Option<String>) {
+        if ui.button("Remove").clicked() {
+            ctx.remove_component(node, comp.id);
+            ui.close();
+        }
+        if ui.button("Reset").clicked() {
+            let defaults = ctx.schemas.get(&comp.type_id).map(|s| s.default_props()).unwrap_or_default();
+            let cmds = defaults.into_iter().map(|(k, v)| Box::new(SetProperty::new(node, comp.id, &k, v)) as Box<dyn Command>).collect();
+            ctx.execute(Box::new(Batch::new("Reset component", cmds)));
+            ui.close();
+        }
+        ui.separator();
+        if ui.add_enabled(idx > 0, egui::Button::new("Move Up")).clicked() {
+            ctx.execute(Box::new(MoveComponent::new(node, comp.id, -1)));
+            ui.close();
+        }
+        if ui.add_enabled(idx + 1 < count, egui::Button::new("Move Down")).clicked() {
+            ctx.execute(Box::new(MoveComponent::new(node, comp.id, 1)));
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Copy Component").clicked() {
+            self.component_clipboard = Some((comp.type_id.clone(), comp.props.clone()));
+            ui.close();
+        }
+        let can_paste = self.component_clipboard.as_ref().is_some_and(|(t, _)| *t == comp.type_id);
+        if ui.add_enabled(can_paste, egui::Button::new("Paste Component Values")).clicked() {
+            if let Some((_, props)) = &self.component_clipboard {
+                let cmds = props.iter().map(|(k, v)| Box::new(SetProperty::new(node, comp.id, k, v.clone())) as Box<dyn Command>).collect();
+                ctx.execute(Box::new(Batch::new("Paste component values", cmds)));
+            }
+            ui.close();
+        }
+        if ui.add_enabled(self.component_clipboard.is_some(), egui::Button::new("Paste Component As New")).clicked() {
+            if let Some((t, props)) = self.component_clipboard.clone() {
+                let cid = ComponentId(ctx.scene.alloc_id());
+                ctx.execute(Box::new(crate::application::commands::AddComponent {
+                    node,
+                    component: Component { id: cid, type_id: t, enabled: true, props },
+                }));
+            }
+            ui.close();
+        }
+        if let Some(h) = help {
+            ui.separator();
+            ui.hyperlink_to("Help Document", h);
+        }
+    }
+
+    /// Searchable component list (Unity's Add Component window): categories when the search
+    /// is empty, a flat list of matches otherwise; Enter adds the first match. Returns true
+    /// when a component was added.
+    fn add_component_menu(&mut self, ui: &mut Ui, ctx: &mut EditorContext, nodes: &[NodeId]) -> bool {
+        let pal = theme::palette(ui);
+        let te = ui.add(egui::TextEdit::singleline(&mut self.add_filter).hint_text("Search components").desired_width(f32::INFINITY));
+        if std::mem::take(&mut self.add_focus) {
+            te.request_focus();
+        }
+        let f = self.add_filter.trim().to_lowercase();
+        let mut cats: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for s in ctx.schemas.components() {
+            if s.category == "hidden" {
+                continue;
+            }
+            if !f.is_empty() && !s.label().to_lowercase().contains(&f) && !s.id.to_lowercase().contains(&f) {
+                continue;
+            }
+            cats.entry(if s.category.is_empty() { "Other".into() } else { s.category.clone() }).or_default().push((s.id.clone(), s.label()));
+        }
+        for items in cats.values_mut() {
+            items.sort_by(|a, b| a.1.cmp(&b.1));
+        }
+        let mut chosen = None;
+        if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            chosen = cats.values().flatten().next().map(|(id, _)| id.clone());
+        }
+        ui.separator();
+        egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+            let row = |ui: &mut Ui, id: &str, label: &str, cat: Option<&str>| {
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(rect, 2.0, pal.selection);
+                }
+                let y = rect.center().y;
+                ui.painter().text(egui::pos2(rect.left() + 8.0, y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5), pal.text);
+                if let Some(c) = cat {
+                    ui.painter().text(egui::pos2(rect.right() - 6.0, y), egui::Align2::RIGHT_CENTER, c, egui::FontId::proportional(10.5), pal.text_weak);
+                }
+                resp.on_hover_text(id).clicked()
+            };
+            if cats.is_empty() {
+                ui.label(RichText::new("No component matches").weak());
+            } else if f.is_empty() {
+                for (cat, items) in &cats {
+                    egui::CollapsingHeader::new(RichText::new(cat).strong()).id_salt(("add-cat", cat)).default_open(false).show(ui, |ui| {
+                        for (id, label) in items {
+                            if row(ui, id, label, None) {
+                                chosen = Some(id.clone());
+                            }
+                        }
+                    });
+                }
+            } else {
+                for (cat, items) in &cats {
+                    for (id, label) in items {
+                        if row(ui, id, label, Some(cat)) {
+                            chosen = Some(id.clone());
+                        }
+                    }
+                }
+            }
+        });
+        match chosen {
+            Some(t) => {
+                for n in nodes {
+                    ctx.add_component(*n, &t);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn asset_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv, url: &str) {
+        let Some(asset) = env.ctx.asset(url).cloned() else {
+            ui.label(RichText::new("Asset no longer exists").weak());
+            return;
+        };
+        let label = env.ctx.asset_types.decl(&asset.asset_type).map(|d| d.label.clone()).unwrap_or_else(|| asset.asset_type.clone());
+        ui.heading(&asset.name);
+        egui::Grid::new("asset-info").num_columns(2).striped(true).show(ui, |ui| {
+            for (k, v) in [("Type", label), ("Url", asset.url.clone()), ("Uuid", asset.uuid.clone()), ("Size", format!("{} bytes", asset.size))] {
+                ui.label(RichText::new(k).weak());
+                ui.label(v);
+                ui.end_row();
+            }
+        });
+        ui.separator();
+        let inspectors = env.reg.asset_inspectors.get(&asset.asset_type).cloned().unwrap_or_default();
+        for (_, i) in &inspectors {
+            i.ui(ui, &asset, env.ctx);
+        }
+        match asset.asset_type.as_str() {
+            "scriptable" => self.scriptable_ui(ui, env, &asset.url),
+            "texture" => self.image_preview(ui, env.ctx, &asset.url),
+            "script" | "json" | "text" | "effect" => {
+                if let Ok(t) = env.ctx.assets_repo().read_text(&asset.url) {
+                    egui::CollapsingHeader::new("Preview").default_open(true).show(ui, |ui| {
+                        let mut s = t.chars().take(6000).collect::<String>();
+                        ui.add(egui::TextEdit::multiline(&mut s).code_editor().desired_width(f32::INFINITY).interactive(false));
+                    });
+                }
+            }
+            "prefab" => {
+                if let Some(base) = env.ctx.prefab_base(&asset.url) {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Prefab Variant of").color(egui::Color32::from_rgb(140, 190, 255)));
+                        if ui.link(&base.name).on_hover_text("Locate the base prefab").clicked() {
+                            crate::presentation::ping::ping_asset(ui.ctx(), &base.url);
+                        }
+                    });
+                    if let Ok((_, crate::domain::prefab::PrefabFile::Variant(v))) = env.ctx.prefab_file(&asset.url) {
+                        let o = &v.overrides;
+                        ui.label(RichText::new(format!("{} changed node(s), {} added, {} removed", o.nodes.len(), o.added.len(), o.removed.len())).small().weak());
+                    }
+                    ui.separator();
+                }
+                if let Ok((_, p)) = env.ctx.load_prefab(&asset.url) {
+                    ui.label(format!("{} node(s)", p.nodes.len()));
+                    for n in p.nodes.iter().take(30) {
+                        ui.label(RichText::new(format!("• {}  [{}]", n.name, n.components.iter().map(|c| c.type_id.trim_start_matches("cc.")).collect::<Vec<_>>().join(", "))).small());
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Instantiate in Scene").clicked() {
+                        env.ctx.instantiate_prefab(&asset.url, None, None);
+                    }
+                    if ui.button("Create Variant").on_hover_text("A prefab that inherits this one and keeps only its own changes").clicked()
+                        && let Some(url) = env.ctx.create_prefab_variant(&asset.url, None)
+                    {
+                        env.ctx.selection.set(Selection::Asset(url));
+                    }
+                });
+            }
+            "scene" => {
+                if ui.button("Open Scene").clicked() {
+                    env.ctx.post("open-scene", Json::from(serde_json::json!({ "url": asset.url })));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// ScriptableObject: its fields drawn with the same drawers as components, saved on change.
+    fn scriptable_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv, url: &str) {
+        if env.ctx.history.version() != self.scriptables_version {
+            self.scriptables.clear();
+            self.scriptables_version = env.ctx.history.version();
+        }
+        if !self.scriptables.contains_key(url) {
+            match env.ctx.load_scriptable(url) {
+                Ok(a) => {
+                    self.scriptables.insert(url.to_owned(), a);
+                }
+                Err(e) => {
+                    ui.colored_label(theme::palette(ui).error, e);
+                    return;
+                }
+            }
+        }
+        let mut asset = self.scriptables[url].clone();
+        let Some(schema) = env.ctx.schemas.get(&asset.type_id).cloned() else {
+            ui.colored_label(theme::palette(ui).warn, format!("Type '{}' is not declared by any script or extension", asset.type_id));
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(schema.label()).strong());
+            ui.label(RichText::new(format!("ScriptableObject · {}", schema.source)).small().weak());
+        });
+        ui.separator();
+        let env_draw = DrawEnv { assets: &env.ctx.assets, asset_types: &env.ctx.asset_types, scene: &env.ctx.scene, label_width: env.ctx.profile.theme.label_width, schemas: &env.ctx.schemas, reg: env.reg };
+        let mut changed = false;
+        let mut field = String::new();
+        let mut current_group: Option<String> = None;
+        for p in schema.ordered_properties() {
+            if p.hidden {
+                continue;
+            }
+            crate::extension::api::draw_attributes(ui, p);
+            if let Some(cond) = &p.visible_if
+                && !cond.holds(asset.get(Some(&schema), &cond.property).as_ref())
+            {
+                continue;
+            }
+            if p.group != current_group {
+                if let Some(g) = &p.group {
+                    ui.label(RichText::new(g).small().weak());
+                }
+                current_group = p.group.clone();
+            }
+            let mut v = asset.get(Some(&schema), &p.name).unwrap_or_else(|| p.default_value());
+            let c = ui.add_enabled_ui(!p.readonly, |ui| env.reg.draw_property(ui, p, &mut v, &env_draw)).inner;
+            if c {
+                asset.props.insert(p.name.clone(), v);
+                changed = true;
+                field = p.name.clone();
+            }
+        }
+        if ui.button("Reset to defaults").clicked() {
+            asset.props = schema.default_props();
+            changed = true;
+        }
+        if changed && env.ctx.save_scriptable(url, &asset, Some(gesture(("so", url, &field)))) {
+            self.scriptables.insert(url.to_owned(), asset);
+            self.scriptables_version = env.ctx.history.version();
+        }
+    }
+
+    /// Unity-style prefab bar: which prefab, how many overrides, Select / Apply / Revert / Unlink.
+    fn prefab_bar(&mut self, ui: &mut Ui, env: &mut PanelEnv, root: NodeId) {
+        let key = (root.0, env.ctx.history.version());
+        let overrides = match self.prefab_overrides {
+            Some((k, v)) if k == key => v,
+            _ => {
+                let v = env.ctx.prefab_overrides(root);
+                self.prefab_overrides = Some((key, v));
+                v
+            }
+        };
+        let name = env.ctx.scene.node(root).and_then(|n| n.prefab.as_ref()).map(|l| env.ctx.asset(&l.asset).map(|a| a.name.clone()).unwrap_or_else(|| format!("{} (missing)", l.url))).unwrap_or_default();
+        // Variants say which prefab they inherit (cached with the override count).
+        let base = match &self.prefab_base_cache {
+            Some((k, b)) if *k == key => b.clone(),
+            _ => {
+                let b = env.ctx.scene.node(root).and_then(|n| n.prefab.as_ref()).and_then(|l| env.ctx.prefab_base(&l.asset)).map(|a| a.name);
+                self.prefab_base_cache = Some((key, b.clone()));
+                b
+            }
+        };
+        egui::Frame::new().fill(egui::Color32::from_rgb(34, 52, 78)).inner_margin(4.0).corner_radius(3.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let title = match &base {
+                    Some(b) => format!("Prefab Variant  {name}  (of {b})"),
+                    None => format!("Prefab  {name}"),
+                };
+                ui.label(RichText::new(title).color(egui::Color32::from_rgb(140, 190, 255)));
+                match overrides {
+                    Some(0) => ui.label(RichText::new("no overrides").small().weak()),
+                    Some(n) => ui.label(RichText::new(format!("{n} override(s)")).small().strong()),
+                    None => ui.label(RichText::new("asset missing").small().weak()),
+                };
+            });
+            ui.horizontal(|ui| {
+                if ui.small_button("Select").clicked()
+                    && let Some(l) = env.ctx.scene.node(root).and_then(|n| n.prefab.clone())
+                {
+                    let url = env.ctx.asset(&l.asset).map(|a| a.url.clone()).unwrap_or(l.url);
+                    crate::presentation::ping::ping_asset(ui.ctx(), &url);
+                }
+                if ui.add_enabled(overrides.is_some_and(|n| n > 0), egui::Button::new("Apply").small()).clicked() {
+                    env.ctx.apply_prefab(root);
+                }
+                if ui.add_enabled(overrides.is_some_and(|n| n > 0), egui::Button::new("Revert").small()).clicked() {
+                    env.ctx.revert_prefab(root);
+                }
+                if ui.small_button("Unlink").clicked() {
+                    env.ctx.unlink_prefab(root);
+                }
+            });
+        });
+    }
+
+    fn image_preview(&mut self, ui: &mut Ui, ctx: &EditorContext, url: &str) {
+        if !self.textures.contains_key(url)
+            && let Some(path) = ctx.assets_repo().absolute_path(url)
+            && let Ok(img) = image::open(&path)
+        {
+            let rgba = img.thumbnail(512, 512).to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            self.textures.insert(url.to_owned(), ui.ctx().load_texture(url, ci, egui::TextureOptions::LINEAR));
+        }
+        match self.textures.get(url) {
+            Some(t) => {
+                let s = t.size_vec2();
+                let w = ui.available_width().min(s.x);
+                ui.label(RichText::new(format!("{} × {} px (preview)", s.x, s.y)).weak());
+                ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(w, w * s.y / s.x.max(1.0))));
+            }
+            None => {
+                ui.label(RichText::new("No preview").weak());
+            }
+        }
+    }
+}
+
+fn schema(name: &str, kind: ValueKind) -> PropertySchema {
+    PropertySchema {
+        name: name.into(),
+        kind,
+        default: None,
+        display_name: None,
+        tooltip: None,
+        min: None,
+        max: None,
+        step: None,
+        slide: false,
+        unit: None,
+        multiline: false,
+        enum_list: Vec::new(),
+        asset_type: None,
+        element_kind: None,
+        readonly: false,
+        visible_if: None,
+        group: None,
+        display_order: 0,
+        ui: None,
+        object_type: None,
+        header: None,
+        space: None,
+        hidden: false,
+        component_type: None,
+    }
+}

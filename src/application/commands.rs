@@ -1,0 +1,537 @@
+//! Every change to a scene is a command (Command pattern): it knows how to apply and revert
+//! itself, so the history can undo/redo anything — including commands added by extensions.
+
+use std::any::Any;
+
+use crate::domain::{Component, ComponentId, NodeId, Scene, Subtree, Value, Vec3};
+
+pub type CmdResult = Result<(), String>;
+
+pub trait Command: Any {
+    /// Short text for the Edit menu and the console ("Rename node").
+    fn label(&self) -> String;
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult;
+    fn revert(&mut self, scene: &mut Scene);
+    /// Whether a following command can be folded into this one (continuous drags become one undo step).
+    fn can_merge(&self, _next: &dyn Command) -> bool {
+        false
+    }
+    /// Fold `next` into this command; only called after `can_merge` returned true.
+    fn merge(&mut self, _next: &dyn Command) {}
+    fn as_any(&self) -> &dyn Any;
+}
+
+macro_rules! any_impl {
+    () => {
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    };
+}
+
+/// A transform or header field of a node.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NodeField {
+    Name(String),
+    Active(bool),
+    Position(Vec3),
+    Rotation(Vec3),
+    Scale(Vec3),
+    Layer(i64),
+    Tag(String),
+}
+
+impl NodeField {
+    fn read(&self, n: &crate::domain::Node) -> NodeField {
+        match self {
+            NodeField::Name(_) => NodeField::Name(n.name.clone()),
+            NodeField::Active(_) => NodeField::Active(n.active),
+            NodeField::Position(_) => NodeField::Position(n.position),
+            NodeField::Rotation(_) => NodeField::Rotation(n.rotation),
+            NodeField::Scale(_) => NodeField::Scale(n.scale),
+            NodeField::Layer(_) => NodeField::Layer(n.layer),
+            NodeField::Tag(_) => NodeField::Tag(n.tag.clone()),
+        }
+    }
+
+    fn write(&self, n: &mut crate::domain::Node) {
+        match self.clone() {
+            NodeField::Name(v) => n.name = v,
+            NodeField::Active(v) => n.active = v,
+            NodeField::Position(v) => n.position = v,
+            NodeField::Rotation(v) => n.rotation = v,
+            NodeField::Scale(v) => n.scale = v,
+            NodeField::Layer(v) => n.layer = v,
+            NodeField::Tag(v) => n.tag = v,
+        }
+    }
+
+    fn same_slot(&self, o: &NodeField) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(o)
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            NodeField::Name(_) => "name",
+            NodeField::Active(_) => "active",
+            NodeField::Position(_) => "position",
+            NodeField::Rotation(_) => "rotation",
+            NodeField::Scale(_) => "scale",
+            NodeField::Layer(_) => "layer",
+            NodeField::Tag(_) => "tag",
+        }
+    }
+}
+
+pub struct SetNodeField {
+    pub node: NodeId,
+    pub value: NodeField,
+    old: Option<NodeField>,
+}
+
+impl SetNodeField {
+    pub fn new(node: NodeId, value: NodeField) -> Self {
+        Self { node, value, old: None }
+    }
+}
+
+impl Command for SetNodeField {
+    fn label(&self) -> String {
+        format!("Set node {}", self.value.name())
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        let n = scene.node_mut(self.node).ok_or("node not found")?;
+        if self.old.is_none() {
+            self.old = Some(self.value.read(n));
+        }
+        self.value.write(n);
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        if let (Some(n), Some(old)) = (scene.node_mut(self.node), &self.old) {
+            old.write(n);
+        }
+    }
+    fn can_merge(&self, next: &dyn Command) -> bool {
+        matches!(next.as_any().downcast_ref::<SetNodeField>(),
+            Some(o) if o.node == self.node && o.value.same_slot(&self.value) && !matches!(o.value, NodeField::Active(_)))
+    }
+    fn merge(&mut self, next: &dyn Command) {
+        if let Some(o) = next.as_any().downcast_ref::<SetNodeField>() {
+            self.value = o.value.clone();
+        }
+    }
+    any_impl!();
+}
+
+pub struct SetProperty {
+    pub node: NodeId,
+    pub component: ComponentId,
+    pub property: String,
+    pub value: Value,
+    old: Option<Value>,
+}
+
+impl SetProperty {
+    pub fn new(node: NodeId, component: ComponentId, property: &str, value: Value) -> Self {
+        Self { node, component, property: property.to_owned(), value, old: None }
+    }
+}
+
+impl Command for SetProperty {
+    fn label(&self) -> String {
+        format!("Set {}", self.property)
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        let c = scene
+            .node_mut(self.node)
+            .and_then(|n| n.component_by_id_mut(self.component))
+            .ok_or("component not found")?;
+        let prev = c.props.insert(self.property.clone(), self.value.clone());
+        if self.old.is_none() {
+            self.old = Some(prev.unwrap_or(Value::Null));
+        }
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        if let Some(c) = scene.node_mut(self.node).and_then(|n| n.component_by_id_mut(self.component)) {
+            match &self.old {
+                Some(Value::Null) | None => {
+                    c.props.remove(&self.property);
+                }
+                Some(v) => {
+                    c.props.insert(self.property.clone(), v.clone());
+                }
+            }
+        }
+    }
+    fn can_merge(&self, next: &dyn Command) -> bool {
+        matches!(next.as_any().downcast_ref::<SetProperty>(),
+            Some(o) if o.node == self.node && o.component == self.component && o.property == self.property)
+    }
+    fn merge(&mut self, next: &dyn Command) {
+        if let Some(o) = next.as_any().downcast_ref::<SetProperty>() {
+            self.value = o.value.clone();
+        }
+    }
+    any_impl!();
+}
+
+pub struct SetComponentEnabled {
+    pub node: NodeId,
+    pub component: ComponentId,
+    pub enabled: bool,
+}
+
+impl Command for SetComponentEnabled {
+    fn label(&self) -> String {
+        if self.enabled { "Enable component" } else { "Disable component" }.into()
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        let c = scene.node_mut(self.node).and_then(|n| n.component_by_id_mut(self.component)).ok_or("component not found")?;
+        c.enabled = self.enabled;
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        if let Some(c) = scene.node_mut(self.node).and_then(|n| n.component_by_id_mut(self.component)) {
+            c.enabled = !self.enabled;
+        }
+    }
+    any_impl!();
+}
+
+/// Insert a prepared subtree (create node, paste, duplicate, create from template).
+pub struct InsertSubtree {
+    label: String,
+    tree: Option<Subtree>,
+    pub root: NodeId,
+}
+
+impl InsertSubtree {
+    pub fn new(label: &str, tree: Subtree) -> Self {
+        Self { label: label.to_owned(), root: tree.root, tree: Some(tree) }
+    }
+}
+
+impl Command for InsertSubtree {
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        let tree = self.tree.take().ok_or("nothing to insert")?;
+        scene.insert_subtree(tree).map(|_| ()).map_err(|e| e.to_string())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        self.tree = scene.remove_subtree(self.root).ok();
+    }
+    any_impl!();
+}
+
+pub struct RemoveNode {
+    pub node: NodeId,
+    tree: Option<Subtree>,
+}
+
+impl RemoveNode {
+    pub fn new(node: NodeId) -> Self {
+        Self { node, tree: None }
+    }
+}
+
+impl Command for RemoveNode {
+    fn label(&self) -> String {
+        "Delete node".into()
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        self.tree = Some(scene.remove_subtree(self.node).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        if let Some(t) = self.tree.take() {
+            let _ = scene.insert_subtree(t);
+        }
+    }
+    any_impl!();
+}
+
+pub struct Reparent {
+    pub node: NodeId,
+    pub parent: NodeId,
+    pub index: usize,
+    old: Option<(NodeId, usize)>,
+}
+
+impl Reparent {
+    pub fn new(node: NodeId, parent: NodeId, index: usize) -> Self {
+        Self { node, parent, index, old: None }
+    }
+}
+
+impl Command for Reparent {
+    fn label(&self) -> String {
+        "Move node".into()
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        // Moving within the same parent: removing first shifts later indices down by one.
+        let same = scene.node(self.node).and_then(|n| n.parent) == Some(self.parent);
+        let cur = scene.index_in_parent(self.node).unwrap_or(0);
+        let idx = if same && cur < self.index { self.index - 1 } else { self.index };
+        self.old = Some(scene.reparent(self.node, self.parent, idx).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        if let Some((p, i)) = self.old {
+            let _ = scene.reparent(self.node, p, i);
+        }
+    }
+    any_impl!();
+}
+
+pub struct AddComponent {
+    pub node: NodeId,
+    pub component: Component,
+}
+
+impl Command for AddComponent {
+    fn label(&self) -> String {
+        format!("Add {}", self.component.type_id)
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        let n = scene.node_mut(self.node).ok_or("node not found")?;
+        n.components.push(self.component.clone());
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        if let Some(n) = scene.node_mut(self.node) {
+            n.components.retain(|c| c.id != self.component.id);
+        }
+    }
+    any_impl!();
+}
+
+pub struct RemoveComponent {
+    pub node: NodeId,
+    pub component: ComponentId,
+    removed: Option<(usize, Component)>,
+}
+
+impl RemoveComponent {
+    pub fn new(node: NodeId, component: ComponentId) -> Self {
+        Self { node, component, removed: None }
+    }
+}
+
+impl Command for RemoveComponent {
+    fn label(&self) -> String {
+        "Remove component".into()
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        let n = scene.node_mut(self.node).ok_or("node not found")?;
+        let i = n.components.iter().position(|c| c.id == self.component).ok_or("component not found")?;
+        self.removed = Some((i, n.components.remove(i)));
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        if let (Some(n), Some((i, c))) = (scene.node_mut(self.node), self.removed.take()) {
+            n.components.insert(i.min(n.components.len()), c);
+        }
+    }
+    any_impl!();
+}
+
+pub struct MoveComponent {
+    pub node: NodeId,
+    pub component: ComponentId,
+    pub offset: i32,
+    from: usize,
+}
+
+impl MoveComponent {
+    pub fn new(node: NodeId, component: ComponentId, offset: i32) -> Self {
+        Self { node, component, offset, from: 0 }
+    }
+}
+
+impl Command for MoveComponent {
+    fn label(&self) -> String {
+        if self.offset < 0 { "Move component up" } else { "Move component down" }.into()
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        let n = scene.node_mut(self.node).ok_or("node not found")?;
+        let i = n.components.iter().position(|c| c.id == self.component).ok_or("component not found")?;
+        let to = (i as i32 + self.offset).clamp(0, n.components.len() as i32 - 1) as usize;
+        if to == i {
+            return Err("already at the edge".into());
+        }
+        let c = n.components.remove(i);
+        n.components.insert(to, c);
+        self.from = i;
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        if let Some(n) = scene.node_mut(self.node)
+            && let Some(i) = n.components.iter().position(|c| c.id == self.component)
+        {
+            let c = n.components.remove(i);
+            n.components.insert(self.from.min(n.components.len()), c);
+        }
+    }
+    any_impl!();
+}
+
+/// Several commands as one undo step (multi-selection edits, scripted message actions).
+pub struct Batch {
+    pub label: String,
+    pub items: Vec<Box<dyn Command>>,
+    applied: usize,
+}
+
+impl Batch {
+    pub fn new(label: &str, items: Vec<Box<dyn Command>>) -> Self {
+        Self { label: label.to_owned(), items, applied: 0 }
+    }
+}
+
+impl Command for Batch {
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        self.applied = 0;
+        for c in &mut self.items {
+            if let Err(e) = c.apply(scene) {
+                for done in self.items[..self.applied].iter_mut().rev() {
+                    done.revert(scene);
+                }
+                return Err(e);
+            }
+            self.applied += 1;
+        }
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        for c in self.items[..self.applied].iter_mut().rev() {
+            c.revert(scene);
+        }
+    }
+    fn can_merge(&self, next: &dyn Command) -> bool {
+        match next.as_any().downcast_ref::<Batch>() {
+            Some(o) => o.label == self.label && o.items.len() == self.items.len()
+                && self.items.iter().zip(o.items.iter()).all(|(a, b)| a.can_merge(b.as_ref())),
+            None => false,
+        }
+    }
+    fn merge(&mut self, next: &dyn Command) {
+        if let Some(o) = next.as_any().downcast_ref::<Batch>() {
+            for (a, b) in self.items.iter_mut().zip(o.items.iter()) {
+                a.merge(b.as_ref());
+            }
+        }
+    }
+    any_impl!();
+}
+
+/// Edit of a ScriptableObject asset file. It doesn't touch the scene; it rewrites the file,
+/// so data assets share the one undo history with scene edits.
+pub struct EditDataAsset {
+    repo: std::rc::Rc<dyn crate::application::ports::AssetRepository>,
+    pub url: String,
+    before: crate::domain::scriptable::ScriptableAsset,
+    after: crate::domain::scriptable::ScriptableAsset,
+}
+
+impl EditDataAsset {
+    pub fn new(
+        repo: std::rc::Rc<dyn crate::application::ports::AssetRepository>,
+        url: &str,
+        before: crate::domain::scriptable::ScriptableAsset,
+        after: crate::domain::scriptable::ScriptableAsset,
+    ) -> Self {
+        Self { repo, url: url.to_owned(), before, after }
+    }
+}
+
+impl Command for EditDataAsset {
+    fn label(&self) -> String {
+        format!("Edit {}", self.url.rsplit('/').next().unwrap_or(&self.url))
+    }
+    fn apply(&mut self, _scene: &mut Scene) -> CmdResult {
+        self.repo.write_text(&self.url, &self.after.to_json())
+    }
+    fn revert(&mut self, _scene: &mut Scene) {
+        let _ = self.repo.write_text(&self.url, &self.before.to_json());
+    }
+    fn can_merge(&self, next: &dyn Command) -> bool {
+        matches!(next.as_any().downcast_ref::<EditDataAsset>(), Some(o) if o.url == self.url)
+    }
+    fn merge(&mut self, next: &dyn Command) {
+        if let Some(o) = next.as_any().downcast_ref::<EditDataAsset>() {
+            self.after = o.after.clone();
+        }
+    }
+    any_impl!();
+}
+
+/// Set or clear prefab links on nodes (create prefab, apply, unlink).
+pub struct SetPrefabLinks {
+    pub changes: Vec<(NodeId, Option<crate::domain::prefab::PrefabLink>)>,
+    old: Vec<(NodeId, Option<crate::domain::prefab::PrefabLink>)>,
+    label: String,
+}
+
+impl SetPrefabLinks {
+    pub fn new(label: &str, changes: Vec<(NodeId, Option<crate::domain::prefab::PrefabLink>)>) -> Self {
+        Self { changes, old: Vec::new(), label: label.to_owned() }
+    }
+}
+
+impl Command for SetPrefabLinks {
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        self.old.clear();
+        for (id, link) in &self.changes {
+            let n = scene.node_mut(*id).ok_or("node not found")?;
+            self.old.push((*id, std::mem::replace(&mut n.prefab, link.clone())));
+        }
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        for (id, link) in self.old.iter().rev() {
+            if let Some(n) = scene.node_mut(*id) {
+                n.prefab = link.clone();
+            }
+        }
+    }
+    any_impl!();
+}
+
+/// Rewrite a text asset (prefab file) as an undoable step.
+pub struct WriteAssetText {
+    repo: std::rc::Rc<dyn crate::application::ports::AssetRepository>,
+    pub url: String,
+    before: Option<String>,
+    after: String,
+}
+
+impl WriteAssetText {
+    pub fn new(repo: std::rc::Rc<dyn crate::application::ports::AssetRepository>, url: &str, before: Option<String>, after: String) -> Self {
+        Self { repo, url: url.to_owned(), before, after }
+    }
+}
+
+impl Command for WriteAssetText {
+    fn label(&self) -> String {
+        format!("Write {}", self.url.rsplit('/').next().unwrap_or(&self.url))
+    }
+    fn apply(&mut self, _scene: &mut Scene) -> CmdResult {
+        self.repo.write_text(&self.url, &self.after)
+    }
+    fn revert(&mut self, _scene: &mut Scene) {
+        if let Some(b) = &self.before {
+            let _ = self.repo.write_text(&self.url, b);
+        }
+    }
+    any_impl!();
+}

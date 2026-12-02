@@ -1,0 +1,89 @@
+# Guide for AI agents (and new developers)
+
+Read this, then `docs/HANDOFF.md` (current state), then `docs/ARCHITECTURE.md` (where things
+live). `PLAN.md` is the long feature log. Keep all four current when you change things.
+
+## What this project is
+- A Cocos Creator 3.8–style desktop editor in **Rust (eframe/egui 0.37)**. A separate **Dashboard**
+  program (its own repository, cloned beside this one as `../dashboard`) and a shared crate
+  (`cocos-shared/`, in this repository's Cargo workspace) complete it (`docs/REPOS.md`).
+  The editor and the Dashboard **never depend on each other**; they meet only in `cocos-shared`
+  (engines, engine features, the launch contract, theme). Each crate has its own AGENTS.md.
+- The owner's goals: very strong **custom-editor** support; code that is **SOLID, uses patterns,
+  clean architecture, data driven**; Unity editor features (ScriptableObject, prefabs/variants,
+  Add Component, ObjectField, editor-only folders, custom inspectors...).
+- **The editor is Rust; the game engine stays TypeScript.** The editor reads TS scripts; it never
+  re-implements game logic. Engine-side TS features live in `cocos-shared/engine-features/` (one copy).
+- The owner prefers replies in **Vietnamese** (technical terms stay in English), short and plain.
+
+## Rules (don't break these)
+1. **Layers point inwards**: `domain` ← `application` ← (`infrastructure`, `extension`) ←
+   `presentation`. `domain` has no I/O and no egui. `application` talks to the outside only
+   through traits in `application/ports.rs` (and `build.rs`, `engine.rs`); implementations are in
+   `infrastructure`. The Dashboard follows the same shape in `dashboard/src/`.
+2. **Every scene edit is a `Command`** run through `EditorContext::execute` (undoable; drags merge
+   via gesture keys). Asset writes that must undo use `WriteAssetText` / `EditDataAsset`.
+3. **Features talk by message name** (`ctx.post("open-scene", json)`), routed by `MessageRouter`;
+   panels never call each other.
+4. **Built-in features use the public extension API** (`CoreExtension` registers panels, drawers...
+   exactly like a third-party extension).
+5. **Data first**: components, node templates, menus, shortcuts, settings pages, asset types,
+   layout and theme are JSON (`data/`, `extensions/*/package.json`). Write Rust only for behaviour
+   that can't be data.
+6. Prefer small focused types and traits over flags; new behaviour = new implementation of an
+   existing trait (Open/Closed), not `if` chains in panels.
+7. Change only files inside this repo (the `app/` folder). The custom engine checkout lives
+   beside it (`../engine`) and is managed through the Dashboard / Build Engine, not edited here.
+8. Code both programs need goes into `cocos-shared/`; the Dashboard ↔ editor contract
+   (`cocos-shared/src/contract.rs`: `--project`, `--engine`, `--from-dashboard`, program names,
+   settings folder) changes only together with both programs.
+
+## Commands
+```sh
+cargo build --workspace              # editor, cocos-shared
+cargo test --workspace               # editor 23 unit + 8 editor_flow + 4 ui_drag, shared 3
+cargo run -- --project sample-project --screenshot shots/now.png --select Enemy   # look at it
+cd ../dashboard; cargo run -- --screenshot shots/dash.png                          # the Dashboard repository
+node ../dashboard/tools/make-templates.js "$(pwd)" # regenerate the Dashboard's data/templates.json
+node tools/make-prefabs.js "$(pwd)"               # regenerate sample-project/assets/prefabs/*
+```
+Always build, run the tests, and look at a screenshot after UI changes. `tests/ui_drag.rs`
+drives the **whole editor without a window** (`EditorApp::draw` + `egui::Context::run_ui` +
+synthetic pointer events) — use it to prove an interaction works.
+
+## Toolchain (Windows)
+- Rust stable, GNU host `x86_64-pc-windows-gnu` (no Visual Studio).
+- `.cargo/config.toml` sets `-C dlltool=<MinGW binutils>/dlltool.exe` with an **absolute path of
+  the original machine**. Install MSYS2/MinGW binutils and point it at yours. rustup's bundled
+  dlltool lacks `as.exe`; LLVM's dlltool produced binaries that crash before `main`.
+- Other platforms: delete that file; eframe builds normally.
+
+## Traps we already hit (read before debugging)
+- **egui drag and drop**: `Response::dnd_release_payload::<T>()` *takes the payload before checking
+  its type*. Asking for the wrong type first silently destroys the drag. Always use
+  `presentation::dnd::released::<T>(&resp)`.
+- **Popups**: `ui.menu_button` / `Popup::menu` close on any click, including inside a search box.
+  For popups with inputs use `Popup` with `PopupCloseBehavior::CloseOnClickOutside`
+  (see Add Component, `object_field.rs`).
+- **Missing glyphs**: with `monochrome_emoji_fonts`, glyphs like ⋮ ⋯ ✕ ◈ ＋ render as boxes.
+  Draw icons with shapes (`theme::kebab_menu`, `theme::trash_button`, `theme::tree_arrow`).
+- **egui 0.37 API**: `App::ui(&mut self, ui, frame)`, `egui::Panel::left/top/bottom`,
+  `Popup::*`, `UiBuilder::sense` (a container that senses clicks *before* its children).
+- **Dirty flag**: `History` compares a per-step *state id* with the saved one (not a counter), so
+  undoing back to the saved state is clean.
+- **Prefab variants** resolve by base **uuid**, falling back to `base_url`. Asset uuids are
+  derived from the url (`domain::asset::uuid_for_url`, FNV-1a) — moving a file changes its uuid.
+- **Editor-only folders**: any folder named `editor` (or containing `.editor-only`) is never
+  built. A prefab saved there won't ship.
+- **WebStorm** ignores files over 2.5 MB for code insight; the engine's `cc.d.ts` is 3.3 MB, so
+  "Update API for IDE" raises `idea.max.intellisense.filesize` in JetBrains' `idea.properties`
+  (backup kept). Restart WebStorm after.
+- **Shell editing on Windows**: `sed` on lines with Windows paths in Rust raw strings corrupted
+  them once; prefer exact-text replacements (an editor tool or a small node script).
+- `--screenshot` runs skip IDE-file writing and the saved layout so checks are reproducible.
+
+## How to finish a change
+1. Build with no warnings, `cargo test` green, screenshot looked at.
+2. Update `docs/HANDOFF.md` (state, unverified items, next steps) and tick/add the item in
+   `PLAN.md` with the date. Update `docs/ARCHITECTURE.md` if you added a module or a trait.
+3. Say plainly what you could not verify (e.g. things only a real mouse or WebStorm can show).

@@ -1,0 +1,455 @@
+//! The eframe application and the composition root (where every layer is wired together).
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use egui::{RichText, Ui};
+
+use crate::application::EditorContext;
+use crate::application::messages::{MessageRouter, register_builtin};
+use crate::domain::asset::AssetTypeTable;
+use crate::extension::data_driven::DataExtension;
+use crate::extension::registry::{EditorExtension, Registries, activate_all};
+use crate::infrastructure::fs_repos::{FsAssetRepository, FsSceneRepository, FsSettingsStore, ProjectPaths};
+use crate::infrastructure::loader;
+use crate::presentation::core_extension::CoreExtension;
+use crate::presentation::workbench::Workbench;
+use crate::presentation::{menus, shortcuts, theme};
+
+pub struct ScreenshotJob {
+    pub path: PathBuf,
+    pub frames: u32,
+    pub requested: bool,
+    pub image: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
+}
+
+pub struct EditorApp {
+    ctx: EditorContext,
+    reg: Registries,
+    router: MessageRouter,
+    workbench: Workbench,
+    screenshot: Option<ScreenshotJob>,
+    title: String,
+    /// When the engine folder was last checked for changes.
+    engine_checked: std::time::Instant,
+    /// When the project folder was last checked for outside edits (hot reload).
+    project_checked: std::time::Instant,
+    /// Script editors version last registered.
+    script_editors_applied: u64,
+}
+
+impl EditorApp {
+    /// Composition root: load data, build repositories, activate extensions.
+    pub fn new(egui_ctx: &egui::Context, screenshot: Option<PathBuf>, select: Option<String>, panel: Option<String>, launch: LaunchOptions) -> Self {
+        let mut errors = Vec::new();
+        let profile = loader::load_profile(&mut errors);
+        theme::install(egui_ctx, &profile.theme);
+
+        let manifests = loader::load_manifests(&mut errors);
+        let mut types = AssetTypeTable::default();
+        for m in &manifests {
+            for t in &m.manifest.contributions.asset_types {
+                types.types.retain(|x| x.id != t.id);
+                types.types.push(t.clone());
+            }
+        }
+        let paths = ProjectPaths { root: launch.project.clone().unwrap_or_else(loader::project_root) };
+        let scenes = FsSceneRepository { paths: paths.clone() };
+        let assets = FsAssetRepository { paths: paths.clone(), types, max_entries: 20_000 };
+        let mut ctx = EditorContext::new(profile, Box::new(scenes), Box::new(assets));
+        ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
+        let editor_dir = loader::locate("extensions").and_then(|p| p.parent().map(|x| x.to_path_buf())).unwrap_or_else(|| paths.root.clone());
+        ctx.set_engine_tools(Box::new(crate::infrastructure::engine::FsEngineTools { project: paths.clone(), editor_dir }));
+        if screenshot.is_none() {
+            ctx.sync_engine_features();
+            // Keep the IDE files current (tsconfig, 'cc' and 'cc/env' declarations).
+            ctx.update_ide_api();
+        }
+        ctx.set_builder(Box::new(crate::infrastructure::build::FsBuilder { paths: paths.clone() }), Box::new(crate::infrastructure::programs::SystemLauncher));
+
+        let mut reg = Registries::default();
+        let mut router = MessageRouter::default();
+        register_builtin(&mut router);
+        let mut exts: Vec<Box<dyn EditorExtension>> = vec![Box::new(CoreExtension)];
+        exts.extend(manifests.into_iter().map(|m| Box::new(DataExtension { loaded: m }) as Box<dyn EditorExtension>));
+        activate_all(&exts, &mut reg, &mut router, &mut ctx);
+        // Saved preferences, project settings and shortcut overrides apply over the defaults.
+        ctx.load_settings();
+        launch.apply(&mut ctx);
+        theme::install(egui_ctx, &ctx.profile.theme);
+        for e in errors {
+            ctx.console.error(e);
+        }
+        ctx.store_set("__messages", serde_json::to_value(router.listing()).unwrap_or_default());
+
+        ctx.set_script_parser(Box::new(crate::infrastructure::ts_scripts::TsSchemaParser));
+        ctx.refresh_assets();
+        let first_scene = ctx.assets.iter().find(|a| a.asset_type == "scene").map(|a| a.url.clone());
+        match first_scene {
+            Some(u) => ctx.open_scene(&u),
+            None => seed_sample_scene(&mut ctx),
+        }
+        if let Some(name) = select.as_deref().filter(|s| s.starts_with("db://")) {
+            ctx.selection.set(crate::application::Selection::Asset(name.to_owned()));
+        } else if let Some(name) = select {
+            match ctx.scene.nodes().find(|n| n.name == name).map(|n| n.id) {
+                Some(id) => ctx.selection.select_node(id),
+                None => ctx.console.warn(format!("--select: no node named {name}")),
+            }
+        }
+        let title = format!("Cocos-style Editor (Rust) — {}", ctx.assets_repo().root_label());
+        if let Some(p) = panel {
+            ctx.ui_requests.push(crate::application::UiRequest::OpenPanel(p));
+        }
+        let mut workbench = Workbench::new(loader::load_layout());
+        if screenshot.is_none()
+            && let Some(saved) = ctx.load_layout_setting()
+        {
+            workbench.restore(&saved);
+        }
+        let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
+        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), script_editors_applied: u64::MAX }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui) {
+        let pal = theme::palette(ui);
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            let scene = self.ctx.scene_url.clone().unwrap_or_else(|| "unsaved scene".into());
+            let dirty = if self.ctx.history.is_dirty() { " ●" } else { "" };
+            ui.label(RichText::new(format!("{}{dirty}", scene.trim_start_matches("db://assets/"))).color(pal.text));
+            ui.separator();
+            if ui.add_enabled(self.ctx.history.can_undo(), egui::Button::new("⟲ Undo")).on_hover_text("Undo (Ctrl+Z)").clicked() {
+                self.ctx.post("undo", serde_json::Value::Null);
+            }
+            if ui.add_enabled(self.ctx.history.can_redo(), egui::Button::new("⟳ Redo")).on_hover_text("Redo (Ctrl+Shift+Z)").clicked() {
+                self.ctx.post("redo", serde_json::Value::Null);
+            }
+            if ui.button("💾 Save").on_hover_text("Save scene (Ctrl+S)").clicked() {
+                self.ctx.post("save-scene", serde_json::Value::Null);
+            }
+            ui.separator();
+            // Preview target (kept in preferences) + Play, like the original's preview button.
+            let mut target = self.ctx.store_get("previewTarget").as_str().unwrap_or("editor").to_owned();
+            egui::ComboBox::from_id_salt("preview-target")
+                .selected_text(if target == "browser" { "Browser" } else { "Editor" })
+                .width(80.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut target, "editor".to_owned(), "Editor").on_hover_text("Game panel inside the editor");
+                    ui.selectable_value(&mut target, "browser".to_owned(), "Browser").on_hover_text("Build a preview and open it in the web browser");
+                });
+            if self.ctx.store_get("previewTarget").as_str() != Some(target.as_str()) {
+                self.ctx.store_set("previewTarget", serde_json::Value::from(target.clone()));
+                self.ctx.save_settings(crate::application::settings::SettingsScope::Preferences);
+            }
+            let playing = self.ctx.playing && target == "editor";
+            let play = egui::Button::new(if playing { "⏹" } else { "▶" }).selected(playing);
+            if ui.add(play).on_hover_text("Preview (Ctrl+P)").clicked() {
+                self.ctx.post("preview", serde_json::json!({ "target": target }));
+            }
+            if ui.button("⚙ Build").on_hover_text("Build (Ctrl+Shift+B)").clicked() {
+                self.ctx.post("open-panel", serde_json::json!({ "panel": "build" }));
+            }
+            ui.separator();
+            self.engine_button(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(format!("{} extensions", self.reg.extensions.len())).color(pal.text_weak).small());
+            });
+        });
+    }
+
+    /// Compile Engine: highlighted when the engine's sources changed since the last compile.
+    fn engine_button(&mut self, ui: &mut Ui) {
+        use crate::application::engine::EngineKind;
+        let pal = theme::palette(ui);
+        let info = &self.ctx.engine_info;
+        let busy = self.ctx.engine_job().is_some();
+        let where_ = info.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "not found".into());
+        let (label, tip) = match (busy, info.kind, info.changed) {
+            (true, _, _) => ("⏳ Engine…".to_owned(), "An engine job is running (see Console)".to_owned()),
+            (false, EngineKind::Custom, true) => ("⚠ Build Engine".to_owned(), format!("The engine changed since it was last compiled.\nCompile it and update the IDE API.\n{where_}")),
+            (false, EngineKind::Custom, false) => ("🔧 Build Engine".to_owned(), format!("Custom engine {} {}\n{where_}", info.name, info.version)),
+            (false, EngineKind::Builtin, _) => ("🔧 Engine".to_owned(), format!("Cocos Creator built-in engine {}\n{where_}\nClick to update the IDE API. Change or customise the engine in the Dashboard.", info.version)),
+            (false, EngineKind::Missing, _) => ("🔧 Engine".to_owned(), "No engine found. Choose one for this project in the Dashboard.".to_owned()),
+        };
+        let mut b = egui::Button::new(if info.changed && !busy { RichText::new(label).color(pal.warn) } else { RichText::new(label) });
+        if info.changed && !busy {
+            b = b.stroke(egui::Stroke::new(1.0, pal.warn));
+        }
+        let r = ui.add_enabled(!busy, b).on_hover_text(tip);
+        if r.clicked() {
+            self.ctx.post("compile-engine", serde_json::Value::Null);
+        }
+        r.context_menu(|ui| {
+            for (label, msg) in [("Compile Engine", "compile-engine"), ("Update API for IDE", "update-ide-api"), ("Open Engine Folder", "open-engine-folder")] {
+                if ui.button(label).clicked() {
+                    self.ctx.post(msg, serde_json::Value::Null);
+                    ui.close();
+                }
+            }
+        });
+        if busy {
+            ui.add(egui::Spinner::new());
+        }
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui) {
+        let pal = theme::palette(ui);
+        ui.horizontal(|ui| {
+            let c = &self.ctx;
+            ui.label(RichText::new(format!("Nodes: {}", c.scene.len().saturating_sub(1))).small().color(pal.text_weak));
+            ui.label(RichText::new(format!("Selected: {}", c.selection.nodes().len())).small().color(pal.text_weak));
+            if let Some(l) = c.history.undo_label() {
+                ui.label(RichText::new(format!("Last: {l}")).small().color(pal.text_weak));
+            }
+            let errors = c.console.count(crate::application::console::LogLevel::Error);
+            let warns = c.console.count(crate::application::console::LogLevel::Warn);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).small().color(pal.text_weak));
+                if errors > 0 {
+                    ui.label(RichText::new(format!("✖ {errors}")).small().color(pal.error));
+                }
+                if warns > 0 {
+                    ui.label(RichText::new(format!("⚠ {warns}")).small().color(pal.warn));
+                }
+                if let Some(last) = c.console.entries().last() {
+                    ui.label(RichText::new(&last.text).small().color(pal.text_weak));
+                }
+            });
+        });
+    }
+
+    fn drive_screenshot(&mut self, ctx: &egui::Context) {
+        let Some(job) = &mut self.screenshot else { return };
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        ctx.request_repaint();
+        job.frames += 1;
+        if job.frames >= 120 && !job.requested {
+            job.requested = true;
+            let slot = job.image.clone();
+            ctx.request_screenshot(move |img| {
+                if let Ok(mut s) = slot.lock() {
+                    *s = Some(img);
+                }
+            });
+        }
+        let taken = job.image.lock().ok().and_then(|mut s| s.take());
+        if let Some(img) = taken {
+            let [w, h] = img.size;
+            let bytes: Vec<u8> = img.pixels.iter().flat_map(|p| p.to_array()).collect();
+            if let Some(dir) = job.path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            match image::save_buffer(&job.path, &bytes, w as u32, h as u32, image::ExtendedColorType::Rgba8) {
+                Ok(()) => println!("saved screenshot to {}", job.path.display()),
+                Err(e) => eprintln!("could not save screenshot: {e}"),
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // Safety net: never hang if the screenshot never arrives.
+        if job.frames > 1200 {
+            eprintln!("screenshot timed out");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+impl eframe::App for EditorApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl EditorApp {
+    /// The editor's state (UI tests check what an interaction did).
+    pub fn context(&self) -> &EditorContext {
+        &self.ctx
+    }
+
+    /// One frame of the whole editor (eframe calls it; UI tests drive it without a window).
+    pub fn draw(&mut self, ui: &mut Ui) {
+        let ectx = ui.ctx().clone();
+        self.drive_screenshot(&ectx);
+        let dirty = if self.ctx.history.is_dirty() { " *" } else { "" };
+        ectx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{}{dirty}", self.title)));
+
+        let pal = theme::palette(ui);
+        egui::Panel::top("menubar").frame(egui::Frame::new().fill(pal.fill_emphasis).inner_margin(egui::Margin::symmetric(4, 2))).show(ui, |ui| {
+            menus::menu_bar(ui, &mut self.ctx, &self.reg);
+        });
+        egui::Panel::top("toolbar").frame(egui::Frame::new().fill(pal.fill_important).inner_margin(egui::Margin::symmetric(4, 3))).show(ui, |ui| self.toolbar(ui));
+        egui::Panel::bottom("status").frame(egui::Frame::new().fill(pal.fill_emphasis).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| self.status_bar(ui));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.border)).show(ui, |ui| {
+            self.workbench.show(ui, &mut self.ctx, &self.reg);
+        });
+
+        shortcuts::process(&ectx, self.workbench.focused.as_deref(), &mut self.ctx);
+        // Hot reload: notice scripts and files changed outside the editor.
+        if self.screenshot.is_none() && self.project_checked.elapsed() > std::time::Duration::from_secs(2) && !ectx.input(|i| i.pointer.any_down()) {
+            self.project_checked = std::time::Instant::now();
+            self.ctx.poll_project_changes();
+            ectx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
+        if self.ctx.script_editors_version != self.script_editors_applied {
+            self.script_editors_applied = self.ctx.script_editors_version;
+            crate::extension::data_driven::apply_script_editors(&mut self.reg, &mut self.router, &mut self.ctx);
+        }
+        if let Some(n) = crate::presentation::ping::take_select_request(&ectx)
+            && self.ctx.scene.contains(n)
+        {
+            self.ctx.selection.select_node(n);
+        }
+        self.router.pump(&mut self.ctx);
+        // Engine jobs report into the console; notice engine edits every few seconds.
+        if self.ctx.poll_engine_job() {
+            ectx.request_repaint_after(std::time::Duration::from_millis(100));
+        } else if self.screenshot.is_none() && self.engine_checked.elapsed() > std::time::Duration::from_secs(3) {
+            self.engine_checked = std::time::Instant::now();
+            self.ctx.refresh_engine();
+            ectx.request_repaint_after(std::time::Duration::from_secs(3));
+        }
+        self.workbench.handle_requests(&mut self.ctx, &self.reg);
+        // Save the layout once a drag or resize has finished.
+        if self.workbench.dirty && self.screenshot.is_none() && !ectx.input(|i| i.pointer.any_down()) {
+            self.workbench.dirty = false;
+            let json = self.workbench.to_json();
+            self.ctx.save_setting_value(crate::application::settings::SettingsScope::Layout, &json);
+        }
+    }
+}
+
+/// First run: build a small starter scene from the node templates and save it.
+fn seed_sample_scene(ctx: &mut EditorContext) {
+    use crate::application::commands::{NodeField, SetNodeField, SetProperty};
+    use crate::domain::{Color, Value, Vec2, Vec3};
+    ctx.new_scene();
+    ctx.scene.name = "main".into();
+    let set_prop = |ctx: &mut EditorContext, node, comp: &str, prop: &str, v: Value| {
+        if let Some(cid) = ctx.scene.node(node).and_then(|n| n.component(comp)).map(|c| c.id) {
+            ctx.execute(Box::new(SetProperty::new(node, cid, prop, v)));
+        }
+    };
+    let canvas = ctx.create_from_template("canvas", Some(ctx.scene.root));
+    if let Some(bg) = ctx.create_from_template("sprite-splash", canvas) {
+        ctx.execute(Box::new(SetNodeField::new(bg, NodeField::Name("Background".into()))));
+        set_prop(ctx, bg, "cc.UITransform", "contentSize", Value::Vec2(Vec2::new(1280.0, 720.0)));
+        set_prop(ctx, bg, "cc.Sprite", "color", Value::Color(Color::rgba(38, 70, 110, 255)));
+    }
+    if let Some(title) = ctx.create_from_template("label", canvas) {
+        ctx.execute(Box::new(SetNodeField::new(title, NodeField::Name("Title".into()))));
+        ctx.execute(Box::new(SetNodeField::new(title, NodeField::Position(Vec3::new(0.0, 180.0, 0.0)))));
+        set_prop(ctx, title, "cc.UITransform", "contentSize", Value::Vec2(Vec2::new(600.0, 80.0)));
+        set_prop(ctx, title, "cc.Label", "string", Value::String("My Game".into()));
+        set_prop(ctx, title, "cc.Label", "fontSize", Value::Float(64.0));
+    }
+    if let Some(b) = ctx.create_from_template("button", canvas) {
+        ctx.execute(Box::new(SetNodeField::new(b, NodeField::Name("PlayButton".into()))));
+        ctx.execute(Box::new(SetNodeField::new(b, NodeField::Position(Vec3::new(0.0, -40.0, 0.0)))));
+        set_prop(ctx, b, "cc.UITransform", "contentSize", Value::Vec2(Vec2::new(220.0, 64.0)));
+        set_prop(ctx, b, "cc.Sprite", "color", Value::Color(Color::rgba(90, 200, 160, 255)));
+        if let Some(lbl) = ctx.scene.node(b).and_then(|n| n.children.first().copied()) {
+            set_prop(ctx, lbl, "cc.Label", "string", Value::String("PLAY".into()));
+            set_prop(ctx, lbl, "cc.Label", "fontSize", Value::Float(28.0));
+            set_prop(ctx, lbl, "cc.UITransform", "contentSize", Value::Vec2(Vec2::new(220.0, 64.0)));
+        }
+    }
+    if let Some(g) = ctx.create_from_template("graphics", canvas) {
+        ctx.execute(Box::new(SetNodeField::new(g, NodeField::Name("Sun".into()))));
+        ctx.execute(Box::new(SetNodeField::new(g, NodeField::Position(Vec3::new(470.0, 230.0, 0.0)))));
+        set_prop(ctx, g, "cc.Graphics", "shape", Value::Enum(1));
+        set_prop(ctx, g, "cc.Graphics", "fillColor", Value::Color(Color::rgba(255, 200, 80, 255)));
+    }
+    if ctx.templates.get("enemy").is_some()
+        && let Some(e) = ctx.create_from_template("enemy", canvas)
+    {
+        ctx.execute(Box::new(SetNodeField::new(e, NodeField::Position(Vec3::new(-380.0, -200.0, 0.0)))));
+    }
+    ctx.selection.clear();
+    ctx.history.clear();
+    ctx.save_scene_as("db://assets/scenes/main.scene");
+}
+
+/// `--update-ide-api`: write the project's IDE files (tsconfig, 'cc' / 'cc/env' declarations)
+/// without opening a window, print what happened and return.
+pub fn update_ide_api_headless() {
+    let mut errors = Vec::new();
+    let profile = loader::load_profile(&mut errors);
+    let launch = LaunchOptions::from_args(&std::env::args().collect::<Vec<_>>());
+    let paths = ProjectPaths { root: launch.project.clone().unwrap_or_else(loader::project_root) };
+    let scenes = FsSceneRepository { paths: paths.clone() };
+    let assets = FsAssetRepository { paths: paths.clone(), types: AssetTypeTable::default(), max_entries: 20_000 };
+    let mut ctx = EditorContext::new(profile, Box::new(scenes), Box::new(assets));
+    ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
+    ctx.load_settings();
+    launch.apply(&mut ctx);
+    let editor_dir = loader::locate("extensions").and_then(|p| p.parent().map(|x| x.to_path_buf())).unwrap_or_else(|| paths.root.clone());
+    ctx.set_engine_tools(Box::new(crate::infrastructure::engine::FsEngineTools { project: paths.clone(), editor_dir }));
+    ctx.update_ide_api();
+    println!("project: {}", paths.root.display());
+    println!("engine: {:?} {:?} (API from built-in: {})", ctx.engine_info.kind, ctx.engine_info.path, ctx.engine_info.api_from_builtin);
+    for e in ctx.console.entries() {
+        println!("[{}] {}", e.level.as_str(), e.text);
+    }
+}
+
+/// What the Dashboard passes when it opens a project: the project folder and its engine.
+#[derive(Clone, Debug, Default)]
+pub struct LaunchOptions {
+    pub project: Option<PathBuf>,
+    pub engine: Option<String>,
+}
+
+impl LaunchOptions {
+    pub fn from_args(args: &[String]) -> Self {
+        // The Dashboard -> editor contract lives in the shared crate.
+        let a = cocos_shared::contract::EditorArgs::parse(args);
+        Self { project: a.project, engine: a.engine.map(|e| e.display().to_string()) }
+    }
+
+    /// The Dashboard decides the engine: it overrides the project's saved one.
+    pub fn apply(&self, ctx: &mut EditorContext) {
+        if let Some(e) = &self.engine {
+            ctx.profile.project.engine_path = e.clone();
+            ctx.refresh_engine();
+        }
+    }
+}
+
+/// Shown when the editor is started directly: projects open from the Dashboard.
+pub struct GateApp;
+
+impl GateApp {
+    /// The Dashboard program: beside the editor, or in a sibling checkout of its repository.
+    pub fn dashboard_exe() -> PathBuf {
+        use cocos_shared::contract::{DASHBOARD_PROGRAM, DASHBOARD_REPO, exe_name, locate_program};
+        locate_program(DASHBOARD_PROGRAM, DASHBOARD_REPO).unwrap_or_else(|| PathBuf::from(exe_name(DASHBOARD_PROGRAM)))
+    }
+}
+
+impl eframe::App for GateApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.add_space(18.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Open projects from the Dashboard").size(18.0).strong());
+                ui.add_space(6.0);
+                ui.label("The Dashboard lists your projects and the engine version each one uses, and starts the editor for you.");
+                ui.add_space(14.0);
+                let exe = Self::dashboard_exe();
+                if ui.add_enabled(exe.is_file(), egui::Button::new(RichText::new("Open Dashboard").strong()).min_size(egui::vec2(160.0, 30.0))).clicked() {
+                    match std::process::Command::new(&exe).spawn() {
+                        Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(e) => eprintln!("can't start the Dashboard: {e}"),
+                    }
+                }
+                if !exe.is_file() {
+                    ui.label(RichText::new(format!("Dashboard not found at {}", exe.display())).small().weak());
+                }
+                if ui.button("Close").clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        });
+    }
+}

@@ -1,0 +1,38 @@
+{
+  "scene": {
+    "is_2d": true,
+    "grid_visible": true,
+    "grid_color": [166, 166, 166, 255],
+    "camera_color": [48, 48, 48, 255],
+    "origin_axis_x_visible": true,
+    "origin_axis_y_visible": true,
+    "wheel_speed": 0.01,
+    "wander_speed": 10,
+    "camera_fov": 45,
+    "camera_near": 0.01,
+    "camera_far": 10000,
+    "icon_size": 2,
+    "grid_step": 50,
+    "min_zoom": 0.05,
+    "max_zoom": 20,
+    "snap_step": 10
+  },
+  "console": { "font_size": 12, "line_height": 24, "display_date": false, "filter_type": "all", "max_entries": 2000 },
+  "project": { "design_width": 1280, "design_height": 720, "fit_width": true, "fit_height": false },
+  "history": { "limit": 200, "merge_window_ms": 800 },
+  "theme": {
+    "fill": [44, 44, 44],
+    "fill_emphasis": [33, 33, 33],
+    "fill_important": [58, 58, 58],
+    "border": [20, 20, 20],
+    "text": [204, 204, 204],
+    "text_weak": [140, 140, 140],
+    "focus": [36, 145, 230],
+    "warn": [233, 187, 54],
+    "error": [228, 85, 85],
+    "info": [80, 170, 240],
+    "font_size": 12,
+    "tab_height": 24,
+    "label_width": 0.3
+  }
+}

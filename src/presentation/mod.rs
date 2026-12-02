@@ -1,0 +1,13 @@
+//! Presentation layer: egui panels, drawers, menus, the dock workbench and the app shell.
+
+pub mod app;
+pub mod core_extension;
+pub mod dnd;
+pub mod drawers;
+pub mod menus;
+pub mod object_field;
+pub mod panels;
+pub mod ping;
+pub mod shortcuts;
+pub mod theme;
+pub mod workbench;

@@ -1,0 +1,630 @@
+//! Scene panel: a 2D view of the scene (the original's 2D mode) with grid, origin axes,
+//! pan/zoom, click and box selection, and Move / Rotate / Scale / Rect tools.
+//! What each component looks like is up to the registered scene drawers.
+
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+
+use crate::application::commands::{Batch, Command, NodeField, SetNodeField, SetProperty};
+use crate::application::{Selection, UiRequest};
+use crate::domain::{Affine2, NodeId, Value, Vec2, Vec3};
+use crate::extension::api::{Panel, PanelEnv, SceneDraw};
+use crate::presentation::panels::assets::AssetDrag;
+use crate::presentation::theme::{self, c32};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+    Move,
+    Rotate,
+    Scale,
+    Rect,
+}
+
+impl Tool {
+    const ALL: [(Tool, &'static str, &'static str, egui::Key); 4] = [
+        (Tool::Move, "Move", "Move tool (W)", egui::Key::W),
+        (Tool::Rotate, "Rotate", "Rotate tool (E)", egui::Key::E),
+        (Tool::Scale, "Scale", "Scale tool (R)", egui::Key::R),
+        (Tool::Rect, "Rect", "Rect tool (T)", egui::Key::T),
+    ];
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Handle {
+    Free,
+    AxisX,
+    AxisY,
+    Rotate,
+    ScaleX,
+    ScaleY,
+    ScaleXY,
+    Corner(f64, f64),
+}
+
+struct DragState {
+    handle: Handle,
+    start_world: Vec2,
+    nodes: Vec<(NodeId, Vec3, Vec3, Vec3, Option<(crate::domain::ComponentId, Vec2)>)>,
+    pivot_world: Vec2,
+    gesture: u64,
+}
+
+pub struct ScenePanel {
+    pan: egui::Vec2,
+    zoom: f32,
+    tool: Tool,
+    drag: Option<DragState>,
+    box_select: Option<Pos2>,
+    initialized: bool,
+    gesture_counter: u64,
+    show_grid: bool,
+    /// Component types whose gizmos / editor icons are hidden.
+    hidden_gizmos: std::collections::BTreeSet<String>,
+}
+
+impl Default for ScenePanel {
+    fn default() -> Self {
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, hidden_gizmos: Default::default() }
+    }
+}
+
+/// Screen <-> scene mapping for one frame. Scene y goes up, screen y goes down.
+#[derive(Clone, Copy)]
+struct View {
+    center: Pos2,
+    pan: egui::Vec2,
+    zoom: f32,
+}
+
+impl View {
+    fn to_screen(&self, p: Vec2) -> Pos2 {
+        pos2(self.center.x + self.pan.x + p.x as f32 * self.zoom, self.center.y + self.pan.y - p.y as f32 * self.zoom)
+    }
+    fn to_world(&self, s: Pos2) -> Vec2 {
+        Vec2::new(((s.x - self.center.x - self.pan.x) / self.zoom) as f64, (-(s.y - self.center.y - self.pan.y) / self.zoom) as f64)
+    }
+}
+
+impl Panel for ScenePanel {
+    fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        let prof = env.ctx.profile.scene.clone();
+        if !self.initialized {
+            self.show_grid = prof.grid_visible;
+            self.initialized = true;
+            self.frame_all(env, ui.available_rect_before_wrap());
+        }
+        self.toolbar(ui, env);
+        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        let pal = theme::palette(ui);
+        let view = View { center: rect.center(), pan: self.pan, zoom: self.zoom };
+
+        if let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameSelection) {
+            env.ctx.ui_requests.remove(i);
+            self.frame_selection(env, rect);
+        }
+
+        // Background, grid and origin axes (colours from the profile).
+        painter.rect_filled(rect, 0.0, c32(prof.camera_color));
+        if self.show_grid {
+            self.draw_grid(&painter, rect, &view, c32(prof.grid_color), prof.grid_step);
+        }
+        let o = view.to_screen(Vec2::new(0.0, 0.0));
+        if prof.origin_axis_x_visible {
+            painter.line_segment([pos2(rect.left(), o.y), pos2(rect.right(), o.y)], Stroke::new(1.0, Color32::from_rgb(190, 70, 70)));
+        }
+        if prof.origin_axis_y_visible {
+            painter.line_segment([pos2(o.x, rect.top()), pos2(o.x, rect.bottom())], Stroke::new(1.0, Color32::from_rgb(80, 170, 70)));
+        }
+
+        // Content, in hierarchy order (later nodes draw on top).
+        let order: Vec<NodeId> = env.ctx.scene.descendants(env.ctx.scene.root).into_iter().skip(1).collect();
+        let to_screen = |p: Vec2| view.to_screen(p);
+        let ctx_ref = &*env.ctx;
+        let asset_path = |uuid: &str| ctx_ref.asset(uuid).and_then(|a| ctx_ref.assets_repo().absolute_path(&a.url));
+        for id in &order {
+            let Some(node) = env.ctx.scene.node(*id) else { continue };
+            let active = env.ctx.scene.active_in_hierarchy(*id);
+            let selected = env.ctx.selection.is_node_selected(*id);
+            let world = env.ctx.scene.world_affine(*id);
+            for comp in node.components.iter().filter(|c| c.enabled) {
+                for (_, drawer) in env.reg.scene_drawers.get(&comp.type_id).map(Vec::as_slice).unwrap_or(&[]) {
+                    if (drawer.only_when_selected() && !selected) || (!active && !drawer.only_when_selected()) {
+                        continue;
+                    }
+                    if (drawer.only_when_selected() || drawer.editor_only()) && self.hidden_gizmos.contains(&comp.type_id) {
+                        continue;
+                    }
+                    let d = SceneDraw {
+                        node,
+                        component: comp,
+                        schema: env.ctx.schemas.get(&comp.type_id),
+                        world,
+                        to_screen: &to_screen,
+                        zoom: self.zoom,
+                        selected,
+                        active,
+                        asset_path: &asset_path,
+                    };
+                    drawer.draw(&painter, &d);
+                }
+            }
+        }
+
+        // Selection outlines and the transform gizmo.
+        let roots = env.ctx.selected_roots();
+        for id in env.ctx.selection.nodes() {
+            if let Some(c) = self.node_corners(env, *id, &view) {
+                painter.add(egui::Shape::closed_line(c.to_vec(), Stroke::new(1.5, pal.focus)));
+            }
+        }
+        let gizmo_at = roots.first().map(|r| view.to_screen(env.ctx.scene.world_affine(*r).apply(Vec2::new(0.0, 0.0))));
+        if let Some(g) = gizmo_at {
+            self.draw_gizmo(&painter, g, env, roots[0], &view);
+        }
+
+        self.handle_input(ui, &resp, rect, &view, env, gizmo_at, &order);
+
+        // Asset drops: an image becomes a Sprite node at the drop point; scripts attach.
+        if let Some(p) = crate::presentation::dnd::released::<AssetDrag>(&resp)
+            && let Some(pos) = ui.ctx().pointer_interact_pos()
+        {
+            if env.ctx.asset(&p.0).is_some_and(|a| a.asset_type == "script") {
+                // A script on a node adds its component; on empty space it makes a new node.
+                let hit = self.pick(env, &order, pos, &view);
+                env.ctx.drop_script(&p.0, hit);
+            } else {
+                self.drop_asset(env, &p.0, view.to_world(pos));
+            }
+        }
+
+        // Overlay text: zoom and design size.
+        let info = format!("{:.0}%   {}×{}", self.zoom * 100.0, env.ctx.profile.project.design_width, env.ctx.profile.project.design_height);
+        painter.text(rect.right_bottom() - vec2(8.0, 6.0), Align2::RIGHT_BOTTOM, info, FontId::monospace(11.0), pal.text_weak);
+        if env.ctx.scene.len() <= 1 {
+            painter.text(rect.center(), Align2::CENTER_CENTER, "Empty scene — right-click in the Hierarchy to create nodes", FontId::proportional(13.0), pal.text_weak);
+        }
+    }
+}
+
+impl ScenePanel {
+    fn toolbar(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        ui.horizontal(|ui| {
+            for (t, icon, tip, _) in Tool::ALL {
+                if ui.selectable_label(self.tool == t, icon).on_hover_text(tip).clicked() {
+                    self.tool = t;
+                }
+            }
+            ui.separator();
+            ui.label(egui::RichText::new("2D").strong());
+            ui.checkbox(&mut self.show_grid, "Grid");
+            ui.menu_button("Gizmos", |ui| {
+                ui.label(egui::RichText::new("Show gizmos and icons for").small().weak());
+                let types: Vec<String> = env
+                    .reg
+                    .scene_drawers
+                    .iter()
+                    .filter(|(_, ds)| ds.iter().any(|(_, d)| d.only_when_selected() || d.editor_only()))
+                    .map(|(t, _)| t.clone())
+                    .collect();
+                for t in types {
+                    let mut on = !self.hidden_gizmos.contains(&t);
+                    if ui.checkbox(&mut on, t.trim_start_matches("cc.")).changed() {
+                        if on {
+                            self.hidden_gizmos.remove(&t);
+                        } else {
+                            self.hidden_gizmos.insert(t);
+                        }
+                    }
+                }
+            });
+            ui.separator();
+            if ui.button("Frame").on_hover_text("Frame selected (Alt+Shift+F)").clicked() {
+                env.ctx.ui_requests.push(UiRequest::FrameSelection);
+            }
+            if ui.button("1:1").on_hover_text("Reset zoom").clicked() {
+                self.zoom = 1.0;
+            }
+        });
+        if env.focused && !ui.ctx().egui_wants_keyboard_input() {
+            for (t, _, _, key) in Tool::ALL {
+                if ui.input(|i| i.key_pressed(key) && i.modifiers.is_none()) {
+                    self.tool = t;
+                }
+            }
+        }
+    }
+
+    fn draw_grid(&self, painter: &egui::Painter, rect: Rect, view: &View, color: Color32, base: f32) {
+        // Keep lines 8..80 px apart by switching between 1-5-10 multiples.
+        let mut step = base;
+        while step * self.zoom < 8.0 {
+            step *= 5.0;
+        }
+        while step * self.zoom > 80.0 {
+            step /= 5.0;
+        }
+        let tl = view.to_world(rect.left_top());
+        let br = view.to_world(rect.right_bottom());
+        let minor = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 22);
+        let major = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 55);
+        let s = step as f64;
+        let mut x = (tl.x / s).floor() * s;
+        while x <= br.x {
+            let sx = view.to_screen(Vec2::new(x, 0.0)).x;
+            let c = if ((x / s).round() as i64) % 5 == 0 { major } else { minor };
+            painter.line_segment([pos2(sx, rect.top()), pos2(sx, rect.bottom())], Stroke::new(1.0, c));
+            x += s;
+        }
+        let mut y = (br.y / s).floor() * s;
+        while y <= tl.y {
+            let sy = view.to_screen(Vec2::new(0.0, y)).y;
+            let c = if ((y / s).round() as i64) % 5 == 0 { major } else { minor };
+            painter.line_segment([pos2(rect.left(), sy), pos2(rect.right(), sy)], Stroke::new(1.0, c));
+            y += s;
+        }
+    }
+
+    /// Screen corners of a node: its UITransform box, or a small square for bare nodes.
+    fn node_corners(&self, env: &PanelEnv, id: NodeId, view: &View) -> Option<[Pos2; 4]> {
+        let node = env.ctx.scene.node(id)?;
+        let world = env.ctx.scene.world_affine(id);
+        let ut = node.component("cc.UITransform");
+        let (size, anchor) = match ut {
+            Some(c) => (
+                c.get("contentSize").and_then(Value::as_vec2).unwrap_or(Vec2::new(100.0, 100.0)),
+                c.get("anchorPoint").and_then(Value::as_vec2).unwrap_or(Vec2::new(0.5, 0.5)),
+            ),
+            None => {
+                let s = 16.0 / self.zoom as f64;
+                (Vec2::new(s, s), Vec2::new(0.5, 0.5))
+            }
+        };
+        let x0 = -anchor.x * size.x;
+        let y0 = -anchor.y * size.y;
+        let pts = [Vec2::new(x0, y0), Vec2::new(x0 + size.x, y0), Vec2::new(x0 + size.x, y0 + size.y), Vec2::new(x0, y0 + size.y)];
+        Some(pts.map(|p| view.to_screen(world.apply(p))))
+    }
+
+    fn draw_gizmo(&self, painter: &egui::Painter, g: Pos2, env: &PanelEnv, root: NodeId, view: &View) {
+        let red = Color32::from_rgb(235, 80, 80);
+        let green = Color32::from_rgb(110, 210, 90);
+        let blue = Color32::from_rgb(80, 150, 240);
+        let len = 70.0;
+        match self.tool {
+            Tool::Move => {
+                painter.arrow(g, vec2(len, 0.0), Stroke::new(2.0, red));
+                painter.arrow(g, vec2(0.0, -len), Stroke::new(2.0, green));
+                painter.rect_filled(Rect::from_min_size(g + vec2(4.0, -16.0), vec2(12.0, 12.0)), 0.0, Color32::from_rgba_unmultiplied(80, 150, 240, 160));
+            }
+            Tool::Rotate => {
+                painter.circle_stroke(g, len * 0.8, Stroke::new(2.0, blue));
+                let rot = env.ctx.scene.node(root).map(|n| n.rotation.z).unwrap_or(0.0) as f32;
+                let a = rot.to_radians();
+                painter.line_segment([g, g + vec2(a.cos(), -a.sin()) * len * 0.8], Stroke::new(1.5, blue));
+            }
+            Tool::Scale => {
+                painter.line_segment([g, g + vec2(len, 0.0)], Stroke::new(2.0, red));
+                painter.rect_filled(Rect::from_center_size(g + vec2(len, 0.0), vec2(9.0, 9.0)), 0.0, red);
+                painter.line_segment([g, g + vec2(0.0, -len)], Stroke::new(2.0, green));
+                painter.rect_filled(Rect::from_center_size(g + vec2(0.0, -len), vec2(9.0, 9.0)), 0.0, green);
+                painter.rect_filled(Rect::from_center_size(g, vec2(11.0, 11.0)), 0.0, Color32::LIGHT_GRAY);
+            }
+            Tool::Rect => {
+                if let Some(c) = self.node_corners(env, root, view) {
+                    for p in c {
+                        painter.circle_filled(p, 4.5, blue);
+                        painter.circle_stroke(p, 4.5, Stroke::new(1.0, Color32::WHITE));
+                    }
+                }
+                painter.circle_stroke(g, 4.0, Stroke::new(1.5, blue));
+            }
+        }
+    }
+
+    fn hit_handle(&self, p: Pos2, g: Pos2, env: &PanelEnv, view: &View) -> Option<Handle> {
+        let d = p - g;
+        let len = 70.0;
+        match self.tool {
+            Tool::Move => {
+                if Rect::from_min_size(g + vec2(4.0, -16.0), vec2(12.0, 12.0)).expand(2.0).contains(p) || d.length() < 7.0 {
+                    Some(Handle::Free)
+                } else if d.y.abs() < 6.0 && d.x > 0.0 && d.x < len + 8.0 {
+                    Some(Handle::AxisX)
+                } else if d.x.abs() < 6.0 && d.y < 0.0 && -d.y < len + 8.0 {
+                    Some(Handle::AxisY)
+                } else {
+                    None
+                }
+            }
+            Tool::Rotate => ((d.length() - len * 0.8).abs() < 8.0).then_some(Handle::Rotate),
+            Tool::Scale => {
+                if d.length() < 9.0 {
+                    Some(Handle::ScaleXY)
+                } else if d.y.abs() < 6.0 && d.x > 0.0 && d.x < len + 8.0 {
+                    Some(Handle::ScaleX)
+                } else if d.x.abs() < 6.0 && d.y < 0.0 && -d.y < len + 8.0 {
+                    Some(Handle::ScaleY)
+                } else {
+                    None
+                }
+            }
+            Tool::Rect => {
+                let root = *env.ctx.selected_roots().first()?;
+                let c = self.node_corners(env, root, view)?;
+                let signs = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+                for (i, q) in c.iter().enumerate() {
+                    if q.distance(p) < 8.0 {
+                        return Some(Handle::Corner(signs[i].0, signs[i].1));
+                    }
+                }
+                let inside = egui::Shape::convex_polygon(c.to_vec(), Color32::TRANSPARENT, Stroke::NONE).visual_bounding_rect().contains(p);
+                inside.then_some(Handle::Free)
+            }
+        }
+    }
+
+    fn pick(&self, env: &PanelEnv, order: &[NodeId], p: Pos2, view: &View) -> Option<NodeId> {
+        order.iter().rev().copied().find(|id| {
+            let has_visual = env.ctx.scene.node(*id).is_some_and(|n| n.components.iter().any(|c| env.reg.scene_drawers.contains_key(&c.type_id)));
+            if !has_visual || !env.ctx.scene.active_in_hierarchy(*id) {
+                return false;
+            }
+            self.node_corners(env, *id, view).is_some_and(|c| point_in_quad(p, &c))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn handle_input(&mut self, ui: &mut Ui, resp: &egui::Response, rect: Rect, view: &View, env: &mut PanelEnv, gizmo_at: Option<Pos2>, order: &[NodeId]) {
+        let prof = env.ctx.profile.scene.clone();
+        // Zoom with the wheel around the cursor (wheel speed from the profile).
+        if resp.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0
+                && let Some(mp) = ui.ctx().pointer_hover_pos()
+            {
+                let before = view.to_world(mp);
+                let factor = (1.0 + prof.wheel_speed).powf(scroll / 4.0);
+                self.zoom = (self.zoom * factor).clamp(prof.min_zoom, prof.max_zoom);
+                let after = View { zoom: self.zoom, ..*view }.to_screen(before);
+                self.pan += mp - after;
+            }
+        }
+        // Pan with the right or middle button.
+        if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) {
+            self.pan += resp.drag_delta();
+        }
+        let Some(mp) = ui.ctx().pointer_interact_pos() else { return };
+
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            let start = resp.interact_pointer_pos().unwrap_or(mp);
+            let handle = gizmo_at.and_then(|g| self.hit_handle(start, g, env, view));
+            let handle = handle.or_else(|| {
+                // Dragging an unselected node selects and moves it at once.
+                let hit = self.pick(env, order, start, view)?;
+                if !env.ctx.selection.is_node_selected(hit) {
+                    env.ctx.selection.select_node(hit);
+                }
+                Some(Handle::Free)
+            });
+            match handle {
+                Some(h) => self.begin_drag(env, h, view.to_world(start)),
+                None => self.box_select = Some(start),
+            }
+        }
+        if resp.dragged_by(egui::PointerButton::Primary) {
+            if let Some(d) = &self.drag {
+                let snap = ui.input(|i| i.modifiers.ctrl);
+                let cmd = self.drag_command(env, d, view.to_world(mp), snap, prof.snap_step as f64);
+                let g = d.gesture;
+                if let Some(c) = cmd {
+                    env.ctx.execute_gesture(c, Some(g));
+                }
+            } else if let Some(s) = self.box_select {
+                let r = Rect::from_two_pos(s, mp);
+                ui.painter().rect(r, 0.0, theme::palette(ui).selection.gamma_multiply(0.4), Stroke::new(1.0, theme::palette(ui).focus), egui::StrokeKind::Inside);
+            }
+        }
+        if resp.drag_stopped() {
+            self.drag = None;
+            if let Some(s) = self.box_select.take() {
+                let r = Rect::from_two_pos(s, mp);
+                let hits: Vec<NodeId> = order
+                    .iter()
+                    .copied()
+                    .filter(|id| self.node_corners(env, *id, view).is_some_and(|c| c.iter().all(|p| r.contains(*p))))
+                    .filter(|id| env.ctx.scene.node(*id).is_some_and(|n| !n.components.is_empty()))
+                    .collect();
+                env.ctx.selection.set(if hits.is_empty() { Selection::None } else { Selection::Nodes(hits) });
+            }
+        }
+        if resp.clicked() {
+            let hit = self.pick(env, order, mp, view);
+            let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+            match (hit, ctrl) {
+                (Some(h), true) => env.ctx.selection.toggle_node(h),
+                (Some(h), false) => env.ctx.selection.select_node(h),
+                (None, false) => env.ctx.selection.clear(),
+                (None, true) => {}
+            }
+        }
+        if resp.double_clicked()
+            && let Some(h) = self.pick(env, order, mp, view)
+        {
+            env.ctx.selection.select_node(h);
+            self.frame_selection(env, rect);
+        }
+    }
+
+    fn begin_drag(&mut self, env: &PanelEnv, handle: Handle, start_world: Vec2) {
+        let roots = env.ctx.selected_roots();
+        let nodes = roots
+            .iter()
+            .filter_map(|id| env.ctx.scene.node(*id))
+            .map(|n| {
+                let ut = n.component("cc.UITransform").map(|c| (c.id, c.get("contentSize").and_then(Value::as_vec2).unwrap_or(Vec2::new(100.0, 100.0))));
+                (n.id, n.position, n.rotation, n.scale, ut)
+            })
+            .collect::<Vec<_>>();
+        if nodes.is_empty() {
+            return;
+        }
+        let pivot_world = env.ctx.scene.world_affine(nodes[0].0).apply(Vec2::new(0.0, 0.0));
+        self.gesture_counter += 1;
+        self.drag = Some(DragState { handle, start_world, nodes, pivot_world, gesture: self.gesture_counter });
+    }
+
+    fn drag_command(&self, env: &PanelEnv, d: &DragState, now: Vec2, snap: bool, snap_step: f64) -> Option<Box<dyn Command>> {
+        let dw = Vec2::new(now.x - d.start_world.x, now.y - d.start_world.y);
+        let mut cmds: Vec<Box<dyn Command>> = Vec::new();
+        for (id, pos, rot, scale, ut) in &d.nodes {
+            let parent = env.ctx.scene.node(*id).and_then(|n| n.parent).unwrap_or(env.ctx.scene.root);
+            let inv = env.ctx.scene.world_affine(parent).inverse().unwrap_or(Affine2::IDENTITY);
+            // Direction only: drop the translation part.
+            let local = |v: Vec2| Vec2::new(inv.a * v.x + inv.c * v.y, inv.b * v.x + inv.d * v.y);
+            let snapf = |v: f64| if snap { (v / snap_step).round() * snap_step } else { v };
+            match d.handle {
+                Handle::Free | Handle::AxisX | Handle::AxisY => {
+                    let mut w = dw;
+                    if d.handle == Handle::AxisX {
+                        w.y = 0.0;
+                    }
+                    if d.handle == Handle::AxisY {
+                        w.x = 0.0;
+                    }
+                    let l = local(w);
+                    let p = Vec3::new(snapf(pos.x + l.x), snapf(pos.y + l.y), pos.z);
+                    cmds.push(Box::new(SetNodeField::new(*id, NodeField::Position(p))));
+                }
+                Handle::Rotate => {
+                    let a0 = (d.start_world.y - d.pivot_world.y).atan2(d.start_world.x - d.pivot_world.x);
+                    let a1 = (now.y - d.pivot_world.y).atan2(now.x - d.pivot_world.x);
+                    let mut r = rot.z + (a1 - a0).to_degrees();
+                    if snap {
+                        r = (r / 15.0).round() * 15.0;
+                    }
+                    cmds.push(Box::new(SetNodeField::new(*id, NodeField::Rotation(Vec3::new(rot.x, rot.y, r)))));
+                }
+                Handle::ScaleX | Handle::ScaleY | Handle::ScaleXY => {
+                    let k = 1.0 / (70.0 / self.zoom as f64);
+                    let fx = 1.0 + dw.x * k;
+                    let fy = 1.0 + dw.y * k;
+                    let s = match d.handle {
+                        Handle::ScaleX => Vec3::new(scale.x * fx, scale.y, scale.z),
+                        Handle::ScaleY => Vec3::new(scale.x, scale.y * fy, scale.z),
+                        _ => {
+                            let f = 1.0 + (dw.x + dw.y) * 0.5 * k;
+                            Vec3::new(scale.x * f, scale.y * f, scale.z)
+                        }
+                    };
+                    cmds.push(Box::new(SetNodeField::new(*id, NodeField::Scale(s))));
+                }
+                Handle::Corner(sx, sy) => {
+                    let Some((cid, size)) = ut else { continue };
+                    let l = local(dw);
+                    let sc = (scale.x.abs().max(1e-6), scale.y.abs().max(1e-6));
+                    let w = (size.x + sx * l.x / sc.0).max(1.0);
+                    let h = (size.y + sy * l.y / sc.1).max(1.0);
+                    cmds.push(Box::new(SetProperty::new(*id, *cid, "contentSize", Value::Vec2(Vec2::new(snapf(w), snapf(h))))));
+                    // Keep the opposite corner still (anchor 0.5 assumed: shift by half the change).
+                    let anchor = env
+                        .ctx
+                        .scene
+                        .node(*id)
+                        .and_then(|n| n.component("cc.UITransform"))
+                        .and_then(|c| c.get("anchorPoint"))
+                        .and_then(Value::as_vec2)
+                        .unwrap_or(Vec2::new(0.5, 0.5));
+                    let ox = (w - size.x) * sc.0 * if sx > 0.0 { anchor.x } else { -(1.0 - anchor.x) };
+                    let oy = (h - size.y) * sc.1 * if sy > 0.0 { anchor.y } else { -(1.0 - anchor.y) };
+                    cmds.push(Box::new(SetNodeField::new(*id, NodeField::Position(Vec3::new(pos.x + ox, pos.y + oy, pos.z)))));
+                }
+            }
+        }
+        (!cmds.is_empty()).then(|| Box::new(Batch::new("Transform", cmds)) as Box<dyn Command>)
+    }
+
+    fn frame_all(&mut self, env: &PanelEnv, rect: Rect) {
+        let p = &env.ctx.profile.project;
+        let w = p.design_width as f32;
+        let h = p.design_height as f32;
+        self.zoom = ((rect.width() - 40.0) / w).min((rect.height() - 60.0) / h).clamp(0.05, 4.0);
+        if !self.zoom.is_finite() || self.zoom <= 0.0 {
+            self.zoom = 0.5;
+        }
+        self.pan = vec2(-(w / 2.0) * self.zoom, (h / 2.0) * self.zoom);
+    }
+
+    fn frame_selection(&mut self, env: &PanelEnv, rect: Rect) {
+        let view = View { center: rect.center(), pan: self.pan, zoom: self.zoom };
+        let pts: Vec<Vec2> = env
+            .ctx
+            .selection
+            .nodes()
+            .iter()
+            .filter_map(|id| self.node_corners(env, *id, &view))
+            .flatten()
+            .map(|p| view.to_world(p))
+            .collect();
+        if pts.is_empty() {
+            self.frame_all(env, rect);
+            return;
+        }
+        let (mut lo, mut hi) = (pts[0], pts[0]);
+        for p in &pts {
+            lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
+            hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
+        }
+        let w = (hi.x - lo.x).max(50.0) as f32;
+        let h = (hi.y - lo.y).max(50.0) as f32;
+        self.zoom = ((rect.width() * 0.6) / w).min((rect.height() * 0.6) / h).clamp(0.05, 8.0);
+        let c = Vec2::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
+        self.pan = vec2(-(c.x as f32) * self.zoom, (c.y as f32) * self.zoom);
+    }
+
+    fn drop_asset(&mut self, env: &mut PanelEnv, uuid: &str, at: Vec2) {
+        let Some(asset) = env.ctx.asset(uuid).cloned() else { return };
+        match asset.asset_type.as_str() {
+            "texture" => {
+                if let Some(id) = env.ctx.create_from_template("sprite", None) {
+                    let world_parent = env.ctx.scene.node(id).and_then(|n| n.parent).map(|p| env.ctx.scene.world_affine(p)).unwrap_or(Affine2::IDENTITY);
+                    let local = world_parent.inverse().unwrap_or(Affine2::IDENTITY).apply(at);
+                    let sprite = env.ctx.scene.node(id).and_then(|n| n.component("cc.Sprite")).map(|c| c.id);
+                    let mut cmds: Vec<Box<dyn Command>> = vec![
+                        Box::new(SetNodeField::new(id, NodeField::Position(Vec3::new(local.x, local.y, 0.0)))),
+                        Box::new(SetNodeField::new(id, NodeField::Name(asset.name.rsplit_once('.').map(|x| x.0).unwrap_or(&asset.name).to_owned()))),
+                    ];
+                    if let Some(s) = sprite {
+                        cmds.push(Box::new(SetProperty::new(id, s, "spriteFrame", Value::Asset(Some(asset.uuid.clone())))));
+                    }
+                    env.ctx.execute(Box::new(Batch::new("Drop image", cmds)));
+                }
+            }
+            "scene" => env.ctx.post("open-scene", serde_json::json!({ "url": asset.url })),
+            "prefab" => {
+                let parent = env.ctx.insertion_parent();
+                let inv = env.ctx.scene.world_affine(parent).inverse().unwrap_or(Affine2::IDENTITY);
+                let local = inv.apply(at);
+                env.ctx.instantiate_prefab(&asset.uuid, Some(parent), Some(Vec3::new(local.x, local.y, 0.0)));
+            }
+            other => env.ctx.console.log(format!("Can't place a '{other}' asset in the scene")),
+        }
+    }
+}
+
+fn point_in_quad(p: Pos2, q: &[Pos2; 4]) -> bool {
+    let mut sign = 0.0f32;
+    for i in 0..4 {
+        let a = q[i];
+        let b = q[(i + 1) % 4];
+        let c = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+        if c.abs() < 1e-6 {
+            continue;
+        }
+        if sign == 0.0 {
+            sign = c.signum();
+        } else if c.signum() != sign {
+            return false;
+        }
+    }
+    true
+}

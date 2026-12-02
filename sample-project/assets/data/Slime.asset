@@ -1,0 +1,26 @@
+{
+  "__type__": "EnemyConfig",
+  "props": {
+    "behaviour": {
+      "t": "enum",
+      "v": 0
+    },
+    "maxHp": {
+      "t": "int",
+      "v": 60
+    },
+    "speed": {
+      "t": "float",
+      "v": 90.0
+    },
+    "tint": {
+      "t": "color",
+      "v": {
+        "r": 120,
+        "g": 200,
+        "b": 90,
+        "a": 255
+      }
+    }
+  }
+}

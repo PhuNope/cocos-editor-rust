@@ -1,0 +1,396 @@
+{
+  "name": "enemy-editor",
+  "title": "Enemy Editor (sample)",
+  "version": "1.0.0",
+  "author": "sample",
+  "description": "A custom editor written only in JSON: a new component, a node template, a custom inspector with buttons and a health bar, message actions, a tool panel, a menu and a shortcut.",
+  "panels": {
+    "default": {
+      "title": "Level Tools",
+      "type": "simple-json",
+      "dock": "right",
+      "layout": [
+        {
+          "type": "label",
+          "text": "Level Tools",
+          "strong": true
+        },
+        {
+          "type": "help",
+          "text": "This whole panel is declared in extensions/enemy-editor/package.json."
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "label",
+          "text": "Scene '{scene.name}' has {scene.nodes} nodes. Selected: {selection.name} ({selection.count})"
+        },
+        {
+          "type": "store-number",
+          "key": "difficulty",
+          "label": "Difficulty",
+          "min": 1,
+          "max": 5,
+          "slider": true
+        },
+        {
+          "type": "store-toggle",
+          "key": "showTips",
+          "label": "Show tips"
+        },
+        {
+          "type": "if",
+          "value": "store.showTips",
+          "equals": true,
+          "children": [
+            {
+              "type": "help",
+              "text": "Tip: select enemies and press Heal All, it is one undo step."
+            }
+          ]
+        },
+        {
+          "type": "row",
+          "children": [
+            {
+              "type": "button",
+              "label": "+ Enemy",
+              "message": "enemy.create",
+              "tooltip": "Create an enemy (Ctrl+Shift+E)"
+            },
+            {
+              "type": "button",
+              "label": "Heal selected",
+              "message": "enemy.heal"
+            },
+            {
+              "type": "button",
+              "label": "Hit selected -10",
+              "message": "enemy.damage"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "title": "Spawn wave",
+          "children": [
+            {
+              "type": "store-number",
+              "key": "wave",
+              "label": "Wave"
+            },
+            {
+              "type": "progress",
+              "value": "store.wave",
+              "max": "10",
+              "label": "Wave {store.wave} of 10",
+              "color": "#E06C4C"
+            },
+            {
+              "type": "button",
+              "label": "Next wave",
+              "message": "enemy.next-wave"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "contributions": {
+    "store": {
+      "difficulty": 2,
+      "showTips": true,
+      "wave": 1
+    },
+    "components": [
+      {
+        "id": "game.Enemy",
+        "display_name": "Enemy",
+        "category": "Game",
+        "requires": [
+          "cc.UITransform"
+        ],
+        "disallow_multiple": true,
+        "properties": [
+          {
+            "name": "kind",
+            "kind": "enum",
+            "enum_list": [
+              {
+                "name": "Slime",
+                "value": 0
+              },
+              {
+                "name": "Bat",
+                "value": 1
+              },
+              {
+                "name": "Boss",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "config",
+            "kind": "asset",
+            "asset_type": "so:EnemyConfig",
+            "tooltip": "Shared stats (a ScriptableObject asset)"
+          },
+          {
+            "name": "hp",
+            "kind": "int",
+            "default": 100,
+            "min": 0,
+            "max": 1000,
+            "display_name": "Health"
+          },
+          {
+            "name": "maxHp",
+            "kind": "int",
+            "default": 100,
+            "min": 1,
+            "max": 1000,
+            "display_name": "Max Health"
+          },
+          {
+            "name": "speed",
+            "kind": "float",
+            "default": 120,
+            "min": 0,
+            "max": 600,
+            "slide": true,
+            "unit": "px/s"
+          },
+          {
+            "name": "flying",
+            "kind": "bool",
+            "visible_if": {
+              "property": "kind",
+              "equals": 1
+            }
+          },
+          {
+            "name": "bossPhase",
+            "kind": "int",
+            "default": 1,
+            "min": 1,
+            "max": 3,
+            "visible_if": {
+              "property": "kind",
+              "equals": 2
+            }
+          },
+          {
+            "name": "tint",
+            "kind": "color",
+            "default": "#E06C4C"
+          },
+          {
+            "name": "target",
+            "kind": "node",
+            "tooltip": "Node this enemy chases"
+          },
+          {
+            "name": "patrol",
+            "kind": "array",
+            "element_kind": "vec2",
+            "default": [
+              [
+                0,
+                0
+              ],
+              [
+                200,
+                0
+              ]
+            ]
+          },
+          {
+            "name": "facing",
+            "kind": "float",
+            "ui": "angle"
+          }
+        ]
+      }
+    ],
+    "node_templates": [
+      {
+        "id": "enemy",
+        "menu": "Game/Enemy",
+        "name": "Enemy",
+        "needs_canvas": true,
+        "components": [
+          {
+            "type": "cc.UITransform",
+            "props": {
+              "contentSize": [
+                64,
+                64
+              ]
+            }
+          },
+          {
+            "type": "cc.Sprite",
+            "props": {
+              "sizeMode": 0,
+              "color": "#E06C4C"
+            }
+          },
+          {
+            "type": "game.Enemy"
+          }
+        ]
+      }
+    ],
+    "inspector": {
+      "component": {
+        "game.Enemy": {
+          "header": [
+            {
+              "type": "progress",
+              "value": "prop.hp",
+              "max": "prop.maxHp",
+              "label": "HP {prop.hp} / {prop.maxHp}",
+              "color": "#4CAF50"
+            },
+            {
+              "type": "row",
+              "children": [
+                {
+                  "type": "button",
+                  "label": "❤ Heal",
+                  "message": "enemy.heal"
+                },
+                {
+                  "type": "button",
+                  "label": "⚔ Hit -10",
+                  "message": "enemy.damage"
+                }
+              ]
+            }
+          ],
+          "sections": [
+            {
+              "title": "Stats",
+              "properties": [
+                "config",
+                "kind",
+                "hp",
+                "maxHp",
+                "flying",
+                "bossPhase"
+              ]
+            },
+            {
+              "title": "Movement",
+              "properties": [
+                "speed",
+                "facing",
+                "target",
+                "patrol"
+              ]
+            },
+            {
+              "title": "Look",
+              "properties": [
+                "tint"
+              ],
+              "widgets": [
+                {
+                  "type": "swatch",
+                  "source": "prop.tint"
+                }
+              ],
+              "collapsed": true
+            }
+          ],
+          "footer": [
+            {
+              "type": "if",
+              "value": "prop.kind",
+              "equals": 2,
+              "children": [
+                {
+                  "type": "label",
+                  "text": "Boss: phase {prop.bossPhase} of 3",
+                  "color": "#E9BB36"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "messages": {
+      "enemy.create": [
+        {
+          "action": "create-node",
+          "template": "enemy"
+        },
+        {
+          "action": "log",
+          "text": "Created an enemy in '{scene.name}'"
+        }
+      ],
+      "enemy.heal": [
+        {
+          "action": "set-property",
+          "component": "game.Enemy",
+          "property": "hp",
+          "value": 100
+        },
+        {
+          "action": "log",
+          "level": "info",
+          "text": "Healed {selection.count} enemy(s)"
+        }
+      ],
+      "enemy.damage": [
+        {
+          "action": "add-property",
+          "component": "game.Enemy",
+          "property": "hp",
+          "amount": -10
+        }
+      ],
+      "enemy.next-wave": [
+        {
+          "action": "add-store",
+          "key": "wave",
+          "amount": 1
+        },
+        {
+          "action": "log",
+          "text": "Wave {store.wave} (difficulty {store.difficulty})"
+        }
+      ]
+    },
+    "menu": [
+      {
+        "path": "Extension/Enemy Tools",
+        "label": "Create Enemy",
+        "message": "enemy.create"
+      },
+      {
+        "path": "Extension/Enemy Tools",
+        "label": "Heal Selected",
+        "message": "enemy.heal"
+      },
+      {
+        "path": "Extension/Enemy Tools",
+        "label": "Open Level Tools",
+        "message": "open-panel",
+        "args": {
+          "panel": "enemy-editor"
+        }
+      }
+    ],
+    "shortcuts": [
+      {
+        "message": "enemy.create",
+        "win": "ctrl+shift+e"
+      }
+    ]
+  }
+}

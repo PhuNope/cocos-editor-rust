@@ -1,0 +1,290 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "editor logic in native program",
+      "group": "protection",
+      "value": false,
+      "source": "function 0x140e61550 and string search of CocosCreator.exe"
+    },
+    {
+      "name": "protected script extensions hidden from debugger",
+      "group": "protection",
+      "value": ".asar, .jsc, .jsd, .ccc, .ccd, .jsg",
+      "source": "function 0x140e61550"
+    },
+    {
+      "name": "left column width",
+      "group": "layout",
+      "value": 0.25,
+      "source": "app.asar static/layout-web.json"
+    },
+    {
+      "name": "centre column width",
+      "group": "layout",
+      "value": 0.5,
+      "source": "app.asar static/layout-web.json"
+    },
+    {
+      "name": "right column width",
+      "group": "layout",
+      "value": 0.25,
+      "source": "app.asar static/layout-web.json"
+    },
+    {
+      "name": "scene view share of centre",
+      "group": "layout",
+      "value": 0.7,
+      "source": "app.asar static/layout-web.json"
+    },
+    {
+      "name": "dock tab height",
+      "group": "layout",
+      "value": 24,
+      "unit": "px",
+      "source": "app.asar @editor/creator theme dock.css"
+    },
+    {
+      "name": "grid colour",
+      "group": "scene view",
+      "value": "166,166,166,255",
+      "source": "app.asar builtin/scene/package.json gizmos-infos.gridColor"
+    },
+    {
+      "name": "background colour",
+      "group": "scene view",
+      "value": "48,48,48,255",
+      "source": "app.asar builtin/scene/package.json camera.color"
+    },
+    {
+      "name": "grid visible",
+      "group": "scene view",
+      "value": true,
+      "source": "app.asar builtin/scene/package.json gizmos-infos.gridVisible"
+    },
+    {
+      "name": "2D origin x axis visible",
+      "group": "scene view",
+      "value": true,
+      "source": "app.asar builtin/scene/package.json originAxis2D.x_visible"
+    },
+    {
+      "name": "2D origin y axis visible",
+      "group": "scene view",
+      "value": true,
+      "source": "app.asar builtin/scene/package.json originAxis2D.y_visible"
+    },
+    {
+      "name": "wheel speed",
+      "group": "scene view",
+      "value": 0.01,
+      "source": "app.asar builtin/scene/package.json camera.wheelSpeed"
+    },
+    {
+      "name": "wander speed",
+      "group": "scene view",
+      "value": 10,
+      "source": "app.asar builtin/scene/package.json camera.wanderSpeed"
+    },
+    {
+      "name": "camera fov",
+      "group": "scene view",
+      "value": 45,
+      "unit": "deg",
+      "source": "app.asar builtin/scene/package.json camera.fov"
+    },
+    {
+      "name": "camera near",
+      "group": "scene view",
+      "value": 0.01,
+      "source": "app.asar builtin/scene/package.json camera.near"
+    },
+    {
+      "name": "camera far",
+      "group": "scene view",
+      "value": 10000,
+      "source": "app.asar builtin/scene/package.json camera.far"
+    },
+    {
+      "name": "zoom per wheel formula",
+      "group": "scene view",
+      "value": "zoom *= (1+wheelSpeed)^(scroll/4)",
+      "estimated": true
+    },
+    {
+      "name": "grid step",
+      "group": "scene view",
+      "value": 50,
+      "unit": "units",
+      "estimated": true
+    },
+    {
+      "name": "snap step with ctrl",
+      "group": "scene view",
+      "value": 10,
+      "unit": "units",
+      "estimated": true
+    },
+    {
+      "name": "transform tool keys",
+      "group": "controls",
+      "value": "W move, E rotate, R scale, T rect",
+      "estimated": true
+    },
+    {
+      "name": "design width",
+      "group": "project",
+      "value": 1280,
+      "unit": "px",
+      "source": "app.asar builtin/project/package.json general.designResolution.width"
+    },
+    {
+      "name": "design height",
+      "group": "project",
+      "value": 720,
+      "unit": "px",
+      "source": "app.asar builtin/project/package.json general.designResolution.height"
+    },
+    {
+      "name": "fit width",
+      "group": "project",
+      "value": true,
+      "source": "app.asar builtin/project/package.json general.designResolution.fitWidth"
+    },
+    {
+      "name": "fit height",
+      "group": "project",
+      "value": false,
+      "source": "app.asar builtin/project/package.json general.designResolution.fitHeight"
+    },
+    {
+      "name": "console font size",
+      "group": "console",
+      "value": 12,
+      "unit": "px",
+      "source": "app.asar console/package.json panel.fontSize"
+    },
+    {
+      "name": "console line height",
+      "group": "console",
+      "value": 24,
+      "unit": "px",
+      "source": "app.asar console/package.json panel.lineHeight"
+    },
+    {
+      "name": "console filter",
+      "group": "console",
+      "value": "all",
+      "source": "app.asar console/package.json panel.filterType"
+    },
+    {
+      "name": "inspector label width",
+      "group": "inspector",
+      "value": 0.3,
+      "source": "app.asar inspector/package.json panel.label_width"
+    },
+    {
+      "name": "undo",
+      "group": "controls",
+      "value": "ctrl+z",
+      "source": "app.asar builtin/scene/package.json shortcuts"
+    },
+    {
+      "name": "redo",
+      "group": "controls",
+      "value": "ctrl+shift+z",
+      "source": "app.asar builtin/scene/package.json shortcuts"
+    },
+    {
+      "name": "save scene",
+      "group": "controls",
+      "value": "ctrl+s",
+      "source": "app.asar builtin/scene/package.json shortcuts"
+    },
+    {
+      "name": "duplicate",
+      "group": "controls",
+      "value": "ctrl+d",
+      "source": "app.asar hierarchy/package.json shortcuts"
+    },
+    {
+      "name": "rename",
+      "group": "controls",
+      "value": "f2",
+      "source": "app.asar hierarchy/package.json shortcuts"
+    },
+    {
+      "name": "toggle active",
+      "group": "controls",
+      "value": "h",
+      "source": "app.asar builtin/scene/package.json toggle-active-selected-node"
+    },
+    {
+      "name": "frame node",
+      "group": "controls",
+      "value": "alt+shift+f",
+      "source": "app.asar builtin/scene/package.json align-view-with-node"
+    },
+    {
+      "name": "open console",
+      "group": "controls",
+      "value": "ctrl+0",
+      "source": "app.asar console/package.json shortcuts"
+    },
+    {
+      "name": "open scene panel",
+      "group": "controls",
+      "value": "ctrl+1",
+      "source": "app.asar builtin/scene/package.json shortcuts"
+    },
+    {
+      "name": "open assets",
+      "group": "controls",
+      "value": "ctrl+2",
+      "source": "app.asar assets/package.json shortcuts"
+    },
+    {
+      "name": "open inspector",
+      "group": "controls",
+      "value": "ctrl+3",
+      "source": "app.asar inspector/package.json shortcuts"
+    },
+    {
+      "name": "open hierarchy",
+      "group": "controls",
+      "value": "ctrl+4",
+      "source": "app.asar hierarchy/package.json shortcuts"
+    },
+    {
+      "name": "label default font size",
+      "group": "components",
+      "value": 40,
+      "estimated": true
+    },
+    {
+      "name": "camera clear colour",
+      "group": "components",
+      "value": "51,51,51,255",
+      "estimated": true
+    },
+    {
+      "name": "undo history limit",
+      "group": "history",
+      "value": 200,
+      "estimated": true
+    },
+    {
+      "name": "edit merge window",
+      "group": "history",
+      "value": 800,
+      "unit": "ms",
+      "estimated": true
+    },
+    {
+      "name": "theme focus colour",
+      "group": "theme",
+      "value": "#2491E6",
+      "estimated": true
+    }
+  ]
+}

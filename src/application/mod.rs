@@ -1,0 +1,21 @@
+//! Application layer: use cases over the domain (commands, history, selection, messages).
+//! Depends on the domain only; outside services come in through `ports`.
+
+pub mod actions;
+pub mod build;
+pub mod commands;
+pub mod console;
+pub mod context;
+pub mod engine;
+pub mod history;
+pub mod keymap;
+pub mod messages;
+pub mod ports;
+pub mod profile;
+pub mod search;
+pub mod selection;
+pub mod settings;
+pub mod templates;
+
+pub use context::{EditorContext, Message, UiRequest};
+pub use selection::Selection;

@@ -1,0 +1,14 @@
+//! Domain layer: the editor's data model. Depends on nothing but serde.
+
+pub mod asset;
+pub mod math;
+pub mod prefab;
+pub mod scene;
+pub mod scriptable;
+pub mod schema;
+pub mod value;
+
+pub use math::{Affine2, Color, Vec2, Vec3};
+pub use scene::{Component, ComponentId, Node, NodeId, Scene, Subtree};
+pub use schema::{ComponentSchema, PropertySchema, SchemaRegistry};
+pub use value::{Value, ValueKind};

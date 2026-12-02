@@ -1,0 +1,2234 @@
+{
+  "name": "builtin",
+  "title": "Built-in Components & Menus",
+  "version": "1.0.0",
+  "author": "built-in",
+  "description": "Component schemas, node templates, asset types, menus and shortcuts of the editor itself. Pure data: edit or override any of it from an extension.",
+  "contributions": {
+    "asset_types": [
+      {
+        "id": "scene",
+        "label": "Scene",
+        "extensions": [
+          "scene",
+          "fire"
+        ],
+        "icon": "🎬",
+        "color": [
+          120,
+          200,
+          255
+        ]
+      },
+      {
+        "id": "prefab",
+        "label": "Prefab",
+        "extensions": [
+          "prefab"
+        ],
+        "icon": "▣",
+        "color": [
+          90,
+          200,
+          160
+        ]
+      },
+      {
+        "id": "texture",
+        "label": "Texture",
+        "extensions": [
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "bmp"
+        ],
+        "icon": "🖼",
+        "color": [
+          230,
+          170,
+          90
+        ]
+      },
+      {
+        "id": "script",
+        "label": "TypeScript",
+        "extensions": [
+          "ts",
+          "js"
+        ],
+        "icon": "📜",
+        "color": [
+          80,
+          150,
+          240
+        ]
+      },
+      {
+        "id": "audio",
+        "label": "Audio Clip",
+        "extensions": [
+          "mp3",
+          "ogg",
+          "wav"
+        ],
+        "icon": "♪",
+        "color": [
+          200,
+          120,
+          220
+        ]
+      },
+      {
+        "id": "json",
+        "label": "JSON",
+        "extensions": [
+          "json"
+        ],
+        "icon": "{}",
+        "color": [
+          200,
+          200,
+          120
+        ]
+      },
+      {
+        "id": "text",
+        "label": "Text",
+        "extensions": [
+          "txt",
+          "md",
+          "csv"
+        ],
+        "icon": "≡",
+        "color": [
+          180,
+          180,
+          180
+        ]
+      },
+      {
+        "id": "material",
+        "label": "Material",
+        "extensions": [
+          "mtl"
+        ],
+        "icon": "◉",
+        "color": [
+          240,
+          120,
+          120
+        ]
+      },
+      {
+        "id": "effect",
+        "label": "Effect",
+        "extensions": [
+          "effect"
+        ],
+        "icon": "✦",
+        "color": [
+          240,
+          140,
+          200
+        ]
+      },
+      {
+        "id": "model",
+        "label": "Model",
+        "extensions": [
+          "fbx",
+          "gltf",
+          "glb"
+        ],
+        "icon": "◆",
+        "color": [
+          150,
+          150,
+          230
+        ]
+      },
+      {
+        "id": "font",
+        "label": "Font",
+        "extensions": [
+          "ttf",
+          "otf",
+          "fnt"
+        ],
+        "icon": "A",
+        "color": [
+          210,
+          210,
+          210
+        ]
+      },
+      {
+        "id": "scriptable",
+        "label": "ScriptableObject",
+        "extensions": [
+          "asset"
+        ],
+        "icon": "📦",
+        "color": [
+          240,
+          190,
+          90
+        ]
+      }
+    ],
+    "components": [
+      {
+        "id": "cc.UITransform",
+        "category": "UI",
+        "disallow_multiple": true,
+        "properties": [
+          {
+            "name": "contentSize",
+            "kind": "vec2",
+            "default": [
+              100,
+              100
+            ],
+            "min": 0,
+            "tooltip": "Size of the node's rectangle"
+          },
+          {
+            "name": "anchorPoint",
+            "kind": "vec2",
+            "default": [
+              0.5,
+              0.5
+            ],
+            "step": 0.01,
+            "tooltip": "Pivot inside the rectangle, 0..1"
+          }
+        ]
+      },
+      {
+        "id": "cc.Canvas",
+        "category": "UI",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "cameraComponent",
+            "kind": "node",
+            "display_name": "Camera",
+            "tooltip": "Camera that renders this canvas"
+          },
+          {
+            "name": "alignCanvasWithScreen",
+            "kind": "bool",
+            "default": true
+          }
+        ]
+      },
+      {
+        "id": "cc.Widget",
+        "category": "UI",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "isAlignTop",
+            "kind": "bool",
+            "display_name": "Top",
+            "group": "Align"
+          },
+          {
+            "name": "top",
+            "kind": "float",
+            "visible_if": {
+              "property": "isAlignTop",
+              "equals": true
+            },
+            "group": "Align"
+          },
+          {
+            "name": "isAlignBottom",
+            "kind": "bool",
+            "display_name": "Bottom",
+            "group": "Align"
+          },
+          {
+            "name": "bottom",
+            "kind": "float",
+            "visible_if": {
+              "property": "isAlignBottom",
+              "equals": true
+            },
+            "group": "Align"
+          },
+          {
+            "name": "isAlignLeft",
+            "kind": "bool",
+            "display_name": "Left",
+            "group": "Align"
+          },
+          {
+            "name": "left",
+            "kind": "float",
+            "visible_if": {
+              "property": "isAlignLeft",
+              "equals": true
+            },
+            "group": "Align"
+          },
+          {
+            "name": "isAlignRight",
+            "kind": "bool",
+            "display_name": "Right",
+            "group": "Align"
+          },
+          {
+            "name": "right",
+            "kind": "float",
+            "visible_if": {
+              "property": "isAlignRight",
+              "equals": true
+            },
+            "group": "Align"
+          },
+          {
+            "name": "alignMode",
+            "kind": "enum",
+            "default": 2,
+            "enum_list": [
+              {
+                "name": "ONCE",
+                "value": 0
+              },
+              {
+                "name": "ALWAYS",
+                "value": 1
+              },
+              {
+                "name": "ON_WINDOW_RESIZE",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "cc.Sprite",
+        "category": "2D",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "help": "https://docs.cocos.com/creator/manual/en/ui-system/components/editor/sprite.html",
+        "properties": [
+          {
+            "name": "spriteFrame",
+            "kind": "asset",
+            "asset_type": "texture",
+            "display_name": "Sprite Frame"
+          },
+          {
+            "name": "type",
+            "kind": "enum",
+            "enum_list": [
+              {
+                "name": "SIMPLE",
+                "value": 0
+              },
+              {
+                "name": "SLICED",
+                "value": 1
+              },
+              {
+                "name": "TILED",
+                "value": 2
+              },
+              {
+                "name": "FILLED",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "name": "fillType",
+            "kind": "enum",
+            "visible_if": {
+              "property": "type",
+              "equals": 3
+            },
+            "enum_list": [
+              {
+                "name": "HORIZONTAL",
+                "value": 0
+              },
+              {
+                "name": "VERTICAL",
+                "value": 1
+              },
+              {
+                "name": "RADIAL",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "fillStart",
+            "kind": "float",
+            "min": 0,
+            "max": 1,
+            "slide": true,
+            "step": 0.01,
+            "visible_if": {
+              "property": "type",
+              "equals": 3
+            }
+          },
+          {
+            "name": "fillRange",
+            "kind": "float",
+            "default": 1,
+            "min": -1,
+            "max": 1,
+            "slide": true,
+            "step": 0.01,
+            "visible_if": {
+              "property": "type",
+              "equals": 3
+            }
+          },
+          {
+            "name": "sizeMode",
+            "kind": "enum",
+            "default": 1,
+            "enum_list": [
+              {
+                "name": "CUSTOM",
+                "value": 0
+              },
+              {
+                "name": "TRIMMED",
+                "value": 1
+              },
+              {
+                "name": "RAW",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "color",
+            "kind": "color",
+            "default": [
+              255,
+              255,
+              255,
+              255
+            ]
+          },
+          {
+            "name": "trim",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "grayscale",
+            "kind": "bool"
+          }
+        ]
+      },
+      {
+        "id": "cc.Label",
+        "category": "2D",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "string",
+            "kind": "string",
+            "default": "label",
+            "multiline": true
+          },
+          {
+            "name": "horizontalAlign",
+            "kind": "enum",
+            "default": 1,
+            "enum_list": [
+              {
+                "name": "LEFT",
+                "value": 0
+              },
+              {
+                "name": "CENTER",
+                "value": 1
+              },
+              {
+                "name": "RIGHT",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "verticalAlign",
+            "kind": "enum",
+            "default": 1,
+            "enum_list": [
+              {
+                "name": "TOP",
+                "value": 0
+              },
+              {
+                "name": "CENTER",
+                "value": 1
+              },
+              {
+                "name": "BOTTOM",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "fontSize",
+            "kind": "float",
+            "default": 40,
+            "min": 0,
+            "step": 1
+          },
+          {
+            "name": "lineHeight",
+            "kind": "float",
+            "default": 40,
+            "min": 0,
+            "step": 1
+          },
+          {
+            "name": "overflow",
+            "kind": "enum",
+            "enum_list": [
+              {
+                "name": "NONE",
+                "value": 0
+              },
+              {
+                "name": "CLAMP",
+                "value": 1
+              },
+              {
+                "name": "SHRINK",
+                "value": 2
+              },
+              {
+                "name": "RESIZE_HEIGHT",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "name": "enableWrapText",
+            "kind": "bool",
+            "default": true,
+            "visible_if": {
+              "property": "overflow",
+              "not_equals": 0
+            }
+          },
+          {
+            "name": "isBold",
+            "kind": "bool",
+            "group": "Style"
+          },
+          {
+            "name": "isItalic",
+            "kind": "bool",
+            "group": "Style"
+          },
+          {
+            "name": "isUnderline",
+            "kind": "bool",
+            "group": "Style"
+          },
+          {
+            "name": "color",
+            "kind": "color",
+            "default": [
+              255,
+              255,
+              255,
+              255
+            ]
+          }
+        ]
+      },
+      {
+        "id": "cc.Button",
+        "category": "UI",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "target",
+            "kind": "node"
+          },
+          {
+            "name": "interactable",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "transition",
+            "kind": "enum",
+            "default": 1,
+            "enum_list": [
+              {
+                "name": "NONE",
+                "value": 0
+              },
+              {
+                "name": "COLOR",
+                "value": 1
+              },
+              {
+                "name": "SPRITE",
+                "value": 2
+              },
+              {
+                "name": "SCALE",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "name": "normalColor",
+            "kind": "color",
+            "default": [
+              214,
+              214,
+              214,
+              255
+            ],
+            "visible_if": {
+              "property": "transition",
+              "equals": 1
+            }
+          },
+          {
+            "name": "pressedColor",
+            "kind": "color",
+            "default": [
+              211,
+              211,
+              211,
+              255
+            ],
+            "visible_if": {
+              "property": "transition",
+              "equals": 1
+            }
+          },
+          {
+            "name": "hoverColor",
+            "kind": "color",
+            "default": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "visible_if": {
+              "property": "transition",
+              "equals": 1
+            }
+          },
+          {
+            "name": "disabledColor",
+            "kind": "color",
+            "default": [
+              124,
+              124,
+              124,
+              255
+            ],
+            "visible_if": {
+              "property": "transition",
+              "equals": 1
+            }
+          },
+          {
+            "name": "duration",
+            "kind": "float",
+            "default": 0.1,
+            "min": 0,
+            "step": 0.01,
+            "unit": "s",
+            "visible_if": {
+              "property": "transition",
+              "not_equals": 0
+            }
+          },
+          {
+            "name": "zoomScale",
+            "kind": "float",
+            "default": 1.2,
+            "step": 0.01,
+            "visible_if": {
+              "property": "transition",
+              "equals": 3
+            }
+          }
+        ]
+      },
+      {
+        "id": "cc.Graphics",
+        "category": "2D",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "shape",
+            "kind": "enum",
+            "tooltip": "Editor preview shape",
+            "enum_list": [
+              {
+                "name": "RECT",
+                "value": 0
+              },
+              {
+                "name": "CIRCLE",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "name": "lineWidth",
+            "kind": "float",
+            "default": 1,
+            "min": 0
+          },
+          {
+            "name": "strokeColor",
+            "kind": "color",
+            "default": [
+              0,
+              0,
+              0,
+              255
+            ]
+          },
+          {
+            "name": "fillColor",
+            "kind": "color",
+            "default": [
+              255,
+              255,
+              255,
+              255
+            ]
+          }
+        ]
+      },
+      {
+        "id": "cc.Layout",
+        "category": "UI",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "type",
+            "kind": "enum",
+            "enum_list": [
+              {
+                "name": "NONE",
+                "value": 0
+              },
+              {
+                "name": "HORIZONTAL",
+                "value": 1
+              },
+              {
+                "name": "VERTICAL",
+                "value": 2
+              },
+              {
+                "name": "GRID",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "name": "resizeMode",
+            "kind": "enum",
+            "enum_list": [
+              {
+                "name": "NONE",
+                "value": 0
+              },
+              {
+                "name": "CONTAINER",
+                "value": 1
+              },
+              {
+                "name": "CHILDREN",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "spacingX",
+            "kind": "float",
+            "visible_if": {
+              "property": "type",
+              "not_equals": 0
+            }
+          },
+          {
+            "name": "spacingY",
+            "kind": "float",
+            "visible_if": {
+              "property": "type",
+              "not_equals": 0
+            }
+          },
+          {
+            "name": "paddingTop",
+            "kind": "float",
+            "group": "Padding"
+          },
+          {
+            "name": "paddingBottom",
+            "kind": "float",
+            "group": "Padding"
+          },
+          {
+            "name": "paddingLeft",
+            "kind": "float",
+            "group": "Padding"
+          },
+          {
+            "name": "paddingRight",
+            "kind": "float",
+            "group": "Padding"
+          }
+        ]
+      },
+      {
+        "id": "cc.Camera",
+        "category": "Rendering",
+        "disallow_multiple": true,
+        "properties": [
+          {
+            "name": "priority",
+            "kind": "int"
+          },
+          {
+            "name": "visibility",
+            "kind": "int",
+            "ui": "layer-mask",
+            "default": 41943040,
+            "enum_list": [
+              {
+                "name": "DEFAULT",
+                "value": 1073741824
+              },
+              {
+                "name": "UI_2D",
+                "value": 33554432
+              },
+              {
+                "name": "UI_3D",
+                "value": 8388608
+              },
+              {
+                "name": "GIZMOS",
+                "value": 2097152
+              },
+              {
+                "name": "EDITOR",
+                "value": 1048576
+              }
+            ]
+          },
+          {
+            "name": "clearFlags",
+            "kind": "enum",
+            "default": 7,
+            "enum_list": [
+              {
+                "name": "SKYBOX",
+                "value": 14
+              },
+              {
+                "name": "SOLID_COLOR",
+                "value": 7
+              },
+              {
+                "name": "DEPTH_ONLY",
+                "value": 6
+              },
+              {
+                "name": "DONT_CLEAR",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "name": "clearColor",
+            "kind": "color",
+            "default": [
+              51,
+              51,
+              51,
+              255
+            ]
+          },
+          {
+            "name": "projection",
+            "kind": "enum",
+            "default": 1,
+            "enum_list": [
+              {
+                "name": "ORTHO",
+                "value": 0
+              },
+              {
+                "name": "PERSPECTIVE",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "name": "fov",
+            "kind": "float",
+            "default": 45,
+            "min": 1,
+            "max": 179,
+            "slide": true,
+            "unit": "°",
+            "visible_if": {
+              "property": "projection",
+              "equals": 1
+            }
+          },
+          {
+            "name": "orthoHeight",
+            "kind": "float",
+            "default": 10,
+            "visible_if": {
+              "property": "projection",
+              "equals": 0
+            }
+          },
+          {
+            "name": "near",
+            "kind": "float",
+            "default": 1,
+            "min": 0
+          },
+          {
+            "name": "far",
+            "kind": "float",
+            "default": 1000,
+            "min": 0
+          }
+        ]
+      },
+      {
+        "id": "cc.DirectionalLight",
+        "category": "Light",
+        "disallow_multiple": true,
+        "properties": [
+          {
+            "name": "color",
+            "kind": "color",
+            "default": [
+              255,
+              255,
+              255,
+              255
+            ]
+          },
+          {
+            "name": "useColorTemperature",
+            "kind": "bool"
+          },
+          {
+            "name": "colorTemperature",
+            "kind": "float",
+            "default": 6550,
+            "min": 1000,
+            "max": 15000,
+            "slide": true,
+            "step": 50,
+            "visible_if": {
+              "property": "useColorTemperature",
+              "equals": true
+            }
+          },
+          {
+            "name": "illuminance",
+            "kind": "float",
+            "default": 65000,
+            "min": 0,
+            "unit": "lx"
+          }
+        ]
+      },
+      {
+        "id": "cc.MeshRenderer",
+        "category": "Mesh",
+        "disallow_multiple": true,
+        "properties": [
+          {
+            "name": "mesh",
+            "kind": "asset",
+            "asset_type": "model"
+          },
+          {
+            "name": "materials",
+            "kind": "array",
+            "element_kind": "asset",
+            "asset_type": "material"
+          },
+          {
+            "name": "shadowCastingMode",
+            "kind": "enum",
+            "enum_list": [
+              {
+                "name": "OFF",
+                "value": 0
+              },
+              {
+                "name": "ON",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "cc.ParticleSystem2D",
+        "category": "Effects",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "totalParticles",
+            "kind": "int",
+            "default": 150,
+            "min": 0
+          },
+          {
+            "name": "duration",
+            "kind": "float",
+            "default": -1,
+            "unit": "s",
+            "tooltip": "-1 means forever"
+          },
+          {
+            "name": "emissionRate",
+            "kind": "float",
+            "default": 10,
+            "min": 0
+          },
+          {
+            "name": "life",
+            "kind": "float",
+            "default": 1,
+            "min": 0,
+            "unit": "s"
+          },
+          {
+            "name": "angle",
+            "kind": "float",
+            "default": 90,
+            "ui": "angle"
+          },
+          {
+            "name": "speed",
+            "kind": "float",
+            "default": 180
+          },
+          {
+            "name": "posVar",
+            "kind": "vec2",
+            "default": [
+              40,
+              40
+            ]
+          },
+          {
+            "name": "startColor",
+            "kind": "color",
+            "default": [
+              255,
+              255,
+              255,
+              255
+            ]
+          },
+          {
+            "name": "endColor",
+            "kind": "color",
+            "default": [
+              255,
+              255,
+              255,
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "id": "cc.AudioSource",
+        "category": "Audio",
+        "disallow_multiple": false,
+        "properties": [
+          {
+            "name": "clip",
+            "kind": "asset",
+            "asset_type": "audio"
+          },
+          {
+            "name": "loop",
+            "kind": "bool"
+          },
+          {
+            "name": "playOnAwake",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "volume",
+            "kind": "float",
+            "default": 1,
+            "min": 0,
+            "max": 1,
+            "slide": true,
+            "step": 0.01
+          }
+        ]
+      }
+    ],
+    "node_templates": [
+      {
+        "id": "empty",
+        "menu": "Empty Node",
+        "name": "Node",
+        "order": -10
+      },
+      {
+        "id": "canvas",
+        "menu": "UI Component/Canvas",
+        "name": "Canvas",
+        "position": [
+          640,
+          360,
+          0
+        ],
+        "order": 30,
+        "components": [
+          {
+            "type": "cc.UITransform",
+            "props": {
+              "contentSize": [
+                1280,
+                720
+              ]
+            }
+          },
+          {
+            "type": "cc.Canvas"
+          },
+          {
+            "type": "cc.Widget",
+            "props": {
+              "isAlignTop": true,
+              "isAlignBottom": true,
+              "isAlignLeft": true,
+              "isAlignRight": true
+            }
+          }
+        ],
+        "children": [
+          {
+            "id": "ui-camera",
+            "menu": "",
+            "name": "Camera",
+            "position": [
+              0,
+              0,
+              1000
+            ],
+            "components": [
+              {
+                "type": "cc.Camera",
+                "props": {
+                  "projection": 0,
+                  "orthoHeight": 360,
+                  "visibility": 41943040,
+                  "priority": 1073741824
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "sprite",
+        "menu": "2D Object/Sprite",
+        "name": "Sprite",
+        "needs_canvas": true,
+        "order": 10,
+        "components": [
+          {
+            "type": "cc.UITransform",
+            "props": {
+              "contentSize": [
+                40,
+                36
+              ]
+            }
+          },
+          {
+            "type": "cc.Sprite"
+          }
+        ]
+      },
+      {
+        "id": "sprite-splash",
+        "menu": "2D Object/SpriteSplash",
+        "name": "SpriteSplash",
+        "needs_canvas": true,
+        "order": 10,
+        "components": [
+          {
+            "type": "cc.UITransform",
+            "props": {
+              "contentSize": [
+                100,
+                100
+              ]
+            }
+          },
+          {
+            "type": "cc.Sprite",
+            "props": {
+              "sizeMode": 0,
+              "color": [
+                120,
+                160,
+                220,
+                255
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "label",
+        "menu": "2D Object/Label",
+        "name": "Label",
+        "needs_canvas": true,
+        "order": 10,
+        "components": [
+          {
+            "type": "cc.UITransform",
+            "props": {
+              "contentSize": [
+                96,
+                50
+              ]
+            }
+          },
+          {
+            "type": "cc.Label"
+          }
+        ]
+      },
+      {
+        "id": "graphics",
+        "menu": "2D Object/Graphics",
+        "name": "Graphics",
+        "needs_canvas": true,
+        "order": 10,
+        "components": [
+          {
+            "type": "cc.UITransform"
+          },
+          {
+            "type": "cc.Graphics",
+            "props": {
+              "fillColor": [
+                90,
+                200,
+                160,
+                255
+              ],
+              "lineWidth": 2
+            }
+          }
+        ]
+      },
+      {
+        "id": "particle-2d",
+        "menu": "2D Object/ParticleSystem2D",
+        "name": "ParticleSystem2D",
+        "needs_canvas": true,
+        "order": 10,
+        "components": [
+          {
+            "type": "cc.UITransform"
+          },
+          {
+            "type": "cc.ParticleSystem2D",
+            "props": {
+              "startColor": [
+                255,
+                200,
+                80,
+                255
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "button",
+        "menu": "UI Component/Button",
+        "name": "Button",
+        "needs_canvas": true,
+        "order": 30,
+        "components": [
+          {
+            "type": "cc.UITransform",
+            "props": {
+              "contentSize": [
+                100,
+                40
+              ]
+            }
+          },
+          {
+            "type": "cc.Sprite",
+            "props": {
+              "sizeMode": 0,
+              "color": [
+                214,
+                214,
+                214,
+                255
+              ]
+            }
+          },
+          {
+            "type": "cc.Button"
+          }
+        ],
+        "children": [
+          {
+            "id": "button-label",
+            "menu": "",
+            "name": "Label",
+            "components": [
+              {
+                "type": "cc.UITransform",
+                "props": {
+                  "contentSize": [
+                    100,
+                    40
+                  ]
+                }
+              },
+              {
+                "type": "cc.Label",
+                "props": {
+                  "string": "button",
+                  "fontSize": 20,
+                  "lineHeight": 40,
+                  "color": [
+                    0,
+                    0,
+                    0,
+                    255
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "layout",
+        "menu": "UI Component/Layout",
+        "name": "Layout",
+        "needs_canvas": true,
+        "order": 30,
+        "components": [
+          {
+            "type": "cc.UITransform",
+            "props": {
+              "contentSize": [
+                200,
+                150
+              ]
+            }
+          },
+          {
+            "type": "cc.Sprite",
+            "props": {
+              "sizeMode": 0,
+              "color": [
+                70,
+                70,
+                70,
+                255
+              ]
+            }
+          },
+          {
+            "type": "cc.Layout",
+            "props": {
+              "type": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "widget",
+        "menu": "UI Component/Widget",
+        "name": "Widget",
+        "needs_canvas": true,
+        "order": 30,
+        "components": [
+          {
+            "type": "cc.UITransform"
+          },
+          {
+            "type": "cc.Widget"
+          }
+        ]
+      },
+      {
+        "id": "main-camera",
+        "menu": "Camera",
+        "name": "Main Camera",
+        "position": [
+          0,
+          0,
+          10
+        ],
+        "order": 50,
+        "components": [
+          {
+            "type": "cc.Camera"
+          }
+        ]
+      },
+      {
+        "id": "light-directional",
+        "menu": "Light/Directional Light",
+        "name": "Main Light",
+        "order": 40,
+        "components": [
+          {
+            "type": "cc.DirectionalLight"
+          }
+        ]
+      },
+      {
+        "id": "cube",
+        "menu": "3D Object/Cube",
+        "name": "Cube",
+        "order": 20,
+        "components": [
+          {
+            "type": "cc.MeshRenderer"
+          }
+        ]
+      },
+      {
+        "id": "sphere",
+        "menu": "3D Object/Sphere",
+        "name": "Sphere",
+        "order": 20,
+        "components": [
+          {
+            "type": "cc.MeshRenderer"
+          }
+        ]
+      }
+    ],
+    "menu": [
+      {
+        "path": "File",
+        "label": "New Scene",
+        "message": "load-empty-scene",
+        "order": 0
+      },
+      {
+        "path": "File",
+        "label": "Save Scene",
+        "message": "save-scene",
+        "order": 1,
+        "separator": true
+      },
+      {
+        "path": "File",
+        "label": "Save As...",
+        "message": "save-as-scene",
+        "order": 2
+      },
+      {
+        "path": "Edit",
+        "label": "Undo",
+        "message": "undo",
+        "order": 0
+      },
+      {
+        "path": "Edit",
+        "label": "Redo",
+        "message": "redo",
+        "order": 1
+      },
+      {
+        "path": "Edit",
+        "label": "Copy",
+        "message": "copy-node",
+        "order": 10,
+        "separator": true
+      },
+      {
+        "path": "Edit",
+        "label": "Cut",
+        "message": "cut-node",
+        "order": 11
+      },
+      {
+        "path": "Edit",
+        "label": "Paste",
+        "message": "paste-node",
+        "order": 12
+      },
+      {
+        "path": "Edit",
+        "label": "Duplicate",
+        "message": "duplicate-node",
+        "order": 13
+      },
+      {
+        "path": "Edit",
+        "label": "Delete",
+        "message": "remove-node",
+        "order": 14
+      },
+      {
+        "path": "Edit",
+        "label": "Select All",
+        "message": "select-all-nodes",
+        "order": 20,
+        "separator": true
+      },
+      {
+        "path": "Node",
+        "label": "Toggle Active",
+        "message": "toggle-active-selected-node",
+        "order": 0
+      },
+      {
+        "path": "Node",
+        "label": "Frame Selected",
+        "message": "align-view-with-node",
+        "order": 1
+      },
+      {
+        "path": "Panel",
+        "label": "Scene",
+        "message": "open-panel",
+        "args": {
+          "panel": "scene"
+        },
+        "order": 0
+      },
+      {
+        "path": "Panel",
+        "label": "Assets",
+        "message": "open-panel",
+        "args": {
+          "panel": "assets"
+        },
+        "order": 1
+      },
+      {
+        "path": "Panel",
+        "label": "Inspector",
+        "message": "open-panel",
+        "args": {
+          "panel": "inspector"
+        },
+        "order": 2
+      },
+      {
+        "path": "Panel",
+        "label": "Hierarchy",
+        "message": "open-panel",
+        "args": {
+          "panel": "hierarchy"
+        },
+        "order": 3
+      },
+      {
+        "path": "Panel",
+        "label": "Console",
+        "message": "open-panel",
+        "args": {
+          "panel": "console"
+        },
+        "order": 4
+      },
+      {
+        "path": "Panel",
+        "label": "History",
+        "message": "open-panel",
+        "args": {
+          "panel": "history"
+        },
+        "order": 5
+      },
+      {
+        "path": "Extension",
+        "label": "Extension Manager",
+        "message": "open-panel",
+        "args": {
+          "panel": "extensions"
+        },
+        "order": 0
+      },
+      {
+        "path": "Panel",
+        "label": "Reset Layout",
+        "message": "reset-layout",
+        "order": 50,
+        "separator": true
+      },
+      {
+        "path": "Developer",
+        "label": "Clear Console",
+        "message": "clear-console",
+        "order": 0
+      },
+      {
+        "path": "Developer",
+        "label": "Refresh Assets",
+        "message": "refresh-assets",
+        "order": 1
+      },
+      {
+        "path": "Help",
+        "label": "About",
+        "message": "log",
+        "args": {
+          "level": "info",
+          "text": "Scene editor in Rust (egui). Scene: {scene.name}, {scene.nodes} nodes."
+        },
+        "order": 0
+      },
+      {
+        "path": "Edit",
+        "label": "Preferences...",
+        "message": "open-panel",
+        "args": {
+          "panel": "preferences"
+        },
+        "order": 90,
+        "separator": true
+      },
+      {
+        "path": "Edit",
+        "label": "Shortcuts...",
+        "message": "open-panel",
+        "args": {
+          "panel": "shortcuts"
+        },
+        "order": 91
+      },
+      {
+        "path": "Project",
+        "label": "Project Settings...",
+        "message": "open-panel",
+        "args": {
+          "panel": "project-settings"
+        },
+        "order": 0
+      },
+      {
+        "path": "Project",
+        "label": "Build...",
+        "message": "open-panel",
+        "args": {
+          "panel": "build"
+        },
+        "order": 10,
+        "separator": true
+      },
+      {
+        "path": "Project",
+        "label": "Preview in Editor",
+        "message": "preview",
+        "args": {
+          "target": "editor"
+        },
+        "order": 11
+      },
+      {
+        "path": "Project",
+        "label": "Preview in Browser",
+        "message": "preview",
+        "args": {
+          "target": "browser"
+        },
+        "order": 12
+      },
+      {
+        "path": "Panel",
+        "label": "Game",
+        "message": "open-panel",
+        "args": {
+          "panel": "game"
+        },
+        "order": 1
+      },
+      {
+        "path": "Project",
+        "label": "Open Project",
+        "message": "open-project-in-ide",
+        "order": -10
+      },
+      {
+        "path": "Developer",
+        "label": "Compile Engine",
+        "message": "compile-engine",
+        "order": 10,
+        "separator": true
+      },
+      {
+        "path": "Developer",
+        "label": "Update API for IDE",
+        "message": "update-ide-api",
+        "order": 11
+      },
+      {
+        "path": "Developer",
+        "label": "Open Engine Folder",
+        "message": "open-engine-folder",
+        "order": 13
+      }
+    ],
+    "shortcuts": [
+      {
+        "message": "undo",
+        "win": "ctrl+z"
+      },
+      {
+        "message": "redo",
+        "win": "ctrl+shift+z"
+      },
+      {
+        "message": "save-scene",
+        "win": "ctrl+s"
+      },
+      {
+        "message": "save-as-scene",
+        "win": "ctrl+shift+s"
+      },
+      {
+        "message": "load-empty-scene",
+        "win": "ctrl+n"
+      },
+      {
+        "message": "copy-node",
+        "win": "ctrl+c",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "paste-node",
+        "win": "ctrl+v",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "paste-as-child",
+        "win": "ctrl+alt+v",
+        "when": "hierarchy"
+      },
+      {
+        "message": "cut-node",
+        "win": "ctrl+x",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "duplicate-node",
+        "win": "ctrl+d",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "remove-node",
+        "win": "delete",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "remove-node",
+        "win": "backspace",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "select-all-nodes",
+        "win": "ctrl+a",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "select-clear",
+        "win": "esc",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "rename-node",
+        "win": "f2",
+        "when": "hierarchy"
+      },
+      {
+        "message": "toggle-active-selected-node",
+        "win": "h",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "align-view-with-node",
+        "win": "alt+shift+f"
+      },
+      {
+        "message": "open-panel",
+        "win": "ctrl+1",
+        "args": {
+          "panel": "scene"
+        }
+      },
+      {
+        "message": "open-panel",
+        "win": "ctrl+2",
+        "args": {
+          "panel": "assets"
+        }
+      },
+      {
+        "message": "open-panel",
+        "win": "ctrl+3",
+        "args": {
+          "panel": "inspector"
+        }
+      },
+      {
+        "message": "open-panel",
+        "win": "ctrl+4",
+        "args": {
+          "panel": "hierarchy"
+        }
+      },
+      {
+        "message": "open-panel",
+        "win": "ctrl+0",
+        "args": {
+          "panel": "console"
+        }
+      },
+      {
+        "message": "open-panel",
+        "win": "ctrl+,",
+        "args": {
+          "panel": "preferences"
+        }
+      },
+      {
+        "message": "preview",
+        "win": "ctrl+p"
+      },
+      {
+        "message": "open-panel",
+        "win": "ctrl+shift+b",
+        "args": {
+          "panel": "build"
+        }
+      }
+    ],
+    "settings": [
+      {
+        "id": "preferences",
+        "title": "Preferences",
+        "scope": "preferences",
+        "sections": [
+          {
+            "title": "General",
+            "fields": [
+              {
+                "key": "history.limit",
+                "kind": "int",
+                "label": "Undo steps",
+                "min": 10,
+                "max": 2000
+              },
+              {
+                "key": "history.merge_window_ms",
+                "kind": "int",
+                "label": "Merge edits within (ms)",
+                "min": 0,
+                "max": 5000,
+                "tooltip": "Edits of one field closer than this become one undo step"
+              }
+            ]
+          },
+          {
+            "title": "Programs",
+            "fields": [
+              {
+                "key": "programs.browser",
+                "kind": "string",
+                "label": "Browser",
+                "tooltip": "Browser program for web previews. Leave empty to use the system default browser."
+              },
+              {
+                "key": "programs.browser_args",
+                "kind": "string",
+                "label": "Browser arguments",
+                "tooltip": "Extra arguments, e.g. --incognito"
+              },
+              {
+                "key": "programs.cocos_creator_path",
+                "kind": "string",
+                "label": "Cocos Creator folder",
+                "tooltip": "Installed Cocos Creator whose built-in engine gives the API (empty = auto-detect)"
+              }
+            ]
+          },
+          {
+            "title": "Project Setup",
+            "fields": [
+              {
+                "key": "programs.script_editor",
+                "kind": "enum",
+                "label": "Code editor",
+                "options": [
+                  "auto",
+                  "webstorm",
+                  "vscode",
+                  "custom"
+                ],
+                "tooltip": "Project > Open Project opens the project here. auto: VS Code if installed, else WebStorm"
+              },
+              {
+                "key": "programs.script_editor_path",
+                "kind": "string",
+                "label": "Code editor program",
+                "tooltip": "For custom, or when WebStorm / VS Code is not found automatically"
+              },
+              {
+                "key": "programs.script_editor_args",
+                "kind": "string",
+                "label": "Code editor arguments",
+                "tooltip": "For custom: ${project} and ${file} are replaced"
+              },
+              {
+                "key": "ide.webstorm",
+                "kind": "bool",
+                "label": "WebStorm settings",
+                "tooltip": "Write .idea settings: generated folders excluded (no duplicated code warnings)"
+              },
+              {
+                "key": "ide.raise_webstorm_file_limit",
+                "kind": "bool",
+                "label": "WebStorm: index large API files",
+                "tooltip": "Raise WebStorm's code-insight file size limit so the engine's cc.d.ts gives auto-import and full completions (restart WebStorm after the first time)"
+              },
+              {
+                "key": "ide.vscode",
+                "kind": "bool",
+                "label": "VS Code settings",
+                "tooltip": "Write .vscode/settings.json: generated folders left out of search and file watching"
+              },
+              {
+                "key": "ide.excluded_folders",
+                "kind": "string-list",
+                "label": "Excluded folders",
+                "tooltip": "Folders the code editor ignores (build output holds copies of the scripts)"
+              }
+            ]
+          },
+          {
+            "title": "Scene View",
+            "fields": [
+              {
+                "key": "scene.grid_visible",
+                "kind": "bool",
+                "label": "Show grid"
+              },
+              {
+                "key": "scene.grid_color",
+                "kind": "color",
+                "label": "Grid colour"
+              },
+              {
+                "key": "scene.camera_color",
+                "kind": "color",
+                "label": "Background colour"
+              },
+              {
+                "key": "scene.grid_step",
+                "kind": "float",
+                "label": "Grid step",
+                "min": 1,
+                "max": 1000,
+                "step": 1
+              },
+              {
+                "key": "scene.snap_step",
+                "kind": "float",
+                "label": "Snap step (Ctrl)",
+                "min": 0.1,
+                "max": 1000,
+                "step": 0.5
+              },
+              {
+                "key": "scene.origin_axis_x_visible",
+                "kind": "bool",
+                "label": "Show X axis"
+              },
+              {
+                "key": "scene.origin_axis_y_visible",
+                "kind": "bool",
+                "label": "Show Y axis"
+              },
+              {
+                "key": "scene.wheel_speed",
+                "kind": "float",
+                "label": "Wheel zoom speed",
+                "min": 0.001,
+                "max": 0.2,
+                "step": 0.001
+              },
+              {
+                "key": "scene.min_zoom",
+                "kind": "float",
+                "min": 0.01,
+                "max": 1,
+                "step": 0.01
+              },
+              {
+                "key": "scene.max_zoom",
+                "kind": "float",
+                "min": 1,
+                "max": 100,
+                "step": 0.5
+              }
+            ]
+          },
+          {
+            "title": "Console",
+            "fields": [
+              {
+                "key": "console.font_size",
+                "kind": "float",
+                "min": 8,
+                "max": 24,
+                "step": 0.5
+              },
+              {
+                "key": "console.line_height",
+                "kind": "float",
+                "min": 12,
+                "max": 48,
+                "step": 1
+              },
+              {
+                "key": "console.display_date",
+                "kind": "bool",
+                "label": "Show time"
+              },
+              {
+                "key": "console.filter_type",
+                "kind": "enum",
+                "label": "Default filter",
+                "options": [
+                  "all",
+                  "log",
+                  "info",
+                  "warn",
+                  "error"
+                ]
+              },
+              {
+                "key": "console.max_entries",
+                "kind": "int",
+                "label": "Keep messages",
+                "min": 100,
+                "max": 100000
+              }
+            ]
+          },
+          {
+            "title": "Appearance",
+            "fields": [
+              {
+                "key": "theme.font_size",
+                "kind": "float",
+                "label": "Font size",
+                "min": 9,
+                "max": 20,
+                "step": 0.5
+              },
+              {
+                "key": "theme.tab_height",
+                "kind": "float",
+                "label": "Tab height",
+                "min": 18,
+                "max": 40,
+                "step": 1
+              },
+              {
+                "key": "theme.label_width",
+                "kind": "float",
+                "label": "Inspector label width",
+                "min": 0.15,
+                "max": 0.6,
+                "step": 0.01
+              },
+              {
+                "key": "theme.fill",
+                "kind": "color",
+                "label": "Panel colour"
+              },
+              {
+                "key": "theme.fill_emphasis",
+                "kind": "color",
+                "label": "Tab bar colour"
+              },
+              {
+                "key": "theme.fill_important",
+                "kind": "color",
+                "label": "Highlight colour"
+              },
+              {
+                "key": "theme.border",
+                "kind": "color",
+                "label": "Border colour"
+              },
+              {
+                "key": "theme.text",
+                "kind": "color",
+                "label": "Text colour"
+              },
+              {
+                "key": "theme.text_weak",
+                "kind": "color",
+                "label": "Dim text colour"
+              },
+              {
+                "key": "theme.focus",
+                "kind": "color",
+                "label": "Focus colour"
+              },
+              {
+                "key": "theme.warn",
+                "kind": "color",
+                "label": "Warning colour"
+              },
+              {
+                "key": "theme.error",
+                "kind": "color",
+                "label": "Error colour"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "project-settings",
+        "title": "Project Settings",
+        "scope": "project",
+        "sections": [
+          {
+            "title": "General",
+            "fields": [
+              {
+                "key": "project.name",
+                "kind": "string",
+                "label": "Project name"
+              },
+              {
+                "key": "project.engine_path",
+                "kind": "string",
+                "label": "Engine (from the Dashboard)",
+                "tooltip": "Set by the Dashboard when it opens the project. Change the engine version in the Dashboard."
+              }
+            ]
+          },
+          {
+            "title": "Design Resolution",
+            "fields": [
+              {
+                "key": "project.design_width",
+                "kind": "int",
+                "label": "Width",
+                "min": 1,
+                "max": 8192
+              },
+              {
+                "key": "project.design_height",
+                "kind": "int",
+                "label": "Height",
+                "min": 1,
+                "max": 8192
+              },
+              {
+                "key": "project.fit_width",
+                "kind": "bool",
+                "label": "Fit width"
+              },
+              {
+                "key": "project.fit_height",
+                "kind": "bool",
+                "label": "Fit height"
+              }
+            ]
+          },
+          {
+            "title": "Layers",
+            "fields": [
+              {
+                "key": "project.layers",
+                "kind": "layer-list",
+                "label": "Layers"
+              }
+            ]
+          },
+          {
+            "title": "Tags",
+            "fields": [
+              {
+                "key": "project.tags",
+                "kind": "string-list",
+                "label": "Tags"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

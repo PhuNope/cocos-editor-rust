@@ -1,0 +1,87 @@
+{
+  "__type__": "prefab",
+  "root": 1,
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Coin",
+      "active": true,
+      "parent": null,
+      "children": [],
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.5,
+        "y": 0.5,
+        "z": 1
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 2,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            },
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 100,
+                "y": 100
+              }
+            }
+          }
+        },
+        {
+          "id": 3,
+          "type_id": "cc.Graphics",
+          "enabled": true,
+          "props": {
+            "fillColor": {
+              "t": "color",
+              "v": {
+                "r": 255,
+                "g": 200,
+                "b": 80,
+                "a": 255
+              }
+            },
+            "lineWidth": {
+              "t": "float",
+              "v": 2
+            },
+            "shape": {
+              "t": "enum",
+              "v": 1
+            },
+            "strokeColor": {
+              "t": "color",
+              "v": {
+                "r": 0,
+                "g": 0,
+                "b": 0,
+                "a": 255
+              }
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    }
+  ]
+}

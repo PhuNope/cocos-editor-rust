@@ -1,0 +1,169 @@
+{
+  "__type__": "prefab",
+  "root": 1,
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Slime",
+      "active": true,
+      "parent": null,
+      "children": [],
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 2,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            },
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 64,
+                "y": 64
+              }
+            }
+          }
+        },
+        {
+          "id": 3,
+          "type_id": "cc.Sprite",
+          "enabled": true,
+          "props": {
+            "color": {
+              "t": "color",
+              "v": {
+                "r": 224,
+                "g": 108,
+                "b": 76,
+                "a": 255
+              }
+            },
+            "fillRange": {
+              "t": "float",
+              "v": 1
+            },
+            "fillStart": {
+              "t": "float",
+              "v": 0
+            },
+            "fillType": {
+              "t": "enum",
+              "v": 0
+            },
+            "grayscale": {
+              "t": "bool",
+              "v": false
+            },
+            "sizeMode": {
+              "t": "enum",
+              "v": 0
+            },
+            "spriteFrame": {
+              "t": "asset",
+              "v": null
+            },
+            "trim": {
+              "t": "bool",
+              "v": true
+            },
+            "type": {
+              "t": "enum",
+              "v": 0
+            }
+          }
+        },
+        {
+          "id": 4,
+          "type_id": "game.Enemy",
+          "enabled": true,
+          "props": {
+            "bossPhase": {
+              "t": "int",
+              "v": 1
+            },
+            "facing": {
+              "t": "float",
+              "v": 0
+            },
+            "flying": {
+              "t": "bool",
+              "v": false
+            },
+            "hp": {
+              "t": "int",
+              "v": 100
+            },
+            "kind": {
+              "t": "enum",
+              "v": 0
+            },
+            "maxHp": {
+              "t": "int",
+              "v": 100
+            },
+            "patrol": {
+              "t": "array",
+              "v": [
+                {
+                  "t": "vec2",
+                  "v": {
+                    "x": 0,
+                    "y": 0
+                  }
+                },
+                {
+                  "t": "vec2",
+                  "v": {
+                    "x": 200,
+                    "y": 0
+                  }
+                }
+              ]
+            },
+            "speed": {
+              "t": "float",
+              "v": 120
+            },
+            "target": {
+              "t": "node",
+              "v": null
+            },
+            "tint": {
+              "t": "color",
+              "v": {
+                "r": 224,
+                "g": 108,
+                "b": 76,
+                "a": 255
+              }
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    }
+  ]
+}

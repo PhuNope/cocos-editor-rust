@@ -1,0 +1,77 @@
+//! Interfaces the application needs from the outside world (Dependency Inversion).
+//! The infrastructure layer implements them; tests can swap in fakes.
+
+use crate::domain::{ComponentSchema, Scene};
+use crate::domain::asset::AssetInfo;
+
+pub trait SceneRepository {
+    fn load(&self, url: &str) -> Result<Scene, String>;
+    fn save(&self, url: &str, scene: &Scene) -> Result<(), String>;
+}
+
+pub trait AssetRepository {
+    /// Re-read the project's assets; returns every asset keyed by url order.
+    fn scan(&self) -> Result<Vec<AssetInfo>, String>;
+    fn create_folder(&self, parent_url: &str, name: &str) -> Result<String, String>;
+    fn create_file(&self, parent_url: &str, name: &str, contents: &[u8]) -> Result<String, String>;
+    fn delete(&self, url: &str) -> Result<(), String>;
+    fn rename(&self, url: &str, new_name: &str) -> Result<String, String>;
+    fn read_text(&self, url: &str) -> Result<String, String>;
+    /// Last change time (seconds) of a file, for noticing edits made outside the editor.
+    fn modified(&self, _url: &str) -> Option<u64> {
+        None
+    }
+    /// Replace a file's contents (data assets).
+    fn write_text(&self, url: &str, text: &str) -> Result<(), String>;
+    /// Root folder on disk, shown in the title bar.
+    fn root_label(&self) -> String;
+    /// Absolute path of an asset (for previews such as images).
+    fn absolute_path(&self, url: &str) -> Option<std::path::PathBuf>;
+}
+
+/// Reads game scripts (TypeScript) and returns the component / ScriptableObject types they declare.
+pub trait ScriptSchemaParser {
+    fn parse(&self, source: &str, url: &str) -> Vec<ComponentSchema>;
+    /// Interfaces the script declares (for `getComponent<IFoo>()` and serialization).
+    fn interfaces(&self, _source: &str) -> Vec<String> {
+        Vec::new()
+    }
+    /// Editor customisations the script declares (custom inspectors, drawers, windows, menus).
+    fn editors(&self, _source: &str, _url: &str) -> Vec<ScriptEditorDecl> {
+        Vec::new()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptEditorKind {
+    /// `@customEditor(Target)`: the Inspector of a component (Unity CustomEditor).
+    ComponentEditor,
+    /// `@customPropertyDrawer(Type)`: how a nested serializable type is drawn (Unity PropertyDrawer).
+    PropertyDrawer,
+    /// `@editorWindow('Title')`: a panel (Unity EditorWindow).
+    Window,
+    /// `@menuItem('Menu/Label')` on a static field of editor actions (Unity MenuItem).
+    Menu,
+}
+
+/// A declarative editor customisation read from a TypeScript editor script.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptEditorDecl {
+    pub kind: ScriptEditorKind,
+    /// Target class (as written: identifier or string), window title, or menu path.
+    pub target: String,
+    /// The TypeScript class that declares it.
+    pub class_name: String,
+    /// The static `layout` (widgets / inspector layout) or the menu item's actions, as JSON.
+    pub data: serde_json::Value,
+    pub source: String,
+}
+
+/// Where settings live: per-user files for preferences, shortcuts and layout; the project
+/// folder for project settings.
+pub trait SettingsStore {
+    fn load(&self, scope: super::settings::SettingsScope) -> Option<serde_json::Value>;
+    fn save(&self, scope: super::settings::SettingsScope, value: &serde_json::Value) -> Result<(), String>;
+    /// Where a scope is stored, shown to the person.
+    fn location(&self, scope: super::settings::SettingsScope) -> String;
+}
