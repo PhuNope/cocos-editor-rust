@@ -27,13 +27,11 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
   JSON (`data/`, `extensions/*/package.json`). Rust only for behaviour that can't be data.
 - See `EXTENSIONS.md` (how to write custom editors) and `MECHANICS.md` (values and sources).
 
-## Toolchain (this machine)
-- Rust stable, GNU host (`x86_64-pc-windows-gnu`) — no Visual Studio here.
-- `app/.cargo/config.toml` points `-C dlltool` at MSYS2 binutils in
-  `C:/Users/admin/.cargo/mingw-binutils/mingw64/bin/dlltool.exe`. rustup's bundled dlltool lacks
-  `as.exe`; LLVM's dlltool made binaries crash before `main` — don't switch back.
-- Build: `cargo build` in `app/`. Tests: `cargo test` (unit + `tests/editor_flow.rs` + headless UI `tests/ui_drag.rs`).
+## Toolchain
+- See [docs/CI_AND_TOOLCHAIN.md](docs/CI_AND_TOOLCHAIN.md) for MSVC verification, Linux/X11 probe and machine-local GNU dlltool setup. No committed absolute path.
+- Build: `cargo build --locked`. Tests: `cargo test --locked --workspace`.
 - Check picture: `cargo run -- --screenshot shots/now.png [--select <node name | db://url>]`.
+- CI baseline is not target acceptance until actual green runs. G0/E2 remain open.
 
 ## Done
 - [x] 2026-11-30 Dock layout from data (original's layout-web.json format), resizable, tabs.

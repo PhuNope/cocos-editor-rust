@@ -133,3 +133,22 @@ fn file_adapter_reads_validated_snapshot_and_rejects_invalid_or_oversized_data()
     fs::File::create(&temp.0).unwrap().set_len(8 * 1024 * 1024 + 1).unwrap();
     assert!(source.load().unwrap_err().contains("exceeds 8 MiB"));
 }
+
+/// Run explicitly after the producer's end-to-end fixture has succeeded.
+#[test]
+#[ignore = "requires fresh COCOS_SEMANTIC_FIXTURE from TypeScript generator"]
+fn producer_generated_metadata() {
+    let path = std::env::var_os("COCOS_SEMANTIC_FIXTURE").expect("missing fresh producer fixture");
+    let index = JsonSemanticMetadataSource::new(PathBuf::from(path)).load().expect("valid strict metadata");
+    assert!(index.binding_ready());
+    assert_eq!(index.classes().count(), 5);
+    let enemy = index.class("Enemy").expect("Enemy host");
+    let primary = enemy.fields.iter().find(|f| f.name == "primary").expect("inherited primary");
+    let constraint = primary.schema.constraint().expect("interface constraint");
+    let candidates = index.managed_candidates(constraint);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].class_id, "Attack");
+    assert_eq!(candidates[0].fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["power", "speed"]);
+    assert!(enemy.fields.iter().any(|f| f.name == "stats" && matches!(&f.schema, SemanticSchema::Record { .. })));
+    assert!(enemy.fields.iter().any(|f| f.name == "weights" && matches!(&f.schema, SemanticSchema::Map { .. })));
+}

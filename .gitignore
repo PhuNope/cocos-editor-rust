@@ -16,8 +16,7 @@ Thumbs.db
 # Local, per-machine editor overrides (see infrastructure/loader.rs: profile.json)
 /profile.json
 
-# Note: .cargo/config.toml IS committed. It points rustc at a MinGW dlltool with an absolute
-# path for this machine; on another machine edit that path (see PLAN.md "Toolchain").
+# .cargo/config.toml is portable. Put machine-specific dlltool flags in CARGO_HOME/config.toml.
 
 # Generated IDE declarations and engine build state (like the original's temp/)
 /sample-project/temp/

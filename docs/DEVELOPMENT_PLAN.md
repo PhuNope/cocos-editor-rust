@@ -185,3 +185,5 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 - S1a generated binding checkpoint: strict host analyzer + TypeScript module generator with inherited field metadata, concrete constructor imports, managedBindings/hostSchemas. 13 host + 20 runtime tests passed; Rust integration, target bundling and actual Cocos load pending.
 
 - S1/S1a Rust semantic consumer baseline implemented: typed v3 schemas, validated metadata index, candidate lookup, bounded JSON port. Five tests written, uncompiled/unrun (Cargo absent). G0 verification before integration.
+
+- G0 CI baseline: `.github/workflows/verify.yml` adds pinned Node/TS host regression, Windows MSVC locked workspace tests/debug build/native exporter fixture generation, Linux/X11 locked probe, and explicit cross-language producer fixture acceptance. Machine-specific GNU dlltool path moved to local config instructions. Rust stable channel is recorded, not yet version-pinned; Cargo.lock unchanged, Linux feature closure may require audited regeneration. CI has not yet been accepted; see CI_AND_TOOLCHAIN.md and actual workflow jobs. No release steps.

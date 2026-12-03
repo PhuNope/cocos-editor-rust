@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- G0: add Editor verification workflow host tools/Windows MSVC/Linux X11 probe, remove hardcoded GNU dlltool path, document machine-local setup, actual strict generator JSON fixture → Rust explicit ignored test. Cargo.lock untouched. No local Rust toolchain; CI acceptance not yet established. See CI_AND_TOOLCHAIN.md.
+
 - S1/S1a Rust metadata adapter: domain/semantic.rs typed v3 recursive schemas, validation/candidate query; application SemanticMetadataSource port and infrastructure JSON reader (8 MiB). Five new tests in tests/semantic_metadata.rs, chưa compile/chạy do Cargo/Rustc absent. No integration into SchemaRegistry/Inspector/Build, TS code unchanged.
 
 - S1a generated bindings: strict semantic mode, binding-fields.cjs merges inherited @property/serialization fields, generate.cjs emits actual named constructor imports + managedBindings/hostSchemas, stable IDs and deterministic regenerate. 13/13 semantic/generator tests PASS incl actual shared codec roundtrip with fixture cc native stubs; 20/20 runtime regressions PASS. Runtime unchanged, Engine docs only.
@@ -109,6 +111,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- Inspect actual Verify editor (G0) jobs and fix first failing step; pin verified Rust version and resolve Linux X11 lock closure on a real Cargo host. Then Dashboard sibling-checkout verification and E2 actual Engine smoke (export fixture creation alone does not qualify). Do not enable Inspector/Build metadata before Rust producer test passes.
+
 - G0: chạy cargo test --test semantic_metadata, cargo test --workspace trên toolchain hỗ trợ; validate actual strict generator artifact. Sau đó opt-in generation/freshness adapter, Build/Preview/Inspector wiring. Rust baseline chưa nghiệm thu. Không activate stale index hoặc coi managedEligible là runtime allowlist.
 
 - Typed Rust metadata consumer/port, opt-in Editor/Build integration and actual Cocos declarations/property options/module scope. Generator currently standalone CLI, named exports/bare/no-arg fields only, separate bootstrap; compile generated module before use. No Cargo/native acceptance. G0/E2/E7 open.
@@ -156,6 +160,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — G0 Editor CI and cross-language metadata fixture wiring, no local Rust test or release.
 
 - 2026-12-03 — Rust semantic metadata consumer/port baseline, 5 integration tests added NOT run, no tag.
 

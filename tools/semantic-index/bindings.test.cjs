@@ -53,6 +53,8 @@ test('generated TypeScript imports real shared runtime constructors and roundtri
     const schema=hostSchemas.get('Enemy'),codec=new ManagedGraphCodec(managedBindings);
     const clone=codec.decode(JSON.parse(JSON.stringify(codec.encode(h,schema))),()=>new Enemy(),schema);
     assert.ok(clone.primary instanceof Attack);assert.equal(clone.primary.power,77);assert.equal(clone.primary.speed,9);assert.ok(clone.stats.fire instanceof Stats);assert.equal(clone.stats.fire.hp,42);assert.equal(clone.stats.fire.strategy,clone.primary);assert.equal(clone.weights.get(clone.primary),8);assert.notEqual(clone.primary,h.primary);
+    // CI's Rust acceptance consumes exactly the strict metadata used above.
+    if(process.env.COCOS_SEMANTIC_FIXTURE) fs.writeFileSync(process.env.COCOS_SEMANTIC_FIXTURE,JSON.stringify(index,null,2)+'\n',{flag:'wx'});
 });
 test('strict binding generation fails on unsupported arguments, field shadowing and nonexported constructors',t=>{
     const f=fixture(t);

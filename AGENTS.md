@@ -51,12 +51,10 @@ Always build, run the tests, and look at a screenshot after UI changes. `tests/u
 drives the **whole editor without a window** (`EditorApp::draw` + `egui::Context::run_ui` +
 synthetic pointer events) — use it to prove an interaction works.
 
-## Toolchain (Windows)
-- Rust stable, GNU host `x86_64-pc-windows-gnu` (no Visual Studio).
-- `.cargo/config.toml` sets `-C dlltool=<MinGW binutils>/dlltool.exe` with an **absolute path of
-  the original machine**. Install MSYS2/MinGW binutils and point it at yours. rustup's bundled
-  dlltool lacks `as.exe`; LLVM's dlltool produced binaries that crash before `main`.
-- Other platforms: delete that file; eframe builds normally.
+## Toolchain
+- See `docs/CI_AND_TOOLCHAIN.md`. Windows CI uses MSVC, local GNU users configure dlltool and its assembler in machine-local Cargo config. Do not commit absolute paths or delete repository config.
+- Linux X11 is an explicit feature/lock probe, not accepted platform support yet.
+- Use `cargo test --locked --workspace` on a verified host; inspect actual workflow job results before declaring success. No CI release publication.
 
 ## Traps we already hit (read before debugging)
 - **egui drag and drop**: `Response::dnd_release_payload::<T>()` *takes the payload before checking

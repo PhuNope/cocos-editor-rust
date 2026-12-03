@@ -45,8 +45,7 @@ cd dashboard ; cargo build ; cargo test
 cd engine    ; npm install                            # node_modules is not committed
 ```
 
-Windows (GNU toolchain): `.cargo/config.toml` holds an absolute dlltool path of the original
-machine; point it at your MinGW binutils (see `AGENTS.md` → Toolchain).
+Windows: Editor CI uses MSVC. GNU users configure the full MinGW dlltool locally in CARGO_HOME/config.toml; see CI_AND_TOOLCHAIN.md. Dashboard's own repository config must be migrated separately.
 
 This file is the reference for how the repositories fit together; the Dashboard repository keeps
 a copy in its `docs/`.

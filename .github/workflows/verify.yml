@@ -1,0 +1,100 @@
+name: Verify editor (G0)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: editor-verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.16.0'
+      - name: Install pinned host compiler
+        run: npm install --prefix tools/semantic-index --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Semantic index and generated bindings
+        run: npm --prefix tools/semantic-index test
+      - name: Compile shared runtime (strict ES2015)
+        run: >-
+          node tools/semantic-index/node_modules/typescript/bin/tsc
+          --strict --target ES2015 --module commonjs --experimentalDecorators --declaration
+          --outDir tools/serialization-runtime/dist
+          cocos-shared/engine-features/SerializableMap.ts
+          cocos-shared/engine-features/SerializationMetadata.ts
+          cocos-shared/engine-features/ManagedGraph.ts
+      - name: Runtime serialization tests
+        run: node --test tools/serialization-runtime/runtime.test.cjs
+      - name: Static scene-format contract
+        run: node tools/check-scene-format.mjs
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.16.0'
+      - name: Install pinned host compiler
+        run: npm install --prefix tools/semantic-index --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Produce strict semantic metadata from authored TS
+        shell: pwsh
+        run: |
+          $env:COCOS_SEMANTIC_FIXTURE = Join-Path $env:RUNNER_TEMP "semantic-v3.json"
+          Remove-Item $env:COCOS_SEMANTIC_FIXTURE -ErrorAction SilentlyContinue
+          node --test --test-name-pattern '^generated TypeScript' tools/semantic-index/bindings.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path $env:COCOS_SEMANTIC_FIXTURE -PathType Leaf)) { throw "Missing generated fixture" }
+          "COCOS_SEMANTIC_FIXTURE=$env:COCOS_SEMANTIC_FIXTURE" >> $env:GITHUB_ENV
+      - name: Install Windows MSVC toolchain
+        run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+      - name: Record toolchain
+        run: |
+          rustc +stable-x86_64-pc-windows-msvc --version --verbose
+          cargo +stable-x86_64-pc-windows-msvc --version
+      - name: Validate generated metadata in Rust
+        run: cargo +stable-x86_64-pc-windows-msvc test --locked --test semantic_metadata producer_generated_metadata -- --ignored --exact
+      - name: Workspace tests
+        run: cargo +stable-x86_64-pc-windows-msvc test --locked --workspace
+      - name: Debug build
+        run: cargo +stable-x86_64-pc-windows-msvc build --locked --workspace
+      - name: Generate native export fixtures (not engine acceptance)
+        shell: pwsh
+        run: cargo +stable-x86_64-pc-windows-msvc run --locked --example export_runtime_fixtures -- (Join-Path $env:RUNNER_TEMP "engine-smoke-fixtures")
+
+  linux-x11-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install X11 and OpenGL headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgl1-mesa-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev
+      - name: Install and record Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustc +stable --version --verbose
+          cargo +stable --version
+      - name: Probe explicit X11 backend (locked)
+        run: cargo +stable test --locked --workspace --features eframe/x11
+      - name: Debug build with X11
+        run: cargo +stable build --locked --workspace --features eframe/x11
