@@ -149,3 +149,6 @@ npm run test:editor-export -- ../engine-smoke-fixtures
 ```
 
 See [engine smoke documentation](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/EDITOR_EXPORT_SMOKE.md). The engine harness builds ESM using ccbuild and runs Chromium with actual deserialize, Details and instantiate. It validates deferred UUID types and assignments using an explicit in-memory fixture asset map; actual asset-manager import/bundle, texture pixels, director startup, script lifecycle and rendering remain untested. It asserts engine object graph rather than implementing a reverse editor importer. Status: harness implemented, actual Rust build/test, fixture generation, engine build and runtime execution NOT run in this session. Keep E2/3.4 acceptance open and fix failures before real preview.
+
+## Planned extension: managed references and records
+See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md), S6. Existing inline object encoding stays unchanged. Reserve native object table IDs for managed objects before resolving edges; native record encoding and clone semantics require real Cocos proof, otherwise explicit versioned hydration adapter before lifecycle. Do not emit raw editor tags or silently flatten shared references/cycles. Not supported yet.

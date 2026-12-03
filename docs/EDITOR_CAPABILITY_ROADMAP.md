@@ -88,3 +88,6 @@ Per task: implementation + automated tests + real runtime/UI smoke when relevant
 
 ## URP-inspired rendering refinement
 [RENDERING_TOOLS_ROADMAP.md](RENDERING_TOOLS_ROADMAP.md) adds 13.5–13.10, 11.4, 15.4 paired with Engine R0–R11: graphics/quality profiles, pass features, lighting/camera, volume/post, 2D lights, Shader Graph -> Cocos Effect, advanced paths and frame/graph debugger. G1 baseline after real preview/minimum asset import, G2 2D lights, G3 advanced paths. No second renderer.
+
+## SerializeReference / SerializeRecord (planned)
+See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.2-S (S0–S7). Managed reference identity/polymorphism/cycles, typed Record keys and values, Inspector, prefab override, native export and runtime acceptance. Existing by-value serialization stays compatible. G0/E2/M2 remains priority; contract/schema work can proceed independently. No implementation yet.

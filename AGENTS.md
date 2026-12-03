@@ -94,3 +94,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Comprehensive roadmap: `docs/EDITOR_CAPABILITY_ROADMAP.md`, G0–G3 and Phase 9–17. 3D/terrain/particles now planned; use existing Cocos runtime via a measured bridge rather than duplicate renderer. Do not claim Unity parity or accept a task before real build/runtime/UI evidence. Prioritize M2/E2 and real 2D game gates; keep source IDs/commands/migrations and extension boundaries intact.
 
 - Rendering roadmap: `docs/RENDERING_TOOLS_ROADMAP.md`, engine `docs/RENDER_PIPELINE_ROADMAP.md`. Reuse CRP; shared versioned profiles, pass descriptors and target capabilities. No duplicated renderer or fake profiler counters. Keep legacy projects readable; do not switch pipeline until real render acceptance.
+
+- Serialization roadmap: `docs/SERIALIZATION_ROADMAP.md`. SerializeReference uses host-local stable IDs and two-pass graph hydration; SerializeRecord uses typed keys/values with collision/prototype safety. Preserve old inline values and unknown type payloads; commands own graph mutation and typed prefab overrides; actual engine clone/load required. Decorator API planned, not implemented.

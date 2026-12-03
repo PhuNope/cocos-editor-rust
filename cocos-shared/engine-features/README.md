@@ -22,3 +22,6 @@ import { _decorator, Component, ScriptableObject, ISerializable, ISerializationC
 
 Until a custom engine is compiled, the editor gives the IDE `temp/declarations/cc-features.d.ts`, and
 builds route these imports to a generated copy, so games work with the built-in engine too.
+
+## Planned additions (not available in cc yet)
+`SerializeReference` and `SerializeRecord`: see [serialization roadmap](../../docs/SERIALIZATION_ROADMAP.md). Implement metadata, codecs and declarations in this source-of-truth folder then sync to engine; preserve existing ISerializable by-value behavior. No new exports in this docs-only update.

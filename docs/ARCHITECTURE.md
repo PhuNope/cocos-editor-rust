@@ -111,3 +111,6 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 
 ## Planned rendering authoring contract
 [RENDERING_TOOLS_ROADMAP.md](RENDERING_TOOLS_ROADMAP.md): versioned engine capabilities and render/renderer/quality/volume profiles; same selected profile and dependent assets/scripts in real preview and Build. Render features and graph diagnostics via engine port; UI only edits typed descriptors through commands, Cocos CRP owns execution. Never expose a target mode as supported from source inventory alone.
+
+## Planned managed references and records
+[SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): pure Rust host-local graph and recursive value schema; application commands own reference allocation/clone/override/undo; infrastructure owns TS metadata, migration and native encoding; Inspector never recursively expands a cycle. Record key paths typed and validated; no runtime object allocation inside domain.

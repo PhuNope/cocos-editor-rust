@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Owner yêu cầu SerializeReference/SerializeRecord. Thêm SERIALIZATION_ROADMAP.md, 9.6/E8.2-S S0–S7, host-local managed identity/cycle, typed Record, schema/Inspector/Prefab/SO/native export acceptance. Docs-only; chưa sửa TS/Rust codec. API và JSON minh họa là proposed.
+
 - Owner yêu cầu so sánh Unity URP. Đã thêm RENDERING_TOOLS_ROADMAP.md, Phase 13.5–13.10 + 11.4/15.4, đồng bộ engine E9-R0–R11 (a63bed3). Graphics/Quality profile, render features, volume/camera, 2D lights, shader graph -> Cocos Effect, frame debugger. Source audit CRP có sẵn nhưng E2 legacy chưa nghiệm thu; docs-only, không sửa renderer.
 
 - Owner yêu cầu nghiên cứu Unity Editor/Engine và Cocos Creator/Engine, nâng cấp toàn diện. Đã thêm [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md) với nguồn chính thức, gap matrix, 9–17 + 5.4–5.6, gates G0–G3 và mapping Engine E7–E15. Bỏ giới hạn dài hạn 2D-only, terrain/particle nay planned. Giữ Rust Editor/TS runtime, không port Unity. Docs-only, không có feature mới hoặc test mới ở editor.
@@ -75,6 +77,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- Serialization S0/S1 có thể làm độc lập sau khi đọc roadmap; G0/E2/M2 vẫn ưu tiên. S6 cần native smoke và asset/lifecycle integration. Không coi SerializeRecord là Unity attribute; giữ ISerializable by-value và source-of-truth sync.
+
 - G0/E2/M2 vẫn ưu tiên; G1 sau E3/E7 minimum bắt đầu CRP smoke + graphics/quality profile (13.5/R0/R1), sau đó pass/lighting/post; G2 2D lights, G3 advanced 3D. Dùng contract chung với engine, không renderer riêng Rust.
 
 - Roadmap mở rộng ưu tiên G0 toolchain/CI và E2 acceptance, tiếp tục M2/M3 khi blocker còn; G1 real 2D game (modules, preview, asset import, Web), sau đó native targets + tooling 2D/animation, G3 3D/advanced. Đọc EDITOR_CAPABILITY_ROADMAP.md. Existing 1–8 giữ số, không nhảy sang feature nặng trước prerequisite.
@@ -98,6 +102,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — SerializeReference/SerializeRecord roadmap 9.6/E8.2-S, docs-only, không tag.
 
 - 2026-12-03 — URP 17 comparison và rendering authoring roadmap, docs-only, không tag.
 

@@ -160,3 +160,6 @@ Phase 5 mở rộng 5.4–5.6 (Asset DB, importers, bundles). Tất cả work pa
 
 ## Rendering refinement — URP benchmark (planned)
 [RENDERING_TOOLS_ROADMAP.md](RENDERING_TOOLS_ROADMAP.md) defines Phase 13.5–13.10 + 11.4/15.4, paired Engine E9-R0–R11. Graphics/Quality Settings, Renderer Features, Light/Camera, Volume/Post, 2D Lighting, Material/Shader Graph, qualified Forward+/Deferred, Frame Debugger and RenderGraph Viewer. G0/E2 and M2 priority unchanged; first CRP runtime smoke/profile in G1 after E3/E7 minimum.
+
+## SerializeReference / SerializeRecord (planned)
+See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.2-S (S0–S7). Managed reference identity/polymorphism/cycles, typed Record keys and values, Inspector, prefab override, native export and runtime acceptance. Existing by-value serialization stays compatible. G0/E2/M2 remains priority; contract/schema work can proceed independently. No implementation yet.
