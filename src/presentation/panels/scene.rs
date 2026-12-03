@@ -47,6 +47,70 @@ enum PivotMode {
     Center,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TransformSpace {
+    #[default]
+    Global,
+    Local,
+}
+
+/// Orthonormal 2D gizmo frame. Local X follows the first selected root's
+/// transformed X direction; Y is perpendicular (no sheared gizmo).
+#[derive(Clone, Copy, Debug)]
+struct GizmoAxes {
+    x: Vec2,
+    y: Vec2,
+}
+
+impl GizmoAxes {
+    const GLOBAL: Self = Self { x: Vec2::new(1.0, 0.0), y: Vec2::new(0.0, 1.0) };
+
+    fn from_world(world: Affine2) -> Self {
+        let x_length = world.a.hypot(world.b);
+        let y_length = world.c.hypot(world.d);
+        let x = if x_length.is_finite() && x_length > 1e-9 {
+            Vec2::new(world.a / x_length, world.b / x_length)
+        } else if y_length.is_finite() && y_length > 1e-9 {
+            Vec2::new(world.d / y_length, -world.c / y_length)
+        } else {
+            return Self::GLOBAL;
+        };
+        Self { x, y: Vec2::new(-x.y, x.x) }
+    }
+
+    fn coordinates(self, world: Vec2) -> Vec2 {
+        Vec2::new(dot(world, self.x), dot(world, self.y))
+    }
+
+    fn world(self, coordinates: Vec2) -> Vec2 {
+        Vec2::new(self.x.x * coordinates.x + self.y.x * coordinates.y,
+                  self.x.y * coordinates.x + self.y.y * coordinates.y)
+    }
+
+    fn screen(self) -> (egui::Vec2, egui::Vec2) {
+        (vec2(self.x.x as f32, -self.x.y as f32), vec2(self.y.x as f32, -self.y.y as f32))
+    }
+
+    fn constrain(self, handle: Handle, delta: Vec2) -> Vec2 {
+        let mut v = self.coordinates(delta);
+        match handle {
+            Handle::AxisX => v.y = 0.0,
+            Handle::AxisY => v.x = 0.0,
+            _ => return delta,
+        }
+        self.world(v)
+    }
+
+    fn scale_vector(self, vector: Vec2, factors: Vec2) -> Vec2 {
+        let v = self.coordinates(vector);
+        self.world(Vec2::new(v.x * factors.x, v.y * factors.y))
+    }
+}
+
+fn dot(a: Vec2, b: Vec2) -> f64 {
+    a.x * b.x + a.y * b.y
+}
+
 const VERTEX_SNAP_RADIUS: f32 = 24.0;
 
 struct DragState {
@@ -54,6 +118,7 @@ struct DragState {
     start_world: Vec2,
     nodes: Vec<(NodeId, Vec3, Vec3, Vec3, Option<(crate::domain::ComponentId, Vec2)>)>,
     pivot_world: Vec2,
+    axes: GizmoAxes,
     /// World-space source vertices captured before any gesture command changes the scene.
     vertices: Vec<Vec2>,
     moving_nodes: std::collections::BTreeSet<NodeId>,
@@ -65,6 +130,7 @@ pub struct ScenePanel {
     zoom: f32,
     tool: Tool,
     pivot_mode: PivotMode,
+    transform_space: TransformSpace,
     drag: Option<DragState>,
     box_select: Option<Pos2>,
     initialized: bool,
@@ -76,7 +142,7 @@ pub struct ScenePanel {
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, hidden_gizmos: Default::default() }
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, hidden_gizmos: Default::default() }
     }
 }
 
@@ -221,6 +287,12 @@ impl ScenePanel {
                 ui.selectable_value(&mut self.pivot_mode, PivotMode::Center, "Center")
                     .on_hover_text("Use the center of the selection's world bounds");
             });
+            ui.add_enabled_ui(self.drag.is_none() && self.tool != Tool::Rect, |ui| {
+                ui.selectable_value(&mut self.transform_space, TransformSpace::Global, "Global")
+                    .on_hover_text("Use scene/world X and Y axes");
+                ui.selectable_value(&mut self.transform_space, TransformSpace::Local, "Local")
+                    .on_hover_text("Use the first selected root's orientation");
+            });
             ui.checkbox(&mut self.show_grid, "Grid");
             if self.tool == Tool::Move {
                 ui.label(egui::RichText::new("V: vertex snap").small().weak())
@@ -344,28 +416,43 @@ impl ScenePanel {
         bounds_center(points).or(Some(pivot))
     }
 
+    fn selection_axes(&self, env: &PanelEnv, root: NodeId) -> GizmoAxes {
+        match self.transform_space {
+            TransformSpace::Global => GizmoAxes::GLOBAL,
+            TransformSpace::Local => GizmoAxes::from_world(env.ctx.scene.world_affine(root)),
+        }
+    }
+
     fn draw_gizmo(&self, painter: &egui::Painter, g: Pos2, env: &PanelEnv, root: NodeId, view: &View) {
+        let axes = self.drag.as_ref()
+            .filter(|d| !matches!(d.handle, Handle::Rotate))
+            .map(|d| d.axes)
+            .unwrap_or_else(|| self.selection_axes(env, root));
+        let (x, y) = axes.screen();
         let red = Color32::from_rgb(235, 80, 80);
         let green = Color32::from_rgb(110, 210, 90);
         let blue = Color32::from_rgb(80, 150, 240);
         let len = 70.0;
         match self.tool {
             Tool::Move => {
-                painter.arrow(g, vec2(len, 0.0), Stroke::new(2.0, red));
-                painter.arrow(g, vec2(0.0, -len), Stroke::new(2.0, green));
-                painter.rect_filled(Rect::from_min_size(g + vec2(4.0, -16.0), vec2(12.0, 12.0)), 0.0, Color32::from_rgba_unmultiplied(80, 150, 240, 160));
+                painter.arrow(g, x * len, Stroke::new(2.0, red));
+                painter.arrow(g, y * len, Stroke::new(2.0, green));
+                painter.add(egui::Shape::convex_polygon(
+                    vec![g + x * 4.0 + y * 4.0, g + x * 16.0 + y * 4.0,
+                         g + x * 16.0 + y * 16.0, g + x * 4.0 + y * 16.0],
+                    Color32::from_rgba_unmultiplied(80, 150, 240, 160), Stroke::NONE,
+                ));
             }
             Tool::Rotate => {
                 painter.circle_stroke(g, len * 0.8, Stroke::new(2.0, blue));
-                let rot = env.ctx.scene.node(root).map(|n| n.rotation.z).unwrap_or(0.0) as f32;
-                let a = rot.to_radians();
-                painter.line_segment([g, g + vec2(a.cos(), -a.sin()) * len * 0.8], Stroke::new(1.5, blue));
+                // Both spaces rotate about Z in 2D; the reference ray shows the chosen X axis.
+                painter.line_segment([g, g + x * len * 0.8], Stroke::new(1.5, blue));
             }
             Tool::Scale => {
-                painter.line_segment([g, g + vec2(len, 0.0)], Stroke::new(2.0, red));
-                painter.rect_filled(Rect::from_center_size(g + vec2(len, 0.0), vec2(9.0, 9.0)), 0.0, red);
-                painter.line_segment([g, g + vec2(0.0, -len)], Stroke::new(2.0, green));
-                painter.rect_filled(Rect::from_center_size(g + vec2(0.0, -len), vec2(9.0, 9.0)), 0.0, green);
+                painter.line_segment([g, g + x * len], Stroke::new(2.0, red));
+                painter.rect_filled(Rect::from_center_size(g + x * len, vec2(9.0, 9.0)), 0.0, red);
+                painter.line_segment([g, g + y * len], Stroke::new(2.0, green));
+                painter.rect_filled(Rect::from_center_size(g + y * len, vec2(9.0, 9.0)), 0.0, green);
                 painter.rect_filled(Rect::from_center_size(g, vec2(11.0, 11.0)), 0.0, Color32::LIGHT_GRAY);
             }
             Tool::Rect => {
@@ -381,15 +468,18 @@ impl ScenePanel {
     }
 
     fn hit_handle(&self, p: Pos2, g: Pos2, env: &PanelEnv, view: &View) -> Option<Handle> {
-        let d = p - g;
+        let screen_delta = p - g;
+        let root = *env.ctx.selected_roots().first()?;
+        let (x, y) = self.selection_axes(env, root).screen();
+        let d = vec2(screen_delta.dot(x), screen_delta.dot(y));
         let len = 70.0;
         match self.tool {
             Tool::Move => {
-                if Rect::from_min_size(g + vec2(4.0, -16.0), vec2(12.0, 12.0)).expand(2.0).contains(p) || d.length() < 7.0 {
+                if (2.0..=18.0).contains(&d.x) && (2.0..=18.0).contains(&d.y) || d.length() < 7.0 {
                     Some(Handle::Free)
                 } else if d.y.abs() < 6.0 && d.x > 0.0 && d.x < len + 8.0 {
                     Some(Handle::AxisX)
-                } else if d.x.abs() < 6.0 && d.y < 0.0 && -d.y < len + 8.0 {
+                } else if d.x.abs() < 6.0 && d.y > 0.0 && d.y < len + 8.0 {
                     Some(Handle::AxisY)
                 } else {
                     None
@@ -401,7 +491,7 @@ impl ScenePanel {
                     Some(Handle::ScaleXY)
                 } else if d.y.abs() < 6.0 && d.x > 0.0 && d.x < len + 8.0 {
                     Some(Handle::ScaleX)
-                } else if d.x.abs() < 6.0 && d.y < 0.0 && -d.y < len + 8.0 {
+                } else if d.x.abs() < 6.0 && d.y > 0.0 && d.y < len + 8.0 {
                     Some(Handle::ScaleY)
                 } else {
                     None
@@ -478,7 +568,7 @@ impl ScenePanel {
                 let snap = !vertex_snap && ui.input(|i| i.modifiers.ctrl);
                 let mut now = view.to_world(mp);
                 if vertex_snap {
-                    let delta = constrained_delta(d.handle, Vec2::new(
+                    let delta = d.axes.constrain(d.handle, Vec2::new(
                         now.x - d.start_world.x, now.y - d.start_world.y,
                     ));
                     if let Some(hit) = self.nearest_vertex(env, d, view, order, delta) {
@@ -546,6 +636,7 @@ impl ScenePanel {
             return;
         }
         let Some(pivot_world) = self.selection_origin(env, &roots) else { return };
+        let axes = self.selection_axes(env, nodes[0].0);
         self.gesture_counter += 1;
         let moving_nodes: std::collections::BTreeSet<NodeId> = roots.iter()
             .flat_map(|id| std::iter::once(*id).chain(env.ctx.scene.descendants(*id)))
@@ -559,7 +650,7 @@ impl ScenePanel {
         if vertices.is_empty() {
             vertices.push(pivot_world);
         }
-        self.drag = Some(DragState { handle, start_world, nodes, pivot_world, vertices, moving_nodes, gesture: self.gesture_counter });
+        self.drag = Some(DragState { handle, start_world, nodes, pivot_world, axes, vertices, moving_nodes, gesture: self.gesture_counter });
     }
 
     fn nearest_vertex(&self, env: &PanelEnv, drag: &DragState, view: &View, order: &[NodeId], delta: Vec2) -> Option<VertexHit> {
@@ -569,7 +660,7 @@ impl ScenePanel {
             .filter(|id| env.ctx.scene.node(*id).is_some_and(|n| n.component("cc.UITransform").is_some()))
             .filter_map(|id| self.world_corners(env, id))
             .flatten();
-        nearest_vertex_pair(&drag.vertices, targets, delta, drag.handle, VERTEX_SNAP_RADIUS as f64 / view.zoom as f64)
+        nearest_vertex_pair(&drag.vertices, targets, delta, drag.handle, drag.axes, VERTEX_SNAP_RADIUS as f64 / view.zoom as f64)
     }
 
     fn drag_command(&self, env: &PanelEnv, d: &DragState, now: Vec2, snap: bool, snap_step: f64) -> Option<Box<dyn Command>> {
@@ -585,9 +676,11 @@ impl ScenePanel {
             let snapf = |v: f64| if snap { (v / snap_step).round() * snap_step } else { v };
             match d.handle {
                 Handle::Free | Handle::AxisX | Handle::AxisY => {
-                    let w = constrained_delta(d.handle, dw);
+                    // Snap the shared displacement in gizmo coordinates, not each
+                    // node's local position: this preserves the selected axis and spacing.
+                    let w = move_delta(d.axes, d.handle, dw, snap.then_some(snap_step));
                     let l = local(w);
-                    let p = Vec3::new(snapf(pos.x + l.x), snapf(pos.y + l.y), pos.z);
+                    let p = Vec3::new(pos.x + l.x, pos.y + l.y, pos.z);
                     cmds.push(Box::new(SetNodeField::new(*id, NodeField::Position(p))));
                 }
                 Handle::Rotate => {
@@ -614,23 +707,25 @@ impl ScenePanel {
                 }
                 Handle::ScaleX | Handle::ScaleY | Handle::ScaleXY => {
                     let k = 1.0 / (70.0 / self.zoom as f64);
-                    let fx = 1.0 + dw.x * k;
-                    let fy = 1.0 + dw.y * k;
+                    let drag = d.axes.coordinates(dw);
+                    let fx = 1.0 + drag.x * k;
+                    let fy = 1.0 + drag.y * k;
                     let factors = match d.handle {
                         Handle::ScaleX => Vec2::new(fx, 1.0),
                         Handle::ScaleY => Vec2::new(1.0, fy),
                         _ => {
-                            let factor = 1.0 + (dw.x + dw.y) * 0.5 * k;
+                            let factor = 1.0 + (drag.x + drag.y) * 0.5 * k;
                             Vec2::new(factor, factor)
                         }
                     };
-                    let start = Vec2::new(pos.x, pos.y);
-                    let next = if d.nodes.len() == 1 {
-                        scale_about_local_axes(start, inv.apply(d.pivot_world), rot.z, factors)
-                    } else {
-                        inv.apply(scale_about(parent_world.apply(start), d.pivot_world, factors))
-                    };
-                    let s = Vec3::new(scale.x * factors.x, scale.y * factors.y, scale.z);
+                    let start = parent_world.apply(Vec2::new(pos.x, pos.y));
+                    let next = inv.apply(scale_in_frame(start, d.pivot_world, d.axes, factors));
+                    // Transform local basis vectors through the world scale, then
+                    // project back onto the original local rotation. TRS cannot
+                    // express shear, so off-axis non-uniform scaling is approximate.
+                    let scaled = projected_local_scale(parent_world, inv, rot.z,
+                        Vec2::new(scale.x, scale.y), d.axes, factors);
+                    let s = Vec3::new(scaled.x, scaled.y, scale.z);
                     cmds.push(Box::new(SetNodeField::new(*id, NodeField::Position(Vec3::new(next.x, next.y, pos.z)))));
                     cmds.push(Box::new(SetNodeField::new(*id, NodeField::Scale(s))));
                 }
@@ -745,13 +840,35 @@ fn point_in_quad(p: Pos2, q: &[Pos2; 4]) -> bool {
     true
 }
 
-// Keep the correction in the same world-space axis as the gesture.
-fn constrained_delta(handle: Handle, delta: Vec2) -> Vec2 {
-    match handle {
-        Handle::AxisX => Vec2::new(delta.x, 0.0),
-        Handle::AxisY => Vec2::new(0.0, delta.y),
-        _ => delta,
-    }
+fn move_delta(axes: GizmoAxes, handle: Handle, delta: Vec2, snap_step: Option<f64>) -> Vec2 {
+    let constrained = axes.constrain(handle, delta);
+    let Some(step) = snap_step.filter(|s| s.is_finite() && *s > 0.0) else {
+        return constrained;
+    };
+    let v = axes.coordinates(constrained);
+    axes.constrain(handle, axes.world(Vec2::new(
+        (v.x / step).round() * step, (v.y / step).round() * step,
+    )))
+}
+
+fn scale_in_frame(point: Vec2, center: Vec2, axes: GizmoAxes, factors: Vec2) -> Vec2 {
+    let offset = axes.scale_vector(Vec2::new(point.x - center.x, point.y - center.y), factors);
+    Vec2::new(center.x + offset.x, center.y + offset.y)
+}
+
+fn direction(m: Affine2, v: Vec2) -> Vec2 {
+    Vec2::new(m.a * v.x + m.c * v.y, m.b * v.x + m.d * v.y)
+}
+
+fn projected_local_scale(parent: Affine2, inverse: Affine2, rotation: f64,
+                         scale: Vec2, axes: GizmoAxes, factors: Vec2) -> Vec2 {
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    let x = Vec2::new(cos, sin);
+    let y = Vec2::new(-sin, cos);
+    let project = |axis: Vec2| {
+        dot(direction(inverse, axes.scale_vector(direction(parent, axis), factors)), axis)
+    };
+    Vec2::new(scale.x * project(x), scale.y * project(y))
 }
 
 struct VertexHit {
@@ -767,6 +884,7 @@ fn nearest_vertex_pair(
     targets: impl IntoIterator<Item = Vec2>,
     delta: Vec2,
     handle: Handle,
+    axes: GizmoAxes,
     radius: f64,
 ) -> Option<VertexHit> {
     let mut best = None;
@@ -779,7 +897,7 @@ fn nearest_vertex_pair(
             if !distance.is_finite() || distance > best_distance || (best.is_some() && distance == best_distance) {
                 continue;
             }
-            let correction = constrained_delta(handle, offset);
+            let correction = axes.constrain(handle, offset);
             best_distance = distance;
             best = Some(VertexHit {
                 correction,
@@ -801,7 +919,7 @@ mod vertex_snap_tests {
         let hit = nearest_vertex_pair(
             &sources,
             [Vec2::new(28.0, 3.0), Vec2::new(31.0, 2.0)],
-            Vec2::new(20.0, 0.0), Handle::Free, 5.0,
+            Vec2::new(20.0, 0.0), Handle::Free, GizmoAxes::GLOBAL, 5.0,
         ).unwrap();
         assert_eq!((hit.correction.x, hit.correction.y), (1.0, 2.0));
         assert_eq!((hit.snapped.x, hit.snapped.y), (31.0, 2.0));
@@ -812,7 +930,7 @@ mod vertex_snap_tests {
         let sources = [Vec2::new(0.0, 0.0)];
         for (handle, expected) in [(Handle::AxisX, (3.0, 0.0)), (Handle::AxisY, (0.0, 4.0))] {
             let hit = nearest_vertex_pair(&sources, [Vec2::new(3.0, 4.0)],
-                Vec2::new(0.0, 0.0), handle, 5.0).unwrap();
+                Vec2::new(0.0, 0.0), handle, GizmoAxes::GLOBAL, 5.0).unwrap();
             assert_eq!((hit.correction.x, hit.correction.y), expected);
         }
     }
@@ -820,7 +938,7 @@ mod vertex_snap_tests {
     #[test]
     fn ignores_targets_outside_snap_radius() {
         assert!(nearest_vertex_pair(&[Vec2::new(0.0, 0.0)], [Vec2::new(8.0, 0.0)],
-            Vec2::new(0.0, 0.0), Handle::Free, 5.0).is_none());
+            Vec2::new(0.0, 0.0), Handle::Free, GizmoAxes::GLOBAL, 5.0).is_none());
     }
 }
 
@@ -842,12 +960,14 @@ fn rotate_about(point: Vec2, center: Vec2, degrees: f64) -> Vec2 {
     Vec2::new(center.x + cos * x - sin * y, center.y + sin * x + cos * y)
 }
 
+#[cfg(test)]
 fn scale_about(point: Vec2, center: Vec2, factors: Vec2) -> Vec2 {
     Vec2::new(center.x + (point.x - center.x) * factors.x,
               center.y + (point.y - center.y) * factors.y)
 }
 
 /// Local TRS scale preserves the chosen center in the node's rotated axes.
+#[cfg(test)]
 fn scale_about_local_axes(point: Vec2, center: Vec2, degrees: f64, factors: Vec2) -> Vec2 {
     let unrotated = rotate_about(point, center, -degrees);
     rotate_about(scale_about(unrotated, center, factors), center, degrees)
@@ -891,5 +1011,69 @@ mod pivot_center_tests {
         close(next, Vec2::new(3.0, 0.0));
         let scaled_center = Affine2::from_trs(next, 90.0, Vec2::new(2.0, 1.0)).apply(Vec2::new(4.0, 0.0));
         close(scaled_center, center);
+    }
+}
+
+#[cfg(test)]
+mod transform_space_tests {
+    use super::*;
+
+    fn close(actual: Vec2, expected: Vec2) {
+        assert!((actual.x - expected.x).abs() < 1e-8, "x: {:?}", actual);
+        assert!((actual.y - expected.y).abs() < 1e-8, "y: {:?}", actual);
+    }
+
+    fn quarter_turn() -> GizmoAxes {
+        GizmoAxes::from_world(Affine2::from_trs(Vec2::default(), 90.0, Vec2::new(2.0, 3.0)))
+    }
+
+    #[test]
+    fn local_move_projects_onto_rotated_axis() {
+        let axes = quarter_turn();
+        close(axes.constrain(Handle::AxisX, Vec2::new(4.0, 7.0)), Vec2::new(0.0, 7.0));
+        close(axes.constrain(Handle::AxisY, Vec2::new(4.0, 7.0)), Vec2::new(4.0, 0.0));
+    }
+
+    #[test]
+    fn local_grid_snap_keeps_axis_constraint() {
+        close(move_delta(quarter_turn(), Handle::AxisX, Vec2::new(4.0, 7.0), Some(5.0)),
+              Vec2::new(0.0, 5.0));
+    }
+
+    #[test]
+    fn local_vertex_snap_preserves_axis() {
+        let hit = nearest_vertex_pair(&[Vec2::default()], [Vec2::new(2.0, 8.0)],
+            Vec2::new(0.0, 5.0), Handle::AxisX, quarter_turn(), 5.0).unwrap();
+        close(hit.correction, Vec2::new(0.0, 3.0));
+        close(hit.snapped, Vec2::new(0.0, 8.0));
+    }
+
+    #[test]
+    fn local_scale_moves_group_origins_in_chosen_frame() {
+        close(scale_in_frame(Vec2::new(3.0, 4.0), Vec2::default(), quarter_turn(), Vec2::new(2.0, 1.0)),
+              Vec2::new(3.0, 8.0));
+    }
+
+    #[test]
+    fn global_and_local_scale_differ_for_rotated_node() {
+        let parent = Affine2::IDENTITY;
+        let scale = Vec2::new(1.0, 1.0);
+        let factors = Vec2::new(2.0, 1.0);
+        close(projected_local_scale(parent, parent, 90.0, scale, GizmoAxes::GLOBAL, factors), Vec2::new(1.0, 2.0));
+        close(projected_local_scale(parent, parent, 90.0, scale, quarter_turn(), factors), Vec2::new(2.0, 1.0));
+    }
+
+    #[test]
+    fn degenerate_basis_falls_back_to_world() {
+        let axes = GizmoAxes::from_world(Affine2::from_trs(Vec2::default(), 30.0, Vec2::default()));
+        close(axes.x, GizmoAxes::GLOBAL.x);
+        close(axes.y, GizmoAxes::GLOBAL.y);
+    }
+
+    #[test]
+    fn uniform_world_scale_is_exact_under_scaled_rotated_parent() {
+        let parent = Affine2::from_trs(Vec2::new(3.0, 5.0), 35.0, Vec2::new(2.0, 4.0));
+        close(projected_local_scale(parent, parent.inverse().unwrap(), 23.0, Vec2::new(-2.0, 3.0),
+              GizmoAxes::GLOBAL, Vec2::new(2.0, 2.0)), Vec2::new(-4.0, 6.0));
     }
 }

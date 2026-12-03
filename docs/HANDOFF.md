@@ -12,10 +12,13 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Phase 1.4: Inspector của asset variant liệt kê override theo node / component / field (`list_overrides`). Revert một dòng gọi `revert_variant_override` (ghi lại file diff, refresh instance trong scene). Apply variant vẫn chỉ ghi `diff` (`PrefabVariant`), không ghi plain prefab.
 - Phase 2.1 có implementation trên main: Vertex snapping (giữ V) trong Scene view khi kéo Move tool.
 - Phase 2.2: Pivot/Center trên toolbar, mặc định Pivot (gốc root đầu tiên); Center là tâm world bounds của UITransform trong selection/subtree, fallback origin. Rect không đổi.
+- Phase 2.3: Global/Local trên toolbar, Global mặc định. Local frame theo world X của selected root đầu tiên, Y vuông góc, fallback nếu scale suy biến; giữ frame lúc drag. Rect không đổi.
 - `cocos-shared/engine-features/README.md` vẫn là source of truth.
 - Workflow: push `main`. Chưa tag.
 
 ## Phiên này đã làm
+
+- Phase 2.3: `TransformSpace`, `GizmoAxes`, `move_delta`, `scale_in_frame`, `projected_local_scale` trong `scene.rs`. Vẽ/hover hit-test/drag dùng cùng frame; Ctrl snap lượng dịch chuyển theo frame (thay vì làm tròn local position từng node), V snap chiếu correction lên trục đang kéo. Scale nhóm theo frame, chiếu world scale về local TRS giữ local rotation. Rotate chung Z trong 2D; reference ray theo space. 7 unit test mới, chưa chạy.
 
 - Phase 2.2: `PivotMode`, `selection_origin`, `bounds_center`, `rotate_about`, `scale_about`, `scale_about_local_axes` trong `scene.rs`. Chốt origin khi bắt đầu Rotate/Scale, Position + Rotation/Scale trong cùng `Batch`/gesture. Bỏ qua parent không invert được. Single node giữ tâm kể cả off-anchor; multi-node orbit chung. 4 unit test mới. Không sửa anchor hoặc scene khi toggle.
 
@@ -24,7 +27,9 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Chưa kiểm chứng
 
-- Phase 2.2: build/test và screenshot chưa chạy (container không có cargo/rustc, GitHub DNS trực tiếp không resolve). Cần test 2D UI, single/multi, parent rotated/scaled, Undo/Redo. Multi-node group rotate/axis scale dưới parent non-uniform scale hoặc node xoay khác nhau chỉ giữ world origin orbit + local TRS, không biểu diễn shear. Phase 2.3 sẽ xử lý Local/Global axis rõ hơn; Rect vẫn như cũ. Pivot/Center là state trong panel, chưa persist.
+- Phase 2.3: chưa build/test/screenshot do không có Cargo/Rustc, DNS GitHub trực tiếp không resolve. Cần test Local với parent xoay/scale, multi-select, hit handle, Ctrl/V, undo, scale âm/zero. Non-uniform scale lệch trục được xấp xỉ bằng projection về local TRS (có thể lệch tâm hình học nếu shear); không lưu shear. Global/Local là panel state chưa persist; Rotate 2D không khác trục Z. Toolbar có thể chật khi dock hẹp.
+
+- Phase 2.2: build/test và screenshot chưa chạy (container không có cargo/rustc, GitHub DNS trực tiếp không resolve). Cần test 2D UI, single/multi, parent rotated/scaled, Undo/Redo. Multi-node group rotate/axis scale dưới parent non-uniform scale hoặc node xoay khác nhau chỉ giữ world origin orbit + local TRS, không biểu diễn shear. Phase 2.3 đã thêm Local/Global axis, xem giới hạn mới; Rect vẫn như cũ. Pivot/Center là state trong panel, chưa persist.
 
 - Chuột thật: Apply prefab lồng, chuột phải Apply/Revert property, label đậm, danh sách override của variant, Revert một dòng, vertex snap với nhiều sprite.
 - `cargo test` cả crate editor: sandbox không bật được `x11`/`wayland` của `winit` khi `eframe` tắt default features.
@@ -35,7 +40,7 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
-1. Nghiệm thu 2.1/2.2 (`cargo test --workspace`, UI/screenshot, undo; edge snap còn thiếu), sau đó 2.3 Local/Global, 2.4 Camera bookmarks.
+1. Nghiệm thu 2.1–2.3 (`cargo test --workspace`, UI/screenshot, undo; edge snap còn thiếu), sau đó 2.4 Camera bookmarks.
 2. Không đổi `EDITOR_PROGRAM`.
 3. Chưa tag release (Dashboard Download vẫn trống đến khi có tag `v*`).
 
@@ -52,6 +57,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — Phase 2.3 Local/Global: shared gizmo frame, axis-aware snap + scale, 7 unit test chưa chạy. Không tag.
 
 - 2026-12-03 — Phase 2.2 Pivot/Center: toggle + bounds + transform quanh origin, 4 unit test chưa chạy. Không tag.
 

@@ -74,7 +74,7 @@ presentation (egui)  ──►  extension (custom-editor API)  ──►  applic
   also used by UI tests), `LaunchOptions` (`--project`, `--engine`), `GateApp` fallback.
 - `workbench.rs` — dock layout from data: groups, tabs, splits, drag tabs, floating panels.
 - `core_extension.rs` — registers the built-in panels/drawers through the public API.
-- `panels/` — `hierarchy`, `scene` (2D view, gizmos, drops, vertex snapping, Pivot/Center; gesture origin and selection bounds remain presentation state, scene edits via Batch commands), `game`, `inspector` (node, components,
+- `panels/` — `hierarchy`, `scene` (2D view, gizmos, drops, vertex snapping, Pivot/Center, Local/Global; orthonormal gizmo frame, gesture origin and selection bounds remain presentation state, scene edits via Batch commands), `game`, `inspector` (node, components,
   Add Component popup, prefab bar, asset inspectors, ScriptableObjects), `assets`, `console`,
   `build`, `extensions` (manager + history), `settings` (Preferences, Project Settings, Shortcuts).
 - `drawers.rs` — default property drawers; reference fields use `object_field.rs` (Unity-style
