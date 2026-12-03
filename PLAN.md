@@ -195,3 +195,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - M3 direct semantic Node child cancellation and deferred window close during build; previous combined worker/staging CI 47146402930 accepted, new CI pending. Module resolver/target compile next.
 
 - 2026-12-04 M2a: standalone Web resolver candidate API, 3 local tests PASS. Prior cancellation/shutdown CI success 47152720497. Module graph/bundler/runtime acceptance pending.
+
+- 2026-12-04 M2b: AST graph and deterministic SCC baseline, 4 local tests PASS. Capability validation and M3 bundler next, no Build/runtime activation.

@@ -128,3 +128,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Production Node generator must share BuildControl and check cancellation before/after child execution; use direct child kill/reap before normal cleanup, report failures. Normal window close while building defers until poll_build completes, suppresses browser launch, does not pump new actions. No process-tree/forced-termination guarantee. Run explicit real_generator_cancellation in CI and verify GUI separately.
 
 - M2a: use pinned compiler resolver, distinguish import/require and declaration/runtime candidate, do not execute packages or enable unsupported targets. Run `module-resolver.test.cjs` via npm test. No Build/semantic integration until graph and bundler parity; see MODULE_AND_PLATFORM_BUILD_PLAN.md.
+
+- M2b: use AST graph with explicit entries and pinned resolver; preserve edge locations and canonical identity, distinguish SCC from execution order. Run module-graph tests. Syntactic graph is not a security allowlist or emitted-code proof; no Build activation until capability/transform/bundler parity.
