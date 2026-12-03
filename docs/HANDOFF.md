@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Prior semantic Build/Browser Preview CI [47138436436](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47138436436) SUCCESS at 780b195; Dashboard CI 47123389721 SUCCESS at 7ea4e74. M3 staged output: FsBuilder writes all artifacts/report into a same-filesystem per-output locked stage, then renames old output to previous, publishes stage and rolls back on rename failure. Report paths always refer to final output. Existing output is retained on preflight or reported generation failure. Stale lock/failed rollback requires manual recovery; no atomic exchange, crash durability, worker/cancellation, target compilation or native acceptance. Five new tests written; new revision CI pending.
+
 - Fingerprint CI run 47131441126 all green (36 host tests, 86 workspace tests/platform, 2 explicit Windows integrations). S1a/M3 opt-in semantic preflight checkbox, shared Build/Browser Preview FsBuilder path, host env config, refresh+freshness gate before output clear, report summary, npm busy guard. 3 regular + 1 real CI test added, new revision pending. Existing legacy/native runtime unchanged.
 
 - S1a: previous Rust generator service accepted in CI run 47126544124 (all jobs SUCCESS). New SHA-256 compiler-observation fingerprint v1, snapshot --check read-only IDs, checked_snapshot invalidates on mismatch/error, has_snapshot presence only. 2 JS tests + 1 Rust test and real roundtrip extended, new CI pending.
@@ -176,6 +178,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — M3 staged Build/Browser Preview publication, rollback and output lock; previous CI accepted, current tests pending, no tag.
 
 - 2026-12-03 — fingerprint accepted CI 47131441126; opt-in semantic Build/Browser Preview preflight + tests implemented, new CI pending; no tag.
 

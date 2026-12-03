@@ -3,6 +3,7 @@
 //! open scene, and write a web page that previews it.
 
 pub mod ts_transform;
+mod output;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -16,6 +17,7 @@ use crate::infrastructure::fs_repos::ProjectPaths;
 use crate::domain::prefab::PrefabFile;
 use crate::infrastructure::scene_export::{LinkPolicy, SceneExport, export_scene_with_policy,
     prefab::{PrefabCatalog, export_prefab}, registry::ProjectRegistry};
+use output::StagedOutput;
 use ts_transform::{TransformContext, TransformReport, interface_registry_ts, transform};
 
 const PREVIEW_RUNTIME_JS: &str = include_str!("../../../data/templates/preview-runtime.js");
@@ -26,9 +28,13 @@ pub struct FsBuilder {
 }
 
 impl FsBuilder {
-    fn out_dir(&self, opts: &BuildOptions) -> PathBuf {
+    fn out_dir(&self, opts: &BuildOptions) -> Result<PathBuf, String> {
+        // Platform is an identifier, never a caller-supplied filesystem path.
+        if opts.platform.is_empty() || !opts.platform.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return Err("Invalid build platform identifier".into());
+        }
         let name = if opts.preview { format!("{}-preview", opts.platform) } else { opts.platform.clone() };
-        self.paths.root.join("build").join(name)
+        Ok(self.paths.root.join("build").join(name))
     }
 }
 
@@ -172,26 +178,24 @@ impl FsBuilder {
         generator: Option<&dyn SemanticGenerator>,
     ) -> Result<BuildReport, String> {
         let started = Instant::now();
-        let out = self.out_dir(opts);
+        let published = self.out_dir(opts)?;
+        let transaction = StagedOutput::begin(&published)?;
+        let out = transaction.stage();
         let assets_dir = self.paths.assets_dir();
         let mut files = Vec::new();
         let mut editor_dirs = Vec::new();
         walk(&assets_dir, &mut files, &mut editor_dirs);
-        // Validate before clearing the previous build, so export errors do not destroy it.
+        // Validate before generating artifacts. The published output stays untouched.
         let native = prepare_native(&self.paths,input,&files,opts)?;
         let semantic = if opts.semantic_preflight {
             let generator = generator.ok_or("Semantic preflight: no generator configured")?;
             Some(semantic_preflight(&self.paths.root, generator)
                 .map_err(|e| format!("Semantic preflight: {e}"))?)
         } else { None };
-        // Start clean only after both native and semantic preflight succeeded.
+        // Write only into the private stage. Reports refer to the published directory.
         // The semantic report describes authored project source, not the transformed output.
-        if out.exists() {
-            fs::remove_dir_all(&out).map_err(|e| format!("can't clear {}: {e}", out.display()))?;
-        }
-        fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let defines = opts.effective_defines();
-        let mut report = BuildReport { out_dir: out.clone(), defines: defines.iter().cloned().collect(), semantic_preflight: semantic, ..Default::default() };
+        let mut report = BuildReport { out_dir: published.clone(), defines: defines.iter().cloned().collect(), semantic_preflight: semantic, ..Default::default() };
         let mut tr = TransformReport::default();
 
         report.editor_folders_skipped = editor_dirs.len();
@@ -245,15 +249,16 @@ impl FsBuilder {
         if let Some(native) = native.scene {
             let path=out.join("scenes").join("current.cocos.scene");
             write(&path,&serde_json::to_string_pretty(&native.table).map_err(|e|e.to_string())?)?;
-            report.native_scene=Some(path);
+            report.native_scene=Some(published.join("scenes").join("current.cocos.scene"));
             tr.warnings.extend(native.warnings.iter().map(|w|format!("Native scene: {w}")));
         }
 
         for (relative,artifact) in native.prefabs {
-            let path = out.join("native-prefabs").join(relative);
+            let path = out.join("native-prefabs").join(&relative);
+            let final_path = published.join("native-prefabs").join(relative);
             write(&path,&serde_json::to_string_pretty(&artifact.table).map_err(|e|e.to_string())?)?;
-            tr.warnings.extend(artifact.warnings.iter().map(|w|format!("Native prefab {}: {w}",path.display())));
-            report.native_prefabs.push(path);
+            tr.warnings.extend(artifact.warnings.iter().map(|w|format!("Native prefab {}: {w}",final_path.display())));
+            report.native_prefabs.push(final_path);
         }
 
         if opts.platform == "web" {
@@ -271,7 +276,7 @@ impl FsBuilder {
                 .replace("{{DATA}}", &serde_json::to_string(&data).unwrap_or_default().replace("</", "<\\/"));
             write(&out.join("index.html"), &html)?;
             write(&out.join("preview-runtime.js"), PREVIEW_RUNTIME_JS)?;
-            report.entry = Some(out.join("index.html"));
+            report.entry = Some(published.join("index.html"));
         }
 
         report.directive_lines_removed = tr.directive_lines_removed;
@@ -283,7 +288,8 @@ impl FsBuilder {
             report.warnings.push("Semantic preflight validates authored project source only; generated registry is not activated and target scripts are not compiled.".into());
         }
         report.millis = started.elapsed().as_millis();
-        write(&out.join("build-report.json"), &serde_json::to_string_pretty(&report).unwrap_or_default())?;
+        write(&out.join("build-report.json"), &serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)?;
+        transaction.publish()?;
         Ok(report)
     }
 }

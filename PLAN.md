@@ -187,3 +187,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - [ ] URP-inspired rendering refinement (2026-12-03): Phase 13.5–13.10, 11.4, 15.4 paired Engine R0–R11. [Rendering tools roadmap](docs/RENDERING_TOOLS_ROADMAP.md). Planned only; legacy E2 remains.
 
 - [ ] Phase 9.6 / E8.2-S SerializeReference and SerializeRecord (S0–S7): [serialization roadmap](docs/SERIALIZATION_ROADMAP.md). Planned only, preserve legacy by-value data and require actual native load/clone tests.
+
+- 2026-12-03 M3: staged Build/Browser Preview output with exclusive destination lock and rename rollback (new tests pending CI). Prior semantic preflight CI 47138436436 accepted. Worker/cancellation, target compile and native runtime remain pending.

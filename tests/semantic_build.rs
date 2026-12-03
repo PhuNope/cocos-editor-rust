@@ -147,3 +147,44 @@ fn real_build_preflight() {
     assert_eq!(fs::read_to_string(marker).unwrap(),"keep");
     assert_eq!(fs::read_to_string(preview_marker).unwrap(),"keep");
 }
+
+#[test]
+fn failed_artifact_write_keeps_previous_build_and_success_replaces_it() {
+    let project = Project::new();
+    let scene = Scene::new("Test");
+    let builder = project.builder();
+    for preview in [false, true] {
+        let opts = BuildOptions { preview, ..Default::default() };
+        let old = builder.build_with_generator(&input(&scene), &opts, None).unwrap();
+        let marker = old.out_dir.join("old-only.txt");
+        fs::write(&marker, "previous output").unwrap();
+        let report_path = old.out_dir.join("build-report.json");
+        let previous_report = fs::read(&report_path).unwrap();
+        let bad = project.0.join("assets/broken.ts");
+        fs::write(&bad, [0xff, 0xfe]).unwrap();
+        assert!(builder.build_with_generator(&input(&scene), &opts, None).is_err());
+        assert_eq!(fs::read(&report_path).unwrap(), previous_report);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "previous output");
+        assert!(!project.0.join("build").join(if preview { ".web-preview.publish" } else { ".web.publish" }).exists());
+        fs::remove_file(bad).unwrap();
+        let fresh = builder.build_with_generator(&input(&scene), &opts, None).unwrap();
+        assert!(!marker.exists());
+        assert_eq!(fresh.out_dir, old.out_dir);
+        let persisted: cocos_editor_rs::application::build::BuildReport =
+            serde_json::from_slice(&fs::read(report_path).unwrap()).unwrap();
+        assert_eq!(persisted.out_dir, fresh.out_dir);
+        assert_eq!(persisted.entry, fresh.entry);
+        assert!(fresh.entry.unwrap().is_file());
+    }
+}
+
+#[test]
+fn invalid_platform_cannot_escape_build_directory() {
+    let project = Project::new();
+    let scene = Scene::new("Test");
+    let opts = BuildOptions { platform: "../assets".into(), ..Default::default() };
+    let marker = project.0.join("assets/keep.txt");
+    fs::write(&marker, "source").unwrap();
+    assert!(project.builder().build_with_generator(&input(&scene), &opts, None).is_err());
+    assert_eq!(fs::read_to_string(marker).unwrap(), "source");
+}
