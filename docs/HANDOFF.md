@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- G0 Editor run 47121983572 at bc15677: all jobs SUCCESS, Linux X11 + Windows MSVC each 82 workspace tests PASS, Windows actual producer JSON test 1/1 PASS, debug builds + exporter fixture generation PASS, host 33 tests PASS. Pin Rust 1.100.1 verified on both runners; Cargo.lock unchanged. Dashboard CI added separately 7ea4e74; results pending. Native E2/UI acceptance remains open.
+
 - G0: add Editor verification workflow host tools/Windows MSVC/Linux X11 probe, remove hardcoded GNU dlltool path, document machine-local setup, actual strict generator JSON fixture → Rust explicit ignored test. Cargo.lock untouched. No local Rust toolchain; CI acceptance not yet established. See CI_AND_TOOLCHAIN.md.
 
 - S1/S1a Rust metadata adapter: domain/semantic.rs typed v3 recursive schemas, validation/candidate query; application SemanticMetadataSource port and infrastructure JSON reader (8 MiB). Five new tests in tests/semantic_metadata.rs, chưa compile/chạy do Cargo/Rustc absent. No integration into SchemaRegistry/Inspector/Build, TS code unchanged.
@@ -111,6 +113,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- G0 remaining: Dashboard CI results, actual Engine E2 smoke consuming fresh exporter fixtures, UI screenshots. Semantic Rust baseline accepted on tested fixture; proceed opt-in generation/freshness port and Build/Preview integration without native activation. Review new pinned CI run. No tag.
+
 - Inspect actual Verify editor (G0) jobs and fix first failing step; pin verified Rust version and resolve Linux X11 lock closure on a real Cargo host. Then Dashboard sibling-checkout verification and E2 actual Engine smoke (export fixture creation alone does not qualify). Do not enable Inspector/Build metadata before Rust producer test passes.
 
 - G0: chạy cargo test --test semantic_metadata, cargo test --workspace trên toolchain hỗ trợ; validate actual strict generator artifact. Sau đó opt-in generation/freshness adapter, Build/Preview/Inspector wiring. Rust baseline chưa nghiệm thu. Không activate stale index hoặc coi managedEligible là runtime allowlist.
@@ -160,6 +164,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — G0 Editor all 3 CI jobs green (run 47121983572), Rust adapter + cross-language fixture accepted; pin Rust 1.100.1. Dashboard CI baseline added. Native E2 not accepted.
 
 - 2026-12-03 — first G0 CI run 47121631417: host-tools 33/33 + scene contract PASS; Windows npm --prefix ENOENT, fixed working-directory; Rust steps skipped. Linux still running at inspection. Verify new run; do not mark G0 accepted.
 

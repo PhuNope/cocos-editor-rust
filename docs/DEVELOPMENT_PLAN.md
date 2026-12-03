@@ -187,3 +187,5 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 - S1/S1a Rust semantic consumer baseline implemented: typed v3 schemas, validated metadata index, candidate lookup, bounded JSON port. Five tests written, uncompiled/unrun (Cargo absent). G0 verification before integration.
 
 - G0 CI baseline: `.github/workflows/verify.yml` adds pinned Node/TS host regression, Windows MSVC locked workspace tests/debug build/native exporter fixture generation, Linux/X11 locked probe, and explicit cross-language producer fixture acceptance. Machine-specific GNU dlltool path moved to local config instructions. Rust stable channel is recorded, not yet version-pinned; Cargo.lock unchanged, Linux feature closure may require audited regeneration. CI has not yet been accepted; see CI_AND_TOOLCHAIN.md and actual workflow jobs. No release steps.
+
+- G0 Editor baseline verified run 47121983572 (bc15677): Windows/Linux 82 workspace tests per platform, actual producer metadata 1/1 Windows, debug builds and exporter fixture creation, host 33 tests all pass. Pin Rust 1.100.1. Broader G0 still pending Dashboard, real UI/native E2; see CI_AND_TOOLCHAIN.md.

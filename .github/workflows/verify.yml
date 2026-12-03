@@ -66,20 +66,20 @@ jobs:
           if (!(Test-Path $env:COCOS_SEMANTIC_FIXTURE -PathType Leaf)) { throw "Missing generated fixture" }
           "COCOS_SEMANTIC_FIXTURE=$env:COCOS_SEMANTIC_FIXTURE" >> $env:GITHUB_ENV
       - name: Install Windows MSVC toolchain
-        run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+        run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
       - name: Record toolchain
         run: |
-          rustc +stable-x86_64-pc-windows-msvc --version --verbose
-          cargo +stable-x86_64-pc-windows-msvc --version
+          rustc +1.100.1-x86_64-pc-windows-msvc --version --verbose
+          cargo +1.100.1-x86_64-pc-windows-msvc --version
       - name: Validate generated metadata in Rust
-        run: cargo +stable-x86_64-pc-windows-msvc test --locked --test semantic_metadata producer_generated_metadata -- --ignored --exact
+        run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_metadata producer_generated_metadata -- --ignored --exact
       - name: Workspace tests
-        run: cargo +stable-x86_64-pc-windows-msvc test --locked --workspace
+        run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
       - name: Debug build
-        run: cargo +stable-x86_64-pc-windows-msvc build --locked --workspace
+        run: cargo +1.100.1-x86_64-pc-windows-msvc build --locked --workspace
       - name: Generate native export fixtures (not engine acceptance)
         shell: pwsh
-        run: cargo +stable-x86_64-pc-windows-msvc run --locked --example export_runtime_fixtures -- (Join-Path $env:RUNNER_TEMP "engine-smoke-fixtures")
+        run: cargo +1.100.1-x86_64-pc-windows-msvc run --locked --example export_runtime_fixtures -- (Join-Path $env:RUNNER_TEMP "engine-smoke-fixtures")
 
   linux-x11-probe:
     runs-on: ubuntu-24.04
@@ -94,10 +94,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config libgl1-mesa-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev
       - name: Install and record Rust
         run: |
-          rustup toolchain install stable --profile minimal
-          rustc +stable --version --verbose
-          cargo +stable --version
+          rustup toolchain install 1.100.1 --profile minimal
+          rustc +1.100.1 --version --verbose
+          cargo +1.100.1 --version
       - name: Probe explicit X11 backend (locked)
-        run: cargo +stable test --locked --workspace --features eframe/x11
+        run: cargo +1.100.1 test --locked --workspace --features eframe/x11
       - name: Debug build with X11
-        run: cargo +stable build --locked --workspace --features eframe/x11
+        run: cargo +1.100.1 build --locked --workspace --features eframe/x11

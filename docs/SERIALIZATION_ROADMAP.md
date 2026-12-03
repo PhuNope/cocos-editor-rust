@@ -162,3 +162,6 @@ Added five integration tests in tests/semantic_metadata.rs using hand-authored v
 
 ## G0 consumer acceptance wiring
 The generator roundtrip can now emit its actual strict v3 index to a fresh COCOS_SEMANTIC_FIXTURE file. The Rust ignored integration test `producer_generated_metadata` explicitly loads it and checks inherited fields, interface candidates, Record and Map. CI Windows job runs this test before the locked workspace suite. Existing 5 Rust tests and new cross-language test not locally executed; check actual CI result before enabling integration. See CI_AND_TOOLCHAIN.md.
+
+## Rust adapter acceptance (G0)
+Actual Editor CI run 47121983572 at bc15677: 5/5 semantic metadata tests on both Windows MSVC and Linux X11, actual strict TypeScript producer fixture 1/1 on Windows, full workspace 82 tests per platform and builds pass. Rust 1.100.1 pinned subsequently. Typed metadata reader baseline accepted for tested contract; automatic generation/freshness port, Inspector/Build integration, and native Cocos E2/E7 remain pending. Earlier unrun test notes are historical. See CI_AND_TOOLCHAIN.md.

@@ -112,3 +112,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Run `tools/semantic-index` npm test (13 cases) and standalone runtime tests (20). Generator CLI uses strict mode and same persistent IDs; compile emitted bindings before use, never consume stale output after failure. No native activation or claims without E2/E7. See generated binding checkpoint.
 
 - Rust semantic metadata baseline: run `cargo test --test semantic_metadata` then workspace tests on configured toolchain. Five tests added but not run in sandbox. Do not activate this consumer without successful generation/freshness policy and actual producer compatibility; bindingReady/managedEligible not runtime authorization.
+
+- Verified G0 run 47121983572: Rust 1.100.1 Windows MSVC/Linux X11, 82 workspace tests each and producer-generated metadata test on Windows pass. Use pinned CI toolchain; no native E2 pass claim from fixture generation alone. Dashboard CI pin separate.

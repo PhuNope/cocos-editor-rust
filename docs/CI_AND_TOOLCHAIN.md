@@ -9,14 +9,14 @@ Status: baseline workflow added, acceptance requires real green jobs. The local 
 - windows (Windows 2025, MSVC): fresh producer fixture via actual generator/runtime roundtrip, explicit Rust fixture consumer, locked workspace test/debug build, fresh native export fixture generation. Exporter fixture generation is NOT native Cocos deserialize/instantiate acceptance.
 - linux-x11-probe (Ubuntu 24.04): system OpenGL/X11 development packages, explicit eframe/x11 feature and locked test/build. Existing Cargo.lock may not cover that feature graph; fail visibly rather than silently regenerate. Native Linux UI is not qualified. Resolve feature/lock changes with Cargo and review before committing.
 
-Rust stable is installed and exact versions logged; pin the verified release after first successful run. Cargo.lock untouched. This is not a full reproducible toolchain lock yet. No automatic CI status promotion or release.
+CI now pins Rust 1.100.1 (both successful runners used this exact compiler). Cargo.lock untouched; Node pinned and TypeScript exact direct dependency, npm lock still pending. No automatic CI status promotion or release.
 
 ## Windows MSVC (recommended CI baseline)
 Install Rust via rustup and Visual Studio C++ Build Tools/Windows SDK. From Editor root:
 ```powershell
-rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
-cargo +stable-x86_64-pc-windows-msvc test --locked --workspace
-cargo +stable-x86_64-pc-windows-msvc build --locked --workspace
+rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
+cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
+cargo +1.100.1-x86_64-pc-windows-msvc build --locked --workspace
 ```
 
 ## Existing Windows GNU users
@@ -48,3 +48,6 @@ Check actual CI job logs, fix failures, pin verified Rust version and audited Li
 
 ## First remote verification — run 47121631417
 Actual host-tools job PASS: 13/13 semantic/generator, 20/20 runtime tests, strict ES2015 compile, static scene contract (5 fixtures, 51 objects, 59 properties, 82 references). Windows npm install failed ENOENT at repository-root package.json when using --prefix under PowerShell; Rust steps skipped. Fixed workflow to use explicit working-directory for npm commands. Linux probe was in progress when inspected; no pass claim. Follow-up commit starts a new run; review actual results for its SHA. [Initial run](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47121631417).
+
+## Accepted Editor host verification — run 47121983572 (2026-12-03)
+[Actual run](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47121983572), revision bc15677a98bb1d9783a3b048314063c35d10f2f8: all three jobs SUCCESS. Both Rust runners report rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0c 2026-11-05). Linux explicit eframe/x11 with unchanged locked dependency graph: 82 passed, 0 failed, 1 ignored (producer fixture), debug build passed. Windows MSVC: same 82 workspace tests pass, producer_generated_metadata separately 1/1 pass (actual strict TypeScript-generated JSON), locked debug build and export_runtime_fixtures example succeeded. Host tools 13+20 tests and static scene mapping pass. This establishes Rust metadata adapter acceptance for tested v3 fixture and Editor host CI baseline. Pin exact Rust in workflow now; new revision still requires its own CI. No native Cocos E2 execution, real GUI screenshot acceptance, Linux default backend or Windows GNU acceptance. Dashboard verification workflow added separately at 7ea4e7495ecd487457d150565e33b7d31bbac5a6, pins shared crate to tested bc15677 and Rust 1.100.1. G0 broader gate remains open. Next E2 engine execution and opt-in semantic generation/Build port; keep native loader disabled until qualification.
