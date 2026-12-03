@@ -1,0 +1,75 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const os=require('node:os');
+const {spawnSync}=require('node:child_process');
+const ts=require(process.env.TYPESCRIPT_MODULE||'typescript');
+const {analyze}=require('./index.cjs');
+const {generateBindings}=require('./generate.cjs');
+const runtime=process.env.SHARED_RUNTIME_DIR||path.resolve(__dirname,'../../cocos-shared/engine-features');
+const output='temp/generated/serialization-bindings.ts';
+function compile(config){
+    const parsed=ts.getParsedCommandLineOfConfigFile(config,{}, {...ts.sys,onUnRecoverableConfigFileDiagnostic:d=>{throw Error(ts.flattenDiagnosticMessageText(d.messageText,'\n'))}});
+    const program=ts.createProgram(parsed.fileNames,parsed.options);
+    const result=program.emit();
+    const errors=[...ts.getPreEmitDiagnostics(program),...result.diagnostics].filter(d=>d.category===ts.DiagnosticCategory.Error);
+    assert.equal(errors.length,0,errors.map(d=>ts.flattenDiagnosticMessageText(d.messageText,'\n')).join('\n'));
+    assert.equal(result.emitSkipped,false);
+}
+function fixture(t){
+    const temp=fs.mkdtempSync(path.join(os.tmpdir(),'cocos-bindings-'));t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+    const root=path.join(temp,'project'), engine=path.join(temp,'engine');
+    const write=(base,name,body)=>{const p=path.join(base,name);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,body);return p;};
+    for(const name of ['ManagedGraph.ts','ExternalReference.ts','SerializableMap.ts','SerializationMetadata.ts'])write(engine,name,fs.readFileSync(path.join(runtime,name),'utf8'));
+    write(engine,'index.ts',`export * from './ManagedGraph'; export * from './SerializableMap'; export * from './SerializationMetadata'; export interface ISerializable {} export class Component {} export namespace _decorator { export function ccclass(id:string):ClassDecorator{return ()=>{}} export function property(target:object,key:string|symbol):void; export function property():PropertyDecorator; export function property(options:unknown):PropertyDecorator; export function property(...args:unknown[]):void|PropertyDecorator {if(args.length<2)return ()=>{};} }`);
+    const options={strict:true,experimentalDecorators:true,target:'ES2015',module:'commonjs',moduleResolution:'node',types:[]};
+    compile(write(engine,'tsconfig.json',JSON.stringify({compilerOptions:{...options,declaration:true,outDir:path.join(root,'node_modules/cc')},include:['*.ts']})));
+    const config=write(root,'tsconfig.json',JSON.stringify({compilerOptions:{...options,rootDir:'.',outDir:'dist'},include:['assets/**/*.ts','temp/generated/*.ts']}));
+    const source=`import { _decorator, Component, ISerializable, SerializeReference, SerializeRecord, SerializeMap, SerializableMap } from 'cc';
+const {ccclass,property}= _decorator;
+export interface IAttack { attack():void; }
+@ccclass('Base') export abstract class Base implements ISerializable, IAttack { @property power=20; abstract attack():void; }
+@ccclass('Attack') export class Attack extends Base { @property() speed=3; attack(){} }
+@ccclass('Stats') export class Stats implements ISerializable { @_decorator.property hp=100; @SerializeReference() strategy:IAttack|null=null; }
+@ccclass('HostBase') export class HostBase extends Component { @SerializeReference() primary:IAttack|null=null; }
+@ccclass('Enemy') export class Enemy extends HostBase { @SerializeRecord() stats:Record<string,Stats>={}; @SerializeMap() weights=new SerializableMap<IAttack,number>(); }
+`;
+    const game=write(root,'assets/game.ts',source);
+    return {root,config,game,source,write:(name,body)=>write(root,name,body)};
+}
+test('generated TypeScript imports real shared runtime constructors and roundtrips authored fields',t=>{
+    const f=fixture(t), index=analyze(ts,f.config,{}, {bindings:true});
+    const generated=generateBindings(index,output);
+    assert.equal(generated,generateBindings(analyze(ts,f.config,index.ids,{bindings:true}),output));
+    f.write(output,generated);compile(f.config);
+    const {managedBindings,hostSchemas}=require(path.join(f.root,'dist/temp/generated/serialization-bindings.js'));
+    const {Attack,Stats,Enemy}=require(path.join(f.root,'dist/assets/game.js'));
+    const {ManagedGraphCodec}=require(path.join(f.root,'node_modules/cc'));
+    assert.deepEqual(managedBindings.map(b=>b.classId),['Attack','Stats']);
+    assert.deepEqual(Object.keys(managedBindings[0].fields),['power','speed']);
+    const h=new Enemy();h.primary=new Attack();h.primary.power=77;h.primary.speed=9;h.stats.fire=new Stats();h.stats.fire.hp=42;h.stats.fire.strategy=h.primary;h.weights.set(h.primary,8);
+    const schema=hostSchemas.get('Enemy'),codec=new ManagedGraphCodec(managedBindings);
+    const clone=codec.decode(JSON.parse(JSON.stringify(codec.encode(h,schema))),()=>new Enemy(),schema);
+    assert.ok(clone.primary instanceof Attack);assert.equal(clone.primary.power,77);assert.equal(clone.primary.speed,9);assert.ok(clone.stats.fire instanceof Stats);assert.equal(clone.stats.fire.hp,42);assert.equal(clone.stats.fire.strategy,clone.primary);assert.equal(clone.weights.get(clone.primary),8);assert.notEqual(clone.primary,h.primary);
+});
+test('strict binding generation fails on unsupported arguments, field shadowing and nonexported constructors',t=>{
+    const f=fixture(t);
+    const cases=[
+        [f.source.replace('@property power=20','@property({}) power=20'),/Explicit decorator arguments/],
+        [f.source.replace('@property() speed=3','power=99; @property() speed=3'),/Serialized field override/],
+        [f.source.replace('export class Attack','class Attack'),/named exported class/],
+        [f.source.replace('@property() speed=3','@property() get speed(){return 3}'),/Unsupported or conflicting/],
+        [f.source.replace('@_decorator.property hp=100','@_decorator.property hp=new Date()'),/Unsupported serialization type/]
+    ];
+    for(const [source,error] of cases){fs.writeFileSync(f.game,source);assert.throws(()=>analyze(ts,f.config,{}, {bindings:true}),error);}
+});
+test('CLI persists IDs, deterministic output, refuses overwrites and leaves old output on failure',t=>{
+    const f=fixture(t), ids=path.join(f.root,'settings/interface-ids.json');
+    const out=path.join(f.root,output), run=()=>spawnSync(process.execPath,[path.join(__dirname,'generate.cjs'),f.config,ids,require.resolve(process.env.TYPESCRIPT_MODULE||'typescript')],{encoding:'utf8'});
+    f.write(output,'// user file\n');assert.notEqual(run().status,0);assert.equal(fs.readFileSync(out,'utf8'),'// user file\n');fs.unlinkSync(out);
+    let r=run();assert.equal(r.status,0,r.stderr);const before=fs.readFileSync(out,'utf8'),mapping=fs.readFileSync(ids,'utf8');r=run();assert.equal(r.status,0,r.stderr);assert.equal(fs.readFileSync(out,'utf8'),before);assert.equal(fs.readFileSync(ids,'utf8'),mapping);
+    fs.writeFileSync(f.game,f.source.replace('@property power=20','@property({}) power=20'));assert.notEqual(run().status,0);assert.equal(fs.readFileSync(out,'utf8'),before);assert.equal(fs.readFileSync(ids,'utf8'),mapping);
+    fs.writeFileSync(f.game,f.source.replace('export class Attack','export class Strike'));r=run();assert.equal(r.status,0,r.stderr);assert.match(fs.readFileSync(out,'utf8'),/import \{ Strike as Class0/);assert.equal(fs.readFileSync(ids,'utf8'),mapping);compile(f.config);
+});

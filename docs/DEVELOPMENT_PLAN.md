@@ -181,3 +181,5 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 - S3b external resolver baseline: optional trusted synchronous port, canonical external identity and scope checks in standalone graph codec, 16 Node tests pass. Actual Cocos asset loading, inline codec, bindings and Rust integration pending.
 
 - S3/S3b inline object checkpoint: exact class by-value nested codec, transitive asset scope, 20 runtime tests pass. Generated binding adapter and actual Cocos/Rust integration pending.
+
+- S1a generated binding checkpoint: strict host analyzer + TypeScript module generator with inherited field metadata, concrete constructor imports, managedBindings/hostSchemas. 13 host + 20 runtime tests passed; Rust integration, target bundling and actual Cocos load pending.

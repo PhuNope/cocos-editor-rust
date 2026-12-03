@@ -17,13 +17,9 @@ function resolveEngineSymbols(ts, program, checker) {
     const module = [...modules][0];
     const exports = new Map((module ? checker.getExportsOfModule(module) : []).map(s => [s.getName(), unalias(s)]));
     const decorator = exports.get('_decorator');
-    const classDecorators = new Set([exports.get('ccclass')].filter(Boolean));
-    if (decorator) {
-        const member = checker.getTypeOfSymbolAtLocation(decorator, decorator.valueDeclaration || decorator.declarations[0]).getProperty('ccclass');
-        if (member) classDecorators.add(unalias(member));
-    }
+    const decoratorType = decorator && checker.getTypeOfSymbolAtLocation(decorator, decorator.valueDeclaration || decorator.declarations[0]);
     function matchesDecorator(n, name) {
-        const expected = exports.get(name);
+        const expected = new Set([exports.get(name), unalias(decoratorType?.getProperty(name))].filter(Boolean));
         return (ts.canHaveDecorators(n) ? ts.getDecorators(n) || [] : []).find(d => {
             const e = ts.isCallExpression(d.expression) ? d.expression.expression : d.expression;
             let actual = unalias(checker.getSymbolAtLocation(ts.isPropertyAccessExpression(e) ? e.name : e));
@@ -38,7 +34,7 @@ function resolveEngineSymbols(ts, program, checker) {
                     }
                 }
             }
-            return !!actual && (name === 'ccclass' ? classDecorators.has(actual) : actual === expected);
+            return !!actual && expected.has(actual);
         });
     }
     function inherits(sym, target, includeImplements = false, seen = new Set()) {
@@ -68,6 +64,6 @@ function resolveEngineSymbols(ts, program, checker) {
         }
         return undefined;
     }
-    return { matchesDecorator, category, serializable, builtinReference, isMap: sym => !!sym && sym === exports.get('SerializableMap') };
+    return { matchesDecorator, category, serializable, builtinReference, isEngineClass: sym => !!sym && [...exports.values()].includes(sym), isMap: sym => !!sym && sym === exports.get('SerializableMap') };
 }
 module.exports = { resolveEngineSymbols };

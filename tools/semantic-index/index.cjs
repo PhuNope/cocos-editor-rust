@@ -4,10 +4,11 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { createSchemaReader } = require('./schema.cjs');
 const { resolveEngineSymbols } = require('./symbols.cjs');
+const { collectBindingFields } = require('./binding-fields.cjs');
 const VERSION = '5.8.3';
 const sort = (a,b) => a < b ? -1 : a > b ? 1 : 0;
 
-function analyze(ts, config, previous = {}) {
+function analyze(ts, config, previous = {}, { bindings = false } = {}) {
     if (ts.version !== VERSION) throw Error(`Expected TypeScript ${VERSION}, got ${ts.version}`);
     const root = path.dirname(path.resolve(config));
     const read = ts.readConfigFile(config, ts.sys.readFile);
@@ -17,7 +18,10 @@ function analyze(ts, config, previous = {}) {
     if (read.error) throw Error(format([read.error]));
     const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, root, {noEmit:true}, config);
     if (!(parsed.options.strictNullChecks ?? parsed.options.strict)) throw Error("Semantic index requires strictNullChecks to preserve nullable types");
-    const program = ts.createProgram(parsed.fileNames, parsed.options);
+    const generated = path.join(root,'temp/generated/serialization-bindings.ts');
+    const rootNames = bindings ? parsed.fileNames.filter(f=>path.resolve(f)!==generated) : parsed.fileNames;
+    const program = ts.createProgram(rootNames, parsed.options);
+    if (bindings && program.getSourceFile(generated)) throw Error('Generated binding module must be imported by a separate bootstrap after generation');
     const errors = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)].filter(d=>d.category===ts.DiagnosticCategory.Error);
     if (errors.length) throw Error(format(errors));
     const checker = program.getTypeChecker();
@@ -71,7 +75,7 @@ function analyze(ts, config, previous = {}) {
         const abstract=!!n.modifiers?.some(m=>m.kind===ts.SyntaxKind.AbstractKeyword);
         const serializable=category==='plain' && engine.serializable(sym);
         const signatures=sym?checker.getTypeOfSymbolAtLocation(sym,n).getConstructSignatures():[];
-        const defaultConstructible=signatures.some(sig=>sig.parameters.every(p=>p.flags&ts.SymbolFlags.Optional || p.valueDeclaration?.initializer || p.valueDeclaration?.dotDotDotToken)) &&
+        const defaultConstructible=signatures.some(sig=>sig.parameters.every(p=>p.flags&ts.SymbolFlags.Optional || p.valueDeclaration?.initializer || p.valueDeclaration?.dotDotDotToken) && (!bindings || !sig.declaration?.modifiers?.some(m=>[ts.SyntaxKind.PrivateKeyword,ts.SyntaxKind.ProtectedKeyword].includes(m.kind)))) &&
             !n.members.some(m=>ts.isConstructorDeclaration(m)&&m.modifiers?.some(x=>[ts.SyntaxKind.PrivateKeyword,ts.SyntaxKind.ProtectedKeyword].includes(x.kind)));
         const info={classId:arg.text,abstract,category,serializable,managedEligible:serializable&&!abstract&&!n.typeParameters?.length&&defaultConstructible};
         if(n.name)registered.set(symbol(n.name),info);
@@ -90,7 +94,14 @@ function analyze(ts, config, previous = {}) {
         return [...result].sort(sort);
     }
     const readSchema=createSchemaReader(ts,checker,interfaces,registered,engine,fail);
+    const bindingFields = bindings ? collectBindingFields(ts,checker,new Set(files),engine,readSchema,fail) : null;
     for(const {f,n,info} of declarations){
+        if (bindings) {
+            const fields = bindingFields(n,info.category);
+            if (info.managedEligible && (!n.name || !n.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword) || n.modifiers.some(m=>m.kind===ts.SyntaxKind.DefaultKeyword))) fail(n,'Generated binding requires a named exported class');
+            classes.push({...info,baseClassIds:baseIds(n),file:relative(f.fileName),name:n.name?.text||null,interfaces:[...implemented(n)].sort(sort),fields});
+            continue;
+        }
         const fields=[];
         for(const member of n.members){
             if(!ts.isPropertyDeclaration(member)) continue;
@@ -105,7 +116,7 @@ function analyze(ts, config, previous = {}) {
         }
         classes.push({...info,baseClassIds:baseIds(n),file:relative(f.fileName),name:n.name?.text||null,interfaces:[...implemented(n)].sort(sort),fields:fields.sort((a,b)=>sort(a.name,b.name))});
     }
-    return {version:3,typescript:VERSION,ids:Object.fromEntries([...ids].sort(([a],[b])=>sort(a,b))),interfaces:[...interfaces.values()].sort((a,b)=>sort(a.key,b.key)),classes:classes.sort((a,b)=>sort(a.classId,b.classId)),warnings};
+    return {version:3,...(bindings?{bindingReady:true}:{}),typescript:VERSION,ids:Object.fromEntries([...ids].sort(([a],[b])=>sort(a,b))),interfaces:[...interfaces.values()].sort((a,b)=>sort(a.key,b.key)),classes:classes.sort((a,b)=>sort(a.classId,b.classId)),warnings};
 }
 function main(){
     const [config,out,idFile,tsModule]=process.argv.slice(2);

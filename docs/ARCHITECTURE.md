@@ -128,3 +128,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - `ExternalReference.ts` isolates trusted preloaded object lookup/identity/type-check port from graph codec. Operation cache, external refs as typed Map keys/values, no Cocos dependency or asset loading; native adapter will be supplied by E7/scene loader.
 
 - Inline objects are embedded exact-class values, not managed IDs; nested refs share graph and external resolver. Scope walker validates reachable class schemas and all registered matching managed subtypes, even for absent values. Keep standalone codec separate from native loader.
+
+- `tools/semantic-index/binding-fields.cjs` and `generate.cjs` separate strict field collection from source generation; output is static typed imports and schemas, no runtime compiler. Strict mode separate from discovery; generated module consumed from separate post-generation bootstrap, not analyzed game code. Native loader unchanged.

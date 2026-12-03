@@ -110,3 +110,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Runtime tests now 16; ExternalReferenceOptions resolver must return preloaded canonical objects and enforce scene/class/lifetime. No fabricated IDs, no native loader activation. Test actual Cocos before claiming asset resolution.
 
 - Runtime regression suite now 20 tests. Inline object values require exact registered class and clone by occurrence; do not use as Map object keys. Asset scope validates transitive reachable bindings. Generated bindings/native acceptance still pending.
+
+- Run `tools/semantic-index` npm test (13 cases) and standalone runtime tests (20). Generator CLI uses strict mode and same persistent IDs; compile emitted bindings before use, never consume stale output after failure. No native activation or claims without E2/E7. See generated binding checkpoint.
