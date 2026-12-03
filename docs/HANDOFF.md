@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- G0 pinned Editor run 47123641431 all green; Dashboard run 47123389721 both jobs green 8/8 tests + locked debug builds. S1a SemanticGenerationService/NodeSemanticGenerator staged strict snapshot, explicit absolute tool paths, project lock, timeout, fresh outputs, reject stale state on failure. 1 JS + 3 regular Rust + 1 explicit Rust-to-Node test added; new revision chưa nghiệm thu. No native/UI activation.
+
 - G0 Editor run 47121983572 at bc15677: all jobs SUCCESS, Linux X11 + Windows MSVC each 82 workspace tests PASS, Windows actual producer JSON test 1/1 PASS, debug builds + exporter fixture generation PASS, host 33 tests PASS. Pin Rust 1.100.1 verified on both runners; Cargo.lock unchanged. Dashboard CI added separately 7ea4e74; results pending. Native E2/UI acceptance remains open.
 
 - G0: add Editor verification workflow host tools/Windows MSVC/Linux X11 probe, remove hardcoded GNU dlltool path, document machine-local setup, actual strict generator JSON fixture → Rust explicit ignored test. Cargo.lock untouched. No local Rust toolchain; CI acceptance not yet established. See CI_AND_TOOLCHAIN.md.
@@ -113,6 +115,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- Inspect new Editor CI (incl real_generator_roundtrip). Then revision/freshness and target-aware opt-in Build/Preview integration; invalidate on source/config/dependency changes; no automatic native load before E2. Standalone CLI single writer; don't race adapter. G0 GUI/native E2 still pending.
+
 - G0 remaining: Dashboard CI results, actual Engine E2 smoke consuming fresh exporter fixtures, UI screenshots. Semantic Rust baseline accepted on tested fixture; proceed opt-in generation/freshness port and Build/Preview integration without native activation. Review new pinned CI run. No tag.
 
 - Inspect actual Verify editor (G0) jobs and fix first failing step; pin verified Rust version and resolve Linux X11 lock closure on a real Cargo host. Then Dashboard sibling-checkout verification and E2 actual Engine smoke (export fixture creation alone does not qualify). Do not enable Inspector/Build metadata before Rust producer test passes.
@@ -164,6 +168,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — S1a Rust generator service/staged CLI, tests wired to CI pending; previous Editor and Dashboard pinned CI green. No tag.
 
 - 2026-12-03 — G0 Editor all 3 CI jobs green (run 47121983572), Rust adapter + cross-language fixture accepted; pin Rust 1.100.1. Dashboard CI baseline added. Native E2 not accepted.
 

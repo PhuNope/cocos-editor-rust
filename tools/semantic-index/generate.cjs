@@ -54,5 +54,5 @@ function main(){
     atomicWrite(out,source);
     console.log('Generated '+out);
 }
-module.exports={generateBindings};
+module.exports={generateBindings,atomicWrite};
 if(require.main===module){try{main();}catch(e){console.error(e.message);process.exitCode=1;}}

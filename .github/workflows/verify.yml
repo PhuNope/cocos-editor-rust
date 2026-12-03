@@ -61,10 +61,14 @@ jobs:
         run: |
           $env:COCOS_SEMANTIC_FIXTURE = Join-Path $env:RUNNER_TEMP "semantic-v3.json"
           Remove-Item $env:COCOS_SEMANTIC_FIXTURE -ErrorAction SilentlyContinue
+          $env:COCOS_SEMANTIC_PROJECT = Join-Path $env:RUNNER_TEMP "semantic-project"
+          $env:COCOS_NODE_EXECUTABLE = node -p "process.execPath"
           node --test --test-name-pattern '^generated TypeScript' tools/semantic-index/bindings.test.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path $env:COCOS_SEMANTIC_FIXTURE -PathType Leaf)) { throw "Missing generated fixture" }
           "COCOS_SEMANTIC_FIXTURE=$env:COCOS_SEMANTIC_FIXTURE" >> $env:GITHUB_ENV
+          "COCOS_SEMANTIC_PROJECT=$env:COCOS_SEMANTIC_PROJECT" >> $env:GITHUB_ENV
+          "COCOS_NODE_EXECUTABLE=$env:COCOS_NODE_EXECUTABLE" >> $env:GITHUB_ENV
       - name: Install Windows MSVC toolchain
         run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
       - name: Record toolchain
@@ -73,6 +77,8 @@ jobs:
           cargo +1.100.1-x86_64-pc-windows-msvc --version
       - name: Validate generated metadata in Rust
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_metadata producer_generated_metadata -- --ignored --exact
+      - name: Run actual Rust-to-Node generator service
+        run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_generation real_generator_roundtrip -- --ignored --exact
       - name: Workspace tests
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
       - name: Debug build

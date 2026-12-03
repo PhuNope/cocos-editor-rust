@@ -21,3 +21,5 @@ pub mod templates;
 
 pub use context::{EditorContext, Message, UiRequest};
 pub use selection::Selection;
+
+pub mod semantic_generation;

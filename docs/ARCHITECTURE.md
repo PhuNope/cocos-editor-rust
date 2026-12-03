@@ -132,3 +132,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - `tools/semantic-index/binding-fields.cjs` and `generate.cjs` separate strict field collection from source generation; output is static typed imports and schemas, no runtime compiler. Strict mode separate from discovery; generated module consumed from separate post-generation bootstrap, not analyzed game code. Native loader unchanged.
 
 - Semantic metadata adapter: `domain::semantic` owns recursive schema and validated candidate index; `application::ports::SemanticMetadataSource` abstracts retrieval; `infrastructure::semantic_metadata` reads bounded JSON. No coupling to existing Value/SchemaRegistry or runtime class creation. Freshness and process execution remain separate future application service.
+
+- `application::semantic_generation` owns refresh/invalidation; `infrastructure::semantic_generator` invokes trusted Node staging CLI and validates outputs using existing metadata reader. No direct game source writes or automatic pipeline integration. Caller owns worker, input revision and publication/typecheck policy.

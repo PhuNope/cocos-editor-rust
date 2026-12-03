@@ -80,3 +80,5 @@ S1/S1a v3 resolves configured cc symbols and external reference descriptors, pre
 S1a strict generator baseline: tools/semantic-index/generate.cjs emits actual constructor imports and typed field/host bindings using TS Program/TypeChecker. Standalone CLI only; 13 semantic/generator tests and 20 runtime regressions pass. M2/M3 must integrate generation, target scope, import ordering and typecheck generated code. No automatic bootstrap or bundler yet.
 
 S1a Rust metadata consumer baseline: versioned serde domain, validated candidate queries and bounded JSON file port. No Node invocation or Build/Preview activation. Five Rust integration tests added but NOT run (toolchain unavailable); see serialization checkpoint. G0 remains gate.
+
+S1a generation service baseline: application port + blocking worker-oriented Node adapter stages strict index/source, validates successful outputs, persistent IDs and project-scoped snapshot invalidation. No automatic Build/Preview invocation or source/config/target fingerprint yet; CI actual Rust-to-Node test added, new results pending. See serialization checkpoint.

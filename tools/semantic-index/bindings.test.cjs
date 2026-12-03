@@ -55,6 +55,11 @@ test('generated TypeScript imports real shared runtime constructors and roundtri
     assert.ok(clone.primary instanceof Attack);assert.equal(clone.primary.power,77);assert.equal(clone.primary.speed,9);assert.ok(clone.stats.fire instanceof Stats);assert.equal(clone.stats.fire.hp,42);assert.equal(clone.stats.fire.strategy,clone.primary);assert.equal(clone.weights.get(clone.primary),8);assert.notEqual(clone.primary,h.primary);
     // CI's Rust acceptance consumes exactly the strict metadata used above.
     if(process.env.COCOS_SEMANTIC_FIXTURE) fs.writeFileSync(process.env.COCOS_SEMANTIC_FIXTURE,JSON.stringify(index,null,2)+'\n',{flag:'wx'});
+    if(process.env.COCOS_SEMANTIC_PROJECT) {
+        const destination=process.env.COCOS_SEMANTIC_PROJECT;
+        fs.mkdirSync(destination); // exclusive: never consume an old project
+        fs.cpSync(f.root,destination,{recursive:true,force:false,errorOnExist:true});
+    }
 });
 test('strict binding generation fails on unsupported arguments, field shadowing and nonexported constructors',t=>{
     const f=fixture(t);
@@ -74,4 +79,19 @@ test('CLI persists IDs, deterministic output, refuses overwrites and leaves old 
     let r=run();assert.equal(r.status,0,r.stderr);const before=fs.readFileSync(out,'utf8'),mapping=fs.readFileSync(ids,'utf8');r=run();assert.equal(r.status,0,r.stderr);assert.equal(fs.readFileSync(out,'utf8'),before);assert.equal(fs.readFileSync(ids,'utf8'),mapping);
     fs.writeFileSync(f.game,f.source.replace('@property power=20','@property({}) power=20'));assert.notEqual(run().status,0);assert.equal(fs.readFileSync(out,'utf8'),before);assert.equal(fs.readFileSync(ids,'utf8'),mapping);
     fs.writeFileSync(f.game,f.source.replace('export class Attack','export class Strike'));r=run();assert.equal(r.status,0,r.stderr);assert.match(fs.readFileSync(out,'utf8'),/import \{ Strike as Class0/);assert.equal(fs.readFileSync(ids,'utf8'),mapping);compile(f.config);
+});
+
+test('staged snapshot CLI never publishes source and rejects stale or failed output',t=>{
+    const f=fixture(t), ids=path.join(f.root,'settings/interface-ids.json');
+    const stage=()=>fs.mkdtempSync(path.join(path.dirname(f.root),'snapshot-'));
+    const run=dir=>spawnSync(process.execPath,[path.join(__dirname,'snapshot.cjs'),f.config,ids,dir,require.resolve(process.env.TYPESCRIPT_MODULE||'typescript')],{encoding:'utf8'});
+    const first=stage();let r=run(first);assert.equal(r.status,0,r.stderr);
+    const metadata=fs.readFileSync(path.join(first,'index.json'),'utf8'), source=fs.readFileSync(path.join(first,'bindings.ts.txt'),'utf8'), mapping=fs.readFileSync(ids,'utf8');
+    assert.equal(JSON.parse(metadata).bindingReady,true);assert.equal(source,generateBindings(JSON.parse(metadata),output));
+    assert.equal(fs.existsSync(path.join(f.root,output)),false);
+    const second=stage();r=run(second);assert.equal(r.status,0,r.stderr);
+    assert.equal(fs.readFileSync(path.join(second,'index.json'),'utf8'),metadata);assert.equal(fs.readFileSync(path.join(second,'bindings.ts.txt'),'utf8'),source);
+    assert.notEqual(run(first).status,0);assert.equal(fs.readFileSync(path.join(first,'index.json'),'utf8'),metadata);
+    fs.writeFileSync(f.game,f.source.replace('@property power=20','@property({}) power=20'));
+    const failed=stage();assert.notEqual(run(failed).status,0);assert.deepEqual(fs.readdirSync(failed),[]);assert.equal(fs.readFileSync(ids,'utf8'),mapping);
 });
