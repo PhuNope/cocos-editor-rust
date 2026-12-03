@@ -100,3 +100,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Semantic index baseline: `tools/semantic-index/README.md`; run Node tests with pinned TS5.8.3. Keep TS compiler host-only. Do not treat discovery metadata as runtime registration or completed M2/M3. Keep persistent IDs in project VCS, one writer; fail on nonzero exit.
 
 - Semantic index v2: `tools/semantic-index/schema.cjs` handles recursive descriptors. Run all 7 Node tests with pinned compiler. Do not use provisional name-based categories as runtime allowlist, or treat fixture stubs as cc support. Next canonical symbol origin/eligibility and external refs.
+
+- Semantic index v3: validate symbols via configured cc exports, not spelling. Use pinned TS5.8.3, run 10 tests. Ambient fixture declarations and provisional managedEligible are not runtime proof or security allowlist. Validate real cc declarations, factory eligibility and host scope before integration.

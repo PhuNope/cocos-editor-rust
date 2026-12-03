@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { createSchemaReader } = require('./schema.cjs');
+const { resolveEngineSymbols } = require('./symbols.cjs');
 const VERSION = '5.8.3';
 const sort = (a,b) => a < b ? -1 : a > b ? 1 : 0;
 
@@ -34,12 +35,8 @@ function analyze(ts, config, previous = {}) {
     const interfaces = new Map(), classes = [], classIds = new Set(), warnings=[];
     const symbol = n=>{ const s=checker.getSymbolAtLocation(n); return s && s.flags&ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s; };
     const fail = (n,msg)=>{const f=n.getSourceFile(), pos=f.getLineAndCharacterOfPosition(n.getStart());throw Error(`${relative(f.fileName)}:${pos.line+1}:${pos.character+1}: ${msg}`);};
-    function decorator(n,name) {
-        return (ts.canHaveDecorators(n)?ts.getDecorators(n)||[]:[]).find(d=>{
-            const e=ts.isCallExpression(d.expression)?d.expression.expression:d.expression;
-            return symbol(ts.isPropertyAccessExpression(e)?e.name:e)?.getName()===name;
-        });
-    }
+    const engine = resolveEngineSymbols(ts, program, checker);
+    const decorator = engine.matchesDecorator;
     for (const f of files) for (const n of f.statements) {
         if (!ts.isInterfaceDeclaration(n)) continue;
         const sym=symbol(n.name);
@@ -61,17 +58,6 @@ function analyze(ts, config, previous = {}) {
     }
     // Register all class IDs first so forward references can resolve.
     const registered=new Map(), declarations=[];
-    function category(n,seen=new Set()) {
-        if(seen.has(n))return 'plain';
-        seen.add(n);
-        for(const clause of n.heritageClauses||[]) if(clause.token===ts.SyntaxKind.ExtendsKeyword) for(const h of clause.types){
-            const sym=checker.getTypeAtLocation(h).getSymbol();
-            const name=sym?.getName();
-            if(['Component','Node','Asset','ScriptableObject'].includes(name))return 'external';
-            for(const d of sym?.declarations||[])if(ts.isClassDeclaration(d)&&category(d,seen)==='external')return 'external';
-        }
-        return 'plain';
-    }
     for(const f of files) for(const n of f.statements){
         if(!ts.isClassDeclaration(n))continue;
         const dec=decorator(n,'ccclass');
@@ -80,7 +66,14 @@ function analyze(ts, config, previous = {}) {
         if(!arg || !ts.isStringLiteral(arg) || !arg.text) fail(n,'ccclass requires an explicit stable string ID');
         if(classIds.has(arg.text)) fail(n,'Duplicate ccclass ID: '+arg.text);
         classIds.add(arg.text);
-        const info={classId:arg.text,abstract:!!n.modifiers?.some(m=>m.kind===ts.SyntaxKind.AbstractKeyword),category:category(n)};
+        const sym=n.name && symbol(n.name);
+        const category=engine.category(sym);
+        const abstract=!!n.modifiers?.some(m=>m.kind===ts.SyntaxKind.AbstractKeyword);
+        const serializable=category==='plain' && engine.serializable(sym);
+        const signatures=sym?checker.getTypeOfSymbolAtLocation(sym,n).getConstructSignatures():[];
+        const defaultConstructible=signatures.some(sig=>sig.parameters.every(p=>p.flags&ts.SymbolFlags.Optional || p.valueDeclaration?.initializer || p.valueDeclaration?.dotDotDotToken)) &&
+            !n.members.some(m=>ts.isConstructorDeclaration(m)&&m.modifiers?.some(x=>[ts.SyntaxKind.PrivateKeyword,ts.SyntaxKind.ProtectedKeyword].includes(x.kind)));
+        const info={classId:arg.text,abstract,category,serializable,managedEligible:serializable&&!abstract&&!n.typeParameters?.length&&defaultConstructible};
         if(n.name)registered.set(symbol(n.name),info);
         declarations.push({f,n,info});
     }
@@ -96,7 +89,7 @@ function analyze(ts, config, previous = {}) {
         }
         return [...result].sort(sort);
     }
-    const readSchema=createSchemaReader(ts,checker,interfaces,registered,fail);
+    const readSchema=createSchemaReader(ts,checker,interfaces,registered,engine,fail);
     for(const {f,n,info} of declarations){
         const fields=[];
         for(const member of n.members){
@@ -108,11 +101,11 @@ function analyze(ts, config, previous = {}) {
             if(!ts.isCallExpression(ref.expression)||ref.expression.arguments.length){warnings.push(`${relative(f.fileName)}: explicit ${name} metadata not indexed`);continue;}
             if(!ts.isIdentifier(member.name)&&!ts.isStringLiteral(member.name)) fail(member,'Unsupported field name');
             if(member.modifiers?.some(m=>m.kind===ts.SyntaxKind.StaticKeyword)) fail(member,'Static serialization field is unsupported');
-            fields.push({name:member.name.text,schema:readSchema(member,name)});
+            fields.push({name:member.name.text,schema:readSchema(member,name,info.category)});
         }
         classes.push({...info,baseClassIds:baseIds(n),file:relative(f.fileName),name:n.name?.text||null,interfaces:[...implemented(n)].sort(sort),fields:fields.sort((a,b)=>sort(a.name,b.name))});
     }
-    return {version:2,typescript:VERSION,ids:Object.fromEntries([...ids].sort(([a],[b])=>sort(a,b))),interfaces:[...interfaces.values()].sort((a,b)=>sort(a.key,b.key)),classes:classes.sort((a,b)=>sort(a.classId,b.classId)),warnings};
+    return {version:3,typescript:VERSION,ids:Object.fromEntries([...ids].sort(([a],[b])=>sort(a,b))),interfaces:[...interfaces.values()].sort((a,b)=>sort(a.key,b.key)),classes:classes.sort((a,b)=>sort(a.classId,b.classId)),warnings};
 }
 function main(){
     const [config,out,idFile,tsModule]=process.argv.slice(2);

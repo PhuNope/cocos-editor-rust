@@ -118,3 +118,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - S1a host CLI baseline: `tools/semantic-index/index.cjs` emits semantic discovery JSON and persistent IDs with real TS compiler. Not yet invoked by Rust; future application port consumes versioned schema with explicit diagnostics, no stale index after errors.
 
 - Semantic index v2 separates schema inference (`schema.cjs`) from discovery/CLI (`index.cjs`), class registration scan before field inference. Metadata only; no runtime constructors or Rust/Build integration yet.
+
+- Semantic index v3: symbols.cjs isolates compiler symbol resolution and ancestry; schema.cjs emits recursive external-reference descriptors. Candidate flags are discovery, not constructor authorization. Rust consumer and real Cocos asset/reference loader not wired yet.

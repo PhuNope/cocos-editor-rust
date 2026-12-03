@@ -1,7 +1,7 @@
 'use strict';
 
 // Host-side schema inference only. This never constructs game objects.
-function createSchemaReader(ts, checker, interfaces, registered, fail) {
+function createSchemaReader(ts, checker, interfaces, registered, engine, fail) {
     const literal = t => t.flags & ts.TypeFlags.StringLiteral ? t.value
         : t.flags & ts.TypeFlags.NumberLiteral ? t.value : undefined;
     const generic = t => t.objectFlags & ts.ObjectFlags.Reference ? checker.getTypeArguments(t) : [];
@@ -30,8 +30,7 @@ function createSchemaReader(ts, checker, interfaces, registered, fail) {
     }
     function mapArgs(t) {
         const s=t.getSymbol();
-        // Provisional discovery convention until the cc exports exist. Never a runtime allowlist.
-        if(s?.getName()!=='SerializableMap'||!s.declarations?.some(d=>ts.isClassDeclaration(d)&&d.typeParameters?.length===2))return undefined;
+        if(!engine.isMap(s))return undefined;
         const args=generic(t);
         return args.length===2?args:undefined;
     }
@@ -49,8 +48,8 @@ function createSchemaReader(ts, checker, interfaces, registered, fail) {
         if(t.flags&ts.TypeFlags.Number)return {kind:'number'};
         if(mode==='map'&&(t.flags&ts.TypeFlags.Boolean || parts.every(p=>p.flags&ts.TypeFlags.BooleanLiteral)))return {kind:'boolean'};
         if(mode==='map'){
-            const schema=read(n,t,'reference',depth+1);
-            if(schema.kind==='managed-reference')return schema;
+            const schema=read(n,t,'key',depth+1);
+            if(schema.kind==='managed-reference'||schema.kind==='external-reference')return schema;
         }
         fail(n,'Unsupported '+mode+' key type; explicit schema required');
     }
@@ -77,13 +76,20 @@ function createSchemaReader(ts, checker, interfaces, registered, fail) {
         const iface=interfaces.get(t.getSymbol());
         if(iface)return {kind:'managed-reference',nullable,interfaceId:iface.id};
         const cls=registered.get(t.getSymbol());
-        if(cls && cls.category==='plain')return {kind:mode==='reference'||cls.abstract?'managed-reference':'object',nullable,classId:cls.classId};
+        if(cls?.serializable)return {kind:mode!=='value'||cls.abstract?'managed-reference':'object',nullable,classId:cls.classId};
+        const external=cls&&cls.category!=='plain'?cls:engine.builtinReference(t.getSymbol());
+        if(external&&mode!=='reference')return {kind:'external-reference',nullable,classId:external.classId,referenceKind:external.category};
         fail(n,'Unsupported serialization type; expected registered plain class, project-local interface or supported collection/scalar');
     }
-    return (n,decorator)=>{
+    return (n,decorator,host)=>{
         const schema=read(n,checker.getTypeAtLocation(n),decorator==='SerializeReference'?'reference':'value');
         const expected={SerializeRecord:'record',SerializeMap:'map'}[decorator];
         if(expected&&schema.kind!==expected)fail(n,decorator+' requires '+expected+' type');
+        function validateScope(s) {
+            if(host==='scriptable'&&s.kind==='external-reference'&&['node','component'].includes(s.referenceKind))fail(n,'ScriptableObject cannot reference scene Node/Component');
+            for(const child of [s.key,s.value,s.element])if(child)validateScope(child);
+        }
+        validateScope(schema);
         return schema;
     };
 }

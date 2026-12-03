@@ -171,3 +171,5 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 - S1a baseline: standalone TypeScript semantic index CLI and 4 passing Node tests. Editor/Build integration, complete module resolution and runtime registration pending; see SERIALIZATION_ROADMAP.md.
 
 - S1/S1a checkpoint: semantic-index v2 recursive class/interface, Record/Partial, SerializableMap schemas; 7 Node tests pass. Runtime and Rust integration pending.
+
+- S1/S1a v3 checkpoint: canonical configured cc symbols, provisional class eligibility, external-reference descriptor for Asset/SO/Node/Component, 10 Node tests pass. Actual declarations, Rust integration, public runtime API/codec pending.
