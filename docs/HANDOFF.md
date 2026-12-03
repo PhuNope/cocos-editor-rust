@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Owner yêu cầu so sánh Unity URP. Đã thêm RENDERING_TOOLS_ROADMAP.md, Phase 13.5–13.10 + 11.4/15.4, đồng bộ engine E9-R0–R11 (a63bed3). Graphics/Quality profile, render features, volume/camera, 2D lights, shader graph -> Cocos Effect, frame debugger. Source audit CRP có sẵn nhưng E2 legacy chưa nghiệm thu; docs-only, không sửa renderer.
+
 - Owner yêu cầu nghiên cứu Unity Editor/Engine và Cocos Creator/Engine, nâng cấp toàn diện. Đã thêm [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md) với nguồn chính thức, gap matrix, 9–17 + 5.4–5.6, gates G0–G3 và mapping Engine E7–E15. Bỏ giới hạn dài hạn 2D-only, terrain/particle nay planned. Giữ Rust Editor/TS runtime, không port Unity. Docs-only, không có feature mới hoặc test mới ở editor.
 
 - 4.0/E5 M1 baseline: `application/packages.rs` (PackageManager port, action/status, registry name + exact stable version validation), `infrastructure/packages.rs` (NpmPackages), EditorContext worker/poll, Build Panel collapsible Project packages. Initialize không overwrite; explicit lock/restore/add/update/remove, không auto install; `--ignore-scripts --no-audit --no-fund --workspaces=false --global=false --package-lock=true`. `node_modules/` gitignored. Không đụng engine dependencies/preview. 3 Rust unit tests thêm, chưa chạy. Test npm CLI trực tiếp trong sandbox với temporary manifest và lifecycle canary: npm 10.9.2 lock-only + ci offline PASS, marker không sinh; không phải test Rust adapter.
@@ -73,6 +75,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- G0/E2/M2 vẫn ưu tiên; G1 sau E3/E7 minimum bắt đầu CRP smoke + graphics/quality profile (13.5/R0/R1), sau đó pass/lighting/post; G2 2D lights, G3 advanced 3D. Dùng contract chung với engine, không renderer riêng Rust.
+
 - Roadmap mở rộng ưu tiên G0 toolchain/CI và E2 acceptance, tiếp tục M2/M3 khi blocker còn; G1 real 2D game (modules, preview, asset import, Web), sau đó native targets + tooling 2D/animation, G3 3D/advanced. Đọc EDITOR_CAPABILITY_ROADMAP.md. Existing 1–8 giữ số, không nhảy sang feature nặng trước prerequisite.
 
 0. Nghiệm thu E2/3.4 và M1 (`cargo test --workspace`, UI package actions/Windows npm); khi còn blocker, làm M2 resolver spike và M3 tool selection độc lập. Thứ tự: 4.0/E5 module pipeline → 4/E3 real preview → 5 asset import/meta/bundle → 8/E6 multi-platform build → 6/7. Đọc plan chi tiết; không claim hỗ trợ module/target trước smoke test thực tế. Node/npm chỉ ở host tooling; không nhúng Node vào game. Build game release không phải tag/release Editor.
@@ -94,6 +98,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — URP 17 comparison và rendering authoring roadmap, docs-only, không tag.
 
 - 2026-12-03 — Nghiên cứu Unity 6/Cocos 3.8 và mở rộng roadmap Editor toàn diện; docs-only, không tag.
 

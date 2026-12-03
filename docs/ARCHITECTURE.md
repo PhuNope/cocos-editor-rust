@@ -108,3 +108,6 @@ unit-tested with fakes) → `infra.rs` (JSON store in `config_dir()/dashboard.js
 
 ## Planned comprehensive editor architecture
 See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D viewport tools behind presentation/application boundaries; renderer IPC/texture bridge is a spike, not a selected implementation. Scene mutation remains commands; import/preview/build/profiling are versioned ports and bounded worker jobs. Custom panels and importers register through extension API. Project migrations/recovery preserve source assets; runtime Play changes isolated from edit graph. No engine renderer reimplementation in Rust unless a measured, documented need is approved.
+
+## Planned rendering authoring contract
+[RENDERING_TOOLS_ROADMAP.md](RENDERING_TOOLS_ROADMAP.md): versioned engine capabilities and render/renderer/quality/volume profiles; same selected profile and dependent assets/scripts in real preview and Build. Render features and graph diagnostics via engine port; UI only edits typed descriptors through commands, Cocos CRP owns execution. Never expose a target mode as supported from source inventory alone.

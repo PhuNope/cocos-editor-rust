@@ -157,3 +157,6 @@ Phase 5 mở rộng 5.4–5.6 (Asset DB, importers, bundles). Tất cả work pa
 3. `PLAN.md` tick hoặc ghi ngày.
 4. `docs/HANDOFF.md` cập nhật: đã làm, chưa kiểm chứng, việc kế, bẫy mới.
 5. Push `main`. Không tag.
+
+## Rendering refinement — URP benchmark (planned)
+[RENDERING_TOOLS_ROADMAP.md](RENDERING_TOOLS_ROADMAP.md) defines Phase 13.5–13.10 + 11.4/15.4, paired Engine E9-R0–R11. Graphics/Quality Settings, Renderer Features, Light/Camera, Volume/Post, 2D Lighting, Material/Shader Graph, qualified Forward+/Deferred, Frame Debugger and RenderGraph Viewer. G0/E2 and M2 priority unchanged; first CRP runtime smoke/profile in G1 after E3/E7 minimum.

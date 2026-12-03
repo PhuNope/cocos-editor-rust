@@ -85,3 +85,6 @@ Engine companion roadmap: https://github.com/PhuNope/cc-engine-custom/blob/main/
 ## Definition of Done / boundaries
 
 Per task: implementation + automated tests + real runtime/UI smoke when relevant + docs/handoff + supported target evidence. Track Planned, Implemented, Accepted, Blocked separately; no percentage masquerading as acceptance. Performance thresholds measured against a pinned reference machine/scene before setting budgets. Keep source format migration versioned, backward-readable or explicit backup/migration. Only use official APIs/licensed dependencies; no proprietary Unity source, editor assets, Unity C# compatibility, binary .ccc reverse engineering, universal target promise, mandatory cloud/login or second ECS. Optional multiplayer/AI/XR are modular after feasibility/SDK/license review. Game build Release is not a GitHub tool release. No tag until owner approval.
+
+## URP-inspired rendering refinement
+[RENDERING_TOOLS_ROADMAP.md](RENDERING_TOOLS_ROADMAP.md) adds 13.5–13.10, 11.4, 15.4 paired with Engine R0–R11: graphics/quality profiles, pass features, lighting/camera, volume/post, 2D lights, Shader Graph -> Cocos Effect, advanced paths and frame/graph debugger. G1 baseline after real preview/minimum asset import, G2 2D lights, G3 advanced paths. No second renderer.
