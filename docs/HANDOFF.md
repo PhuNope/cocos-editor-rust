@@ -161,6 +161,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Log
 
+- 2026-12-03 — first G0 CI run 47121631417: host-tools 33/33 + scene contract PASS; Windows npm --prefix ENOENT, fixed working-directory; Rust steps skipped. Linux still running at inspection. Verify new run; do not mark G0 accepted.
+
 - 2026-12-03 — G0 Editor CI and cross-language metadata fixture wiring, no local Rust test or release.
 
 - 2026-12-03 — Rust semantic metadata consumer/port baseline, 5 integration tests added NOT run, no tag.

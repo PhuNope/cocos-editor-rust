@@ -30,7 +30,9 @@ Replace the example with the actual path. This workaround remains necessary on t
 ## Cross-language fixture
 From Editor root, install the exact TS tool dependency under tools/semantic-index. On PowerShell:
 ```powershell
-npm install --prefix tools/semantic-index --ignore-scripts --no-audit --no-fund --package-lock=false
+Push-Location tools/semantic-index
+npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+Pop-Location
 $env:COCOS_SEMANTIC_FIXTURE = Join-Path $env:TEMP "cocos-semantic-v3.json"
 Remove-Item $env:COCOS_SEMANTIC_FIXTURE -ErrorAction SilentlyContinue
 node --test --test-name-pattern '^generated TypeScript' tools/semantic-index/bindings.test.cjs
@@ -43,3 +45,6 @@ Fixture emitted only after successful actual shared-runtime roundtrip; writes ex
 
 ## Next gates
 Check actual CI job logs, fix failures, pin verified Rust version and audited Linux feature closure. Dashboard depends on sibling app/cocos-shared and needs its own pinned cross-repo checkout/CI; Engine E2 actual browser smoke still required. No tag or release before owner approval.
+
+## First remote verification — run 47121631417
+Actual host-tools job PASS: 13/13 semantic/generator, 20/20 runtime tests, strict ES2015 compile, static scene contract (5 fixtures, 51 objects, 59 properties, 82 references). Windows npm install failed ENOENT at repository-root package.json when using --prefix under PowerShell; Rust steps skipped. Fixed workflow to use explicit working-directory for npm commands. Linux probe was in progress when inspected; no pass claim. Follow-up commit starts a new run; review actual results for its SHA. [Initial run](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47121631417).

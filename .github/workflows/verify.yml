@@ -25,9 +25,11 @@ jobs:
         with:
           node-version: '22.16.0'
       - name: Install pinned host compiler
-        run: npm install --prefix tools/semantic-index --ignore-scripts --no-audit --no-fund --package-lock=false
+        working-directory: tools/semantic-index
+        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
       - name: Semantic index and generated bindings
-        run: npm --prefix tools/semantic-index test
+        working-directory: tools/semantic-index
+        run: npm test
       - name: Compile shared runtime (strict ES2015)
         run: >-
           node tools/semantic-index/node_modules/typescript/bin/tsc
@@ -52,7 +54,8 @@ jobs:
         with:
           node-version: '22.16.0'
       - name: Install pinned host compiler
-        run: npm install --prefix tools/semantic-index --ignore-scripts --no-audit --no-fund --package-lock=false
+        working-directory: tools/semantic-index
+        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
       - name: Produce strict semantic metadata from authored TS
         shell: pwsh
         run: |
