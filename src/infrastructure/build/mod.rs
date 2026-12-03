@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::application::build::{BuildInput, BuildOptions, BuildReport, Builder, semantic_preflight};
+use crate::application::build::{BuildControl, BuildInput, BuildOptions, BuildReport, BuildStage, Builder, semantic_preflight};
 use crate::application::semantic_generation::SemanticGenerator;
 use crate::infrastructure::semantic_generator::NodeSemanticGenerator;
 use crate::infrastructure::fs_repos::ProjectPaths;
@@ -39,25 +39,33 @@ impl FsBuilder {
 }
 
 /// Files to build; editor-only folders (named `editor` or marked) are collected separately.
-fn walk(dir: &Path, out: &mut Vec<PathBuf>, editor_dirs: &mut Vec<PathBuf>) {
-    if let Ok(rd) = fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            let n = e.file_name().to_string_lossy().to_string();
-            if n.starts_with('.') || n.ends_with(".tmp") {
-                continue;
-            }
-            if p.is_dir() {
-                if crate::domain::asset::is_editor_folder_name(&n) || p.join(crate::domain::asset::EDITOR_ONLY_MARKER).exists() {
-                    editor_dirs.push(p);
-                } else {
-                    walk(&p, out, editor_dirs);
-                }
+fn walk(dir: &Path, out: &mut Vec<PathBuf>, editor_dirs: &mut Vec<PathBuf>, control: &BuildControl) -> Result<(), String> {
+    control.checkpoint()?;
+    let entries = fs::read_dir(dir).map_err(|e| format!("Cannot enumerate {}: {e}", dir.display()))?;
+    for entry in entries {
+        control.checkpoint()?;
+        let entry = entry.map_err(|e| format!("Cannot enumerate {}: {e}", dir.display()))?;
+        let p = entry.path();
+        let n = entry.file_name().to_string_lossy().to_string();
+        if n.starts_with('.') || n.ends_with(".tmp") { continue; }
+        let kind = entry.file_type().map_err(|e| format!("{}: {e}", p.display()))?;
+        if kind.is_symlink() {
+            return Err(format!("Symbolic link in build assets is unsupported: {}", p.display()));
+        }
+        if kind.is_dir() {
+            let marker = p.join(crate::domain::asset::EDITOR_ONLY_MARKER);
+            if crate::domain::asset::is_editor_folder_name(&n) || marker.try_exists().map_err(|e| format!("{}: {e}", marker.display()))? {
+                editor_dirs.push(p);
             } else {
-                out.push(p);
+                walk(&p, out, editor_dirs, control)?;
             }
+        } else if kind.is_file() {
+            out.push(p);
+        } else {
+            return Err(format!("Unsupported asset file type: {}", p.display()));
         }
     }
+    Ok(())
 }
 
 /// Relative import specifiers of a script that point into an editor-only folder.
@@ -162,11 +170,16 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
 
 impl Builder for FsBuilder {
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String> {
+        self.build_controlled(input, opts, &BuildControl::default())
+    }
+
+    fn build_controlled(&self, input: &BuildInput, opts: &BuildOptions, control: &BuildControl) -> Result<BuildReport, String> {
+        control.checkpoint()?;
         let generator = if opts.semantic_preflight {
             Some(NodeSemanticGenerator::from_host_environment()
                 .map_err(|e| format!("Semantic preflight: {e}"))?)
         } else { None };
-        self.build_with_generator(input, opts, generator.as_ref().map(|g| g as &dyn SemanticGenerator))
+        self.build_with_control(input, opts, generator.as_ref().map(|g| g as &dyn SemanticGenerator), control)
     }
 }
 
@@ -177,6 +190,14 @@ impl FsBuilder {
         &self, input: &BuildInput, opts: &BuildOptions,
         generator: Option<&dyn SemanticGenerator>,
     ) -> Result<BuildReport, String> {
+        self.build_with_control(input, opts, generator, &BuildControl::default())
+    }
+
+    pub fn build_with_control(
+        &self, input: &BuildInput, opts: &BuildOptions,
+        generator: Option<&dyn SemanticGenerator>, control: &BuildControl,
+    ) -> Result<BuildReport, String> {
+        control.advance(BuildStage::Enumerating)?;
         let started = Instant::now();
         let published = self.out_dir(opts)?;
         let transaction = StagedOutput::begin(&published)?;
@@ -184,14 +205,17 @@ impl FsBuilder {
         let assets_dir = self.paths.assets_dir();
         let mut files = Vec::new();
         let mut editor_dirs = Vec::new();
-        walk(&assets_dir, &mut files, &mut editor_dirs);
+        walk(&assets_dir, &mut files, &mut editor_dirs, control)?;
+        control.advance(BuildStage::NativePreflight)?;
         // Validate before generating artifacts. The published output stays untouched.
         let native = prepare_native(&self.paths,input,&files,opts)?;
+        control.advance(BuildStage::SemanticPreflight)?;
         let semantic = if opts.semantic_preflight {
             let generator = generator.ok_or("Semantic preflight: no generator configured")?;
             Some(semantic_preflight(&self.paths.root, generator)
                 .map_err(|e| format!("Semantic preflight: {e}"))?)
         } else { None };
+        control.advance(BuildStage::WritingArtifacts)?;
         // Write only into the private stage. Reports refer to the published directory.
         // The semantic report describes authored project source, not the transformed output.
         let defines = opts.effective_defines();
@@ -201,6 +225,7 @@ impl FsBuilder {
         report.editor_folders_skipped = editor_dirs.len();
         let mut asset_urls: BTreeMap<String, String> = BTreeMap::new();
         for f in &files {
+            control.checkpoint()?;
             let rel = f.strip_prefix(&assets_dir).unwrap_or(f).to_string_lossy().replace('\\', "/");
             let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             if ext == "ts" {
@@ -236,6 +261,7 @@ impl FsBuilder {
         // Engine features (also part of a custom engine's 'cc'); scripts' 'cc' imports of them
         // are pointed here so builds work with the built-in engine too.
         for (name, text) in crate::infrastructure::engine::FEATURE_FILES {
+            control.checkpoint()?;
             if name.ends_with(".ts") {
                 write(&generated.join("engine-features").join(name), text)?;
             }
@@ -254,6 +280,7 @@ impl FsBuilder {
         }
 
         for (relative,artifact) in native.prefabs {
+            control.checkpoint()?;
             let path = out.join("native-prefabs").join(&relative);
             let final_path = published.join("native-prefabs").join(relative);
             write(&path,&serde_json::to_string_pretty(&artifact.table).map_err(|e|e.to_string())?)?;
@@ -289,6 +316,7 @@ impl FsBuilder {
         }
         report.millis = started.elapsed().as_millis();
         write(&out.join("build-report.json"), &serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)?;
+        control.advance(BuildStage::Publishing)?;
         transaction.publish()?;
         Ok(report)
     }

@@ -17,6 +17,8 @@ pub struct BuildPanel {
 impl Panel for BuildPanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
         let pal = theme::palette(ui);
+        let build_busy = env.ctx.build_busy();
+        let package_busy = env.ctx.packages_busy();
         let o = &mut env.ctx.build_options;
         let defines_text = self.defines_text.get_or_insert_with(|| o.defines.join(", "));
         egui::Grid::new("build-opts").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
@@ -41,7 +43,7 @@ impl Panel for BuildPanel {
             ui.end_row();
             ui.label("Semantic preflight");
             ui.checkbox(&mut o.semantic_preflight, "Validate project TypeScript (experimental)")
-                .on_hover_text("Build and Browser Preview only. Requires strict TS project and trusted host tool paths. Runs synchronously; may block while checking. Does not compile target scripts or activate managed serialization.");
+                .on_hover_text("Build and Browser Preview only. Requires strict TS project and trusted host tool paths. Runs on a background worker. Cancellation waits for the current operation. Does not compile target scripts or activate managed serialization.");
             ui.end_row();
             ui.label("Extra defines").on_hover_text("For // #if NAME ... // #endif in scripts. EDITOR is always off in builds.");
             if ui.text_edit_singleline(defines_text).changed() {
@@ -60,22 +62,33 @@ impl Panel for BuildPanel {
         );
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button(RichText::new("Build").strong()).clicked() {
+            if ui.add_enabled(!build_busy && !package_busy, egui::Button::new(RichText::new("Build").strong())).clicked() {
                 env.ctx.post("build", serde_json::Value::Null);
             }
-            if ui.button("🌐 Preview in Browser").clicked() {
+            if ui.add_enabled(!build_busy && !package_busy, egui::Button::new("🌐 Preview in Browser")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
             }
             if ui.button("▶ Preview in Editor").clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
             }
         });
+        if let Some(stage) = env.ctx.build_stage() {
+            use crate::application::build::BuildStage;
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::Spinner::new());
+                ui.label(stage.label());
+                if ui.add_enabled(!matches!(stage, BuildStage::Publishing | BuildStage::Cancelling), egui::Button::new("Cancel build")).clicked() {
+                    env.ctx.cancel_build();
+                }
+            });
+            ui.label("Building the scene snapshot captured at start; project files are read from disk.");
+        }
         ui.separator();
         ui.collapsing("Project packages (npm)", |ui| {
             use crate::application::packages::{PackageAction,valid_name,valid_version};
             let busy=env.ctx.packages_busy();
             ui.label("Host tooling only. Game module bundling is not implemented yet.");
-            ui.add_enabled_ui(!busy, |ui| {
+            ui.add_enabled_ui(!busy && !build_busy, |ui| {
                 if ui.button("Refresh package status").clicked(){env.ctx.refresh_packages();}
                 match env.ctx.package_status.clone(){
                     None=>{ui.label("Package manager unavailable");}

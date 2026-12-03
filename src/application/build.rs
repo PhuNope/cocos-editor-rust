@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, atomic::{AtomicU8, Ordering}, mpsc};
 
 use serde::{Deserialize, Serialize};
 
@@ -121,8 +122,130 @@ pub struct BuildReport {
     pub defines: Vec<String>,
 }
 
-pub trait Builder {
+/// Immutable scene and editor metadata captured at job submission.
+pub struct BuildSnapshot {
+    pub project_name: String,
+    pub scene: Scene,
+    pub scene_url: Option<String>,
+    pub design: (f64, f64),
+    pub interfaces: BTreeSet<String>,
+    pub implementations: BTreeMap<String, Vec<String>>,
+}
+
+impl BuildSnapshot {
+    pub fn capture(input: &BuildInput<'_>) -> Self {
+        Self { project_name: input.project_name.clone(), scene: input.scene.clone(),
+            scene_url: input.scene_url.clone(), design: input.design, interfaces: input.interfaces.clone(),
+            implementations: input.implementations.clone() }
+    }
+    fn input(&self) -> BuildInput<'_> {
+        BuildInput { project_name: self.project_name.clone(), scene: &self.scene,
+            scene_url: self.scene_url.clone(), design: self.design, interfaces: self.interfaces.clone(),
+            implementations: self.implementations.clone() }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BuildStage {
+    Queued, Enumerating, NativePreflight, SemanticPreflight, WritingArtifacts, Publishing, Cancelling,
+}
+
+impl BuildStage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Queued => "Queued",
+            Self::Enumerating => "Enumerating assets",
+            Self::NativePreflight => "Native preflight",
+            Self::SemanticPreflight => "Semantic preflight",
+            Self::WritingArtifacts => "Writing staged artifacts",
+            Self::Publishing => "Publishing output",
+            Self::Cancelling => "Cancellation requested",
+        }
+    }
+}
+
+/// A single atomic state linearizes cancellation against the publication boundary.
+/// Cancellation is cooperative; a blocking process or file copy must return first.
+#[derive(Clone)]
+pub struct BuildControl(Arc<AtomicU8>);
+
+impl Default for BuildControl {
+    fn default() -> Self { Self(Arc::new(AtomicU8::new(BuildStage::Queued as u8))) }
+}
+
+impl BuildControl {
+    pub fn stage(&self) -> BuildStage {
+        match self.0.load(Ordering::Acquire) {
+            0 => BuildStage::Queued, 1 => BuildStage::Enumerating, 2 => BuildStage::NativePreflight,
+            3 => BuildStage::SemanticPreflight, 4 => BuildStage::WritingArtifacts,
+            5 => BuildStage::Publishing, _ => BuildStage::Cancelling,
+        }
+    }
+    pub fn checkpoint(&self) -> Result<(), String> {
+        if self.stage() == BuildStage::Cancelling { Err("Build cancelled".into()) } else { Ok(()) }
+    }
+    pub fn advance(&self, next: BuildStage) -> Result<(), String> {
+        loop {
+            let current = self.stage();
+            if current == BuildStage::Cancelling { return Err("Build cancelled".into()); }
+            if current == BuildStage::Publishing || next as u8 <= current as u8 { return Ok(()); }
+            if self.0.compare_exchange(current as u8, next as u8, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                return Ok(());
+            }
+        }
+    }
+    pub fn cancel(&self) -> bool {
+        loop {
+            let current = self.stage();
+            if matches!(current, BuildStage::Publishing | BuildStage::Cancelling) { return false; }
+            if self.0.compare_exchange(current as u8, BuildStage::Cancelling as u8, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                return true;
+            }
+        }
+    }
+}
+
+pub trait Builder: Send + Sync {
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String>;
+    /// Legacy adapters are non-cancellable once execution starts. Staged adapters
+    /// override this and advance to Publishing immediately before publication.
+    fn build_controlled(&self, input: &BuildInput, opts: &BuildOptions, control: &BuildControl) -> Result<BuildReport, String> {
+        control.advance(BuildStage::Publishing)?;
+        self.build(input, opts)
+    }
+}
+
+pub struct BuildJob {
+    pub preview: bool,
+    pub open_browser: bool,
+    pub control: BuildControl,
+    result: mpsc::Receiver<Result<BuildReport, String>>,
+}
+
+impl BuildJob {
+    pub fn start(builder: Arc<dyn Builder>, snapshot: BuildSnapshot, opts: BuildOptions, open_browser: bool) -> Result<Self, String> {
+        let control = BuildControl::default();
+        let worker_control = control.clone();
+        let preview = opts.preview;
+        let (tx, result) = mpsc::channel();
+        std::thread::Builder::new().name("cocos-build".into()).spawn(move || {
+            let outcome = builder.build_controlled(&snapshot.input(), &opts, &worker_control);
+            let _ = tx.send(outcome);
+        }).map_err(|e| format!("Cannot start build worker: {e}"))?;
+        Ok(Self { preview, open_browser, control, result })
+    }
+    pub fn poll(&self) -> Option<Result<BuildReport, String>> {
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("Build worker disconnected".into())),
+        }
+    }
+}
+
+impl Drop for BuildJob {
+    fn drop(&mut self) { self.control.cancel(); }
 }
 
 /// Starts outside programs: the system file viewer, the web browser, the code editor (IDE).

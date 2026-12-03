@@ -188,3 +188,67 @@ fn invalid_platform_cannot_escape_build_directory() {
     assert!(project.builder().build_with_generator(&input(&scene), &opts, None).is_err());
     assert_eq!(fs::read_to_string(marker).unwrap(), "source");
 }
+
+#[test]
+fn cancelled_build_preserves_published_output() {
+    use cocos_editor_rs::application::build::{BuildControl, BuildStage};
+    let project = Project::new();
+    let scene = Scene::new("Test");
+    let builder = project.builder();
+    let opts = BuildOptions::default();
+    let old = builder.build(&input(&scene), &opts).unwrap();
+    let marker = old.out_dir.join("keep.txt");
+    fs::write(&marker, "old").unwrap();
+    let control = BuildControl::default();
+    assert!(control.cancel());
+    assert_eq!(control.stage(), BuildStage::Cancelling);
+    assert!(builder.build_with_control(&input(&scene), &opts, None, &control).is_err());
+    assert_eq!(fs::read_to_string(marker).unwrap(), "old");
+    assert!(!project.0.join("build/.web.publish").exists());
+}
+
+#[test]
+fn cancellation_and_publication_are_mutually_exclusive() {
+    use cocos_editor_rs::application::build::{BuildControl, BuildStage};
+    let first = BuildControl::default();
+    first.advance(BuildStage::WritingArtifacts).unwrap();
+    assert!(first.cancel());
+    assert!(first.advance(BuildStage::Publishing).is_err());
+    let second = BuildControl::default();
+    second.advance(BuildStage::Publishing).unwrap();
+    assert!(!second.cancel());
+    assert_eq!(second.stage(), BuildStage::Publishing);
+}
+
+#[test]
+fn missing_assets_directory_fails_without_replacing_output() {
+    let project = Project::new();
+    let scene = Scene::new("Test");
+    let builder = project.builder();
+    let opts = BuildOptions::default();
+    let old = builder.build(&input(&scene), &opts).unwrap();
+    let marker = old.out_dir.join("keep.txt");
+    fs::write(&marker, "old").unwrap();
+    fs::remove_dir(project.0.join("assets")).unwrap();
+    assert!(builder.build(&input(&scene), &opts).unwrap_err().contains("Cannot enumerate"));
+    assert_eq!(fs::read_to_string(marker).unwrap(), "old");
+}
+
+#[test]
+fn build_job_captures_scene_and_delivers_report() {
+    use cocos_editor_rs::application::build::{BuildJob, BuildSnapshot};
+    use std::sync::Arc;
+    let project = Project::new();
+    let mut scene = Scene::new("Original");
+    let snapshot = BuildSnapshot::capture(&input(&scene));
+    scene.name = "Edited after capture".into();
+    let job = BuildJob::start(Arc::new(project.builder()), snapshot, BuildOptions::default(), false).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let report = loop {
+        if let Some(result) = job.poll() { break result.unwrap(); }
+        assert!(std::time::Instant::now() < deadline, "Build worker did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let built: Scene = serde_json::from_slice(&fs::read(report.out_dir.join("scenes/current.scene.json")).unwrap()).unwrap();
+    assert_eq!(built.name, "Original");
+}

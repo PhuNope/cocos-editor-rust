@@ -117,7 +117,8 @@ pub struct EditorContext {
     /// Interfaces declared by the project's scripts.
     pub script_interfaces: std::collections::BTreeSet<String>,
     settings: Option<Box<dyn SettingsStore>>,
-    builder: Option<Box<dyn super::build::Builder>>,
+    builder: Option<std::sync::Arc<dyn super::build::Builder>>,
+    build_job: Option<super::build::BuildJob>,
     launcher: Option<Box<dyn super::build::Launcher>>,
     /// Options the Build window edits.
     pub build_options: super::build::BuildOptions,
@@ -186,6 +187,7 @@ impl EditorContext {
             scripts_fingerprint: None,
             settings: None,
             builder: None,
+            build_job: None,
             launcher: None,
             build_options: Default::default(),
             last_build: None,
@@ -1866,7 +1868,7 @@ impl EditorContext {
         b: Box<dyn super::build::Builder>,
         l: Box<dyn super::build::Launcher>,
     ) {
-        self.builder = Some(b);
+        self.builder = Some(std::sync::Arc::from(b));
         self.launcher = Some(l);
     }
 
@@ -1886,8 +1888,8 @@ impl EditorContext {
         &mut self,
         opts: &super::build::BuildOptions,
     ) -> Option<super::build::BuildReport> {
-        if opts.semantic_preflight && self.packages_busy() {
-            let error = "Semantic preflight: wait for the active package operation to finish".to_owned();
+        if self.build_busy() || self.packages_busy() {
+            let error = "Wait for the active build or package operation to finish".to_owned();
             self.console.error(error.clone());
             self.last_build = Some(Err(error));
             return None;
@@ -1909,12 +1911,13 @@ impl EditorContext {
             interfaces,
             implementations: self.interface_implementations(),
         };
-        let what = if opts.preview {
-            "Preview build"
-        } else {
-            "Build"
-        };
-        match builder.build(&input, opts) {
+        let result = builder.build(&input, opts);
+        self.finish_build(result, opts.preview)
+    }
+
+    fn finish_build(&mut self, result: Result<super::build::BuildReport, String>, preview: bool) -> Option<super::build::BuildReport> {
+        let what = if preview { "Preview build" } else { "Build" };
+        match result {
             Ok(r) => {
                 self.console.info(format!(
                     "{what} done in {} ms: {} scripts ({} editor blocks and {} #if lines removed, {} getComponent<T> rewritten), {} files -> {}",
@@ -1943,16 +1946,71 @@ impl EditorContext {
         }
     }
 
-    /// Preview in the browser: a preview build, then open its page.
+    pub fn build_busy(&self) -> bool { self.build_job.is_some() }
+
+    pub fn build_stage(&self) -> Option<super::build::BuildStage> {
+        self.build_job.as_ref().map(|job| job.control.stage())
+    }
+
+    pub fn cancel_build(&mut self) {
+        if self.build_job.as_ref().is_some_and(|job| job.control.cancel()) {
+            self.console.info("Build cancellation requested; waiting for the current operation");
+        }
+    }
+
+    /// UI entry point. Keep the synchronous build method for non-UI callers.
+    pub fn start_build(&mut self, opts: super::build::BuildOptions, open_browser: bool) {
+        if self.build_busy() || self.packages_busy() {
+            self.console.warn("Wait for the active build or package operation to finish");
+            return;
+        }
+        let Some(builder) = self.builder.clone() else {
+            self.console.error("No build pipeline configured");
+            return;
+        };
+        let implementations = self.interface_implementations();
+        let mut interfaces = self.script_interfaces.clone();
+        interfaces.extend(implementations.keys().cloned());
+        let snapshot = super::build::BuildSnapshot {
+            project_name: self.profile.project.name.clone(), scene: self.scene.clone(),
+            scene_url: self.scene_url.clone(),
+            design: (self.profile.project.design_width, self.profile.project.design_height),
+            interfaces, implementations,
+        };
+        match super::build::BuildJob::start(builder, snapshot, opts, open_browser) {
+            Ok(job) => {
+                self.console.info(if job.preview { "Preview build started" } else { "Build started" });
+                self.build_job = Some(job);
+            }
+            Err(e) => { self.console.error(e.clone()); self.last_build = Some(Err(e)); }
+        }
+    }
+
+    /// Called by the UI frame pump; browser launching and console writes stay on the UI thread.
+    pub fn poll_build(&mut self) -> bool {
+        let Some(job) = &self.build_job else { return false };
+        let Some(result) = job.poll() else { return true };
+        let (preview, open_browser) = (job.preview, job.open_browser);
+        self.build_job = None;
+        if let Some(report) = self.finish_build(result, preview) {
+            if open_browser {
+                if let Some(entry) = report.entry { self.open_preview_page(&entry); }
+            }
+        }
+        false
+    }
+
+    /// Preview in the browser: start a job, then open its page only on success.
     pub fn preview_in_browser(&mut self) {
         let mut opts = self.build_options.clone();
         opts.preview = true;
-        let Some(entry) = self.build(&opts).and_then(|r| r.entry) else {
-            return;
-        };
+        self.start_build(opts, true);
+    }
+
+    fn open_preview_page(&mut self, entry: &std::path::Path) {
         let Some(l) = &self.launcher else { return };
         let p = &self.profile.programs;
-        match l.open_in_browser(&entry, &p.browser, &p.browser_args) {
+        match l.open_in_browser(entry, &p.browser, &p.browser_args) {
             Ok(what) => self.console.log(format!("Preview opened in {what}")),
             Err(e) => self.console.error(format!(
                 "Can't open the browser: {e} (Preferences > Programs > Browser)"
@@ -1971,7 +2029,7 @@ impl EditorContext {
     }
     pub fn packages_busy(&self)->bool { self.package_job.is_some() }
     pub fn start_package_action(&mut self, action:super::packages::PackageAction){
-        if self.packages_busy(){return;}
+        if self.packages_busy() || self.build_busy(){return;}
         let Some(manager)=&self.package_manager else {return};
         match manager.start(action){
             Ok(rx)=>{self.package_job=Some(rx); self.console.info("Project package operation started (lifecycle scripts disabled)");}

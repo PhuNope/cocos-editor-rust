@@ -189,3 +189,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - [ ] Phase 9.6 / E8.2-S SerializeReference and SerializeRecord (S0–S7): [serialization roadmap](docs/SERIALIZATION_ROADMAP.md). Planned only, preserve legacy by-value data and require actual native load/clone tests.
 
 - 2026-12-03 M3: staged Build/Browser Preview output with exclusive destination lock and rename rollback (new tests pending CI). Prior semantic preflight CI 47138436436 accepted. Worker/cancellation, target compile and native runtime remain pending.
+
+- 2026-12-03 M3: background Build/Browser Preview worker, phase progress and cooperative cancellation before publication, fallible asset walk. CI pending; target compilation and native runtime remain pending.

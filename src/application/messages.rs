@@ -210,7 +210,7 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("clear-console", O, |c, _| c.console.clear());
     r.on("build", O, |c, _| {
         let opts = c.build_options.clone();
-        c.build(&opts);
+        c.start_build(opts, false);
     });
     // Preview: in the editor (Game panel) or in the browser.
     r.on("preview", O, |c, a| {

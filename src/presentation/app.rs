@@ -302,6 +302,9 @@ impl EditorApp {
         }
         self.router.pump(&mut self.ctx);
         // Engine jobs report into the console; notice engine edits every few seconds.
+        if self.ctx.poll_build() {
+            ectx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         if self.ctx.poll_packages() {
             ectx.request_repaint_after(std::time::Duration::from_millis(100));
         }

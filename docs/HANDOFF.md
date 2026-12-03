@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- M3 background Build/Browser Preview: message handlers submit owned scene/metadata snapshot to one worker via BuildJob, poll on frame pump, stage progress + cooperative cancellation, atomic cancel/publication boundary, browser only on successful report. Package operations and builds are mutually exclusive in EditorContext. Asset walk fails on enumeration errors/missing assets and unsupported symlink/special entries. Synchronous Builder API retained for tools; no target compiler or native registry activation. Four new tests written; CI for staged output was still in progress when checked; new tests not run locally.
+
 - Prior semantic Build/Browser Preview CI [47138436436](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47138436436) SUCCESS at 780b195; Dashboard CI 47123389721 SUCCESS at 7ea4e74. M3 staged output: FsBuilder writes all artifacts/report into a same-filesystem per-output locked stage, then renames old output to previous, publishes stage and rolls back on rename failure. Report paths always refer to final output. Existing output is retained on preflight or reported generation failure. Stale lock/failed rollback requires manual recovery; no atomic exchange, crash durability, worker/cancellation, target compilation or native acceptance. Five new tests written; new revision CI pending.
 
 - Fingerprint CI run 47131441126 all green (36 host tests, 86 workspace tests/platform, 2 explicit Windows integrations). S1a/M3 opt-in semantic preflight checkbox, shared Build/Browser Preview FsBuilder path, host env config, refresh+freshness gate before output clear, report summary, npm busy guard. 3 regular + 1 real CI test added, new revision pending. Existing legacy/native runtime unchanged.
@@ -178,6 +180,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — M3 Build worker, cooperative cancellation, progress stages and fallible enumeration; CI pending, no tag.
 
 - 2026-12-03 — M3 staged Build/Browser Preview publication, rollback and output lock; previous CI accepted, current tests pending, no tag.
 
