@@ -67,3 +67,6 @@ Validation: direct npm 10.9.2 offline temporary project lock-only and ci with th
 
 ## Comprehensive roadmap coordination
 Owner expanded scope on 2026-12-03: [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md) defines G0–G3 and 9–17. M1–M6 and 8/E6 still required; Web production is G1, native target qualification G2, full 3D tooling later. Follow detailed dependencies rather than interpreting old phase ordering as a prohibition on 3D or tooling.
+
+## S1a metadata generation dependency
+M2/M3 share a pinned TypeScript Program/TypeChecker metadata pass for Editor indexing and Build. Automatic interface tokens, implementation registration and decorated field schema (including SerializeReference/Record/Map), compiler-aware generic interface query lowering, generated runtime registration before scene load. See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md), S1a; no manual IDs for ordinary TS authoring, no runtime compiler. Planned only.

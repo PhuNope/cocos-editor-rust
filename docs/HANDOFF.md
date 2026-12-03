@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Owner muốn không nhập interfaceId thủ công. Bổ sung S1a tự generate từ TS Program/TypeChecker chung Editor index và Build M2/M3, persistent IDs, explicit implements discovery, generated registration, generic ComponentQuery transform optional. Docs-only, chưa code.
+
 - Owner yêu cầu type riêng cho Object key: thêm S3b SerializableMap<K,V> / SerializeMap vào SERIALIZATION_ROADMAP.md; key identity, ordered entries, Inspector/undo/clone/prefab/native acceptance. Docs-only.
 
 - Owner yêu cầu SerializeReference/SerializeRecord. Thêm SERIALIZATION_ROADMAP.md, 9.6/E8.2-S S0–S7, host-local managed identity/cycle, typed Record, schema/Inspector/Prefab/SO/native export acceptance. Docs-only; chưa sửa TS/Rust codec. API và JSON minh họa là proposed.
@@ -79,6 +81,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- S1a cùng S1/M2/M3: semantic compiler metadata, VCS-tracked ID mapping, watch/index + clean build parity; không dùng regex hoặc runtime reflection interface.
+
 - S3b sau S1/S2/S3; tích hợp S4–S7, không stringify object key hay so sánh fields, preserve identity và order. Chưa code.
 
 - Serialization S0/S1 có thể làm độc lập sau khi đọc roadmap; G0/E2/M2 vẫn ưu tiên. S6 cần native smoke và asset/lifecycle integration. Không coi SerializeRecord là Unity attribute; giữ ISerializable by-value và source-of-truth sync.
@@ -106,6 +110,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — S1a automatic interface metadata roadmap, docs-only, không tag.
 
 - 2026-12-03 — SerializableMap S3b roadmap, docs-only, không tag.
 

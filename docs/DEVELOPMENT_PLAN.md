@@ -165,3 +165,5 @@ Phase 5 mở rộng 5.4–5.6 (Asset DB, importers, bundles). Tất cả work pa
 See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.2-S (S0–S7). Managed reference identity/polymorphism/cycles, typed Record keys and values, Inspector, prefab override, native export and runtime acceptance. Existing by-value serialization stays compatible. G0/E2/M2 remains priority; contract/schema work can proceed independently. No implementation yet.
 
 - Phase 9.6 / E8.2-S S3b: SerializableMap<K,V> + SerializeMap, typed object key identity and ordered entries, Inspector/Prefab/native hydration. See SERIALIZATION_ROADMAP.md. Planned only.
+
+- Phase 9.6 / E8.2-S1a: automatic semantic interface metadata generation in Editor and Build, paired M2/M3. Default @SerializeReference() infers declared type, stable generated IDs, no manual @Implements. See SERIALIZATION_ROADMAP.md. Planned.
