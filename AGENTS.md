@@ -104,3 +104,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Semantic index v3: validate symbols via configured cc exports, not spelling. Use pinned TS5.8.3, run 10 tests. Ambient fixture declarations and provisional managedEligible are not runtime proof or security allowlist. Validate real cc declarations, factory eligibility and host scope before integration.
 
 - Runtime serialization baseline: see `tools/serialization-runtime/README.md`. Compile/test actual shared TS source; keep source-of-truth in cocos-shared and sync engine. ManagedGraphCodec is explicit trusted per-host baseline, not automatic scene serialization; do not feed its document to legacy codec or claim Map persistence. No native acceptance without actual E2.
+
+- S3/S3b runtime tests now 12 cases; preserve old v1 tags and validate typed keys before game constructors. Only managed keys supported for object identity (external resolver pending), don't treat collection codec as native Cocos or Inspector support.

@@ -28,3 +28,6 @@ builds route these imports to a generated copy, so games work with the built-in 
 
 ## S1/S2 runtime baseline (2026-12-03)
 `SerializationMetadata.ts` implements zero-argument SerializeReference/SerializeRecord/SerializeMap decorators with inherited metadata. `SerializableMap.ts` implements a native Map-backed iterable dictionary. `ManagedGraph.ts` is an independent explicit-binding managed-reference graph codec, primitive/array/ref fields only. Not connected to Cocos deserialization or ScriptableObject.fromJson, existing value codec unchanged. No automatic registration, no Record/Map persistence yet. See editor `tools/serialization-runtime/README.md` for actual test command and limitations. Old compiled custom engine declarations must be rebuilt before new exports are visible. Earlier planned sections are superseded only for these baseline APIs.
+
+## S3/S3b collection persistence (2026-12-03)
+ManagedGraphCodec now supports recursive typed Record and SerializableMap persistence under explicit schemas, preserving managed keys/values and insertion order. New record/map tags extend graph v1; old graph tags unchanged. Record null-prototype on decode; external refs/inline class values/native load/generated bindings remain pending. 12 standalone tests pass; see editor serialization roadmap. Supersedes earlier no-collection-persistence note.

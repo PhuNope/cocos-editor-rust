@@ -42,3 +42,39 @@ test('wrong type constraint, unregistered object, undefined and unsafe fields fa
 test('reentrant callback rejects and releases codec guard',()=>{
     const h=fixture(),codec=new ManagedGraphCodec(bindings);h.onBeforeSerialize=()=>codec.encode(h,root);assert.throws(()=>codec.encode(h,root),/Reentrant/);delete h.onBeforeSerialize;assert.equal(codec.encode(h,root).serialization_version,1);
 });
+
+test('record roundtrip sorts keys and preserves nested managed aliases',()=>{
+    const h=fixture(), codec=new ManagedGraphCodec(bindings), schema={...root,counts:{kind:'record',key:{kind:'string'},value:{kind:'array',element:ref},partial:false}};
+    h.counts={z:[h.a.next],a:[h.a,null]};const doc=codec.encode(h,schema);
+    assert.deepEqual(doc.props.counts.v.map(e=>e.key),['a','z']);
+    const copy=codec.decode(JSON.parse(JSON.stringify(doc)),()=>new Host(),schema);
+    assert.equal(Object.getPrototypeOf(copy.counts),null);assert.equal(copy.counts.a[0],copy.a);assert.equal(copy.counts.z[0],copy.a.next);assert.equal(copy.counts.a[1],null);
+    assert.deepEqual(codec.encode(copy,schema),doc);
+});
+test('map object keys share identity with fields and values and preserve order',()=>{
+    const h=fixture(), codec=new ManagedGraphCodec(bindings), schema={...root,weights:{kind:'map',key:{kind:'managed-reference',interfaceId:'attack'},value:ref}};
+    h.weights=new SerializableMap([[h.a.next,h.a],[h.a,h.a.next]]);const doc=codec.encode(h,schema);
+    const copy=codec.decode(JSON.parse(JSON.stringify(doc)),()=>new Host(),schema);
+    assert.ok(copy.weights instanceof SerializableMap);assert.deepEqual([...copy.weights.keys()],[copy.a.next,copy.a]);assert.equal(copy.weights.get(copy.a.next),copy.a);assert.equal(copy.weights.get(copy.a),copy.a.next);assert.equal(copy.weights.has(h.a),false);
+    copy.a.damage=99;assert.equal(copy.weights.get(copy.a),copy.a.next);copy.a.damage=20;assert.deepEqual(codec.encode(copy,schema),doc);
+});
+test('required and partial record keys, numeric key canonicalization and null',()=>{
+    const codec=new ManagedGraphCodec([]), value={kind:'number'}, key={kind:'literal-keys',values:['fire','ice']};
+    const full={r:{kind:'record',key,value,partial:false}};assert.throws(()=>codec.encode({r:{fire:1}},full),/Missing required/);assert.throws(()=>codec.encode({r:{fire:1,ice:2,other:3}},full),/Unknown literal/);
+    const partial={r:{...full.r,partial:true,nullable:true}};assert.equal(codec.decode(codec.encode({r:null},partial),()=>({}),partial).r,null);
+    const empty=codec.decode(codec.encode({r:{}},partial),()=>({}),partial).r;assert.deepEqual(Object.keys(empty),[]);
+    const numeric={r:{kind:'record',key:{kind:'number'},value,partial:false}};assert.throws(()=>codec.encode({r:{'01':1}},numeric),/Noncanonical/);assert.equal(codec.decode(codec.encode({r:{'1.5':2}},numeric),()=>({}),numeric).r['1.5'],2);
+});
+test('duplicate map and record entries rejected before managed allocation',()=>{
+    const h=fixture(), schema={...root,m:{kind:'map',key:{kind:'managed-reference',interfaceId:'attack'},value:ref},r:{kind:'record',key:{kind:'string'},value:ref,partial:false}};h.m=new SerializableMap([[h.a,h.a.next]]);h.r={a:h.a};const codec=new ManagedGraphCodec(bindings);
+    for(const change of [d=>d.props.m.v.push(d.props.m.v[0]),d=>d.props.r.v.push(d.props.r.v[0]),d=>d.props.r.v[0].key='__proto__',d=>d.props.m.v[0].key.v='r999']){
+        const d=JSON.parse(JSON.stringify(codec.encode(h,schema)));change(d);const before=constructed;let called=false;assert.throws(()=>codec.decode(d,()=>{called=true;return new Host()},schema));assert.equal(constructed,before);assert.equal(called,false);
+    }
+});
+test('nested maps and primitive key distinction, unsafe and unsupported keys',()=>{
+    const codec=new ManagedGraphCodec([]), schema={m:{kind:'map',key:{kind:'literal-keys',values:[1,'1']},value:{kind:'record',key:{kind:'string'},value:{kind:'boolean'},partial:false}}};
+    const h={m:new SerializableMap([[1,{a:true}],['1',{a:false}]])};const copy=codec.decode(codec.encode(h,schema),()=>({}),schema);assert.deepEqual([...copy.m.keys()],[1,'1']);assert.equal(copy.m.get(1).a,true);assert.equal(copy.m.get('1').a,false);
+    assert.throws(()=>codec.encode({m:new SerializableMap([[null,{}]])},schema),/Unknown literal/);
+    const record={r:{kind:'record',key:{kind:'string'},value:{kind:'number'},partial:false}};assert.throws(()=>codec.encode({r:JSON.parse('{"__proto__":1}')},record),/Unsafe record key/);
+    const cycle={};cycle.self=cycle;assert.throws(()=>codec.encode({r:cycle},{r:{kind:'record',key:{kind:'string'},partial:false,value:record.r}}),/Cyclic collection/);
+});

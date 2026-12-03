@@ -58,11 +58,18 @@ declare module 'cc' {
         [Symbol.iterator](): IterableIterator<[K, V]>;
         forEach(callback: (value: V, key: K, map: SerializableMap<K, V>) => void, thisArg?: unknown): void;
     }
+    export type RecordKeySchema = { kind: 'string' | 'number' } | { kind: 'literal-keys'; values: readonly string[] };
+    export type MapKeySchema = { kind: 'boolean' | 'number' | 'string'; nullable?: false }
+        | { kind: 'literal-keys'; values: readonly (string | number)[] }
+        | { kind: 'managed-reference'; classId: string; nullable?: false }
+        | { kind: 'managed-reference'; interfaceId: string; nullable?: false };
     export type ManagedSchema =
         | { kind: 'boolean' | 'number' | 'string'; nullable?: boolean }
         | { kind: 'array'; element: ManagedSchema; nullable?: boolean }
         | { kind: 'managed-reference'; classId: string; nullable?: boolean }
-        | { kind: 'managed-reference'; interfaceId: string; nullable?: boolean };
+        | { kind: 'managed-reference'; interfaceId: string; nullable?: boolean }
+        | { kind: 'record'; key: RecordKeySchema; value: ManagedSchema; partial: boolean; nullable?: boolean }
+        | { kind: 'map'; key: MapKeySchema; value: ManagedSchema; nullable?: boolean };
     export type ManagedFields = Readonly<Record<string, ManagedSchema>>;
     export interface ManagedClassBinding {
         classId: string;
@@ -72,7 +79,9 @@ declare module 'cc' {
         interfaceIds?: readonly string[];
     }
     type ManagedWireValue = { t: 'null' } | { t: 'bool'; v: boolean } | { t: 'int' | 'float'; v: number }
-        | { t: 'string'; v: string } | { t: 'array'; v: ManagedWireValue[] } | { t: 'managed_ref'; v: string };
+        | { t: 'string'; v: string } | { t: 'array'; v: ManagedWireValue[] } | { t: 'managed_ref'; v: string }
+        | { t: 'record'; v: {key: string; value: ManagedWireValue}[] }
+        | { t: 'map'; v: {key: ManagedWireValue; value: ManagedWireValue}[] };
     interface ManagedWireObject { type_id: string; schema_version: 1; fields: Record<string, ManagedWireValue> }
     export interface ManagedGraphDocument {
         serialization_version: 1;

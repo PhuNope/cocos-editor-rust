@@ -1,10 +1,18 @@
-/** Standalone S2 codec. Explicit trusted class bindings; no Cocos/Node dependency.
- * Only primitives, arrays and managed references in this baseline. */
+import { SerializableMap } from './SerializableMap';
+
+/** Standalone S2/S3 codec. Explicit trusted bindings; no Cocos/Node dependency. */
+export type RecordKeySchema = { kind: 'string' | 'number' } | { kind: 'literal-keys'; values: readonly string[] };
+export type MapKeySchema = { kind: 'boolean' | 'number' | 'string'; nullable?: false }
+    | { kind: 'literal-keys'; values: readonly (string | number)[] }
+    | { kind: 'managed-reference'; classId: string; nullable?: false }
+    | { kind: 'managed-reference'; interfaceId: string; nullable?: false };
 export type ManagedSchema =
     | { kind: 'boolean' | 'number' | 'string'; nullable?: boolean }
     | { kind: 'array'; element: ManagedSchema; nullable?: boolean }
     | { kind: 'managed-reference'; classId: string; nullable?: boolean }
-    | { kind: 'managed-reference'; interfaceId: string; nullable?: boolean };
+    | { kind: 'managed-reference'; interfaceId: string; nullable?: boolean }
+    | { kind: 'record'; key: RecordKeySchema; value: ManagedSchema; partial: boolean; nullable?: boolean }
+    | { kind: 'map'; key: MapKeySchema; value: ManagedSchema; nullable?: boolean };
 export type ManagedFields = Readonly<Record<string, ManagedSchema>>;
 export interface ManagedClassBinding {
     classId: string;
@@ -14,7 +22,9 @@ export interface ManagedClassBinding {
     interfaceIds?: readonly string[];
 }
 type WireValue = { t: 'null' } | { t: 'bool'; v: boolean } | { t: 'int' | 'float'; v: number }
-    | { t: 'string'; v: string } | { t: 'array'; v: WireValue[] } | { t: 'managed_ref'; v: string };
+    | { t: 'string'; v: string } | { t: 'array'; v: WireValue[] } | { t: 'managed_ref'; v: string }
+    | { t: 'record'; v: {key: string; value: WireValue}[] }
+    | { t: 'map'; v: {key: WireValue; value: WireValue}[] };
 interface WireObject { type_id: string; schema_version: 1; fields: Record<string, WireValue> }
 export interface ManagedGraphDocument {
     serialization_version: 1;
@@ -36,12 +46,44 @@ function exactFields(raw: unknown, schema: ManagedFields, path: string): Record<
     if (actual.length !== expected.length || actual.some((k, i) => k !== expected[i] || !safeKey(k))) fail(path, 'Unknown or missing field');
     return object;
 }
+function finiteNumber(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+}
+function recordKey(key: unknown, rule: RecordKeySchema, path: string): string {
+    if (typeof key !== 'string' || !safeKey(key)) fail(path, 'Unsafe record key');
+    if (rule.kind === 'number' && (!finiteNumber(Number(key)) || String(Number(key)) !== key)) fail(path, 'Noncanonical numeric record key');
+    if (rule.kind === 'literal-keys' && rule.values.indexOf(key) < 0) fail(path, 'Unknown literal key');
+    return key;
+}
+function requiredKeys(rule: Extract<ManagedSchema,{kind:'record'}>, seen: Set<string>, path: string): void {
+    if (!rule.partial && rule.key.kind === 'literal-keys' && rule.key.values.some(k => !seen.has(k))) fail(path, 'Missing required record key');
+}
+function validateKey(rule: RecordKeySchema | MapKeySchema, mode: 'record' | 'map', path: string, depth: number): void {
+    if (!rule || typeof rule !== 'object' || ('nullable' in rule && rule.nullable !== undefined && rule.nullable !== false)) fail(path, 'Invalid collection key schema');
+    if (rule.kind === 'literal-keys') {
+        if (!Array.isArray(rule.values) || !rule.values.length || rule.values.length > MAX_VALUES || new Set(rule.values).size !== rule.values.length) fail(path, 'Invalid literal keys');
+        for (const v of rule.values) {
+            if (mode === 'record' ? typeof v !== 'string' || !safeKey(v) : typeof v !== 'string' && !finiteNumber(v)) fail(path, 'Invalid literal key');
+        }
+        return;
+    }
+    if (rule.kind === 'number' || rule.kind === 'string' || (mode === 'map' && rule.kind === 'boolean')) return;
+    if (mode === 'map' && rule.kind === 'managed-reference') { validateSchema(rule,path,depth); return; }
+    fail(path, 'Unsupported collection key schema');
+}
 function validateSchema(schema: ManagedSchema, path: string, depth = 0): void {
     if (!schema || depth > MAX_DEPTH || typeof schema !== 'object') fail(path, 'Invalid or overly deep schema');
     if (schema.nullable !== undefined && typeof schema.nullable !== 'boolean') fail(path, 'Invalid nullable flag');
     switch (schema.kind) {
         case 'boolean': case 'number': case 'string': return;
         case 'array': validateSchema(schema.element, path + '[]', depth + 1); return;
+        case 'record':
+            if (typeof schema.partial !== 'boolean') fail(path, 'Invalid partial flag');
+            validateKey(schema.key,'record',path+'.key',depth+1);
+            validateSchema(schema.value,path+'.value',depth+1); return;
+        case 'map':
+            validateKey(schema.key,'map',path+'.key',depth+1);
+            validateSchema(schema.value,path+'.value',depth+1); return;
         case 'managed-reference': {
             const c = 'classId' in schema, i = 'interfaceId' in schema;
             const id = c ? schema.classId : 'interfaceId' in schema ? schema.interfaceId : undefined;
@@ -97,17 +139,43 @@ export class ManagedGraphCodec {
         return this.run(() => {
             validateFields(schema, 'host');
             const objects = dictionary<WireObject>(), queue: {value:object; binding:ManagedClassBinding; id:string}[] = [];
-            const seen = new Map<object, string>(), arrays = new Set<object>();
+            const seen = new Map<object, string>(), containers = new Set<object>();
             let count = 0;
             const write = (value: unknown, rule: ManagedSchema, path: string, depth: number): WireValue => {
                 if (++count > MAX_VALUES || depth > MAX_DEPTH) fail(path, 'Value quota exceeded');
                 if (value === null) { if (!rule.nullable) fail(path, 'Null not allowed'); return {t:'null'}; }
                 if (rule.kind === 'array') {
-                    if (!Array.isArray(value) || arrays.has(value)) fail(path, 'Expected acyclic array');
+                    if (!Array.isArray(value) || containers.has(value)) fail(path, 'Expected acyclic array');
                     if (value.length > MAX_VALUES) fail(path, 'Array quota exceeded');
-                    arrays.add(value);
+                    containers.add(value);
                     try { return {t:'array',v:Array.from(value,(v,i)=>write(v,rule.element,path+'['+i+']',depth+1))}; }
-                    finally { arrays.delete(value); }
+                    finally { containers.delete(value); }
+                }
+                if (rule.kind === 'record') {
+                    const record = plain(value,path);
+                    if (containers.has(record)) fail(path,'Cyclic collection');
+                    const names=keys(record);
+                    if (names.length>MAX_VALUES) fail(path,'Record quota exceeded');
+                    const seenKeys=new Set(names.map(k=>recordKey(k,rule.key,path)));
+                    requiredKeys(rule,seenKeys,path);
+                    containers.add(record);
+                    try { return {t:'record',v:names.map(k=>({key:k,value:write(record[k],rule.value,path+'['+JSON.stringify(k)+']',depth+1)}))}; }
+                    finally { containers.delete(record); }
+                }
+                if (rule.kind === 'map') {
+                    if (!(value instanceof SerializableMap) || containers.has(value)) fail(path,'Expected acyclic SerializableMap');
+                    if (value.size>MAX_VALUES) fail(path,'Map quota exceeded');
+                    containers.add(value);
+                    try {
+                        const entries: {key:WireValue;value:WireValue}[]=[];
+                        for (const [k,v] of value) {
+                            const at=path+'['+entries.length+']';
+                            const keyRule=rule.key.kind==='literal-keys' ? {kind:typeof k==='string'?'string':'number'} as ManagedSchema : rule.key;
+                            if (rule.key.kind==='literal-keys' && rule.key.values.indexOf(k as string | number)<0) fail(at,'Unknown literal key');
+                            entries.push({key:write(k,keyRule,at+'.key',depth+1),value:write(v,rule.value,at+'.value',depth+1)});
+                        }
+                        return {t:'map',v:entries};
+                    } finally { containers.delete(value); }
                 }
                 if (rule.kind === 'managed-reference') {
                     if (!value || typeof value !== 'object' || value === host) fail(path, 'Expected managed object distinct from host');
@@ -172,6 +240,34 @@ export class ManagedGraphCodec {
                 if(rule.kind==='array'){
                     if(w.t!=='array'||!Array.isArray(w.v)||w.v.length>MAX_VALUES)fail(path,'Invalid array');
                     return Array.from(w.v,(v,i)=>read(v,rule.element,path+'['+i+']',owner,depth+1,instances));
+                }
+                if(rule.kind==='record'||rule.kind==='map'){
+                    if(w.t!==rule.kind||!Array.isArray(w.v)||w.v.length>MAX_VALUES)fail(path,'Invalid collection');
+                    const seenKeys=new Set<string>();
+                    const record=dictionary<unknown>(), map=new SerializableMap<unknown,unknown>();
+                    for(let i=0;i<w.v.length;i++){
+                        const at=path+'['+i+']', entry=plain(w.v[i],at);
+                        if(keys(entry).join(',')!=='key,value')fail(at,'Invalid collection entry');
+                        if(rule.kind==='record'){
+                            const k=recordKey(entry.key,rule.key,at);
+                            if(seenKeys.has(k))fail(at,'Duplicate record key');
+                            seenKeys.add(k);
+                            record[k]=read(entry.value,rule.value,at+'.value',owner,depth+1,instances);
+                        }else{
+                            const wire=plain(entry.key,at+'.key');
+                            const keyRule=rule.key.kind==='literal-keys' ? {kind:wire.t==='string'?'string':'number'} as ManagedSchema : rule.key;
+                            if(rule.key.kind==='literal-keys' && rule.key.values.indexOf(wire.v as string | number)<0)fail(at,'Unknown literal key');
+                            const k=read(wire,keyRule,at+'.key',owner,depth+1,instances);
+                            // Preflight uses the validated wire ID, not an unallocated object.
+                            const identity=JSON.stringify([wire.t,wire.v]);
+                            if(seenKeys.has(identity))fail(at,'Duplicate map key');
+                            seenKeys.add(identity);
+                            const v=read(entry.value,rule.value,at+'.value',owner,depth+1,instances);
+                            if(instances)map.set(k,v);
+                        }
+                    }
+                    if(rule.kind==='record'){requiredKeys(rule,seenKeys,path);return record;}
+                    return map;
                 }
                 if(rule.kind==='managed-reference'){
                     const id=w.v, binding=typeof id==='string'&&bindings.get(id);
