@@ -1,0 +1,113 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const VERSION = '5.8.3';
+const sort = (a,b) => a < b ? -1 : a > b ? 1 : 0;
+
+function analyze(ts, config, previous = {}) {
+    if (ts.version !== VERSION) throw Error(`Expected TypeScript ${VERSION}, got ${ts.version}`);
+    const root = path.dirname(path.resolve(config));
+    const read = ts.readConfigFile(config, ts.sys.readFile);
+    const format = ds => ts.formatDiagnosticsWithColorAndContext(ds, {
+        getCanonicalFileName: f=>f, getCurrentDirectory:()=>root, getNewLine:()=> '\n',
+    });
+    if (read.error) throw Error(format([read.error]));
+    const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, root, {noEmit:true}, config);
+    if (!(parsed.options.strictNullChecks ?? parsed.options.strict)) throw Error("Semantic index requires strictNullChecks to preserve nullable types");
+    const program = ts.createProgram(parsed.fileNames, parsed.options);
+    const errors = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)].filter(d=>d.category===ts.DiagnosticCategory.Error);
+    if (errors.length) throw Error(format(errors));
+    const checker = program.getTypeChecker();
+    const ids = new Map(Object.entries(previous));
+    const used = new Set();
+    for (const [key,id] of ids) {
+        if (!key || typeof id!=='string' || !/^if_[0-9a-f-]{36}$/.test(id) || used.has(id)) throw Error('Invalid or duplicate persistent interface ID: '+key);
+        used.add(id);
+    }
+    const relative = file=>path.relative(root,file).split(path.sep).join('/');
+    const files = program.getSourceFiles().filter(f=>{
+        const rel=relative(f.fileName);
+        return !f.isDeclarationFile && !program.isSourceFileFromExternalLibrary(f) && !rel.startsWith('../') && !path.isAbsolute(rel) && !rel.split('/').includes('node_modules');
+    }).sort((a,b)=>sort(relative(a.fileName),relative(b.fileName)));
+    const interfaces = new Map(), classes = [], classIds = new Set(), warnings=[];
+    const symbol = n=>{ const s=checker.getSymbolAtLocation(n); return s && s.flags&ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s; };
+    const fail = (n,msg)=>{const f=n.getSourceFile(), pos=f.getLineAndCharacterOfPosition(n.getStart());throw Error(`${relative(f.fileName)}:${pos.line+1}:${pos.character+1}: ${msg}`);};
+    function decorator(n,name) {
+        return (ts.canHaveDecorators(n)?ts.getDecorators(n)||[]:[]).find(d=>{
+            const e=ts.isCallExpression(d.expression)?d.expression.expression:d.expression;
+            return symbol(ts.isPropertyAccessExpression(e)?e.name:e)?.getName()===name;
+        });
+    }
+    for (const f of files) for (const n of f.statements) {
+        if (!ts.isInterfaceDeclaration(n)) continue;
+        const sym=symbol(n.name);
+        if (!sym || interfaces.has(sym)) continue;
+        if ((sym.declarations||[]).length!==1) fail(n,'Merged interface declarations are not supported yet');
+        const key=relative(f.fileName)+'#'+n.name.text;
+        if (!ids.has(key)) ids.set(key,'if_'+randomUUID());
+        interfaces.set(sym,{id:ids.get(key),key,name:n.name.text});
+    }
+    function implemented(n, seen=new Set(), result=new Set()) {
+        if(seen.has(n)) return result;
+        seen.add(n);
+        for(const clause of n.heritageClauses||[]) for(const h of clause.types){
+            const type=checker.getTypeAtLocation(h), sym=type.getSymbol();
+            if(interfaces.has(sym)) result.add(interfaces.get(sym).id);
+            for(const decl of sym?.declarations||[]) if(ts.isClassDeclaration(decl)||ts.isInterfaceDeclaration(decl)) implemented(decl,seen,result);
+        }
+        return result;
+    }
+    function referenceSchema(n) {
+        function readType(type) {
+            const parts=type.isUnion()?type.types:[type];
+            const nonNull=parts.filter(t=>!(t.flags&(ts.TypeFlags.Null|ts.TypeFlags.Undefined)));
+            if(nonNull.length!==1) fail(n,'Ambiguous SerializeReference type; explicit schema required');
+            const t=nonNull[0], nullable=parts.length!==nonNull.length;
+            if(checker.isArrayType(t)) return {kind:'array',nullable,element:readType(checker.getTypeArguments(t)[0])};
+            const iface=interfaces.get(t.getSymbol());
+            if(!iface || (t.objectFlags&ts.ObjectFlags.Reference && checker.getTypeArguments(t).length)) fail(n,'Only project-local non-generic interface references are supported by this index');
+            return {kind:'managed-reference',nullable,interfaceId:iface.id};
+        }
+        return readType(checker.getTypeAtLocation(n));
+    }
+    for(const f of files) for(const n of f.statements){
+        if(!ts.isClassDeclaration(n)) continue;
+        const dec=decorator(n,'ccclass');
+        if(!dec) continue;
+        const arg=ts.isCallExpression(dec.expression)&&dec.expression.arguments[0];
+        if(!arg || !ts.isStringLiteral(arg) || !arg.text) fail(n,'ccclass requires an explicit stable string ID');
+        if(classIds.has(arg.text)) fail(n,'Duplicate ccclass ID: '+arg.text);
+        classIds.add(arg.text);
+        const fields=[];
+        for(const member of n.members){
+            if(!ts.isPropertyDeclaration(member)) continue;
+            const ref=decorator(member,'SerializeReference');
+            if(!ref) continue;
+            if(!ts.isCallExpression(ref.expression)||ref.expression.arguments.length){warnings.push(`${relative(f.fileName)}: explicit SerializeReference metadata not indexed`);continue;}
+            if(!ts.isIdentifier(member.name)&&!ts.isStringLiteral(member.name)) fail(member,'Unsupported field name');
+            if(member.modifiers?.some(m=>m.kind===ts.SyntaxKind.StaticKeyword)) fail(member,'Static SerializeReference field is unsupported');
+            fields.push({name:member.name.text,schema:referenceSchema(member)});
+        }
+        classes.push({classId:arg.text,file:relative(f.fileName),name:n.name?.text||null,abstract:!!n.modifiers?.some(m=>m.kind===ts.SyntaxKind.AbstractKeyword),interfaces:[...implemented(n)].sort(sort),fields:fields.sort((a,b)=>sort(a.name,b.name))});
+    }
+    return {version:1,typescript:VERSION,ids:Object.fromEntries([...ids].sort(([a],[b])=>sort(a,b))),interfaces:[...interfaces.values()].sort((a,b)=>sort(a.key,b.key)),classes:classes.sort((a,b)=>sort(a.classId,b.classId)),warnings};
+}
+function main(){
+    const [config,out,idFile,tsModule]=process.argv.slice(2);
+    if(!config||!out||!idFile||[config,out,idFile].map(p=>path.resolve(p)).some((p,i,a)=>a.indexOf(p)!==i)||!out.endsWith('.json')||!idFile.endsWith('.json')) throw Error('Usage: node index.cjs <tsconfig.json> <index.json> <ids.json> [absolute-typescript-module] (distinct files)');
+    const ts=require(tsModule?path.resolve(tsModule):'typescript');
+    const previous=fs.existsSync(idFile)?JSON.parse(fs.readFileSync(idFile,'utf8')):{};
+    if(!previous||typeof previous!=='object'||Array.isArray(previous)) throw Error('Invalid ID mapping');
+    const result=analyze(ts,path.resolve(config),previous);
+    // Explicit outputs only; validate completely before writing. Persist IDs first
+    // so a failed index write never loses newly allocated identities.
+    for(const [file,value] of [[idFile,result.ids],[out,result]]){
+        fs.mkdirSync(path.dirname(path.resolve(file)),{recursive:true});
+        const tmp=file+'.'+randomUUID()+'.tmp';
+        try{fs.writeFileSync(tmp,JSON.stringify(value,null,2)+'\n',{flag:'wx'});fs.renameSync(tmp,file);}finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
+    }
+    console.log(`Indexed ${result.interfaces.length} interfaces and ${result.classes.length} classes`);
+}
+module.exports={analyze};
+if(require.main===module){try{main();}catch(e){console.error(e.message);process.exitCode=1;}}

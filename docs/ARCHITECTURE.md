@@ -114,3 +114,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 
 ## Planned managed references and records
 [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): pure Rust host-local graph and recursive value schema; application commands own reference allocation/clone/override/undo; infrastructure owns TS metadata, migration and native encoding; Inspector never recursively expands a cycle. Record key paths typed and validated; no runtime object allocation inside domain.
+
+- S1a host CLI baseline: `tools/semantic-index/index.cjs` emits semantic discovery JSON and persistent IDs with real TS compiler. Not yet invoked by Rust; future application port consumes versioned schema with explicit diagnostics, no stale index after errors.

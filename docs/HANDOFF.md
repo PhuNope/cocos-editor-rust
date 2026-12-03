@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- S1a baseline: tools/semantic-index/{index,test}.cjs + package.json (TS5.8.3 exact), semantic Program/TypeChecker, interface IDs persistent file#name, implements/inheritance, zero-arg SerializeReference interface/null/array schema; 4/4 node:test PASS with global TS5.8.3/Node22.16.0, local tested blob IDs match upload. No Cargo/engine execution.
+
 - Owner muốn không nhập interfaceId thủ công. Bổ sung S1a tự generate từ TS Program/TypeChecker chung Editor index và Build M2/M3, persistent IDs, explicit implements discovery, generated registration, generic ComponentQuery transform optional. Docs-only, chưa code.
 
 - Owner yêu cầu type riêng cho Object key: thêm S3b SerializableMap<K,V> / SerializeMap vào SERIALIZATION_ROADMAP.md; key identity, ordered entries, Inspector/undo/clone/prefab/native acceptance. Docs-only.
@@ -56,6 +58,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Chưa kiểm chứng
 
+- S1a CLI only, no Editor/Build/registry/transform, no M2 complete, no Record/Map inference or class eligibility/rename migration, no external package/interface namespace/generic/merged support, no editor-only filtering. StrictNullChecks required (sample strict:false), decorator origin not checked; no tool lockfile yet. Do not use old output on nonzero exit. Cargo/Rustc absent, GitHub direct DNS fails; E2 blocked.
+
 - M1: chưa Cargo build/test/UI (Cargo/Rustc không có, direct GitHub DNS lỗi được kiểm tra lại). UI chỉ direct dependencies, dev list read-only; add/update exact stable x.y.z, registry names; manifest sửa tay cho spec khác. node_modules/lockfile indicator chỉ existence, không chứng nhận lock consistent hoặc installed version. npm ci kiểm tra lock; chưa tree, offline/cache option, cancellation, lock concurrency giữa nhiều editor process, transactional npm rollback, IDE resolution audit, npm compatibility Windows thực tế. Npm output không log để tránh leak private registry credentials; failure chỉ exit status, xem npm logs/terminal. Không claim CommonJS/ESM import runtime. E2 vẫn pending; M1 là task độc lập làm song song do blocker.
 
 - Phase 3.4/E2: sandbox có Node v22.16.0 và Chromium, không Cargo/Rustc, GitHub direct DNS lỗi; chưa chạy fixture generator, Cargo test, ccbuild hay browser smoke thực tế. Engine fork Jest setup thiếu tests/; dùng standalone runner. Deferred asset injection bằng SpriteFrame rỗng + Prefab fixture, chưa import texture/.meta/bundle, chưa init director/game/render/lifecycle. Round-trip chỉ export -> engine object graph assertions, chưa reverse importer. E2 acceptance chưa pass; không chuyển sang Phase 4 trước khi xử lý failure.
@@ -80,6 +84,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Vertex snap: cần test UI node xoay, parent scale, multi-select, undo, zoom, axis và giữ/thả V. Đích không có UITransform bị loại; edge-only snap chưa triển khai. Không có Cargo/network trực tiếp trong phiên này; 3 test mới chưa chạy.
 
 ## Việc kế
+
+- S1a next: semantic descriptor coverage and eligibility, durable rename migration, package/target scope, wire via Rust port, M2/M3 shared resolver, generated registration and runtime tests. G0/E2 remains gate.
 
 - S1a cùng S1/M2/M3: semantic compiler metadata, VCS-tracked ID mapping, watch/index + clean build parity; không dùng regex hoặc runtime reflection interface.
 
@@ -110,6 +116,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — S1a semantic index CLI baseline, actual 4/4 Node tests pass, no Rust/engine build, no tag.
 
 - 2026-12-03 — S1a automatic interface metadata roadmap, docs-only, không tag.
 

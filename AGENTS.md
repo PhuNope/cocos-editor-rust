@@ -96,3 +96,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Rendering roadmap: `docs/RENDERING_TOOLS_ROADMAP.md`, engine `docs/RENDER_PIPELINE_ROADMAP.md`. Reuse CRP; shared versioned profiles, pass descriptors and target capabilities. No duplicated renderer or fake profiler counters. Keep legacy projects readable; do not switch pipeline until real render acceptance.
 
 - Serialization roadmap: `docs/SERIALIZATION_ROADMAP.md`. SerializeReference uses host-local stable IDs and two-pass graph hydration; SerializeRecord uses typed keys/values with collision/prototype safety. Preserve old inline values and unknown type payloads; commands own graph mutation and typed prefab overrides; actual engine clone/load required. Decorator API planned, not implemented.
+
+- Semantic index baseline: `tools/semantic-index/README.md`; run Node tests with pinned TS5.8.3. Keep TS compiler host-only. Do not treat discovery metadata as runtime registration or completed M2/M3. Keep persistent IDs in project VCS, one writer; fail on nonzero exit.

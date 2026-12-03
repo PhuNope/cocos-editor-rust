@@ -1,0 +1,11 @@
+{
+  "name": "cocos-semantic-index",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test test.cjs"
+  },
+  "dependencies": {
+    "typescript": "5.8.3"
+  }
+}
