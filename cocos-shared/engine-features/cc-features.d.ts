@@ -88,7 +88,8 @@ declare module 'cc' {
         | { kind: 'managed-reference'; interfaceId: string; nullable?: boolean }
         | { kind: 'record'; key: RecordKeySchema; value: ManagedSchema; partial: boolean; nullable?: boolean }
         | { kind: 'map'; key: MapKeySchema; value: ManagedSchema; nullable?: boolean }
-        | ExternalReferenceSchema;
+        | ExternalReferenceSchema
+        | { kind: 'object'; classId: string; nullable?: boolean };
     export type ManagedFields = Readonly<Record<string, ManagedSchema>>;
     export interface ManagedClassBinding {
         classId: string;
@@ -101,7 +102,8 @@ declare module 'cc' {
         | { t: 'string'; v: string } | { t: 'array'; v: ManagedWireValue[] } | { t: 'managed_ref'; v: string }
         | { t: 'record'; v: {key: string; value: ManagedWireValue}[] }
         | { t: 'map'; v: {key: ManagedWireValue; value: ManagedWireValue}[] }
-        | { t: 'external_ref'; v: ExternalReferenceId };
+        | { t: 'external_ref'; v: ExternalReferenceId }
+        | { t: 'object'; v: ManagedWireObject };
     interface ManagedWireObject { type_id: string; schema_version: 1; fields: Record<string, ManagedWireValue> }
     export interface ManagedGraphDocument {
         serialization_version: 1;
@@ -114,7 +116,10 @@ declare module 'cc' {
         private ids;
         private nextId;
         private active;
+        private compatible;
         private matches;
+        private inlineBinding;
+        private validateHostSchema;
         private run;
         private readonly external?;
         constructor(bindings: readonly ManagedClassBinding[], external?: ExternalReferenceOptions);

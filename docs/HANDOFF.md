@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- S3/S3b inline object: exact registered class by-value schema/codec, nested managed/external refs, shared quota, preflight, callback order; transitive asset scope validates registered candidates even null/empty. Actual TS5.8.3 strict ES2015 compile + 20/20 Node tests PASS. Sync Engine; update fallback dts.
+
 - S3b external resolver baseline: ExternalReference.ts, optional port/scope in ManagedGraphCodec, canonical preloaded Asset/SO/Node/Component identity in fields/map/record, duplicate/alias/type/scope preflight. TS5.8.3 strict ES2015 + 16/16 Node tests PASS; tested code hashes matched. Sync list/IDE declarations and legacy routing updated.
 
 - S3/S3b: ManagedGraphCodec hỗ trợ typed Record/Partial và SerializableMap, nested values, shared managed key/value/field identity, deterministic Record/order Map, preflight duplicate/unsafe/dangling key validation. TS5.8.3 strict ES2015 + 12/12 Node tests PASS, code/test blob hashes khớp. Update fallback dts/import routing; sync Engine.
@@ -103,6 +105,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- Generated metadata binding adapter (semantic index v3 + real constructors, inherited and @property field metadata), then typed Rust consumer and native E2/E7 integration. Explicit bindings still required; no actual AssetManager/native/Rust acceptance. Asset scope conservative across registered candidates. No tag.
+
 - Inline object codec, generated metadata binding adapter, typed Rust consumer. Actual E7 AssetManager/scene ID/remap/native E2 acceptance pending. Resolver requires preloaded instances, caller owns class/scene/lifetime checks; null/empty collection scope validation still needs schema-level pass. No native/Rust test, no tag.
 
 - Tiếp external reference resolver/canonical identity + inline object codec, metadata binding adapter; sau đó Rust/Inspector và native E2/E7. G0/M2/M3 vẫn mở.
@@ -144,6 +148,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — S3/S3b inline object/transitive scope baseline, 20/20 standalone tests PASS, no native acceptance, no tag.
 
 - 2026-12-03 — S3b external resolver baseline, 16/16 standalone tests PASS, no native acceptance, no tag.
 

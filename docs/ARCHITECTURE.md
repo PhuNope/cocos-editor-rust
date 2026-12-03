@@ -126,3 +126,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - ManagedGraphCodec S3/S3b adds recursive Record/Map tags to v1, typed key schemas and preflight duplicate validation; collection containers by-value, managed references shared through graph. No native loader activation.
 
 - `ExternalReference.ts` isolates trusted preloaded object lookup/identity/type-check port from graph codec. Operation cache, external refs as typed Map keys/values, no Cocos dependency or asset loading; native adapter will be supplied by E7/scene loader.
+
+- Inline objects are embedded exact-class values, not managed IDs; nested refs share graph and external resolver. Scope walker validates reachable class schemas and all registered matching managed subtypes, even for absent values. Keep standalone codec separate from native loader.

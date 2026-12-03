@@ -108,3 +108,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - S3/S3b runtime tests now 12 cases; preserve old v1 tags and validate typed keys before game constructors. Only managed keys supported for object identity (external resolver pending), don't treat collection codec as native Cocos or Inspector support.
 
 - Runtime tests now 16; ExternalReferenceOptions resolver must return preloaded canonical objects and enforce scene/class/lifetime. No fabricated IDs, no native loader activation. Test actual Cocos before claiming asset resolution.
+
+- Runtime regression suite now 20 tests. Inline object values require exact registered class and clone by occurrence; do not use as Map object keys. Asset scope validates transitive reachable bindings. Generated bindings/native acceptance still pending.

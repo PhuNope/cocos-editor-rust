@@ -121,3 +121,34 @@ test('scope, resolver requirement, overlapping graph and noncanonical encode fai
     const h=fixture(), fake={identify:()=> 'x',resolve:()=>h.a,isAssignable:()=>true};assert.throws(()=>new ManagedGraphCodec(bindings,{scope:'scene',resolver:fake}).encode({n:h.a},schema),/overlaps managed/);
     assert.throws(()=>new ManagedGraphCodec([],{scope:'scene',resolver:f.resolver}).decode(doc,()=>f.node,schema),/Invalid host factory/);
 });
+
+test('inline objects are copied by value but nested managed refs retain identity',()=>{
+    class Stats{constructor(){this.hp=10;this.attack=null;this.before=0;this.after=0;}onBeforeSerialize(){this.before++;}onAfterDeserialize(){this.after++;assert.equal(this.attack.next.next,this.attack);}}
+    const binding={classId:'Stats',ctor:Stats,fields:{hp:{kind:'number'},attack:ref}}, inline={kind:'object',classId:'Stats'};
+    const schema={...root,stats:inline,records:{kind:'record',key:{kind:'string'},value:inline,partial:false},maps:{kind:'map',key:{kind:'string'},value:inline}};
+    const h=fixture(), stats=new Stats();stats.attack=h.a;h.stats=stats;h.records={a:stats};h.maps=new SerializableMap([['a',stats]]);
+    const codec=new ManagedGraphCodec([...bindings,binding]), doc=codec.encode(h,schema);assert.equal(stats.before,1);assert.equal(Object.keys(doc.managed_objects).length,2);
+    const copy=codec.decode(JSON.parse(JSON.stringify(doc)),()=>new Host(),schema);assert.ok(copy.stats instanceof Stats);assert.notEqual(copy.stats,copy.records.a);assert.notEqual(copy.stats,copy.maps.get('a'));assert.equal(copy.stats.attack,copy.a);assert.equal(copy.records.a.attack,copy.a);assert.equal(copy.maps.get('a').attack,copy.a);assert.equal(copy.stats.after,1);assert.deepEqual(codec.encode(copy,schema),doc);
+});
+test('inline nested managed references in managed object fields count as reachable',()=>{
+    class Data{} class Holder{} class Leaf{}
+    const inline={kind:'object',classId:'Data'}, leafRef={kind:'managed-reference',classId:'Leaf'}, holderRef={kind:'managed-reference',classId:'Holder'};
+    const bs=[{classId:'Data',ctor:Data,fields:{leaf:leafRef}},{classId:'Leaf',ctor:Leaf,fields:{}},{classId:'Holder',ctor:Holder,fields:{data:inline}}];
+    const holder=new Holder();holder.data=new Data();holder.data.leaf=new Leaf();const codec=new ManagedGraphCodec(bs), schema={holder:holderRef};
+    const doc=codec.encode({holder},schema);assert.equal(Object.keys(doc.managed_objects).length,2);const copy=codec.decode(doc,()=>({}),schema);assert.ok(copy.holder.data instanceof Data);assert.ok(copy.holder.data.leaf instanceof Leaf);
+});
+test('inline rejects wrong class, inline cycles, and malformed data before construction',()=>{
+    let allocations=0;class Data{constructor(){allocations++;this.child=null;}}class Derived extends Data{}
+    const inline={kind:'object',classId:'Data',nullable:true}, codec=new ManagedGraphCodec([{classId:'Data',ctor:Data,fields:{child:inline}}]), schema={data:inline};
+    assert.throws(()=>codec.encode({data:new Derived()},schema),/exact inline class/);const data=new Data();data.child=data;assert.throws(()=>codec.encode({data},schema),/Cyclic inline/);data.child=null;
+    const doc=codec.encode({data},schema);for(const corrupt of [d=>d.props.data.v.type_id='Other',d=>d.props.data.v.schema_version=2,d=>d.props.data.v.fields.extra={t:'null'}]){const broken=JSON.parse(JSON.stringify(doc));corrupt(broken);const before=allocations;let called=false;assert.throws(()=>codec.decode(broken,()=>{called=true;return {}},schema));assert.equal(allocations,before);assert.equal(called,false);}
+    assert.throws(()=>codec.encode({data:null},{data:{...inline,classId:'Missing'}}),/Unknown inline class/);
+});
+test('asset scope validates transitive schemas even when collections empty or refs null',()=>{
+    const f=externalFixture(), node={...externalRule('node','cc.Node'),nullable:true};class Data{} class Variant{}
+    const inline={kind:'object',classId:'Data',nullable:true}, bs=[{classId:'Data',ctor:Data,fields:{node}},{classId:'Variant',ctor:Variant,interfaceIds:['variant'],fields:{data:inline}}];
+    const codec=new ManagedGraphCodec(bs,{scope:'asset',resolver:f.resolver});
+    for(const [host,schema] of [[{r:[]},{r:{kind:'array',element:node}}],[{r:null},{r:inline}],[{r:null},{r:{kind:'managed-reference',interfaceId:'variant',nullable:true}}]]){assert.throws(()=>codec.encode(host,schema),/Asset scope/);}
+    const schema={r:{kind:'managed-reference',interfaceId:'variant',nullable:true}};const doc=new ManagedGraphCodec(bs,{scope:'scene',resolver:f.resolver}).encode({r:null},schema);let called=false;assert.throws(()=>codec.decode(doc,()=>{called=true;return {}},schema),/Asset scope/);assert.equal(called,false);
+    assert.deepEqual(codec.encode({ok:1},{ok:{kind:'number'}}).props.ok,{t:'int',v:1});
+});

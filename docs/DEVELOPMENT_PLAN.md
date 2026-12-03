@@ -179,3 +179,5 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 - S3/S3b checkpoint: standalone Record/Map persistence shares managed graph, 12 Node tests pass; external refs, inline objects, generated bindings, native/Rust/Inspector pending.
 
 - S3b external resolver baseline: optional trusted synchronous port, canonical external identity and scope checks in standalone graph codec, 16 Node tests pass. Actual Cocos asset loading, inline codec, bindings and Rust integration pending.
+
+- S3/S3b inline object checkpoint: exact class by-value nested codec, transitive asset scope, 20 runtime tests pass. Generated binding adapter and actual Cocos/Rust integration pending.

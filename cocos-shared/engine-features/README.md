@@ -34,3 +34,6 @@ ManagedGraphCodec now supports recursive typed Record and SerializableMap persis
 
 ## External reference baseline (2026-12-03)
 ManagedGraphCodec accepts optional ExternalReferenceOptions with a synchronous trusted resolver for preloaded assets/SO/scene objects. Supports external-reference schema and external_ref wire tag including Map keys. No native AssetManager/UUID generation, no loader changes. 16 standalone tests pass. See serialization roadmap for scope/identity contract. Supersedes earlier no-external-reference statement for standalone codec only.
+
+## Inline object codec (2026-12-03)
+ManagedGraphCodec supports exact-class by-value inline objects sharing nested managed/external refs, including collection values. Asset scope now validates reachable schemas and possible registered managed subtypes, including null/empty fields. 20 standalone tests pass; no generated binding/native loader integration. See editor serialization roadmap.

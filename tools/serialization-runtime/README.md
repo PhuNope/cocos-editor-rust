@@ -16,3 +16,6 @@ Run the same compile command and node tests; 12/12 PASS now. ManagedGraphCodec h
 
 ## External reference baseline
 The existing compile command follows the new ExternalReference.ts import automatically. 16/16 tests passed. Optional constructor parameter {scope,resolver} where scope is scene or asset; resolver supplies identify, resolve, isAssignable for preloaded instances. Fixture IDs are opaque, not actual Cocos UUIDs. No automatic loading or native integration; reject unresolved/alias/wrong-kind/class/duplicate refs before game allocation. Asset scope rejects non-null node/component references; schema-level transitive checks still pending. See serialization roadmap. Supersedes earlier no-external-ref statement only for standalone explicit resolver.
+
+## Inline object and schema scope extension
+Same compile command; 20/20 runtime tests passed. New object schema and tagged wire encode exact registered class by value, clone occurrences separately, preserve nested managed/external identities. Inline cycles rejected, managed cycles allowed. Asset-scope checks reachable class schemas and registered subtype constraints before data traversal, even for null/empty collection. Explicit trusted bindings only; no native loader or auto-generated registry.
