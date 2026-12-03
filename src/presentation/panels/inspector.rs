@@ -863,21 +863,7 @@ impl InspectorPanel {
                             crate::presentation::ping::ping_asset(ui.ctx(), &base.url);
                         }
                     });
-                    if let Ok((_, crate::domain::prefab::PrefabFile::Variant(v))) =
-                        env.ctx.prefab_file(&asset.url)
-                    {
-                        let o = &v.overrides;
-                        ui.label(
-                            RichText::new(format!(
-                                "{} changed node(s), {} added, {} removed",
-                                o.nodes.len(),
-                                o.added.len(),
-                                o.removed.len()
-                            ))
-                            .small()
-                            .weak(),
-                        );
-                    }
+                    self.variant_overrides(ui, env, &asset.url);
                     ui.separator();
                 }
                 if let Ok((_, p)) = env.ctx.load_prefab(&asset.url) {
@@ -930,6 +916,48 @@ impl InspectorPanel {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Overrides stored in a prefab variant: node, component, field. Revert drops that one
+    /// entry; the file stays a diff against the base.
+    fn variant_overrides(&mut self, ui: &mut Ui, env: &mut PanelEnv, url: &str) {
+        let Ok((_, crate::domain::prefab::PrefabFile::Variant(v))) = env.ctx.prefab_file(url)
+        else {
+            return;
+        };
+        let Ok((_, base)) = env.ctx.load_prefab(&v.base) else {
+            ui.label(RichText::new("Base prefab is missing").color(theme::palette(ui).warn));
+            return;
+        };
+        let rows = crate::domain::prefab::list_overrides(&base, &v.overrides);
+        ui.label(RichText::new(format!("Overrides ({})", rows.len())).strong());
+        if rows.is_empty() {
+            ui.label(
+                RichText::new("No overrides — matches the base")
+                    .small()
+                    .weak(),
+            );
+            return;
+        }
+        for row in rows {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&row.node).strong());
+                if !row.component.is_empty() {
+                    ui.label(RichText::new(&row.component).small());
+                }
+                ui.label(RichText::new(&row.field).small());
+                if !row.detail.is_empty() {
+                    ui.label(RichText::new(&row.detail).weak().small());
+                }
+                if ui
+                    .small_button("Revert")
+                    .on_hover_text("Drop this override. The variant follows the base again")
+                    .clicked()
+                {
+                    env.ctx.revert_variant_override(url, row.target.clone());
+                }
+            });
         }
     }
 

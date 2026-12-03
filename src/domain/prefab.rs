@@ -630,6 +630,354 @@ pub fn write_variant_field(
     }
 }
 
+/// One stored difference of a prefab variant, addressed so it can be listed or dropped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverrideTarget {
+    NodeField {
+        node: u64,
+        field: OverrideField,
+    },
+    AddedComponent {
+        node: u64,
+        type_id: String,
+        nth: usize,
+    },
+    RemovedComponent {
+        node: u64,
+        type_id: String,
+        nth: usize,
+    },
+    AddedSubtree {
+        parent: u64,
+        index: usize,
+    },
+    RemovedNode {
+        node: u64,
+    },
+}
+
+/// A field a variant can override. Wider than [`PrefabField`]: component enable is an override too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverrideField {
+    Name,
+    Active,
+    Position,
+    Rotation,
+    Scale,
+    Layer,
+    Tag,
+    ComponentEnabled {
+        type_id: String,
+        nth: usize,
+    },
+    ComponentProp {
+        type_id: String,
+        nth: usize,
+        name: String,
+    },
+}
+
+/// One row of a variant's override list: which node, which component, which field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverrideRow {
+    pub target: OverrideTarget,
+    pub node: String,
+    pub component: String,
+    pub field: String,
+    pub detail: String,
+}
+
+/// Flatten a variant diff into rows. `base` supplies node names; missing nodes show as `#id`.
+pub fn list_overrides(base: &PrefabAsset, o: &VariantOverrides) -> Vec<OverrideRow> {
+    let mut rows = Vec::new();
+    for id in &o.removed {
+        rows.push(OverrideRow {
+            target: OverrideTarget::RemovedNode { node: *id },
+            node: node_label(base, *id),
+            component: String::new(),
+            field: "removed".into(),
+            detail: String::new(),
+        });
+    }
+    for add in &o.added {
+        let name = add
+            .nodes
+            .first()
+            .map(|n| n.name.clone())
+            .unwrap_or_else(|| "node".into());
+        rows.push(OverrideRow {
+            target: OverrideTarget::AddedSubtree {
+                parent: add.parent,
+                index: add.index,
+            },
+            node: name,
+            component: String::new(),
+            field: "added".into(),
+            detail: format!("under {}", node_label(base, add.parent)),
+        });
+    }
+    for (id, n) in &o.nodes {
+        let node = node_label(base, *id);
+        let mut push = |field: &str, detail: String, target: OverrideTarget| {
+            rows.push(OverrideRow {
+                target,
+                node: node.clone(),
+                component: String::new(),
+                field: field.into(),
+                detail,
+            });
+        };
+        if let Some(v) = &n.name {
+            push(
+                "name",
+                v.clone(),
+                OverrideTarget::NodeField {
+                    node: *id,
+                    field: OverrideField::Name,
+                },
+            );
+        }
+        if let Some(v) = n.active {
+            push(
+                "active",
+                v.to_string(),
+                OverrideTarget::NodeField {
+                    node: *id,
+                    field: OverrideField::Active,
+                },
+            );
+        }
+        if let Some(v) = n.position {
+            push(
+                "position",
+                format_vec3(v),
+                OverrideTarget::NodeField {
+                    node: *id,
+                    field: OverrideField::Position,
+                },
+            );
+        }
+        if let Some(v) = n.rotation {
+            push(
+                "rotation",
+                format_vec3(v),
+                OverrideTarget::NodeField {
+                    node: *id,
+                    field: OverrideField::Rotation,
+                },
+            );
+        }
+        if let Some(v) = n.scale {
+            push(
+                "scale",
+                format_vec3(v),
+                OverrideTarget::NodeField {
+                    node: *id,
+                    field: OverrideField::Scale,
+                },
+            );
+        }
+        if let Some(v) = n.layer {
+            push(
+                "layer",
+                v.to_string(),
+                OverrideTarget::NodeField {
+                    node: *id,
+                    field: OverrideField::Layer,
+                },
+            );
+        }
+        if let Some(v) = &n.tag {
+            push(
+                "tag",
+                v.clone(),
+                OverrideTarget::NodeField {
+                    node: *id,
+                    field: OverrideField::Tag,
+                },
+            );
+        }
+        for co in &n.components {
+            let comp = short_type(&co.key.type_id);
+            if let Some(enabled) = co.enabled {
+                rows.push(OverrideRow {
+                    target: OverrideTarget::NodeField {
+                        node: *id,
+                        field: OverrideField::ComponentEnabled {
+                            type_id: co.key.type_id.clone(),
+                            nth: co.key.nth,
+                        },
+                    },
+                    node: node.clone(),
+                    component: comp.clone(),
+                    field: "enabled".into(),
+                    detail: enabled.to_string(),
+                });
+            }
+            for (name, value) in &co.props {
+                rows.push(OverrideRow {
+                    target: OverrideTarget::NodeField {
+                        node: *id,
+                        field: OverrideField::ComponentProp {
+                            type_id: co.key.type_id.clone(),
+                            nth: co.key.nth,
+                            name: name.clone(),
+                        },
+                    },
+                    node: node.clone(),
+                    component: comp.clone(),
+                    field: name.clone(),
+                    detail: value.to_json().to_string(),
+                });
+            }
+        }
+        let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+        for c in &n.added_components {
+            let nth = *seen.entry(c.type_id.as_str()).or_default();
+            *seen.get_mut(c.type_id.as_str()).unwrap() += 1;
+            rows.push(OverrideRow {
+                target: OverrideTarget::AddedComponent {
+                    node: *id,
+                    type_id: c.type_id.clone(),
+                    nth,
+                },
+                node: node.clone(),
+                component: short_type(&c.type_id),
+                field: "added component".into(),
+                detail: String::new(),
+            });
+        }
+        for k in &n.removed_components {
+            rows.push(OverrideRow {
+                target: OverrideTarget::RemovedComponent {
+                    node: *id,
+                    type_id: k.type_id.clone(),
+                    nth: k.nth,
+                },
+                node: node.clone(),
+                component: short_type(&k.type_id),
+                field: "removed component".into(),
+                detail: String::new(),
+            });
+        }
+    }
+    rows
+}
+
+/// Drop one override. Empty node entries are removed. Returns false when it was not there.
+pub fn drop_override(o: &mut VariantOverrides, target: &OverrideTarget) -> bool {
+    match target {
+        OverrideTarget::NodeField { node, field } => {
+            let Some(entry) = o.nodes.get_mut(node) else {
+                return false;
+            };
+            match field {
+                OverrideField::Name => entry.name = None,
+                OverrideField::Active => entry.active = None,
+                OverrideField::Position => entry.position = None,
+                OverrideField::Rotation => entry.rotation = None,
+                OverrideField::Scale => entry.scale = None,
+                OverrideField::Layer => entry.layer = None,
+                OverrideField::Tag => entry.tag = None,
+                OverrideField::ComponentEnabled { type_id, nth } => {
+                    if let Some(co) = entry
+                        .components
+                        .iter_mut()
+                        .find(|c| c.key.type_id == *type_id && c.key.nth == *nth)
+                    {
+                        co.enabled = None;
+                    }
+                    entry
+                        .components
+                        .retain(|c| c.enabled.is_some() || !c.props.is_empty());
+                }
+                OverrideField::ComponentProp { type_id, nth, name } => {
+                    if let Some(co) = entry
+                        .components
+                        .iter_mut()
+                        .find(|c| c.key.type_id == *type_id && c.key.nth == *nth)
+                    {
+                        co.props.remove(name);
+                    }
+                    entry
+                        .components
+                        .retain(|c| c.enabled.is_some() || !c.props.is_empty());
+                }
+            }
+            if entry.is_empty() {
+                o.nodes.remove(node);
+            }
+            true
+        }
+        OverrideTarget::AddedComponent { node, type_id, nth } => {
+            let Some(entry) = o.nodes.get_mut(node) else {
+                return false;
+            };
+            let mut seen = 0usize;
+            let before = entry.added_components.len();
+            entry.added_components.retain(|c| {
+                if c.type_id != *type_id {
+                    return true;
+                }
+                let keep = seen != *nth;
+                seen += 1;
+                keep
+            });
+            let changed = entry.added_components.len() != before;
+            if entry.is_empty() {
+                o.nodes.remove(node);
+            }
+            changed
+        }
+        OverrideTarget::RemovedComponent { node, type_id, nth } => {
+            let Some(entry) = o.nodes.get_mut(node) else {
+                return false;
+            };
+            let before = entry.removed_components.len();
+            entry
+                .removed_components
+                .retain(|k| !(k.type_id == *type_id && k.nth == *nth));
+            let changed = entry.removed_components.len() != before;
+            if entry.is_empty() {
+                o.nodes.remove(node);
+            }
+            changed
+        }
+        OverrideTarget::AddedSubtree { parent, index } => {
+            let Some(at) = o
+                .added
+                .iter()
+                .position(|a| a.parent == *parent && a.index == *index)
+            else {
+                return false;
+            };
+            o.added.remove(at);
+            true
+        }
+        OverrideTarget::RemovedNode { node } => {
+            let before = o.removed.len();
+            o.removed.retain(|id| id != node);
+            o.removed.len() != before
+        }
+    }
+}
+
+fn node_label(base: &PrefabAsset, id: u64) -> String {
+    base.nodes
+        .iter()
+        .find(|n| n.id.0 == id)
+        .map(|n| n.name.clone())
+        .unwrap_or_else(|| format!("#{id}"))
+}
+
+fn short_type(type_id: &str) -> String {
+    type_id.trim_start_matches("cc.").to_owned()
+}
+
+fn format_vec3(v: super::Vec3) -> String {
+    format!("({}, {}, {})", v.x, v.y, v.z)
+}
+
 pub fn nth_component<'a>(
     node: &'a Node,
     type_id: &str,
@@ -1140,5 +1488,88 @@ mod tests {
             overrides.nodes.get(&file_id).is_none(),
             "matching the base drops the override"
         );
+    }
+
+    #[test]
+    fn variant_file_lists_each_override_and_stores_only_the_diff() {
+        use crate::domain::{Component, ComponentId, Value};
+        let mut s = Scene::new("s");
+        let body = s.create_node(s.root, "Body", None).unwrap();
+        let eye = s.create_node(body, "Eye", None).unwrap();
+        let tail = s.create_node(body, "Tail", None).unwrap();
+        s.node_mut(body).unwrap().components.push(Component {
+            id: ComponentId(3),
+            type_id: "Hp".into(),
+            enabled: true,
+            props: [("max".into(), Value::Int(10))].into(),
+        });
+        let base = PrefabAsset::from_subtree(&s.snapshot(body).unwrap());
+        let mut changed = base.clone();
+        changed
+            .nodes
+            .iter_mut()
+            .find(|n| n.name == "Eye")
+            .unwrap()
+            .active = false;
+        changed
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == changed.root)
+            .unwrap()
+            .components[0]
+            .props
+            .insert("max".into(), Value::Int(30));
+        let tail_id = changed.nodes.iter().find(|n| n.name == "Tail").unwrap().id;
+        changed.nodes.retain(|n| n.id != tail_id);
+        changed
+            .nodes
+            .iter_mut()
+            .for_each(|n| n.children.retain(|c| *c != tail_id));
+        let o = diff_prefabs(&base, &changed);
+        let file = PrefabVariant::new("uuid-base", "db://assets/b.prefab", o.clone()).to_json();
+        let PrefabFile::Variant(stored) = PrefabFile::from_json(&file).unwrap() else {
+            panic!("a variant file stays a diff, it is not rewritten as a plain prefab");
+        };
+        assert_eq!(stored.overrides.removed, o.removed);
+        assert!(
+            stored.overrides.nodes.values().all(|n| n.name.is_none()),
+            "unchanged name is not stored"
+        );
+        assert!(
+            !file.contains("Tail"),
+            "a removed node is stored by id, not copied"
+        );
+
+        let rows = list_overrides(&base, &o);
+        assert!(
+            rows.iter()
+                .any(|r| r.node == "Eye" && r.field == "active" && r.detail == "false")
+        );
+        assert!(rows.iter().any(|r| r.node == "Body"
+            && r.component == "Hp"
+            && r.field == "max"
+            && r.detail == "30"));
+        assert!(
+            rows.iter()
+                .any(|r| r.node == "Tail" && r.field == "removed")
+        );
+        assert!(
+            !rows.iter().any(|r| r.node == "Body" && r.field == "name"),
+            "unchanged fields are not listed"
+        );
+
+        let active = rows
+            .iter()
+            .find(|r| r.field == "active")
+            .unwrap()
+            .target
+            .clone();
+        let mut left = o.clone();
+        assert!(drop_override(&mut left, &active));
+        let again = list_overrides(&base, &left);
+        assert!(!again.iter().any(|r| r.field == "active"));
+        assert!(again.iter().any(|r| r.field == "max"));
+        assert!(again.iter().any(|r| r.field == "removed"));
+        let _ = (eye, tail);
     }
 }

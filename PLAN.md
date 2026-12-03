@@ -92,7 +92,7 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
        stack. A variant still instantiates on double-click. Nested prefabs (2026-12-03): saving or instantiating
        keeps an inner prefab link, and Apply on B rewrites plain host prefabs that embed B (one pass, no loop)
        then refreshes their scene instances. Per-property (2026-12-03): a field that differs from the prefab is
-       drawn heavier; right-click Apply property / Revert property writes or restores that field only.
+       drawn heavier; right-click Apply property / Revert property writes or restores that field only. Variant override list (2026-12-03): the asset Inspector lists each stored override (node, component, field) and can revert one; Apply still writes only the diff.
 3. [x] Project Settings / Preferences / Shortcuts windows (2026-12-01). Next: physics layers matrix.
 4. [x] Tags & Layers in Project Settings; Inspector Layer and Tag fields (node.tag) use them.
 5. [x] Inspector Debug mode; TS attributes `@header`, `@space`, `@hideInInspector`, `@readOnly`, `@textArea` (2026-12-01).

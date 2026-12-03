@@ -47,7 +47,7 @@ Làm hết phase trước rồi mới sang phase sau, trừ khi một task bị 
 
 Mục tiêu: sửa prefab mà không phá scene đang mở, thấy override từng property.
 
-1.1 đã code 2026-12-03: `enter_prefab_edit` / `save_prefab_edit` / `exit_prefab_edit`. 1.2 và 1.3 đã code cùng ngày (chưa chạy trên UI thật): Apply prefab lồng qua `refresh_nested`; Inspector in đậm property lệch và chuột phải Apply/Revert property. 1.4 chưa làm.
+1.1 đã code 2026-12-03: `enter_prefab_edit` / `save_prefab_edit` / `exit_prefab_edit`. 1.2 và 1.3 đã code cùng ngày (chưa chạy trên UI thật): Apply prefab lồng qua `refresh_nested`; Inspector in đậm property lệch và chuột phải Apply/Revert property. 1.4 đã code cùng ngày: Inspector của variant liệt kê override theo node / component / field, Revert từng dòng. Apply variant vẫn chỉ ghi `diff`.
 
 | # | Việc | Chỗ đụng | Xong khi |
 |---|---|---|---|

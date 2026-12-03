@@ -1601,6 +1601,82 @@ impl EditorContext {
         }
     }
 
+    /// Drop one stored override from a variant file. Scene instances of that variant follow
+    /// the base again for that field. A variant file stays a diff: this never writes the node list.
+    pub fn revert_variant_override(&mut self, url: &str, target: prefab::OverrideTarget) {
+        let Some(asset) = self.asset(url).cloned() else {
+            self.console.error(format!("prefab {url} not found"));
+            return;
+        };
+        let Ok((_, prefab::PrefabFile::Variant(mut variant))) = self.prefab_file(&asset.uuid)
+        else {
+            self.console.error("Override list is for a prefab variant");
+            return;
+        };
+        if !prefab::drop_override(&mut variant.overrides, &target) {
+            return;
+        }
+        let base = match self.resolve_prefab(&variant.base, None) {
+            Ok(p) => p,
+            Err(e) => {
+                self.console.error(e);
+                return;
+            }
+        };
+        let resolved = prefab::apply_overrides(&base, &variant.overrides);
+        let base_url = self
+            .asset(&variant.base)
+            .map(|a| a.url.clone())
+            .unwrap_or(variant.base_url.clone());
+        let text =
+            prefab::PrefabVariant::new(&variant.base, &base_url, variant.overrides).to_json();
+        let before = self.asset_repo.read_text(&asset.url).ok();
+        let mut cmds: Vec<Box<dyn Command>> = vec![Box::new(super::commands::WriteAssetText::new(
+            self.asset_repo.clone(),
+            &asset.url,
+            before,
+            text,
+        ))];
+        let roots: Vec<(NodeId, String)> = self
+            .scene
+            .nodes()
+            .filter_map(|n| {
+                n.prefab
+                    .as_ref()
+                    .filter(|l| l.root)
+                    .map(|l| (n.id, l.asset.clone()))
+            })
+            .filter(|(_, a)| self.prefab_inherits(a, &asset.uuid))
+            .collect();
+        let mut planned = Vec::new();
+        for (id, other) in roots {
+            let (p, a) = if other == asset.uuid {
+                (resolved.clone(), asset.clone())
+            } else {
+                match (
+                    self.resolve_prefab(&other, Some((&asset.uuid, &resolved))),
+                    self.asset(&other).cloned(),
+                ) {
+                    (Ok(p), Some(a)) => (p, a),
+                    _ => continue,
+                }
+            };
+            planned.push((id, p, a));
+        }
+        let ids: std::collections::BTreeSet<NodeId> =
+            planned.iter().map(|(id, _, _)| *id).collect();
+        planned.retain(|(id, _, _)| !Self::has_ancestor_in(&self.scene, *id, &ids));
+        for (id, p, a) in planned {
+            if let Some(c) = self.revert_commands(id, &p, &a) {
+                cmds.extend(c);
+            }
+        }
+        if self.execute(Box::new(Batch::new("Revert override", cmds))) {
+            self.console
+                .info(format!("Reverted one override on {}", asset.url));
+        }
+    }
+
     /// Make the instance plain nodes again.
     pub fn unlink_prefab(&mut self, root: NodeId) {
         let links: Vec<_> = self
