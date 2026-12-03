@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Prior direct Node cancellation/shutdown CI 47152720497 SUCCESS at 38e1dd7. M2a Web resolver spike: tools/semantic-index/module-resolver.cjs exports targetOptions and createModuleResolver using pinned TS5.8.3 Bundler resolution, browser custom condition and per-edge import/require mode. Separate declaration and runtime candidates, project-relative canonical paths, local db://assets alias, JSON, exports encapsulation, nested npm resolution, cc external; reject Node builtins, missing/type-only modules, unsupported extensions/targets and out-of-project resolved paths. No module execution or install. Three actual local Node22.16.0 tests PASS using global TS5.8.3; CI npm test includes them. Standalone API only, not yet used by semantic Program or Build. New CI pending. See MODULE_AND_PLATFORM_BUILD_PLAN.md.
+
 - Editor CI [47146402930](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47146402930) at decf3d1 SUCCESS; earlier staged-only run 47144929056 cancelled by newer push, covered by combined successful revision. M3 cancellation/shutdown: production NodeSemanticGenerator observes the same BuildControl during child polling (20ms interval), kills/reaps the owned direct child on cancel, checks before/after generation and freshness; normal window close defers until active BuildJob reports completion, disables pending browser launch, and stops pumping new UI commands. Publication gate remains non-cancellable. No process-tree termination or forced-exit guarantee. New regular and explicit actual Node cancellation tests pending CI.
 
 - M3 background Build/Browser Preview: message handlers submit owned scene/metadata snapshot to one worker via BuildJob, poll on frame pump, stage progress + cooperative cancellation, atomic cancel/publication boundary, browser only on successful report. Package operations and builds are mutually exclusive in EditorContext. Asset walk fails on enumeration errors/missing assets and unsupported symlink/special entries. Synchronous Builder API retained for tools; no target compiler or native registry activation. Four new tests written; CI for staged output was still in progress when checked; new tests not run locally.
@@ -182,6 +184,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-04 — M2a Web module resolver spike, 3 local tests pass; no Build/runtime activation, no tag.
 
 - 2026-12-03 — M3 direct Node cancellation and graceful build-window shutdown; previous combined CI accepted, new CI pending; no tag.
 

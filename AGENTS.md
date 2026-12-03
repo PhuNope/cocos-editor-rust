@@ -126,3 +126,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Build UI routes through start_build/poll_build, not synchronous build. Use BuildControl checkpoints and enter Publishing before rename; cancellation is cooperative, not process-tree kill. Keep project-file enumeration fallible. Do not start npm operations while a build is active. Test semantic_build and manual UI, verify CI before acceptance.
 
 - Production Node generator must share BuildControl and check cancellation before/after child execution; use direct child kill/reap before normal cleanup, report failures. Normal window close while building defers until poll_build completes, suppresses browser launch, does not pump new actions. No process-tree/forced-termination guarantee. Run explicit real_generator_cancellation in CI and verify GUI separately.
+
+- M2a: use pinned compiler resolver, distinguish import/require and declaration/runtime candidate, do not execute packages or enable unsupported targets. Run `module-resolver.test.cjs` via npm test. No Build/semantic integration until graph and bundler parity; see MODULE_AND_PLATFORM_BUILD_PLAN.md.

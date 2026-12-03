@@ -193,3 +193,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-03 M3: background Build/Browser Preview worker, phase progress and cooperative cancellation before publication, fallible asset walk. CI pending; target compilation and native runtime remain pending.
 
 - M3 direct semantic Node child cancellation and deferred window close during build; previous combined worker/staging CI 47146402930 accepted, new CI pending. Module resolver/target compile next.
+
+- 2026-12-04 M2a: standalone Web resolver candidate API, 3 local tests PASS. Prior cancellation/shutdown CI success 47152720497. Module graph/bundler/runtime acceptance pending.
