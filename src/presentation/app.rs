@@ -36,6 +36,8 @@ pub struct EditorApp {
     project_checked: std::time::Instant,
     /// Script editors version last registered.
     script_editors_applied: u64,
+    /// Defer a normal window close until an active build releases its staging/locks.
+    closing_after_build: bool,
 }
 
 impl EditorApp {
@@ -109,7 +111,7 @@ impl EditorApp {
             workbench.restore(&saved);
         }
         let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
-        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), script_editors_applied: u64::MAX }
+        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), script_editors_applied: u64::MAX, closing_after_build: false }
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -257,6 +259,27 @@ impl EditorApp {
 
 impl eframe::App for EditorApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(|input| input.viewport().close_requested()) && self.ctx.build_busy() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.closing_after_build = true;
+            self.ctx.request_build_shutdown();
+        }
+        if self.closing_after_build {
+            // Do not pump new commands or open new browser previews during shutdown.
+            ui.vertical_centered(|ui| {
+                ui.add(egui::Spinner::new());
+                ui.label("Closing after build cleanup...");
+                if let Some(stage) = self.ctx.build_stage() { ui.label(stage.label()); }
+            });
+            if self.ctx.poll_build() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            } else {
+                self.closing_after_build = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            return;
+        }
         self.draw(ui);
     }
 }

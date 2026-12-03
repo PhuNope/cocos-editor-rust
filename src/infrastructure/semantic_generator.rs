@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use crate::application::{
+    build::BuildControl,
     ports::SemanticMetadataSource,
     semantic_generation::{GeneratedSemanticSnapshot, SemanticGenerator, valid_fingerprint},
 };
@@ -24,12 +25,23 @@ pub struct NodeSemanticGenerator {
     tool: PathBuf,
     typescript: PathBuf,
     timeout: Duration,
+    control: Option<BuildControl>,
 }
 
 impl NodeSemanticGenerator {
     /// Executable/tool/compiler paths are trusted host configuration, not game settings.
     pub fn new(node: PathBuf, tool: PathBuf, typescript: PathBuf, timeout: Duration) -> Self {
-        Self { node, tool, typescript, timeout }
+        Self { node, tool, typescript, timeout, control: None }
+    }
+
+    /// Bind cancellation to this invocation's owning build job.
+    pub fn with_control(mut self, control: BuildControl) -> Self {
+        self.control = Some(control);
+        self
+    }
+
+    fn checkpoint(&self) -> Result<(), String> {
+        self.control.as_ref().map_or(Ok(()), BuildControl::checkpoint)
     }
 
     /// Machine-local launch configuration only. Never trust a game project's
@@ -99,6 +111,7 @@ fn diagnostics(path: &Path) -> String {
 
 impl NodeSemanticGenerator {
     fn run(&self, project_root: &Path, check_only: bool) -> Result<GeneratedSemanticSnapshot, String> {
+        self.checkpoint()?;
         if !self.node.is_absolute() || !self.node.is_file()
             || !self.tool.is_absolute() || !self.tool.is_file()
             || !self.typescript.is_absolute() || !self.typescript.exists() {
@@ -121,6 +134,7 @@ impl NodeSemanticGenerator {
             .arg(&stage.0)
             .arg(&self.typescript);
         if check_only { command.arg("--check"); }
+        self.checkpoint()?;
         let mut child = command
             .current_dir(&root)
             .env_remove("NODE_OPTIONS")
@@ -131,19 +145,25 @@ impl NodeSemanticGenerator {
             .spawn().map_err(|e| format!("Start semantic generator: {e}"))?;
         let start = Instant::now();
         let status = loop {
+            // Check completion first to avoid killing an already-reaped process.
+            // A cancellation that raced with exit still discards the snapshot below.
             match child.try_wait() {
                 Ok(Some(status)) => break status,
-                Ok(None) if start.elapsed() < self.timeout => std::thread::sleep(Duration::from_millis(20)),
-                result => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(match result {
-                        Err(e) => format!("Wait for semantic generator: {e}"),
-                        _ => "Semantic generator timed out".into(),
-                    });
+                Ok(None) => {
+                    let reason = if self.control.as_ref().is_some_and(BuildControl::is_cancelled) {
+                        Some("Build cancelled")
+                    } else if start.elapsed() >= self.timeout {
+                        Some("Semantic generator timed out")
+                    } else { None };
+                    if let Some(reason) = reason {
+                        return Err(stop_child(&mut child, reason));
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
                 }
+                Err(e) => return Err(stop_child(&mut child, &format!("Wait for semantic generator: {e}"))),
             }
         };
+        self.checkpoint()?;
         if !status.success() {
             return Err(format!("Semantic generator failed ({status}): {}", diagnostics(&stderr)));
         }
@@ -156,7 +176,23 @@ impl NodeSemanticGenerator {
         let fingerprint_text = bounded_text(&stage.0.join("fingerprint.txt"), 65)?;
         let fingerprint = fingerprint_text.strip_suffix('\n').ok_or("Invalid semantic fingerprint format")?.to_owned();
         if !valid_fingerprint(&fingerprint) { return Err("Invalid semantic fingerprint".into()); }
+        self.checkpoint()?;
         Ok(GeneratedSemanticSnapshot { index, bindings_source, fingerprint })
+    }
+}
+
+/// Stop and reap the owned direct child before dropping the project lock and
+/// staging directory. If kill races with normal exit, try_wait may reap it.
+fn stop_child(child: &mut std::process::Child, reason: &str) -> String {
+    match child.kill() {
+        Ok(()) => match child.wait() {
+            Ok(_) => reason.to_owned(),
+            Err(e) => format!("{reason}; failed to reap semantic generator: {e}"),
+        },
+        Err(kill_error) => match child.try_wait() {
+            Ok(Some(_)) => reason.to_owned(),
+            _ => format!("{reason}; failed to stop semantic generator: {kill_error}"),
+        },
     }
 }
 

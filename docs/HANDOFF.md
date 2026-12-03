@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Editor CI [47146402930](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47146402930) at decf3d1 SUCCESS; earlier staged-only run 47144929056 cancelled by newer push, covered by combined successful revision. M3 cancellation/shutdown: production NodeSemanticGenerator observes the same BuildControl during child polling (20ms interval), kills/reaps the owned direct child on cancel, checks before/after generation and freshness; normal window close defers until active BuildJob reports completion, disables pending browser launch, and stops pumping new UI commands. Publication gate remains non-cancellable. No process-tree termination or forced-exit guarantee. New regular and explicit actual Node cancellation tests pending CI.
+
 - M3 background Build/Browser Preview: message handlers submit owned scene/metadata snapshot to one worker via BuildJob, poll on frame pump, stage progress + cooperative cancellation, atomic cancel/publication boundary, browser only on successful report. Package operations and builds are mutually exclusive in EditorContext. Asset walk fails on enumeration errors/missing assets and unsupported symlink/special entries. Synchronous Builder API retained for tools; no target compiler or native registry activation. Four new tests written; CI for staged output was still in progress when checked; new tests not run locally.
 
 - Prior semantic Build/Browser Preview CI [47138436436](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47138436436) SUCCESS at 780b195; Dashboard CI 47123389721 SUCCESS at 7ea4e74. M3 staged output: FsBuilder writes all artifacts/report into a same-filesystem per-output locked stage, then renames old output to previous, publishes stage and rolls back on rename failure. Report paths always refer to final output. Existing output is retained on preflight or reported generation failure. Stale lock/failed rollback requires manual recovery; no atomic exchange, crash durability, worker/cancellation, target compilation or native acceptance. Five new tests written; new revision CI pending.
@@ -180,6 +182,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — M3 direct Node cancellation and graceful build-window shutdown; previous combined CI accepted, new CI pending; no tag.
 
 - 2026-12-03 — M3 Build worker, cooperative cancellation, progress stages and fallible enumeration; CI pending, no tag.
 

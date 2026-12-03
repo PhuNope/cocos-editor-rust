@@ -84,10 +84,21 @@ pub fn semantic_preflight(
     project_root: &Path,
     generator: &dyn SemanticGenerator,
 ) -> Result<SemanticPreflightReport, String> {
+    semantic_preflight_controlled(project_root, generator, &BuildControl::default())
+}
+
+pub fn semantic_preflight_controlled(
+    project_root: &Path,
+    generator: &dyn SemanticGenerator,
+    control: &BuildControl,
+) -> Result<SemanticPreflightReport, String> {
+    control.checkpoint()?;
     let mut service = SemanticGenerationService::default();
     service.refresh(project_root, generator)?;
+    control.checkpoint()?;
     let snapshot = service.checked_snapshot(project_root, generator)?
         .ok_or_else(|| "Semantic inputs changed; retry build".to_owned())?;
+    control.checkpoint()?;
     Ok(SemanticPreflightReport {
         fingerprint: snapshot.fingerprint.clone(),
         classes: snapshot.index.classes().count(),
@@ -166,7 +177,7 @@ impl BuildStage {
 }
 
 /// A single atomic state linearizes cancellation against the publication boundary.
-/// Cancellation is cooperative; a blocking process or file copy must return first.
+/// Cancellation is cooperative; adapters may interrupt owned processes, while blocking file I/O must return first.
 #[derive(Clone)]
 pub struct BuildControl(Arc<AtomicU8>);
 
@@ -182,8 +193,9 @@ impl BuildControl {
             5 => BuildStage::Publishing, _ => BuildStage::Cancelling,
         }
     }
+    pub fn is_cancelled(&self) -> bool { self.stage() == BuildStage::Cancelling }
     pub fn checkpoint(&self) -> Result<(), String> {
-        if self.stage() == BuildStage::Cancelling { Err("Build cancelled".into()) } else { Ok(()) }
+        if self.is_cancelled() { Err("Build cancelled".into()) } else { Ok(()) }
     }
     pub fn advance(&self, next: BuildStage) -> Result<(), String> {
         loop {

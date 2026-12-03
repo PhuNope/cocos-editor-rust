@@ -79,6 +79,8 @@ jobs:
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_metadata producer_generated_metadata -- --ignored --exact
       - name: Run actual Rust-to-Node generator service
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_generation real_generator_roundtrip -- --ignored --exact
+      - name: Cancel actual Node generator and freshness check
+        run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_generation real_generator_cancellation -- --ignored --exact
       - name: Run actual semantic Build and Browser Preview preflight
         shell: pwsh
         run: |

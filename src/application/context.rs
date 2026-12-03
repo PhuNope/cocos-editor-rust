@@ -1958,6 +1958,15 @@ impl EditorContext {
         }
     }
 
+    /// Closing the editor suppresses a pending browser launch even if publication
+    /// has already started and can no longer be cancelled.
+    pub fn request_build_shutdown(&mut self) {
+        if let Some(job) = &mut self.build_job {
+            job.open_browser = false;
+        }
+        self.cancel_build();
+    }
+
     /// UI entry point. Keep the synchronous build method for non-UI callers.
     pub fn start_build(&mut self, opts: super::build::BuildOptions, open_browser: bool) {
         if self.build_busy() || self.packages_busy() {

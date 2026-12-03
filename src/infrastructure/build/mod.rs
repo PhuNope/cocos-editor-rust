@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::application::build::{BuildControl, BuildInput, BuildOptions, BuildReport, BuildStage, Builder, semantic_preflight};
+use crate::application::build::{BuildControl, BuildInput, BuildOptions, BuildReport, BuildStage, Builder, semantic_preflight_controlled};
 use crate::application::semantic_generation::SemanticGenerator;
 use crate::infrastructure::semantic_generator::NodeSemanticGenerator;
 use crate::infrastructure::fs_repos::ProjectPaths;
@@ -177,7 +177,8 @@ impl Builder for FsBuilder {
         control.checkpoint()?;
         let generator = if opts.semantic_preflight {
             Some(NodeSemanticGenerator::from_host_environment()
-                .map_err(|e| format!("Semantic preflight: {e}"))?)
+                .map_err(|e| format!("Semantic preflight: {e}"))?
+                .with_control(control.clone()))
         } else { None };
         self.build_with_control(input, opts, generator.as_ref().map(|g| g as &dyn SemanticGenerator), control)
     }
@@ -212,7 +213,7 @@ impl FsBuilder {
         control.advance(BuildStage::SemanticPreflight)?;
         let semantic = if opts.semantic_preflight {
             let generator = generator.ok_or("Semantic preflight: no generator configured")?;
-            Some(semantic_preflight(&self.paths.root, generator)
+            Some(semantic_preflight_controlled(&self.paths.root, generator, control)
                 .map_err(|e| format!("Semantic preflight: {e}"))?)
         } else { None };
         control.advance(BuildStage::WritingArtifacts)?;

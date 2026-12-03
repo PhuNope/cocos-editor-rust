@@ -191,3 +191,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-03 M3: staged Build/Browser Preview output with exclusive destination lock and rename rollback (new tests pending CI). Prior semantic preflight CI 47138436436 accepted. Worker/cancellation, target compile and native runtime remain pending.
 
 - 2026-12-03 M3: background Build/Browser Preview worker, phase progress and cooperative cancellation before publication, fallible asset walk. CI pending; target compilation and native runtime remain pending.
+
+- M3 direct semantic Node child cancellation and deferred window close during build; previous combined worker/staging CI 47146402930 accepted, new CI pending. Module resolver/target compile next.
