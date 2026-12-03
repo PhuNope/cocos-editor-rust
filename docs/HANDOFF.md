@@ -14,10 +14,13 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Phase 2.2: Pivot/Center trên toolbar, mặc định Pivot (gốc root đầu tiên); Center là tâm world bounds của UITransform trong selection/subtree, fallback origin. Rect không đổi.
 - Phase 2.3: Global/Local trên toolbar, Global mặc định. Local frame theo world X của selected root đầu tiên, Y vuông góc, fallback nếu scale suy biến; giữ frame lúc drag. Rect không đổi.
 - Phase 2.4: Camera Bookmarks trong Scene toolbar, lưu theo project (`settings/project.json`, `camera_bookmarks`). Chỉ lưu world center + zoom, không lưu scene/selection; không đổi scene history.
+- Phase 3.1: contract [SCENE_FORMAT_MAPPING.md](SCENE_FORMAT_MAPPING.md), inventory JSON và 5 fixture Cocos 3.8.8 thật từ engine HEAD 6f485e3c. Static check pass; native exporter chưa code.
 - `cocos-shared/engine-features/README.md` vẫn là source of truth.
 - Workflow: push `main`. Chưa tag.
 
 ## Phiên này đã làm
+
+- Phase 3.1: đối chiếu domain scene/prefab/value, builtin schema, SceneFormat.ts, Cocos templates + dynamic deserializer + Quat.fromEuler. Chốt native object table opt-in, giữ nguyên editor save và legacy `current.scene.json`. Mapping 8 component/59 property trong `data/export/cocos38-mapping.json`, fixture gốc + checker. Hàm checkContract chạy pass trên JSON lấy từ repo: 5 fixture, 51 object, 82 reference. Không đổi engine/TS runtime.
 
 - Phase 2.4: module `application/camera_bookmarks.rs` (`CameraView`, `CameraBookmark`, `BookmarkEdit`), field default rỗng trong `ProjectProfile` (JSON cũ tương thích), `EditorContext::edit_camera_bookmark` persist qua port trước khi đổi live profile. UI toolbar Bookmarks mở vùng inline có Save new, restore bằng tên, Update, Delete và lỗi; toolbar wrap khi dock hẹp. Lưu world center + zoom, clamp zoom khi restore, không ghi runtime camera/scene. 3 unit + 2 integration tests với fake SettingsStore.
 
@@ -29,6 +32,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Domain không đổi. Logic nằm trong presentation (`scene.rs`: `world_corners`, `nearest_vertex`, `nearest_vertex_pair`, `constrained_delta`).
 
 ## Chưa kiểm chứng
+
+- Phase 3.1: chưa chạy Node CLI trên checkout, Cargo hoặc engine deserializer; chỉ chạy hàm static check trong phiên kết nối GitHub. Cargo/Rustc không có, GitHub direct DNS lỗi. Asset UUID editor khác runtime UUID/subasset; cần resolver, class ID registry. Sample main.scene có Graphics shape, script và Canvas camera null, chưa phải strict load/render fixture. Native prefab override/variant chưa map, flatten phải explicit. Không claim engine load/byte compatible.
 
 - Phase 2.4: chưa build/test/screenshot (container không có Cargo/Rustc; GitHub DNS trực tiếp không resolve). Cần test menu hẹp, restart thật, nhiều project, lỗi ghi file và khôi phục sau đổi min/max zoom. Bookmark theo project, không theo scene, không tự chuyển scene; Reset Project Settings xóa bookmarks theo default; chưa có rename riêng (Save new + Delete). Existing SettingsStore xử lý file như trước, không thêm adapter.
 
@@ -45,7 +50,7 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
-1. Nghiệm thu 2.1–2.4 (`cargo test --workspace`, UI/screenshot, undo, reopen bookmarks; edge-only snap còn thiếu), sau đó Phase 3.1 đối chiếu format scene/prefab Cocos 3.8 thật với format nội bộ và `SceneFormat.ts`.
+1. Phase 3.2: đọc [SCENE_FORMAT_MAPPING.md](SCENE_FORMAT_MAPPING.md) và mapping JSON, thêm strict two-pass scene exporter riêng ở infrastructure, test graph/value/quat/ref/diagnostic. Giữ legacy preview và source scene. Nghiệm thu 2.1–2.4 vẫn pending (edge-only snap thiếu).
 2. Không đổi `EDITOR_PROGRAM`.
 3. Chưa tag release (Dashboard Download vẫn trống đến khi có tag `v*`).
 
@@ -62,6 +67,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — Phase 3.1: native format contract + fixture + mapping/checker (static pass), chưa export/load; không tag.
 
 - 2026-12-03 — Phase 2.4 Camera Bookmarks: typed project settings + persistence use case + inline UI, 3 unit/2 integration test chưa chạy. Không tag.
 

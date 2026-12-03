@@ -1,0 +1,270 @@
+{
+  "version": 1,
+  "engineVersion": "3.8.8",
+  "engineCommit": "6f485e3c6f68a148d00db738e866e67dbd80cae9",
+  "format": "cocos-3.8-dynamic-object-table",
+  "components": {
+    "cc.UITransform": {
+      "contentSize": {
+        "target": "_contentSize",
+        "kind": "size"
+      },
+      "anchorPoint": {
+        "target": "_anchorPoint",
+        "kind": "vec2"
+      }
+    },
+    "cc.Camera": {
+      "priority": {
+        "target": "_priority",
+        "kind": "int"
+      },
+      "visibility": {
+        "target": "_visibility",
+        "kind": "int"
+      },
+      "projection": {
+        "target": "_projection",
+        "kind": "enum"
+      },
+      "clearFlags": {
+        "target": "_clearFlags",
+        "kind": "enum"
+      },
+      "fov": {
+        "target": "_fov",
+        "kind": "float"
+      },
+      "orthoHeight": {
+        "target": "_orthoHeight",
+        "kind": "float"
+      },
+      "near": {
+        "target": "_near",
+        "kind": "float"
+      },
+      "far": {
+        "target": "_far",
+        "kind": "float"
+      },
+      "clearColor": {
+        "target": "_color",
+        "kind": "color"
+      }
+    },
+    "cc.Canvas": {
+      "cameraComponent": {
+        "target": "_cameraComponent",
+        "kind": "component-ref",
+        "component": "cc.Camera"
+      },
+      "alignCanvasWithScreen": {
+        "target": "_alignCanvasWithScreen",
+        "kind": "bool"
+      }
+    },
+    "cc.Widget": {
+      "top": {
+        "target": "_top",
+        "kind": "float"
+      },
+      "bottom": {
+        "target": "_bottom",
+        "kind": "float"
+      },
+      "left": {
+        "target": "_left",
+        "kind": "float"
+      },
+      "right": {
+        "target": "_right",
+        "kind": "float"
+      },
+      "alignMode": {
+        "target": "_alignMode",
+        "kind": "enum"
+      },
+      "isAlignTop": {
+        "target": "_alignFlags",
+        "kind": "flag",
+        "bit": 1
+      },
+      "isAlignBottom": {
+        "target": "_alignFlags",
+        "kind": "flag",
+        "bit": 4
+      },
+      "isAlignLeft": {
+        "target": "_alignFlags",
+        "kind": "flag",
+        "bit": 8
+      },
+      "isAlignRight": {
+        "target": "_alignFlags",
+        "kind": "flag",
+        "bit": 32
+      }
+    },
+    "cc.Sprite": {
+      "spriteFrame": {
+        "target": "_spriteFrame",
+        "kind": "asset-ref",
+        "assetClass": "cc.SpriteFrame"
+      },
+      "type": {
+        "target": "_type",
+        "kind": "enum"
+      },
+      "fillType": {
+        "target": "_fillType",
+        "kind": "enum"
+      },
+      "sizeMode": {
+        "target": "_sizeMode",
+        "kind": "enum"
+      },
+      "fillStart": {
+        "target": "_fillStart",
+        "kind": "float"
+      },
+      "fillRange": {
+        "target": "_fillRange",
+        "kind": "float"
+      },
+      "color": {
+        "target": "_color",
+        "kind": "color"
+      },
+      "trim": {
+        "target": "_isTrimmedMode",
+        "kind": "bool"
+      },
+      "grayscale": {
+        "target": "_useGrayscale",
+        "kind": "bool"
+      }
+    },
+    "cc.Label": {
+      "string": {
+        "target": "_string",
+        "kind": "string"
+      },
+      "horizontalAlign": {
+        "target": "_horizontalAlign",
+        "kind": "enum"
+      },
+      "verticalAlign": {
+        "target": "_verticalAlign",
+        "kind": "enum"
+      },
+      "overflow": {
+        "target": "_overflow",
+        "kind": "enum"
+      },
+      "fontSize": {
+        "target": "_fontSize",
+        "kind": "float"
+      },
+      "lineHeight": {
+        "target": "_lineHeight",
+        "kind": "float"
+      },
+      "enableWrapText": {
+        "target": "_enableWrapText",
+        "kind": "bool"
+      },
+      "isBold": {
+        "target": "_isBold",
+        "kind": "bool"
+      },
+      "isItalic": {
+        "target": "_isItalic",
+        "kind": "bool"
+      },
+      "isUnderline": {
+        "target": "_isUnderline",
+        "kind": "bool"
+      },
+      "color": {
+        "target": "_color",
+        "kind": "color"
+      }
+    },
+    "cc.Button": {
+      "target": {
+        "target": "_target",
+        "kind": "node-ref"
+      },
+      "interactable": {
+        "target": "_interactable",
+        "kind": "bool"
+      },
+      "transition": {
+        "target": "_transition",
+        "kind": "enum"
+      },
+      "normalColor": {
+        "target": "_normalColor",
+        "kind": "color"
+      },
+      "pressedColor": {
+        "target": "_pressedColor",
+        "kind": "color"
+      },
+      "hoverColor": {
+        "target": "_hoverColor",
+        "kind": "color"
+      },
+      "disabledColor": {
+        "target": "_disabledColor",
+        "kind": "color"
+      },
+      "duration": {
+        "target": "_duration",
+        "kind": "float"
+      },
+      "zoomScale": {
+        "target": "_zoomScale",
+        "kind": "float"
+      }
+    },
+    "cc.Layout": {
+      "type": {
+        "target": "_layoutType",
+        "kind": "enum"
+      },
+      "resizeMode": {
+        "target": "_resizeMode",
+        "kind": "enum"
+      },
+      "spacingX": {
+        "target": "_spacingX",
+        "kind": "float"
+      },
+      "spacingY": {
+        "target": "_spacingY",
+        "kind": "float"
+      },
+      "paddingTop": {
+        "target": "_paddingTop",
+        "kind": "float"
+      },
+      "paddingBottom": {
+        "target": "_paddingBottom",
+        "kind": "float"
+      },
+      "paddingLeft": {
+        "target": "_paddingLeft",
+        "kind": "float"
+      },
+      "paddingRight": {
+        "target": "_paddingRight",
+        "kind": "float"
+      }
+    }
+  },
+  "unsupported": {
+    "cc.Graphics": "Editor shape property is a preview abstraction; Cocos Graphics requires drawing commands. Do not silently discard it."
+  },
+  "defaultPolicy": "Unlisted built-in types and properties must produce an explicit diagnostic; this is a mapping inventory, not an exporter."
+}

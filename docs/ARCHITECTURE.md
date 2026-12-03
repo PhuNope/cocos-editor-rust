@@ -101,4 +101,5 @@ unit-tested with fakes) → `infra.rs` (JSON store in `config_dir()/dashboard.js
 - **Open a project**: Dashboard → `cocos_editor_rs --project <dir> --engine <dir> --from-dashboard`
   (`cocos_shared::contract::EditorArgs`). The editor without `--project` starts the Dashboard
   (`locate_program`: beside itself or `../dashboard/target/...`).
+- **Scene export contract (Phase 3.1)**: [SCENE_FORMAT_MAPPING.md](SCENE_FORMAT_MAPPING.md), `data/export/cocos38-mapping.json`, native reference fixtures and static checker. Phase 3.2 adds a separate strict infrastructure adapter; keep internal scene format and legacy preview. Asset/class ID resolution is a boundary, not a domain concern.
 - **Build**: Build panel → `FsBuilder` → `<project>/build/web[-preview]/` + `build-report.json`.
