@@ -10,25 +10,27 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Phase 1.2 nested prefab: `from_subtree` / `instantiate` / Create Prefab giữ link của prefab lồng. `refresh_nested` thay instance B trong file A, giữ override của A. `apply_prefab` ghi các host plain (một lượt), revert instance trong scene. Instance lồng nằm trong instance host đang revert thì không revert lần nữa. Prefab đang mở trong edit mode không bị ghi đè.
 - Phase 1.3: property lệch prefab được vẽ đậm (label vẽ hai lần) và có thanh nhỏ ở Active. Chuột phải: Apply property / Revert property. Không Apply cả cây. Root name/position/rotation/scale không tính là override.
 - Phase 1.4: Inspector của asset variant liệt kê override theo node / component / field (`list_overrides`). Revert một dòng gọi `revert_variant_override` (ghi lại file diff, refresh instance trong scene). Apply variant vẫn chỉ ghi `diff` (`PrefabVariant`), không ghi plain prefab.
+- Phase 2.1 bắt đầu: Vertex snapping (giữ V) trong Scene view khi kéo Move tool.
 - `cocos-shared/engine-features/README.md` vẫn là source of truth.
 - Workflow: push `main`. Chưa tag.
 
 ## Phiên này đã làm
 
-- 1.4: `OverrideRow` / `list_overrides` / `drop_override` trong domain. Inspector variant hiện từng dòng (node, component, field, detail) và nút Revert. File variant vẫn là diff.
-- Test domain: list đúng active / property / removed, drop một dòng không đụng dòng khác, JSON variant không phải plain prefab.
+- Phase 2.1: Vertex snapping. Trong Scene panel, khi đang kéo Move (Free/Axis) và giữ phím V, chuột hút vào góc gần nhất của node khác có `cc.UITransform` (threshold ~24 px). Grid snap (Ctrl) bị tắt khi V đang giữ. Toolbar có chú thích "V: vertex snap".
+- Domain không đổi. Logic nằm trong presentation (`scene.rs` `nearest_vertex`).
 
 ## Chưa kiểm chứng
 
-- Chuột thật: Apply prefab lồng, chuột phải Apply/Revert property, label đậm, danh sách override của variant, Revert một dòng.
-- `cargo test` cả crate editor: sandbox không bật được `x11`/`wayland` của `winit` khi `eframe` tắt default features. Riêng `cargo test --lib domain::prefab::tests` đã pass (4 tests) sau khi bật tạm feature đó, không commit thay đổi Cargo.
+- Chuột thật: Apply prefab lồng, chuột phải Apply/Revert property, label đậm, danh sách override của variant, Revert một dòng, vertex snap với nhiều sprite.
+- `cargo test` cả crate editor: sandbox không bật được `x11`/`wayland` của `winit` khi `eframe` tắt default features.
 - Variant của host không được rewrite khi Apply B (chỉ file plain). Apply một property không sửa file prefab cha đang nhúng B; instance trong scene thì có, nếu giá trị còn bằng giá trị cũ.
 - Node thêm vào trong nested instance mà chính nó là prefab khác: link được giữ nếu id không bị đổi khi diff. Chưa thử trên UI.
 - Prefab edit mode đang mở chính là host: file không ghi; instance B trong cây đang sửa được revert. Save sau đó mới ghi A.
+- Vertex snap trên node không có UITransform (chỉ corner bounds) hoặc rotated nodes (corners theo affine, đúng).
 
 ## Việc kế
 
-1. Phase 1 xong về code. Chưa sang phase 2 (scene view tools) trừ khi chủ repo bảo.
+1. Tiếp Phase 2: 2.2 Pivot/Center, 2.3 Local/Global, 2.4 Camera bookmarks. Hoặc polish vertex snap (highlight điểm hút, snap pivot thay vì chuột).
 2. Không đổi `EDITOR_PROGRAM`.
 3. Chưa tag release (Dashboard Download vẫn trống đến khi có tag `v*`).
 
@@ -46,6 +48,7 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Log
 
+- 2026-12-03 — Phase 2.1: Vertex snapping (giữ V) trong Scene view Move tool. Hút vào góc UITransform gần nhất.
 - 2026-12-03 — Phase 1.4 danh sách override của variant trên Inspector, Revert từng dòng.
 - 2026-12-03 — Phase 1.2 nested prefab và 1.3 Apply/Revert từng property.
 - 2026-12-03 — Prefab edit mode (1.1) và README source-of-truth cho engine-features.
