@@ -14,11 +14,14 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Phase 2.2: Pivot/Center trên toolbar, mặc định Pivot (gốc root đầu tiên); Center là tâm world bounds của UITransform trong selection/subtree, fallback origin. Rect không đổi.
 - Phase 2.3: Global/Local trên toolbar, Global mặc định. Local frame theo world X của selected root đầu tiên, Y vuông góc, fallback nếu scale suy biến; giữ frame lúc drag. Rect không đổi.
 - Phase 2.4: Camera Bookmarks trong Scene toolbar, lưu theo project (`settings/project.json`, `camera_bookmarks`). Chỉ lưu world center + zoom, không lưu scene/selection; không đổi scene history.
-- Phase 3.1: contract [SCENE_FORMAT_MAPPING.md](SCENE_FORMAT_MAPPING.md), inventory JSON và 5 fixture Cocos 3.8.8 thật từ engine HEAD 6f485e3c. Static check pass; native exporter chưa code.
+- Phase 3.1: contract [SCENE_FORMAT_MAPPING.md](SCENE_FORMAT_MAPPING.md), inventory JSON và 5 fixture Cocos 3.8.8 thật từ engine HEAD 6f485e3c. Static check pass.
+- Phase 3.2: native scene exporter có implementation trong `infrastructure/scene_export/`; Build opt-in tạo `scenes/current.cocos.scene`, legacy preview giữ nguyên. Runtime load chưa nghiệm thu.
 - `cocos-shared/engine-features/README.md` vẫn là source of truth.
 - Workflow: push `main`. Chưa tag.
 
 ## Phiên này đã làm
+
+- Phase 3.2: graph allocation kiểm tra root/topology/ID; exporter serialize object table, remap globals, local TRS/Quat YZX, 8 builtin mapping, strict unsupported field, typed scalar/Vec/Color/array/object/node/component/asset refs. Project registry `settings/cocos-export.json` là input rõ ràng, asset phải nằm trong build walk. Build checkbox mặc định off, preview bỏ qua, preflight trước khi clear output cũ; report path và warning. 6 integration test trong `tests/scene_export.rs` (chưa chạy); không đổi domain/engine.
 
 - Phase 3.1: đối chiếu domain scene/prefab/value, builtin schema, SceneFormat.ts, Cocos templates + dynamic deserializer + Quat.fromEuler. Chốt native object table opt-in, giữ nguyên editor save và legacy `current.scene.json`. Mapping 8 component/59 property trong `data/export/cocos38-mapping.json`, fixture gốc + checker. Hàm checkContract chạy pass trên JSON lấy từ repo: 5 fixture, 51 object, 82 reference. Không đổi engine/TS runtime.
 
@@ -32,6 +35,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Domain không đổi. Logic nằm trong presentation (`scene.rs`: `world_corners`, `nearest_vertex`, `nearest_vertex_pair`, `constrained_delta`).
 
 ## Chưa kiểm chứng
+
+- Phase 3.2: container có Node nhưng không có Cargo/Rustc; GitHub DNS trực tiếp không resolve. Chưa compile/test/screenshot hoặc load bằng engine. Registry user cung cấp runtime IDs và field map, chưa tự đọc .meta hoặc kiểm chứng class đã register; chưa import/bundle asset. Strict từ chối prefab links, Graphics, unknown builtins/script/field; nonempty tag warning, null Canvas camera/SpriteFrame warning. Fail-fast một diagnostic; không tự sửa scene. Preflight giữ output cũ khi export lỗi, không phải transactional toàn bộ build. Sample main.scene hiện chưa xuất strict thành công. 
 
 - Phase 3.1: chưa chạy Node CLI trên checkout, Cargo hoặc engine deserializer; chỉ chạy hàm static check trong phiên kết nối GitHub. Cargo/Rustc không có, GitHub direct DNS lỗi. Asset UUID editor khác runtime UUID/subasset; cần resolver, class ID registry. Sample main.scene có Graphics shape, script và Canvas camera null, chưa phải strict load/render fixture. Native prefab override/variant chưa map, flatten phải explicit. Không claim engine load/byte compatible.
 
@@ -50,7 +55,7 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
-1. Phase 3.2: đọc [SCENE_FORMAT_MAPPING.md](SCENE_FORMAT_MAPPING.md) và mapping JSON, thêm strict two-pass scene exporter riêng ở infrastructure, test graph/value/quat/ref/diagnostic. Giữ legacy preview và source scene. Nghiệm thu 2.1–2.4 vẫn pending (edge-only snap thiếu).
+1. Nghiệm thu 3.2 (`cargo test --test scene_export`, `cargo test --workspace`, Build UI và native deserialization E2). Phase 3.3 tái sử dụng graph/value, prefab IDs, resolve/flatten variant explicit. Nghiệm thu 2.1–2.4 vẫn pending (edge-only snap thiếu).
 2. Không đổi `EDITOR_PROGRAM`.
 3. Chưa tag release (Dashboard Download vẫn trống đến khi có tag `v*`).
 
@@ -67,6 +72,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — Phase 3.2: strict native scene exporter + opt-in Build, registry + 6 integration tests chưa chạy. Không tag.
 
 - 2026-12-03 — Phase 3.1: native format contract + fixture + mapping/checker (static pass), chưa export/load; không tag.
 

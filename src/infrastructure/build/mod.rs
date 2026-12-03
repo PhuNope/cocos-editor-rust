@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use crate::application::build::{BuildInput, BuildOptions, BuildReport, Builder};
 use crate::infrastructure::fs_repos::ProjectPaths;
+use crate::infrastructure::scene_export::{SceneExport, export_scene, registry::ProjectRegistry};
 use ts_transform::{TransformContext, TransformReport, interface_registry_ts, transform};
 
 const PREVIEW_RUNTIME_JS: &str = include_str!("../../../data/templates/preview-runtime.js");
@@ -88,10 +89,34 @@ fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// Explicit project mapping is optional for built-in-only scenes. It is never inferred
+/// from a URL-derived editor UUID. Only assets in the build walk may be resolved.
+fn prepare_native_scene(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf]) -> Result<SceneExport,String> {
+    let config = paths.root.join("settings").join("cocos-export.json");
+    let mut registry: ProjectRegistry = match fs::read_to_string(&config) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e|format!("{}: {e}",config.display()))?,
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound => ProjectRegistry::default(),
+        Err(e) => return Err(format!("{}: {e}",config.display())),
+    };
+    registry.restrict_assets(files.iter()
+        .filter(|p| !p.extension().and_then(|e|e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ts") || e.eq_ignore_ascii_case("meta")))
+        .map(|p|crate::domain::asset::uuid_for_url(&paths.to_url(p))).collect());
+    let namespace = input.scene_url.clone().unwrap_or_else(||format!("unsaved:{}",input.scene.name));
+    export_scene(input.scene,&namespace,&registry).map_err(|e|format!("Native scene export: {e}"))
+}
+
 impl Builder for FsBuilder {
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String> {
         let started = Instant::now();
         let out = self.out_dir(opts);
+        let assets_dir = self.paths.assets_dir();
+        let mut files = Vec::new();
+        let mut editor_dirs = Vec::new();
+        walk(&assets_dir, &mut files, &mut editor_dirs);
+        // Validate before clearing the previous build, so export errors do not destroy it.
+        let native = if opts.native_scene && !opts.preview {
+            Some(prepare_native_scene(&self.paths,input,&files)?)
+        } else { None };
         // Start clean: only this build's own output folder inside the project is replaced.
         if out.exists() {
             fs::remove_dir_all(&out).map_err(|e| format!("can't clear {}: {e}", out.display()))?;
@@ -101,10 +126,6 @@ impl Builder for FsBuilder {
         let mut report = BuildReport { out_dir: out.clone(), defines: defines.iter().cloned().collect(), ..Default::default() };
         let mut tr = TransformReport::default();
 
-        let assets_dir = self.paths.assets_dir();
-        let mut files = Vec::new();
-        let mut editor_dirs = Vec::new();
-        walk(&assets_dir, &mut files, &mut editor_dirs);
         report.editor_folders_skipped = editor_dirs.len();
         let mut asset_urls: BTreeMap<String, String> = BTreeMap::new();
         for f in &files {
@@ -153,6 +174,12 @@ impl Builder for FsBuilder {
         // The open scene as the editor has it now (unsaved changes included).
         let scene_json = serde_json::to_string(input.scene).map_err(|e| e.to_string())?;
         write(&out.join("scenes").join("current.scene.json"), &scene_json)?;
+        if let Some(native) = native {
+            let path=out.join("scenes").join("current.cocos.scene");
+            write(&path,&serde_json::to_string_pretty(&native.table).map_err(|e|e.to_string())?)?;
+            report.native_scene=Some(path);
+            tr.warnings.extend(native.warnings.iter().map(|w|format!("Native scene: {w}")));
+        }
 
         if opts.platform == "web" {
             let data = serde_json::json!({

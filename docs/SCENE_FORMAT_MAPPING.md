@@ -1,6 +1,6 @@
 # Phase 3.1 — Scene / Prefab format contract (Cocos 3.8.8)
 
-Status: 2026-12-03 — mapping and static fixture check done; exporter and engine load are NOT implemented or verified. The editor stays Rust and the runtime stays TypeScript.
+Status: 2026-12-03 — mapping/static fixture check done; strict scene exporter implemented in Phase 3.2, not compiled or engine-load verified. Prefab export and runtime integration remain pending. The editor stays Rust and the runtime stays TypeScript.
 
 ## Sources and reproducibility
 
@@ -13,7 +13,7 @@ Status: 2026-12-03 — mapping and static fixture check done; exporter and engin
 
 Keep editor save files, undo, prefab diff and SceneFormat.ts (EditorScene/EditorNode/EditorComponent) unchanged. SceneFormat.ts documents the EDITOR input, not the Cocos object table. Its interfaces are partial (no next_id, tag, prefab link); do not pretend it validates a native file. Do not edit the synchronized engine copy. Existing FsBuilder writes the open scene, including unsaved edits, to scenes/current.scene.json and the preview JS consumes that internal shape. Do not replace this file before Phase 4 changes its consumer.
 
-Decision: Phase 3.2 targets the native Cocos dynamic JSON object table (not the packed build format) as a separate, opt-in strict export adapter. Recommended build output: scenes/current.cocos.scene; never write over source assets. The exact export entry point will be implemented in 3.2. Keep both formats until runtime integration is tested. If native deserialization requires unavailable import metadata, fail with a diagnostic; do not silently switch formats.
+Decision: Phase 3.2 targets the native Cocos dynamic JSON object table (not the packed build format) as a separate, opt-in strict export adapter. Recommended build output: scenes/current.cocos.scene; never write over source assets. Phase 3.2 implements the entry point as an opt-in Build checkbox, not Preview. Keep both formats until runtime integration is tested. If native deserialization requires unavailable import metadata, fail with a diagnostic; do not silently switch formats.
 
 ## Scene graph mapping
 
@@ -88,3 +88,40 @@ Plain internal { "__type__": "prefab", root, nodes: [...] } maps to native cc.Pr
 4. Phase 4/E3: real runtime preview, keep the old preview until a boot/load smoke test succeeds.
 
 No changes to engine source or synced TS contract in 3.1. Runtime verification, asset metadata/registry, full native instance format, unsupported builtins and editor Phase 2 acceptance remain open.
+
+## Phase 3.2 implementation / usage
+
+In Build panel enable **Export Cocos 3.8 .scene**, then Build. Default off; preview ignores this flag. The exporter reads the current in-memory scene, validates before clearing previous output and emits `<project>/build/web/scenes/current.cocos.scene` beside legacy `current.scene.json`. Native output is recorded in BuildReport. Failure returns first path-bearing diagnostic, preserving previous output if preflight fails. The overall build is not transactional. Source assets are untouched.
+
+Implementation: `infrastructure/scene_export/{mod,graph,values,registry}.rs`. Builtin mapping is embedded JSON. Globals defaults are extracted from the pinned scene-2d fixture, with references rebased to zero in `data/export/cocos38-scene-globals.json` then offset into each output. No runtime code changed. Stable object IDs use URL namespace + kind + editor ID, not object table indexes. Unsaved scene namespace uses name.
+
+For builtins without non-null asset refs, no registry file required. For external assets/scripts, create `<project>/settings/cocos-export.json`, for example (illustrative placeholders, NOT actual runtime registrations):
+
+```json
+{
+  "assets": {
+    "editor-uuid": {
+      "runtimeUuid": "actual-imported-sprite-frame-uuid",
+      "assetClass": "cc.SpriteFrame"
+    }
+  },
+  "classes": {
+    "Health": {
+      "classId": "actual-registered-class-id",
+      "fields": {
+        "hp": {"target": "hp", "kind": "int"},
+        "stats": {"target": "stats", "kind": "object", "objectType": "Stats"},
+        "targets": {"target": "targets", "kind": "array", "element": {"target": "item", "kind": "node-ref"}}
+      }
+    },
+    "Stats": {
+      "classId": "actual-registered-stats-id",
+      "fields": {"speed": {"target": "speed", "kind": "float"}}
+    }
+  }
+}
+```
+
+Field kinds: bool, int, enum, float, string, vec2, vec3, size, color, node-ref, component-ref (requires component), asset-ref (requires assetClass), flag (requires bit), array (requires element rule), object (requires objectType/class mapping), null. A rule maps source property to exact serialized field; missing/unknown rule errors. Component properties absent in editor data are not generated: engine defaults are used. Asset must be in included non-TS/non-meta build files; registry declares actual imported UUID and expected class. It does not create metadata/import bundles or prove runtime identity/class registration. Those remain E2 tasks. Registry class fields can be explicitly mapped, but native deserializer behavior and callback semantics are unverified. Nonempty tags warn; null Canvas camera or SpriteFrame warns if explicitly present. Prefab links fail rather than silently flatten. Missing required runtime links may still prevent rendering; successful export is not a runtime-load guarantee. Enum range validation beyond JSON integer/JS-safe range is not yet implemented.
+
+Run `cargo test --test scene_export` (six tests for deterministic graph/forward component ref, globals/Size, mixed Euler/Widget flags, explicit asset/script/nested/array registry, invalid graph/number, unsupported mappings, build preflight/legacy preview); Cargo unavailable in this session, tests added but not executed. Native runtime verification and UI screenshot pending.

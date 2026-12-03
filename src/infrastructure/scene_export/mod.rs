@@ -1,0 +1,142 @@
+//! Native Cocos 3.8 dynamic object table. Never mutates the editor scene.
+mod graph;
+mod values;
+pub mod registry;
+
+use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value as Json, json};
+use crate::domain::{Scene, Vec3};
+use graph::Graph;
+use registry::{ExportResolver, FieldRule};
+use values::Encoder;
+
+const MAPPING: &str = include_str!("../../../data/export/cocos38-mapping.json");
+const GLOBALS: &str = include_str!("../../../data/export/cocos38-scene-globals.json");
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Diagnostic {
+    pub path: String,
+    pub message: String,
+}
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path, self.message)
+    }
+}
+impl std::error::Error for Diagnostic {}
+pub(super) fn error(path: impl Into<String>, message: impl Into<String>) -> Diagnostic {
+    Diagnostic { path: path.into(), message: message.into() }
+}
+
+#[derive(Debug)]
+pub struct SceneExport {
+    pub table: Vec<Json>,
+    pub warnings: Vec<Diagnostic>,
+}
+
+#[derive(Deserialize)]
+struct Mapping {
+    version: u32,
+    components: BTreeMap<String, BTreeMap<String, FieldRule>>,
+}
+
+pub fn export_scene(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver) -> Result<SceneExport, Diagnostic> {
+    let mapping: Mapping = serde_json::from_str(MAPPING).map_err(|e| error("mapping", e.to_string()))?;
+    if mapping.version != 1 { return Err(error("mapping", "unsupported mapping version")); }
+    let graph = Graph::allocate(scene)?;
+    let mut table = vec![Json::Null; graph.count];
+    let mut warnings = Vec::new();
+    let root = scene.node(scene.root).ok_or_else(|| error("scene.root", "missing root"))?;
+    if !root.active || root.position != Vec3::ZERO || root.rotation != Vec3::ZERO || root.scale != Vec3::ONE
+        || !root.components.is_empty() || root.prefab.is_some() {
+        return Err(error("scene.root", "synthetic root must be active, identity TRS, and have no components/prefab link"));
+    }
+    table[0] = json!({"__type__":"cc.SceneAsset","_name":scene.name,"_objFlags":0,"_native":"","scene":reference(1)});
+    let globals_index = table.len();
+    for id in &graph.order {
+        let node = scene.node(*id).ok_or_else(|| error("scene", "missing node after allocation"))?;
+        let path = format!("node[{}]", id.0);
+        if node.prefab.is_some() { return Err(error(&path, "prefab instance links require explicit flattening (phase 3.3)")); }
+        if !node.tag.is_empty() { warnings.push(error(&path, format!("editor tag '{}' has no native mapping", node.tag))); }
+        let children: Vec<_> = node.children.iter().map(|id| reference(graph.nodes[id])).collect();
+        let components: Vec<_> = node.components.iter().map(|c| reference(graph.components[&c.id])).collect();
+        let index = graph.nodes[id];
+        if *id == scene.root {
+            table[index] = json!({"__type__":"cc.Scene","_name":scene.name,"_objFlags":0,"_parent":null,
+                "_children":children,"_active":true,"_components":[],"_prefab":null,"autoReleaseAssets":false,
+                "_globals":reference(globals_index),"_id":stable_id(namespace,"node",id.0)});
+            continue;
+        }
+        let layer = u32::try_from(node.layer).map_err(|_| error(&path,"layer must be a u32 mask"))?;
+        table[index] = json!({"__type__":"cc.Node","_name":node.name,"_objFlags":0,
+            "_parent":node.parent.map(|p|reference(graph.nodes[&p])),"_children":children,"_active":node.active,
+            "_components":components,"_prefab":null,"_lpos":vec3(node.position,&path)?,
+            "_lrot":quaternion(node.rotation,&path)?,"_lscale":vec3(node.scale,&path)?,
+            "_euler":vec3(node.rotation,&path)?,"_layer":layer,"_id":stable_id(namespace,"node",id.0)});
+        for component in &node.components {
+            let cpath = format!("{path}.component[{}:{}]", component.id.0, component.type_id);
+            let (class_id, fields) = if let Some(fields) = mapping.components.get(&component.type_id) {
+                (component.type_id.clone(), fields)
+            } else if component.type_id.starts_with("cc.") {
+                return Err(error(&cpath, "unsupported built-in component"));
+            } else {
+                let class = resolver.class(&component.type_id).ok_or_else(|| error(&cpath,"unregistered script class; configure runtime class ID and field map"))?;
+                (class.class_id.clone(), &class.fields)
+            };
+            if class_id.trim().is_empty() { return Err(error(&cpath,"empty runtime class ID")); }
+            let mut record = json!({"__type__":class_id,"_name":"","_objFlags":0,"node":reference(index),
+                "_enabled":component.enabled,"__prefab":null,"_id":stable_id(namespace,"component",component.id.0)});
+            let encoder = Encoder { scene, graph: &graph, resolver };
+            let props = encoder.fields(&component.props, fields, &cpath)?;
+            let obj = record.as_object_mut().expect("component record");
+            for (key,value) in props {
+                if obj.contains_key(&key) { return Err(error(&cpath,format!("field mapping overwrites reserved key {key}"))); }
+                obj.insert(key,value);
+            }
+            for field in ["cameraComponent","spriteFrame"] {
+                if matches!(component.type_id.as_str(),"cc.Canvas"|"cc.Sprite")
+                    && matches!(component.props.get(field), Some(crate::domain::Value::Node(None)|crate::domain::Value::Asset(None)|crate::domain::Value::Null)) {
+                    warnings.push(error(format!("{cpath}.{field}"),"null runtime reference; component may not render"));
+                }
+            }
+            table[graph.components[&component.id]] = record;
+        }
+    }
+    let mut globals: Vec<Json> = serde_json::from_str(GLOBALS).map_err(|e| error("globals",e.to_string()))?;
+    for item in &mut globals { offset_refs(item, globals_index)?; }
+    table.extend(globals);
+    Ok(SceneExport { table, warnings })
+}
+
+fn reference(index: usize) -> Json { json!({"__id__":index}) }
+fn stable_id(namespace: &str, kind: &str, id: u64) -> String {
+    crate::domain::asset::uuid_for_url(&format!("{namespace}#{kind}:{id}"))
+}
+fn finite(n: f64, path: &str) -> Result<f64, Diagnostic> {
+    if n.is_finite() { Ok(n) } else { Err(error(path,"non-finite number")) }
+}
+fn vec3(v: Vec3, path: &str) -> Result<Json, Diagnostic> {
+    Ok(json!({"__type__":"cc.Vec3","x":finite(v.x,path)?,"y":finite(v.y,path)?,"z":finite(v.z,path)?}))
+}
+fn quaternion(v: Vec3, path: &str) -> Result<Json, Diagnostic> {
+    let (sx,cx) = (finite(v.x,path)?.to_radians()*0.5).sin_cos();
+    let (sy,cy) = (finite(v.y,path)?.to_radians()*0.5).sin_cos();
+    let (sz,cz) = (finite(v.z,path)?.to_radians()*0.5).sin_cos();
+    Ok(json!({"__type__":"cc.Quat","x":sx*cy*cz+cx*sy*sz,"y":cx*sy*cz+sx*cy*sz,
+        "z":cx*cy*sz-sx*sy*cz,"w":cx*cy*cz-sx*sy*sz}))
+}
+fn offset_refs(value: &mut Json, offset: usize) -> Result<(), Diagnostic> {
+    match value {
+        Json::Object(obj) => {
+            if let Some(id) = obj.get_mut("__id__") {
+                let i = id.as_u64().ok_or_else(||error("globals","invalid template reference"))?;
+                *id = json!(i + offset as u64);
+            }
+            for value in obj.values_mut() { offset_refs(value,offset)?; }
+        }
+        Json::Array(items) => for item in items { offset_refs(item,offset)?; },
+        _ => {}
+    }
+    Ok(())
+}

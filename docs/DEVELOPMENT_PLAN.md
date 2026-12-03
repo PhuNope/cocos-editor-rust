@@ -76,7 +76,7 @@ Editor giữ format nội bộ để undo/diff. Thêm adapter xuất, không đ�
 | # | Việc | Chỗ đụng | Xong khi |
 |---|---|---|---|
 | 3.1 | Đặc tả lệch format | [SCENE_FORMAT_MAPPING.md](SCENE_FORMAT_MAPPING.md), `data/export/cocos38-mapping.json`, `tests/fixtures/cocos38/`, `tools/check-scene-format.mjs` | Đã đối chiếu 2026-12-03: 5 fixture thật, 51 object, 8 component / 59 property, 82 reference; static check pass. Chưa có exporter/engine load. |
-| 3.2 | Export `.scene` | Command hoặc Build step | File load được bởi engine custom (phase engine E2). Node, transform, component built-in đã map, script component giữ type + property. |
+| 3.2 | Export `.scene` | `infrastructure/scene_export/`, Build opt-in | Đã thêm adapter 2026-12-03: strict two-pass, 8 builtin, registry class/asset, typed values, globals, diagnostic, `scenes/current.cocos.scene`. 6 test chưa chạy. Engine load E2 vẫn pending. |
 | 3.3 | Export `.prefab` | Cùng exporter | Prefab và variant ra đúng kiểu Cocos hoặc một JSON engine đã nhận, ghi rõ nếu chưa phải byte-compatible. |
 | 3.4 | Round-trip tối thiểu | `tests/editor_flow.rs` | Export rồi đọc lại ra cùng cây node (id có thể đổi; hierarchy + property thì không). |
 

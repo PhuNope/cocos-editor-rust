@@ -69,7 +69,7 @@ synthetic pointer events) — use it to prove an interaction works.
   Draw icons with shapes (`theme::kebab_menu`, `theme::trash_button`, `theme::tree_arrow`).
 - **egui 0.37 API**: `App::ui(&mut self, ui, frame)`, `egui::Panel::left/top/bottom`,
   `Popup::*`, `UiBuilder::sense` (a container that senses clicks *before* its children).
-- **Scene export**: read `docs/SCENE_FORMAT_MAPPING.md` and `data/export/cocos38-mapping.json`; run `node tools/check-scene-format.mjs`. Native object-table fixtures are pinned references, not exporter outputs. Keep internal save/undo and legacy preview separate; never guess serialized fields or runtime UUID/class IDs. Static checks are not engine load tests.
+- **Scene export**: read `docs/SCENE_FORMAT_MAPPING.md` and `data/export/cocos38-mapping.json`; run `node tools/check-scene-format.mjs`. Native object-table fixtures are pinned references, not exporter outputs. Keep internal save/undo and legacy preview separate; never guess serialized fields or runtime UUID/class IDs. Static checks are not engine load tests. Native export is opt-in on Build (not Preview); use `infrastructure/scene_export/` and explicit `settings/cocos-export.json` runtime IDs. Run `cargo test --test scene_export`; preserve source assets and existing output on preflight failure.
 - **Camera bookmarks**: use `EditorContext::edit_camera_bookmark` and `SettingsScope::Project` via `SettingsStore` (`settings/project.json`); persist before changing live profile. Camera view stores world center + zoom, not scene transforms. Do not put camera bookmarks into scene history or write project files from panels.
 - **Dirty flag**: `History` compares a per-step *state id* with the saved one (not a counter), so
   undoing back to the saved state is clean.

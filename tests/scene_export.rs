@@ -1,0 +1,144 @@
+//! Phase 3.2: structural native exporter checks; actual Cocos deserialization is phase 3.4.
+use std::collections::BTreeMap;
+use cocos_editor_rs::domain::{Component,ComponentId,NodeId,Scene,Value,Vec2,Vec3};
+use cocos_editor_rs::infrastructure::scene_export::{export_scene,registry::ProjectRegistry};
+use serde_json::{Value as Json,json};
+
+fn add(scene:&mut Scene,node:NodeId,kind:&str,props:impl IntoIterator<Item=(&'static str,Value)>) -> ComponentId {
+    let id=ComponentId(scene.alloc_id());
+    scene.node_mut(node).unwrap().components.push(Component {
+        id,type_id:kind.into(),enabled:true,props:props.into_iter().map(|(k,v)|(k.into(),v)).collect(),
+    });
+    id
+}
+
+fn record<'a>(table:&'a [Json],kind:&str)->&'a Json {
+    table.iter().find(|r|r["__type__"]==kind).unwrap()
+}
+fn index(value:&Json)->usize { value["__id__"].as_u64().unwrap() as usize }
+
+#[test]
+fn graph_and_forward_component_ref_are_deterministic() {
+    let mut scene=Scene::new("Native");
+    let canvas=scene.create_node(scene.root,"Canvas",None).unwrap();
+    let camera=scene.create_node(canvas,"Camera",None).unwrap();
+    let child=scene.create_node(scene.root,"Second",None).unwrap();
+    add(&mut scene,canvas,"cc.UITransform",[("contentSize",Value::Vec2(Vec2::new(640.0,480.0))),("anchorPoint",Value::Vec2(Vec2::new(0.5,0.5)))]);
+    add(&mut scene,canvas,"cc.Canvas",[("cameraComponent",Value::Node(Some(camera))),("alignCanvasWithScreen",Value::Bool(true))]);
+    add(&mut scene,camera,"cc.Camera",[("projection",Value::Enum(0))]);
+    scene.node_mut(child).unwrap().active=false;
+    let before=scene.clone();
+    let table=export_scene(&scene,"db://assets/native.scene",&ProjectRegistry::default()).unwrap().table;
+    assert_eq!(table,export_scene(&scene,"db://assets/native.scene",&ProjectRegistry::default()).unwrap().table);
+    assert_eq!(before,scene);
+    assert_eq!(table[0]["scene"],json!({"__id__":1}));
+    let root=&table[1];
+    let a=index(&root["_children"][0]); let b=index(&root["_children"][1]);
+    assert_eq!(table[a]["_name"],"Canvas"); assert_eq!(table[b]["_active"],false);
+    assert_eq!(table[a]["_parent"],json!({"__id__":1}));
+    let canvas_component=record(&table,"cc.Canvas");
+    let camera_index=index(&canvas_component["_cameraComponent"]);
+    assert_eq!(table[camera_index]["__type__"],"cc.Camera");
+    assert_eq!(table[index(&table[camera_index]["node"])]["_name"],"Camera");
+    assert_eq!(record(&table,"cc.UITransform")["_contentSize"],json!({"__type__":"cc.Size","width":640.0,"height":480.0}));
+    let globals=index(&root["_globals"]);
+    assert_eq!(table[globals]["__type__"],"cc.SceneGlobals");
+    assert_eq!(table[index(&table[globals]["ambient"])]["__type__"],"cc.AmbientInfo");
+}
+
+#[test]
+fn mixed_euler_and_widget_flags() {
+    let mut scene=Scene::new("Rotation");
+    let n=scene.create_node(scene.root,"Rotated",None).unwrap();
+    scene.node_mut(n).unwrap().rotation=Vec3::new(30.0,45.0,60.0);
+    add(&mut scene,n,"cc.Widget",[("isAlignTop",Value::Bool(true)),("isAlignBottom",Value::Bool(true)),("isAlignLeft",Value::Bool(true)),("isAlignRight",Value::Bool(true))]);
+    let out=export_scene(&scene,"test",&ProjectRegistry::default()).unwrap();
+    let q=&record(&out.table,"cc.Node")["_lrot"];
+    // Cocos Quat.fromEuler(30,45,60), YZX convention.
+    for (key,expected) in [("x",0.3919038373291199),("y",0.43967973954090955),("z",0.3604234056503559),("w",0.7233174113647118)] {
+        assert!((q[key].as_f64().unwrap()-expected).abs()<1e-12,"{key}");
+    }
+    assert_eq!(record(&out.table,"cc.Widget")["_alignFlags"],45);
+}
+
+#[test]
+fn explicit_registry_resolves_sprite_script_and_nested_values() {
+    let mut scene=Scene::new("Refs");
+    let node=scene.create_node(scene.root,"Sprite",None).unwrap();
+    add(&mut scene,node,"cc.Sprite",[("spriteFrame",Value::Asset(Some("editor-uuid".into())))]);
+    add(&mut scene,node,"Health",[
+        ("hp",Value::Int(42)),
+        ("stats",Value::Object{type_id:"Stats".into(),fields:BTreeMap::from([("speed".into(),Value::Float(3.5))])}),
+        ("targets",Value::Array(vec![Value::Node(Some(node))]))
+    ]);
+    let mut registry:ProjectRegistry=serde_json::from_value(json!({
+        "assets":{"editor-uuid":{"runtimeUuid":"57520716-48c8-4a19-8acf-41c9f8777fb0@f9941","assetClass":"cc.SpriteFrame"}},
+        "classes":{
+            "Health":{"classId":"runtime-health","fields":{
+                "hp":{"target":"hp","kind":"int"},
+                "stats":{"target":"stats","kind":"object","objectType":"Stats"},
+                "targets":{"target":"targets","kind":"array","element":{"target":"item","kind":"node-ref"}}
+            }},
+            "Stats":{"classId":"runtime-stats","fields":{"speed":{"target":"speed","kind":"float"}}}
+        }
+    })).unwrap();
+    assert!(export_scene(&scene,"test",&registry).unwrap_err().message.contains("unresolved runtime"));
+    registry.restrict_assets(["editor-uuid".to_owned()].into_iter().collect());
+    let out=export_scene(&scene,"test",&registry).unwrap();
+    assert_eq!(record(&out.table,"cc.Sprite")["_spriteFrame"]["__uuid__"],"57520716-48c8-4a19-8acf-41c9f8777fb0@f9941");
+    let script=record(&out.table,"runtime-health");
+    assert_eq!(script["hp"],42);
+    assert_eq!(script["stats"],json!({"__type__":"runtime-stats","speed":3.5}));
+    assert_eq!(script["targets"][0],script["node"]);
+}
+
+#[test]
+fn invalid_graph_and_nonfinite_values_are_rejected() {
+    let mut scene=Scene::new("Bad");
+    let n=scene.create_node(scene.root,"N",None).unwrap();
+    scene.node_mut(n).unwrap().children.push(n);
+    assert!(export_scene(&scene,"test",&ProjectRegistry::default()).is_err());
+    scene.node_mut(n).unwrap().children.clear();
+    scene.node_mut(n).unwrap().position.x=f64::NAN;
+    assert!(export_scene(&scene,"test",&ProjectRegistry::default()).unwrap_err().message.contains("non-finite"));
+}
+
+#[test]
+fn unsupported_fields_and_missing_class_are_diagnostic() {
+    let mut scene=Scene::new("Bad");
+    let n=scene.create_node(scene.root,"N",None).unwrap();
+    add(&mut scene,n,"cc.Graphics",[]);
+    assert!(export_scene(&scene,"test",&ProjectRegistry::default()).unwrap_err().message.contains("unsupported built-in"));
+    scene.node_mut(n).unwrap().components.clear();
+    add(&mut scene,n,"Unregistered",[]);
+    assert!(export_scene(&scene,"test",&ProjectRegistry::default()).unwrap_err().message.contains("unregistered script"));
+    scene.node_mut(n).unwrap().components.clear();
+    add(&mut scene,n,"cc.Label",[("unknown",Value::Int(1))]);
+    let error=export_scene(&scene,"test",&ProjectRegistry::default()).unwrap_err();
+    assert!(error.path.ends_with(".unknown"));
+}
+
+#[test]
+fn opt_in_build_keeps_legacy_preview_and_previous_output_on_preflight_error() {
+    use cocos_editor_rs::application::build::{BuildInput,BuildOptions,Builder};
+    use cocos_editor_rs::infrastructure::{build::FsBuilder,fs_repos::ProjectPaths};
+    let root=std::env::temp_dir().join(format!("cocos-native-export-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let builder=FsBuilder{paths:ProjectPaths{root:root.clone()}};
+    let mut scene=Scene::new("Build");
+    let n=scene.create_node(scene.root,"N",None).unwrap();
+    fn input(scene:&Scene)->BuildInput<'_> { BuildInput{project_name:"Test".into(),scene,scene_url:None,design:(640.0,480.0),interfaces:Default::default(),implementations:Default::default()} }
+    let opts=BuildOptions{native_scene:true,..Default::default()};
+    let report=builder.build(&input(&scene),&opts).unwrap();
+    let native=report.native_scene.unwrap();
+    assert!(native.is_file());
+    assert!(report.out_dir.join("scenes/current.scene.json").is_file());
+    add(&mut scene,n,"cc.Graphics",[]);
+    assert!(builder.build(&input(&scene),&opts).is_err());
+    assert!(native.is_file(),"previous native artifact survives failed preflight");
+    let preview=builder.build(&input(&scene),&BuildOptions{preview:true,..opts}).unwrap();
+    assert!(preview.native_scene.is_none());
+    assert!(preview.out_dir.join("scenes/current.scene.json").is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}

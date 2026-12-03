@@ -7,4 +7,5 @@ pub mod ide;
 pub mod loader;
 pub mod manifest;
 pub mod programs;
+pub mod scene_export;
 pub mod ts_scripts;

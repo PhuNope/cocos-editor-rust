@@ -24,11 +24,14 @@ pub struct BuildOptions {
     pub preview: bool,
     /// Extra defines for `#if` (besides the ones the mode and platform add).
     pub defines: Vec<String>,
+    /// Opt-in strict Cocos 3.8 scene artifact for non-preview builds.
+    #[serde(default)]
+    pub native_scene: bool,
 }
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new() }
+        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false }
     }
 }
 
@@ -65,6 +68,9 @@ pub struct BuildReport {
     pub out_dir: PathBuf,
     /// Page to open for a web build/preview.
     pub entry: Option<PathBuf>,
+    /// Native scene artifact (not an engine-load guarantee).
+    #[serde(default)]
+    pub native_scene: Option<PathBuf>,
     pub files_copied: usize,
     pub scripts: usize,
     pub scenes: usize,

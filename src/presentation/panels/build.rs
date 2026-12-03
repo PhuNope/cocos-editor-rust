@@ -29,6 +29,10 @@ impl Panel for BuildPanel {
                 ui.radio_value(&mut o.mode, BuildMode::Release, "Release");
             });
             ui.end_row();
+            ui.label("Native scene");
+            ui.checkbox(&mut o.native_scene, "Export Cocos 3.8 .scene")
+                .on_hover_text("Strict export for Build only; Preview keeps its existing format. Runtime class/asset IDs: settings/cocos-export.json.");
+            ui.end_row();
             ui.label("Extra defines").on_hover_text("For // #if NAME ... // #endif in scripts. EDITOR is always off in builds.");
             if ui.text_edit_singleline(defines_text).changed() {
                 o.defines = defines_text.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
@@ -83,6 +87,9 @@ impl Panel for BuildPanel {
                         ui.end_row();
                     }
                 });
+                if let Some(path) = &r.native_scene {
+                    ui.label(format!("Native scene: {}",path.display()));
+                }
                 for w in &r.warnings {
                     ui.colored_label(pal.warn, w);
                 }
