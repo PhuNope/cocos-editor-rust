@@ -98,7 +98,7 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 5. [x] Inspector Debug mode; TS attributes `@header`, `@space`, `@hideInInspector`, `@readOnly`, `@textArea` (2026-12-01).
        Still to do: `@executeInEditMode`-style previews.
 6. [x] Asset fields: right-click > Locate in Assets (folders open, row flashes); node fields: Select in Hierarchy.
-7. [~] Scene view: Gizmos menu toggles per component type done. Vertex snapping (V) started 2026-12-03 (hold V while dragging Move tool snaps to nearest UITransform corner). Still to do: pivot/center toggle, local/global toggle, scene camera bookmarks.
+7. [~] Scene view: Gizmos menu toggles per component type done. Vertex snapping (V) implementation added 2026-12-03: nearest source/target world-space UITransform vertex pair, axis-constrained correction, 24 px radius, marker; existing gesture undo. Unit tests added, not run. Still to do: pivot/center toggle, local/global toggle, scene camera bookmarks.
 8. [~] Game panel + web preview draw the scene (no game scripts yet). Next: run the real custom engine
        (engine/) in the web preview so TypeScript scripts execute; Pause/Step.
 9. [ ] Export scenes to Cocos `.scene` format so the TS engine loads them directly.

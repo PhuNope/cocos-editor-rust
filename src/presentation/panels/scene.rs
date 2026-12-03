@@ -40,11 +40,16 @@ enum Handle {
     Corner(f64, f64),
 }
 
+const VERTEX_SNAP_RADIUS: f32 = 24.0;
+
 struct DragState {
     handle: Handle,
     start_world: Vec2,
     nodes: Vec<(NodeId, Vec3, Vec3, Vec3, Option<(crate::domain::ComponentId, Vec2)>)>,
     pivot_world: Vec2,
+    /// World-space source vertices captured before any gesture command changes the scene.
+    vertices: Vec<Vec2>,
+    moving_nodes: std::collections::BTreeSet<NodeId>,
     gesture: u64,
 }
 
@@ -197,6 +202,10 @@ impl ScenePanel {
             ui.separator();
             ui.label(egui::RichText::new("2D").strong());
             ui.checkbox(&mut self.show_grid, "Grid");
+            if self.tool == Tool::Move {
+                ui.label(egui::RichText::new("V: vertex snap").small().weak())
+                    .on_hover_text("Hold V while moving to snap a vertex to another node");
+            }
             ui.menu_button("Gizmos", |ui| {
                 ui.label(egui::RichText::new("Show gizmos and icons for").small().weak());
                 let types: Vec<String> = env
@@ -266,6 +275,10 @@ impl ScenePanel {
 
     /// Screen corners of a node: its UITransform box, or a small square for bare nodes.
     fn node_corners(&self, env: &PanelEnv, id: NodeId, view: &View) -> Option<[Pos2; 4]> {
+        self.world_corners(env, id).map(|corners| corners.map(|p| view.to_screen(p)))
+    }
+
+    fn world_corners(&self, env: &PanelEnv, id: NodeId) -> Option<[Vec2; 4]> {
         let node = env.ctx.scene.node(id)?;
         let world = env.ctx.scene.world_affine(id);
         let ut = node.component("cc.UITransform");
@@ -282,7 +295,7 @@ impl ScenePanel {
         let x0 = -anchor.x * size.x;
         let y0 = -anchor.y * size.y;
         let pts = [Vec2::new(x0, y0), Vec2::new(x0 + size.x, y0), Vec2::new(x0 + size.x, y0 + size.y), Vec2::new(x0, y0 + size.y)];
-        Some(pts.map(|p| view.to_screen(world.apply(p))))
+        Some(pts.map(|p| world.apply(p)))
     }
 
     fn draw_gizmo(&self, painter: &egui::Painter, g: Pos2, env: &PanelEnv, root: NodeId, view: &View) {
@@ -413,8 +426,26 @@ impl ScenePanel {
         }
         if resp.dragged_by(egui::PointerButton::Primary) {
             if let Some(d) = &self.drag {
-                let snap = ui.input(|i| i.modifiers.ctrl);
-                let cmd = self.drag_command(env, d, view.to_world(mp), snap, prof.snap_step as f64);
+                let vertex_snap = self.tool == Tool::Move
+                    && matches!(d.handle, Handle::Free | Handle::AxisX | Handle::AxisY)
+                    && ui.input(|i| i.key_down(egui::Key::V));
+                let snap = !vertex_snap && ui.input(|i| i.modifiers.ctrl);
+                let mut now = view.to_world(mp);
+                if vertex_snap {
+                    let delta = constrained_delta(d.handle, Vec2::new(
+                        now.x - d.start_world.x, now.y - d.start_world.y,
+                    ));
+                    if let Some(hit) = self.nearest_vertex(env, d, view, order, delta) {
+                        now = Vec2::new(now.x + hit.correction.x, now.y + hit.correction.y);
+                        let target = view.to_screen(hit.target);
+                        let snapped = view.to_screen(hit.snapped);
+                        let color = theme::palette(ui).focus;
+                        let painter = ui.painter().with_clip_rect(rect);
+                        painter.circle_stroke(target, 7.0, Stroke::new(2.0, color));
+                        painter.circle_filled(snapped, 3.0, color);
+                    }
+                }
+                let cmd = self.drag_command(env, d, now, snap, prof.snap_step as f64);
                 let g = d.gesture;
                 if let Some(c) = cmd {
                     env.ctx.execute_gesture(c, Some(g));
@@ -470,7 +501,29 @@ impl ScenePanel {
         }
         let pivot_world = env.ctx.scene.world_affine(nodes[0].0).apply(Vec2::new(0.0, 0.0));
         self.gesture_counter += 1;
-        self.drag = Some(DragState { handle, start_world, nodes, pivot_world, gesture: self.gesture_counter });
+        let moving_nodes: std::collections::BTreeSet<NodeId> = roots.iter()
+            .flat_map(|id| std::iter::once(*id).chain(env.ctx.scene.descendants(*id)))
+            .collect();
+        let mut vertices: Vec<Vec2> = moving_nodes.iter().copied()
+            .filter(|id| env.ctx.scene.active_in_hierarchy(*id))
+            .filter(|id| env.ctx.scene.node(*id).is_some_and(|n| n.component("cc.UITransform").is_some()))
+            .filter_map(|id| self.world_corners(env, id))
+            .flatten()
+            .collect();
+        if vertices.is_empty() {
+            vertices.push(pivot_world);
+        }
+        self.drag = Some(DragState { handle, start_world, nodes, pivot_world, vertices, moving_nodes, gesture: self.gesture_counter });
+    }
+
+    fn nearest_vertex(&self, env: &PanelEnv, drag: &DragState, view: &View, order: &[NodeId], delta: Vec2) -> Option<VertexHit> {
+        let targets = order.iter().copied()
+            .filter(|id| !drag.moving_nodes.contains(id))
+            .filter(|id| env.ctx.scene.active_in_hierarchy(*id))
+            .filter(|id| env.ctx.scene.node(*id).is_some_and(|n| n.component("cc.UITransform").is_some()))
+            .filter_map(|id| self.world_corners(env, id))
+            .flatten();
+        nearest_vertex_pair(&drag.vertices, targets, delta, drag.handle, VERTEX_SNAP_RADIUS as f64 / view.zoom as f64)
     }
 
     fn drag_command(&self, env: &PanelEnv, d: &DragState, now: Vec2, snap: bool, snap_step: f64) -> Option<Box<dyn Command>> {
@@ -484,13 +537,7 @@ impl ScenePanel {
             let snapf = |v: f64| if snap { (v / snap_step).round() * snap_step } else { v };
             match d.handle {
                 Handle::Free | Handle::AxisX | Handle::AxisY => {
-                    let mut w = dw;
-                    if d.handle == Handle::AxisX {
-                        w.y = 0.0;
-                    }
-                    if d.handle == Handle::AxisY {
-                        w.x = 0.0;
-                    }
+                    let w = constrained_delta(d.handle, dw);
                     let l = local(w);
                     let p = Vec3::new(snapf(pos.x + l.x), snapf(pos.y + l.y), pos.z);
                     cmds.push(Box::new(SetNodeField::new(*id, NodeField::Position(p))));
@@ -627,4 +674,83 @@ fn point_in_quad(p: Pos2, q: &[Pos2; 4]) -> bool {
         }
     }
     true
+}
+
+// Keep the correction in the same world-space axis as the gesture.
+fn constrained_delta(handle: Handle, delta: Vec2) -> Vec2 {
+    match handle {
+        Handle::AxisX => Vec2::new(delta.x, 0.0),
+        Handle::AxisY => Vec2::new(0.0, delta.y),
+        _ => delta,
+    }
+}
+
+struct VertexHit {
+    correction: Vec2,
+    target: Vec2,
+    snapped: Vec2,
+}
+
+/// Find the closest source/target pair after the proposed translation.
+/// Source vertices are immutable for the whole drag, avoiding accumulated corrections.
+fn nearest_vertex_pair(
+    sources: &[Vec2],
+    targets: impl IntoIterator<Item = Vec2>,
+    delta: Vec2,
+    handle: Handle,
+    radius: f64,
+) -> Option<VertexHit> {
+    let mut best = None;
+    let mut best_distance = radius * radius;
+    for target in targets {
+        for source in sources {
+            let predicted = Vec2::new(source.x + delta.x, source.y + delta.y);
+            let offset = Vec2::new(target.x - predicted.x, target.y - predicted.y);
+            let distance = offset.x * offset.x + offset.y * offset.y;
+            if !distance.is_finite() || distance > best_distance || (best.is_some() && distance == best_distance) {
+                continue;
+            }
+            let correction = constrained_delta(handle, offset);
+            best_distance = distance;
+            best = Some(VertexHit {
+                correction,
+                target,
+                snapped: Vec2::new(predicted.x + correction.x, predicted.y + correction.y),
+            });
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod vertex_snap_tests {
+    use super::*;
+
+    #[test]
+    fn chooses_nearest_pair_from_drag_start_vertices() {
+        let sources = [Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0)];
+        let hit = nearest_vertex_pair(
+            &sources,
+            [Vec2::new(28.0, 3.0), Vec2::new(31.0, 2.0)],
+            Vec2::new(20.0, 0.0), Handle::Free, 5.0,
+        ).unwrap();
+        assert_eq!((hit.correction.x, hit.correction.y), (1.0, 2.0));
+        assert_eq!((hit.snapped.x, hit.snapped.y), (31.0, 2.0));
+    }
+
+    #[test]
+    fn axis_snap_does_not_move_the_other_axis() {
+        let sources = [Vec2::new(0.0, 0.0)];
+        for (handle, expected) in [(Handle::AxisX, (3.0, 0.0)), (Handle::AxisY, (0.0, 4.0))] {
+            let hit = nearest_vertex_pair(&sources, [Vec2::new(3.0, 4.0)],
+                Vec2::new(0.0, 0.0), handle, 5.0).unwrap();
+            assert_eq!((hit.correction.x, hit.correction.y), expected);
+        }
+    }
+
+    #[test]
+    fn ignores_targets_outside_snap_radius() {
+        assert!(nearest_vertex_pair(&[Vec2::new(0.0, 0.0)], [Vec2::new(8.0, 0.0)],
+            Vec2::new(0.0, 0.0), Handle::Free, 5.0).is_none());
+    }
 }

@@ -10,14 +10,14 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Phase 1.2 nested prefab: `from_subtree` / `instantiate` / Create Prefab giữ link của prefab lồng. `refresh_nested` thay instance B trong file A, giữ override của A. `apply_prefab` ghi các host plain (một lượt), revert instance trong scene. Instance lồng nằm trong instance host đang revert thì không revert lần nữa. Prefab đang mở trong edit mode không bị ghi đè.
 - Phase 1.3: property lệch prefab được vẽ đậm (label vẽ hai lần) và có thanh nhỏ ở Active. Chuột phải: Apply property / Revert property. Không Apply cả cây. Root name/position/rotation/scale không tính là override.
 - Phase 1.4: Inspector của asset variant liệt kê override theo node / component / field (`list_overrides`). Revert một dòng gọi `revert_variant_override` (ghi lại file diff, refresh instance trong scene). Apply variant vẫn chỉ ghi `diff` (`PrefabVariant`), không ghi plain prefab.
-- Phase 2.1 bắt đầu: Vertex snapping (giữ V) trong Scene view khi kéo Move tool.
+- Phase 2.1 có implementation trên main: Vertex snapping (giữ V) trong Scene view khi kéo Move tool.
 - `cocos-shared/engine-features/README.md` vẫn là source of truth.
 - Workflow: push `main`. Chưa tag.
 
 ## Phiên này đã làm
 
-- Phase 2.1: Vertex snapping. Trong Scene panel, khi đang kéo Move (Free/Axis) và giữ phím V, chuột hút vào góc gần nhất của node khác có `cc.UITransform` (threshold ~24 px). Grid snap (Ctrl) bị tắt khi V đang giữ. Toolbar có chú thích "V: vertex snap".
-- Domain không đổi. Logic nằm trong presentation (`scene.rs` `nearest_vertex`).
+- Phase 2.1: khôi phục implementation còn thiếu trên HEAD cũ. Chụp world vertices khi bắt đầu gesture, tìm cặp vertex gần nhất trong 24 px, loại toàn bộ cây đang kéo và node inactive; fallback pivot cho node không có UITransform. Axis X/Y chỉ chỉnh đúng trục; Ctrl grid snap nhường V. Marker điểm hút, toolbar hint và 3 unit test hình học. Scene edit vẫn qua `execute_gesture`.
+- Domain không đổi. Logic nằm trong presentation (`scene.rs`: `world_corners`, `nearest_vertex`, `nearest_vertex_pair`, `constrained_delta`).
 
 ## Chưa kiểm chứng
 
@@ -26,11 +26,11 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Variant của host không được rewrite khi Apply B (chỉ file plain). Apply một property không sửa file prefab cha đang nhúng B; instance trong scene thì có, nếu giá trị còn bằng giá trị cũ.
 - Node thêm vào trong nested instance mà chính nó là prefab khác: link được giữ nếu id không bị đổi khi diff. Chưa thử trên UI.
 - Prefab edit mode đang mở chính là host: file không ghi; instance B trong cây đang sửa được revert. Save sau đó mới ghi A.
-- Vertex snap trên node không có UITransform (chỉ corner bounds) hoặc rotated nodes (corners theo affine, đúng).
+- Vertex snap: cần test UI node xoay, parent scale, multi-select, undo, zoom, axis và giữ/thả V. Đích không có UITransform bị loại; edge-only snap chưa triển khai. Không có Cargo/network trực tiếp trong phiên này; 3 test mới chưa chạy.
 
 ## Việc kế
 
-1. Tiếp Phase 2: 2.2 Pivot/Center, 2.3 Local/Global, 2.4 Camera bookmarks. Hoặc polish vertex snap (highlight điểm hút, snap pivot thay vì chuột).
+1. Nghiệm thu 2.1 (`cargo test --workspace`, UI/screenshot, undo; cân nhắc edge snap theo plan), sau đó 2.2 Pivot/Center, 2.3 Local/Global, 2.4 Camera bookmarks.
 2. Không đổi `EDITOR_PROGRAM`.
 3. Chưa tag release (Dashboard Download vẫn trống đến khi có tag `v*`).
 
@@ -47,6 +47,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — Đối chiếu HEAD: thêm code Vertex Snapping thực tế, marker và 3 unit test chưa chạy; không tag.
 
 - 2026-12-03 — Phase 2.1: Vertex snapping (giữ V) trong Scene view Move tool. Hút vào góc UITransform gần nhất.
 - 2026-12-03 — Phase 1.4 danh sách override của variant trên Inspector, Revert từng dòng.
