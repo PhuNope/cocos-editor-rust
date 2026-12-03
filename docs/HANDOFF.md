@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Chủ repo yêu cầu mở rộng Engine import thư viện JS/TS không phụ thuộc Node runtime và Editor build game đa nền tảng. Đã chốt roadmap Phase 4.0/E5 và Phase 8/E6, thêm [MODULE_AND_PLATFORM_BUILD_PLAN.md](MODULE_AND_PLATFORM_BUILD_PLAN.md), cập nhật Plan/Architecture/AGENTS. Chỉ tài liệu, chưa code hoặc test mới.
+
 - Phase 3.4/E2: Rust example sinh fixture bằng chính exporter 3.2/3.3, base + variant override, SceneAsset có Canvas/Camera, mixed Euler, UITransform, SpriteFrame, script E2Probe/E2Stats scalar/vec/array/nested/node/Prefab refs, flattened snapshot. Manifest v1 ghi cuối. Engine repo thêm standalone Chromium smoke runner build ESM và native deserialize/Details/instantiate; so sánh graph/value/reference và clone isolation. Không thêm dependency Rust, không đổi format lưu, không sửa engine core.
 
 - Phase 3.3: `scene_export/prefab.rs` PrefabCatalog resolve UUID trước, fallback URL, cache, cycle/depth guard cả variant/nested; validate topology, stale overrides, removed root/parents, ambiguous added IDs trước domain `apply_overrides`. Giữ nested snapshot đã materialize, không instantiate lại. Chung `export_graph` cho scene/prefab, `LinkPolicy` default Reject; native prefab có `cc.Prefab`, `cc.PrefabInfo`, `cc.CompPrefabInfo`, local stable fileId, không SceneGlobals. Build preflight tất cả native artifacts trước clear, report native_prefabs và warnings; giữ legacy assets/preview. 7 integration tests mới trong `tests/prefab_export.rs` chưa chạy.
@@ -65,6 +67,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+0. Thứ tự mới: nghiệm thu E2/3.4 → 4.0/E5 module pipeline → 4/E3 real preview → 5 asset import/meta/bundle → 8/E6 multi-platform build → 6/7. Đọc plan chi tiết; không claim hỗ trợ module/target trước smoke test thực tế. Node/npm chỉ ở host tooling; không nhúng Node vào game. Build game release không phải tag/release Editor.
+
 1. Nghiệm thu 3.2–3.4/E2: `cargo test --test scene_export`, `cargo test --test prefab_export`, `cargo test --workspace`, Build UI, sinh fixture bằng example và chạy engine `npm run test:editor-export -- ../engine-smoke-fixtures` ([engine smoke docs](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/EDITOR_EXPORT_SMOKE.md)); sửa lỗi thực tế trước Phase 4. Nghiệm thu 2.1–2.4 vẫn pending (edge-only snap thiếu).
 2. Không đổi `EDITOR_PROGRAM`.
 3. Chưa tag release (Dashboard Download vẫn trống đến khi có tag `v*`).
@@ -82,6 +86,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — Roadmap theo yêu cầu chủ repo: JS/TS module compatibility và multi-platform game build; docs-only, chưa triển khai, không tag.
 
 - 2026-12-03 — Phase 3.4/E2: fixture generator + cross-repo engine smoke harness; chưa chạy end-to-end, không tag.
 

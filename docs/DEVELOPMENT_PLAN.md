@@ -4,7 +4,7 @@ Ngày: 2026-12-03. Đây là plan đi tiếp. Nhật ký feature đã làm nằm
 
 ## Mục tiêu
 
-Editor desktop kiểu Cocos Creator 3.8, viết bằng Rust (`eframe` / `egui`), dùng thực tế để mở project, sửa scene/prefab, đọc script TypeScript và build web preview. Game logic không được viết lại bằng Rust. Engine runtime vẫn là TypeScript (`cc-engine-custom`).
+Editor desktop kiểu Cocos Creator 3.8, viết bằng Rust (`eframe` / `egui`), dùng thực tế để mở project, sửa scene/prefab, đọc script TypeScript, import thư viện JS/TS không phụ thuộc Node.js runtime và build game đa nền tảng (Web, desktop, mobile, mini-game theo capability). Game logic không được viết lại bằng Rust. Engine runtime vẫn là TypeScript (`cc-engine-custom`).
 
 Lấy cảm hứng từ Cocos Creator 3.8 và Unity Editor. Không sao chép asset, tên sản phẩm hay UI có bản quyền.
 
@@ -18,7 +18,7 @@ Người dùng cuối không clone repo này trước. Họ tải Dashboard. Das
 - "Git mới nhất" là clone nhánh `main` của repo này. Binary dev vẫn là `target/release/cocos_editor_rs`. Không thêm installer vào repo editor.
 - Folder custom là đường dẫn user đã có, trỏ tới exe hoặc tới checkout có `target/{release,debug}`.
 
-Phase 1–7 bên dưới không đổi thứ tự. Việc cài editor là việc của Dashboard.
+Phase 1–7 giữ số hiệu; bổ sung 4.0 (module pipeline) và Phase 8 (multi-platform game build). Việc cài editor là việc của Dashboard; build game không phải build/release Editor.
 
 ## Nguyên tắc (không phá)
 
@@ -37,11 +37,11 @@ Phase 1–7 bên dưới không đổi thứ tự. Việc cài editor là việc
 
 Dock layout, Hierarchy, Scene view 2D, Inspector, Assets, Console, History, Build, Extension Manager, undo/redo, prefab + prefab variant, ScriptableObject, import `@ccclass` / `@property`, editor API TypeScript, web build/preview (vẽ scene, chưa chạy script), hot reload script 2 giây, settings/shortcuts, editor-only folders.
 
-Giới hạn đã chốt: Scene view chỉ 2D; preview chưa execute script; scene nội bộ là JSON của editor, chưa xuất `.scene` Cocos. Chưa có GitHub Release nào để Dashboard tải.
+Giới hạn đã chốt: Scene view chỉ 2D; preview chưa execute script; scene nội bộ là JSON của editor, native scene/prefab exporter đã có implementation opt-in nhưng chưa nghiệm thu runtime; build game hiện mới có pipeline web legacy. Chưa có GitHub Release nào để Dashboard tải.
 
 ## Thứ tự làm
 
-Làm hết phase trước rồi mới sang phase sau, trừ khi một task bị chặn bởi repo khác (ghi rõ trong HANDOFF).
+Thứ tự ưu tiên mới: nghiệm thu Phase 3/E2 → 4.0/E5 module pipeline → 4/E3 real preview → 5 (asset import/meta/bundle là dependency của build thật) → 8/E6 multi-platform game build → 6 → 7. Giữ số phase cũ để không gãy handoff; có thể làm độc lập khi task bị chặn, ghi rõ trong HANDOFF. Chi tiết chung Editor/Engine: [MODULE_AND_PLATFORM_BUILD_PLAN.md](MODULE_AND_PLATFORM_BUILD_PLAN.md).
 
 ### Phase 1 — Prefab dùng được như Unity
 
@@ -82,10 +82,11 @@ Editor giữ format nội bộ để undo/diff. Thêm adapter xuất, không đ�
 
 ### Phase 4 — Preview chạy script
 
-Phụ thuộc phase engine E3 (entry preview). Editor không nhúng compiler TypeScript.
+Phụ thuộc phase engine E3 (entry preview) và E5 (module pipeline). Editor Rust điều phối external JS/TS toolchain, không tự viết compiler/bundler. Phase 4.0 là prerequisite cho 4.1.
 
 | # | Việc | Xong khi |
 |---|---|---|
+| 4.0 | Project JS/TS module pipeline (Engine E5) | Resolve local/npm ESM, CommonJS, `.mjs`, `.cjs`, TS và dependency transitively; một pipeline bundle chạy thật cho Preview và Build. Package lock, target diagnostics, không phụ thuộc Node runtime. Xem plan chi tiết. |
 | 4.1 | Preview trỏ vào engine đã build | Game panel / Browser mở bản preview có `cc` thật, không chỉ canvas vẽ lại scene. |
 | 4.2 | Pause / Step | Toolbar Game: pause dừng `director.tick`, step một frame. Trạng thái không nằm trong panel khác. |
 | 4.3 | Hot reload khi preview | Đổi script → rebuild nhẹ hoặc reload trang; nếu chưa làm được thì HANDOFF ghi "chưa", không giả vờ xong. |
@@ -95,6 +96,7 @@ Phụ thuộc phase engine E3 (entry preview). Editor không nhúng compiler Typ
 | # | Việc | Xong khi |
 |---|---|---|
 | 5.1 | `.meta` theo loại asset | Ảnh, script, scene có importer settings. Sửa meta là command hoặc file write có undo nếu đang là text editor. |
+| 5.1b | Runtime asset import + bundle | Map UUID/sub-asset, dependency graph, import artifact, scene list và bundle manifest; engine load thật với asset dependencies. Cần trước Phase 8 release game. |
 | 5.2 | Labels | Gán/lọc label trong Assets. Lưu trong meta, không trong scene. |
 | 5.3 | Favorites | Danh sách path/uuid trong project settings. |
 
@@ -113,12 +115,25 @@ Phụ thuộc phase engine E3 (entry preview). Editor không nhúng compiler Typ
 | 7.1 | Cửa sổ extension nổi | `@editorWindow` mở được viewport/OS window, không chỉ dock tab. |
 | 7.2 | Plugin runtime | Một trong hai: dylib hoặc WASM. Chọn một, ghi quyết định vào HANDOFF trước khi code. API vẫn là trait hiện có. |
 
+### Phase 8 — Multi-platform game build (Engine E6)
+
+Ưu tiên sau Phase 5, trước Phase 6/7. Chi tiết: [MODULE_AND_PLATFORM_BUILD_PLAN.md](MODULE_AND_PLATFORM_BUILD_PLAN.md). Mỗi target chỉ được gắn Supported sau build và chạy game thật; không coi template trong repo là bằng chứng đã hỗ trợ.
+
+| # | Việc | Xong khi |
+|---|---|---|
+| 8.1 | Build orchestration + target registry | BuildTarget/BuildProfile, capability + SDK preflight, common pipeline/ports, async progress/cancel/log, output staging, reports. |
+| 8.2 | Web desktop/mobile | Real engine + scripts + assets, release/minify, startup và HTTP smoke test. |
+| 8.3 | Windows/macOS/Linux | Native Cocos template + JSB/runtime adapter, CMake/toolchain, game executable/app bundle chạy thật trên target. |
+| 8.4 | Android / iOS | Android APK/AAB, iOS Xcode project/archive/IPA khi đủ signing; test device/emulator phù hợp. |
+| 8.5 | Mini-game / HarmonyOS | Audit wrapper/template và SDK thực tế; WeChat, ByteDance, Alipay, Xiaomi và HarmonyOS theo từng capability; không giả vờ hỗ trợ mọi platform. |
+| 8.6 | Release build quality | Target matrix, deterministic inputs, debug/release, incremental/cache, signing opt-in, diagnostics, package/install/run smoke, docs. Không tự publish store. |
+
 ## Ngoài phạm vi cho đến khi chủ repo đổi ý
 
 - Scene view 3D đầy đủ, terrain, particle editor.
 - Giải mã hoặc nhái `.ccc` của Cocos Creator.
 - Đưa game logic sang Rust.
-- Tag / release build.
+- Tạo tag hoặc phát hành binary Editor/Dashboard/Engine khi chủ repo chưa chốt. Build Debug/Release của **game project** nằm trong phạm vi Phase 8.
 - Tự viết trình cài. Cài editor là việc Dashboard (D0).
 
 ## Định nghĩa xong một việc

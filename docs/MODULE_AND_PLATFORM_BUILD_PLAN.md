@@ -1,0 +1,58 @@
+# Roadmap — JavaScript modules & multi-platform game build
+
+Status: **planned**, 2026-12-03. Owner requirements: game scripts can import CommonJS/MJS and other JS libraries not dependent on Node.js; Rust Editor can build a game project for multiple platforms. This is the cross-repo roadmap source of truth. Engine plan: [cc-engine-custom](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/DEVELOPMENT_PLAN.md). No feature has been implemented by this document.
+
+## 1. Baseline and scope
+
+Editor BuildOptions currently defaults to web and FsBuilder emits legacy HTML/preview plus optional native scene/prefab artifacts. E2 harness exists but runtime acceptance is pending. Engine has ccbuild and Cocos platform templates (Windows, Linux, macOS, Android, iOS, OHOS/HarmonyOS NEXT) and mini-game wrappers (WeChat, ByteDance, Alipay, Xiaomi). These files are starting points, not verified build targets. Do not require Cocos Creator GUI to ship a game; audit which existing Creator CLI/import tools, native external dependencies and licenses are available, then replace missing orchestration through documented adapters, not a new game engine.
+
+## 2. Phase 4.0 / E5 — Project JS/TS library support
+
+Goal: developers import ordinary portable JS/TS packages without manually converting CommonJS to ESM or copying source into engine. Both local files and package dependencies, including transitive dependencies, are supported through one resolver/bundler pipeline. Node.js may run npm, TS tooling, ccbuild and bundler **on the development host**; no requirement for Node, node_modules, require from Node, or native Node addons in a shipped game.
+
+| Task | Implementation plan | Acceptance |
+|---|---|---|
+| M1 | Project package manifest and lockfile, package manager port; npm first, audit pnpm/yarn lock/workspace support later; explicit install/update/remove, offline cache, dependency tree, version conflicts. Keep engine and game dependencies separate. | Restore reproducibly from lockfile, IDE types resolve; missing/invalid dependency diagnostic. No implicit package lifecycle scripts without explicit trust/approval. |
+| M2 | Shared module resolver: relative paths, db:// aliases, bare package names/subpaths, .js/.mjs/.cjs/.ts/.mts/.cts, JSON, package.json type/main/module/browser, exports/imports conditions, package self refs and transitive dependencies. Resolve conditional exports per target and import/require semantics, respect encapsulation. | Local and npm fixtures with ESM/CJS dual package, re-export, subpath, nested dependency, cycle and singleton identity. |
+| M3 | Select a maintained JS bundler/transpiler after a spike (Rollup + CommonJS/node-resolve or esbuild are candidates, not chosen yet). Preserve Cocos decorators/metadata, stable script class IDs, existing directives/interface transforms, side effects, source maps, TS declarations/type checking. Use explicit adapter port and versioned build contract, not regex as a general module compiler. | ESM default/named import, CommonJS module.exports/exports/require (static), CJS↔ESM interop, JSON, UMD/IIFE via explicit wrapper/adapter, dynamic import chunks and circular dependencies. Test package side effects and initialization order; avoid duplicate cc runtime. |
+| M4 | Target module output: ESM for modern Web when compatible; SystemJS or bundled script/loader for targets that need it (verify native JSB and mini-game constraints). Resolve static require at build time or provide bundled module registry, not Node require. Dynamic require with finite set via explicit mapping; unknown runtime paths, unsupported TLA or dynamic loading must diagnose. | Same library fixture executes in real preview and packaged game with identical results. No runtime Node installation. |
+| M5 | Capability analysis for Node builtins (node:fs, fs, net, child_process etc.), native .node addons, platform globals and unsupported APIs; fail with dependency path/import/target and remediation. Optional explicitly approved portable polyfills only where semantics match; never silently fake fs/net. Browser/DOM/Worker/WebAssembly/network/crypto/Canvas APIs are target capabilities, not universally available. | Negative fixtures rejected before packaging; conditional browser exports and legitimate target-safe branches allowed; test reachable dependency graph, not blanket rejection of package names. |
+| M6 | Build/Preview integration and tests, watch/incremental cache keyed by source+lock+target+engine/toolchain, source maps and package licenses/attribution. IDE TS aliases/types share resolution policy. | Real E2-derived scene with registered scripts using local .mjs/.cjs and pure JS package (e.g. lodash-es, gl-matrix, dayjs; exact test versions lock later). Both preview and release game run the same assertions. |
+
+Compatibility goal is broad portable libraries, not a promise that every npm package works unchanged on every platform. Packages requiring Node-only APIs or platform APIs absent on a target must fail or use an explicit supported adapter. UMD/IIFE globals, computed require, eval, top-level await and native JS engine feature levels require target-specific evaluation. Do not add hidden Node runtime or silently discard imports.
+
+## 3. Phase 8 / E6 — Game build architecture
+
+Planned dependency flow:
+
+Presentation Build Panel -> Application BuildService/BuildJob -> Build ports -> Infrastructure adapters.
+Common pipeline: validate project/target/SDK -> resolve modules -> import assets + build bundles -> export scenes/prefabs -> build/select engine runtime -> bundle scripts -> target package/sign -> verify -> commit staged output/report.
+Stage ordering may be refined after spike (e.g. class registration before deserialize); all targets share scene/asset/module pipeline and use target-specific packaging only.
+
+Proposed ports (names not final): ModuleBundler, AssetImporter, EngineBuildPort, TargetPackager, ToolchainProbe, BuildExecutor. BuildTarget registry describes host/architecture, engine features, module format, graphics/API capability, SDK versions, output types. BuildProfile stores target, architecture/ABI, scene list/start scene, debug/release, defines, feature flags, resolution/orientation, app/package ID, version/build number, asset bundle/compression and signing reference. Migrate existing web BuildOptions without breaking preview. Use data-driven capability profiles and adapters, no target-specific branching in egui panels. No OS/SDK I/O in domain. External processes use argument arrays, bounded logs, async worker, cancellation, progress events; avoid shell injection, secrets in logs, and blocking UI. Per-target output/staging and atomic promotion where supported; failed preflight or package does not delete last good build. Record toolchain/engine/dependency fingerprints, warnings/errors and artifacts in BuildReport. Do not add credentials to source.
+
+## 4. Target matrix (planned, none newly verified)
+
+| Order | Target | Deliverable | Host / toolchain gate |
+|---|---|---|---|
+| 8.2 | Web desktop + mobile browser | HTML/JS/CSS/assets, deployable folder/zip | Node host tools, HTTP(S), browser runtime capability; WebGL/WASM as needed |
+| 8.3 | Windows x64 (ARM64 after audit) | Native .exe + runtime/resources, optional package | Windows SDK/CMake/native compiler, matching JSB/external deps |
+| 8.3 | Linux x64 (ARM64 after audit) | Native executable + resources, optional package | Linux CMake/compiler, graphics/system libraries |
+| 8.3 | macOS arm64/x64 | .app, optional universal/.dmg after audit | macOS/Xcode/SDK, signing/notarization when needed |
+| 8.4 | Android arm64-v8a + supported ABIs | Gradle project, APK debug, signed AAB/APK release | JDK/Android SDK/NDK/Gradle/CMake, version/ABI pinning, keystore reference |
+| 8.4 | iOS/iPadOS | Xcode project, device/simulator build, .xcarchive/.ipa with signing | macOS/Xcode/SDK, provisioning/certificates for distribution |
+| 8.5 | WeChat, ByteDance, Alipay, Xiaomi mini-game | Platform project directory/zip for official developer tools | Audit each wrapper, package size limits, platform APIs and SDK; no Node runtime |
+| 8.5 | HarmonyOS / HarmonyOS NEXT | Platform project, HAP where supported | Audit corresponding engine template/native deps/DevEco SDK, signing |
+| Later | Other targets (XR/consoles/store variants) | Only after capability, SDK and licensing audit | Explicit scope approval and verified target access |
+
+Ordering is proposed: Web first establishes the common real game pipeline, then native desktop, mobile, mini-game/HarmonyOS. Target selection is independent of Editor host; only enable Build when available host toolchain supports it, otherwise offer project export where feasible or explicit remote/CI builder in a later milestone. No guarantee Windows can locally build signed iOS/macOS. No store upload/publish or automatic signing credential acquisition.
+
+## 5. Acceptance / roadmap order
+
+1. Finish actual Phase 3.4/E2 acceptance; fix Rust compile, native deserialize/instantiate, class and asset refs.
+2. 4.0/E5 M1–M6; module pipeline baseline before 4.1; final real runtime parity jointly with 4/E3.
+3. 4/E3 real preview, pause/step/hot reload; legacy fallback explicit until smoke pass.
+4. 5 asset import/meta/UUID/bundle and actual asset-manager load; then Phase 8/E6 packaging. Animation/extension Phase 6/7 follows multi-platform priority, old numbering retained.
+5. Each target: clean reproducible build; launch on real target or appropriate emulator; scene renders, JS/TS portable library executes, prefab/script/asset refs work, input/audio/platform paths verified as applicable; Debug/Release, source maps and signing behavior tested. Mark Supported only after acceptance; otherwise Planned/Experimental/Blocked with reason. CI matrix by host and SDK, no release of editor binaries or store publish without owner approval.
+
+Security: package install requires user-selected dependencies; lock versions, opt-in lifecycle scripts, audit licenses and vulnerabilities; keep signing keys in host secret store or user-provided path, redact logs. Do not run untrusted editor extensions as part of game dependency resolution. Editor's own distribution/release is separate from building the user's game in Release mode. No change to Dashboard launch contract; future SDK manager integration can be proposed separately if needed.

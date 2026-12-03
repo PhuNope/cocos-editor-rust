@@ -11,6 +11,11 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
   reads TypeScript scripts (`@ccclass` / `@property`) and never re-implements game logic.
 - Add **ScriptableObject (like Unity)** and bring in **Unity editor features**.
 
+## Planned scope update — 2026-12-03
+- [ ] Phase 4.0 / Engine E5: project JS/TS module pipeline, ESM/CommonJS/MJS/CJS and browser-safe npm dependencies; no Node runtime requirement.
+- [ ] Phase 8 / Engine E6: real multi-platform game builds (Web, desktop, mobile, selected mini-game/HarmonyOS targets), target profiles, toolchain checks and packaging.
+- Detailed roadmap: [docs/MODULE_AND_PLATFORM_BUILD_PLAN.md](docs/MODULE_AND_PLATFORM_BUILD_PLAN.md). Execution priority: E2 acceptance, module pipeline, real preview, asset import, platform build, then animation/extensions. This is plan-only; no new implementation or acceptance yet.
+
 ## Architecture rules (don't break these)
 - Layers, dependencies point inwards: `domain` (pure data) ← `application` (commands/undo,
   selection, messages, use cases, ports) ← `infrastructure` (files, manifests, TS reader)
