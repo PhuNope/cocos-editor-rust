@@ -63,7 +63,7 @@ Test: mở rộng `tests/editor_flow.rs`. Drop/UI thì thêm case trong `tests/u
 | # | Việc | Xong khi |
 |---|---|---|
 | 2.1 | Vertex snapping (giữ `V`) | Kéo handle hút vào vertex/cạnh gần nhất của sprite khác. Undo một bước. Đã thêm code 2026-12-03: giữ V hút cặp vertex UITransform gần nhất (24 px), giữ trục X/Y, đánh dấu điểm hút; test hình học đã thêm nhưng chưa chạy. Cạnh (edge-only) chưa hỗ trợ; cần nghiệm thu Undo/UI. |
-| 2.2 | Pivot / Center | Toggle trên toolbar scene. Gizmo xoay quanh pivot hoặc tâm bounds. |
+| 2.2 | Pivot / Center | Đã thêm code 2026-12-03: toolbar Pivot/Center, tâm world bounds của selection/subtree, Rotate/Scale cập nhật position + TRS cùng gesture. Rect giữ hành vi cũ. 4 test hình học chưa chạy; cần nghiệm thu UI, multi-select, undo. Multi-node dưới parent non-uniform scale có giới hạn TRS/shear. |
 | 2.3 | Local / Global | Move/Rotate/Scale theo local của node hoặc trục scene. |
 | 2.4 | Camera bookmarks | Lưu/nhảy pan+zoom, theo project (`settings/project.json` hoặc store), không hard-code trong UI. |
 

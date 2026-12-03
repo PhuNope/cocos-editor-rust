@@ -40,6 +40,13 @@ enum Handle {
     Corner(f64, f64),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PivotMode {
+    #[default]
+    Pivot,
+    Center,
+}
+
 const VERTEX_SNAP_RADIUS: f32 = 24.0;
 
 struct DragState {
@@ -57,6 +64,7 @@ pub struct ScenePanel {
     pan: egui::Vec2,
     zoom: f32,
     tool: Tool,
+    pivot_mode: PivotMode,
     drag: Option<DragState>,
     box_select: Option<Pos2>,
     initialized: bool,
@@ -68,7 +76,7 @@ pub struct ScenePanel {
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, hidden_gizmos: Default::default() }
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, hidden_gizmos: Default::default() }
     }
 }
 
@@ -162,7 +170,13 @@ impl Panel for ScenePanel {
                 painter.add(egui::Shape::closed_line(c.to_vec(), Stroke::new(1.5, pal.focus)));
             }
         }
-        let gizmo_at = roots.first().map(|r| view.to_screen(env.ctx.scene.world_affine(*r).apply(Vec2::new(0.0, 0.0))));
+        // Hold the gesture origin during rotation/scale instead of recomputing
+        // it from changing axis-aligned bounds.
+        let origin = self.drag.as_ref()
+            .filter(|d| matches!(d.handle, Handle::Rotate | Handle::ScaleX | Handle::ScaleY | Handle::ScaleXY))
+            .map(|d| d.pivot_world)
+            .or_else(|| self.selection_origin(env, &roots));
+        let gizmo_at = origin.filter(|_| !roots.is_empty()).map(|p| view.to_screen(p));
         if let Some(g) = gizmo_at {
             self.draw_gizmo(&painter, g, env, roots[0], &view);
         }
@@ -195,12 +209,18 @@ impl ScenePanel {
     fn toolbar(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
         ui.horizontal(|ui| {
             for (t, icon, tip, _) in Tool::ALL {
-                if ui.selectable_label(self.tool == t, icon).on_hover_text(tip).clicked() {
+                if ui.add_enabled(self.drag.is_none(), egui::Button::selectable(self.tool == t, icon)).on_hover_text(tip).clicked() {
                     self.tool = t;
                 }
             }
             ui.separator();
             ui.label(egui::RichText::new("2D").strong());
+            ui.add_enabled_ui(self.drag.is_none() && self.tool != Tool::Rect, |ui| {
+                ui.selectable_value(&mut self.pivot_mode, PivotMode::Pivot, "Pivot")
+                    .on_hover_text("Use the first selected root's transform origin");
+                ui.selectable_value(&mut self.pivot_mode, PivotMode::Center, "Center")
+                    .on_hover_text("Use the center of the selection's world bounds");
+            });
             ui.checkbox(&mut self.show_grid, "Grid");
             if self.tool == Tool::Move {
                 ui.label(egui::RichText::new("V: vertex snap").small().weak())
@@ -234,7 +254,7 @@ impl ScenePanel {
                 self.zoom = 1.0;
             }
         });
-        if env.focused && !ui.ctx().egui_wants_keyboard_input() {
+        if self.drag.is_none() && env.focused && !ui.ctx().egui_wants_keyboard_input() {
             for (t, _, _, key) in Tool::ALL {
                 if ui.input(|i| i.key_pressed(key) && i.modifiers.is_none()) {
                     self.tool = t;
@@ -296,6 +316,32 @@ impl ScenePanel {
         let y0 = -anchor.y * size.y;
         let pts = [Vec2::new(x0, y0), Vec2::new(x0 + size.x, y0), Vec2::new(x0 + size.x, y0 + size.y), Vec2::new(x0, y0 + size.y)];
         Some(pts.map(|p| world.apply(p)))
+    }
+
+    /// Bounds include active UITransform descendants; a root without geometry
+    /// contributes its transform origin instead.
+    fn selection_origin(&self, env: &PanelEnv, roots: &[NodeId]) -> Option<Vec2> {
+        let first = *roots.first()?;
+        let pivot = env.ctx.scene.world_affine(first).apply(Vec2::new(0.0, 0.0));
+        if self.pivot_mode == PivotMode::Pivot || self.tool == Tool::Rect {
+            return Some(pivot);
+        }
+        let mut points = Vec::new();
+        for root in roots {
+            let before = points.len();
+            for id in env.ctx.scene.descendants(*root) {
+                if env.ctx.scene.active_in_hierarchy(id)
+                    && env.ctx.scene.node(id).is_some_and(|n| n.component("cc.UITransform").is_some())
+                    && let Some(corners) = self.world_corners(env, id)
+                {
+                    points.extend(corners);
+                }
+            }
+            if points.len() == before {
+                points.push(env.ctx.scene.world_affine(*root).apply(Vec2::new(0.0, 0.0)));
+            }
+        }
+        bounds_center(points).or(Some(pivot))
     }
 
     fn draw_gizmo(&self, painter: &egui::Painter, g: Pos2, env: &PanelEnv, root: NodeId, view: &View) {
@@ -499,7 +545,7 @@ impl ScenePanel {
         if nodes.is_empty() {
             return;
         }
-        let pivot_world = env.ctx.scene.world_affine(nodes[0].0).apply(Vec2::new(0.0, 0.0));
+        let Some(pivot_world) = self.selection_origin(env, &roots) else { return };
         self.gesture_counter += 1;
         let moving_nodes: std::collections::BTreeSet<NodeId> = roots.iter()
             .flat_map(|id| std::iter::once(*id).chain(env.ctx.scene.descendants(*id)))
@@ -531,7 +577,9 @@ impl ScenePanel {
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
         for (id, pos, rot, scale, ut) in &d.nodes {
             let parent = env.ctx.scene.node(*id).and_then(|n| n.parent).unwrap_or(env.ctx.scene.root);
-            let inv = env.ctx.scene.world_affine(parent).inverse().unwrap_or(Affine2::IDENTITY);
+            let parent_world = env.ctx.scene.world_affine(parent);
+            // Singular parent transforms cannot be converted into local coordinates.
+            let Some(inv) = parent_world.inverse() else { continue };
             // Direction only: drop the translation part.
             let local = |v: Vec2| Vec2::new(inv.a * v.x + inv.c * v.y, inv.b * v.x + inv.d * v.y);
             let snapf = |v: f64| if snap { (v / snap_step).round() * snap_step } else { v };
@@ -545,24 +593,45 @@ impl ScenePanel {
                 Handle::Rotate => {
                     let a0 = (d.start_world.y - d.pivot_world.y).atan2(d.start_world.x - d.pivot_world.x);
                     let a1 = (now.y - d.pivot_world.y).atan2(now.x - d.pivot_world.x);
-                    let mut r = rot.z + (a1 - a0).to_degrees();
+                    let mut delta = (a1 - a0).to_degrees();
                     if snap {
-                        r = (r / 15.0).round() * 15.0;
+                        delta = (delta / 15.0).round() * 15.0;
                     }
-                    cmds.push(Box::new(SetNodeField::new(*id, NodeField::Rotation(Vec3::new(rot.x, rot.y, r)))));
+                    // Reflections invert the sense of rotation in parent space.
+                    let local_delta = if parent_world.a * parent_world.d - parent_world.b * parent_world.c < 0.0 {
+                        -delta
+                    } else {
+                        delta
+                    };
+                    let start = Vec2::new(pos.x, pos.y);
+                    let next = if d.nodes.len() == 1 {
+                        rotate_about(start, inv.apply(d.pivot_world), local_delta)
+                    } else {
+                        inv.apply(rotate_about(parent_world.apply(start), d.pivot_world, delta))
+                    };
+                    cmds.push(Box::new(SetNodeField::new(*id, NodeField::Position(Vec3::new(next.x, next.y, pos.z)))));
+                    cmds.push(Box::new(SetNodeField::new(*id, NodeField::Rotation(Vec3::new(rot.x, rot.y, rot.z + local_delta)))));
                 }
                 Handle::ScaleX | Handle::ScaleY | Handle::ScaleXY => {
                     let k = 1.0 / (70.0 / self.zoom as f64);
                     let fx = 1.0 + dw.x * k;
                     let fy = 1.0 + dw.y * k;
-                    let s = match d.handle {
-                        Handle::ScaleX => Vec3::new(scale.x * fx, scale.y, scale.z),
-                        Handle::ScaleY => Vec3::new(scale.x, scale.y * fy, scale.z),
+                    let factors = match d.handle {
+                        Handle::ScaleX => Vec2::new(fx, 1.0),
+                        Handle::ScaleY => Vec2::new(1.0, fy),
                         _ => {
-                            let f = 1.0 + (dw.x + dw.y) * 0.5 * k;
-                            Vec3::new(scale.x * f, scale.y * f, scale.z)
+                            let factor = 1.0 + (dw.x + dw.y) * 0.5 * k;
+                            Vec2::new(factor, factor)
                         }
                     };
+                    let start = Vec2::new(pos.x, pos.y);
+                    let next = if d.nodes.len() == 1 {
+                        scale_about_local_axes(start, inv.apply(d.pivot_world), rot.z, factors)
+                    } else {
+                        inv.apply(scale_about(parent_world.apply(start), d.pivot_world, factors))
+                    };
+                    let s = Vec3::new(scale.x * factors.x, scale.y * factors.y, scale.z);
+                    cmds.push(Box::new(SetNodeField::new(*id, NodeField::Position(Vec3::new(next.x, next.y, pos.z)))));
                     cmds.push(Box::new(SetNodeField::new(*id, NodeField::Scale(s))));
                 }
                 Handle::Corner(sx, sy) => {
@@ -752,5 +821,75 @@ mod vertex_snap_tests {
     fn ignores_targets_outside_snap_radius() {
         assert!(nearest_vertex_pair(&[Vec2::new(0.0, 0.0)], [Vec2::new(8.0, 0.0)],
             Vec2::new(0.0, 0.0), Handle::Free, 5.0).is_none());
+    }
+}
+
+/// Center of an axis-aligned world bounding box, not the mean of node origins.
+fn bounds_center(points: impl IntoIterator<Item = Vec2>) -> Option<Vec2> {
+    let mut points = points.into_iter().filter(|p| p.x.is_finite() && p.y.is_finite());
+    let first = points.next()?;
+    let (min, max) = points.fold((first, first), |(min, max), p| (
+        Vec2::new(min.x.min(p.x), min.y.min(p.y)),
+        Vec2::new(max.x.max(p.x), max.y.max(p.y)),
+    ));
+    Some(Vec2::new(min.x * 0.5 + max.x * 0.5, min.y * 0.5 + max.y * 0.5))
+}
+
+fn rotate_about(point: Vec2, center: Vec2, degrees: f64) -> Vec2 {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let x = point.x - center.x;
+    let y = point.y - center.y;
+    Vec2::new(center.x + cos * x - sin * y, center.y + sin * x + cos * y)
+}
+
+fn scale_about(point: Vec2, center: Vec2, factors: Vec2) -> Vec2 {
+    Vec2::new(center.x + (point.x - center.x) * factors.x,
+              center.y + (point.y - center.y) * factors.y)
+}
+
+/// Local TRS scale preserves the chosen center in the node's rotated axes.
+fn scale_about_local_axes(point: Vec2, center: Vec2, degrees: f64, factors: Vec2) -> Vec2 {
+    let unrotated = rotate_about(point, center, -degrees);
+    rotate_about(scale_about(unrotated, center, factors), center, degrees)
+}
+
+#[cfg(test)]
+mod pivot_center_tests {
+    use super::*;
+
+    fn close(actual: Vec2, expected: Vec2) {
+        assert!((actual.x - expected.x).abs() < 1e-8, "x: {:?}", actual);
+        assert!((actual.y - expected.y).abs() < 1e-8, "y: {:?}", actual);
+    }
+
+    #[test]
+    fn center_is_bounds_midpoint_not_average() {
+        assert_eq!(bounds_center([]), None);
+        assert_eq!(bounds_center([Vec2::new(-2.0, 2.0), Vec2::new(10.0, 6.0), Vec2::new(10.0, 6.0)]),
+                   Some(Vec2::new(4.0, 4.0)));
+    }
+
+    #[test]
+    fn rotate_group_preserves_distance_and_pivot() {
+        let center = Vec2::new(5.0, 2.0);
+        close(rotate_about(Vec2::new(9.0, 2.0), center, 90.0), Vec2::new(5.0, 6.0));
+        close(rotate_about(center, center, 90.0), center);
+    }
+
+    #[test]
+    fn group_scale_moves_origins_around_center() {
+        let center = Vec2::new(5.0, 2.0);
+        close(scale_about(Vec2::new(9.0, 5.0), center, Vec2::new(2.0, 1.0)), Vec2::new(13.0, 5.0));
+        close(scale_about(center, center, Vec2::new(2.0, 1.0)), center);
+    }
+
+    #[test]
+    fn rotated_off_anchor_scale_keeps_center_fixed() {
+        let center = Vec2::new(3.0, 8.0);
+        let origin = Vec2::new(3.0, 4.0);
+        let next = scale_about_local_axes(origin, center, 90.0, Vec2::new(2.0, 1.0));
+        close(next, Vec2::new(3.0, 0.0));
+        let scaled_center = Affine2::from_trs(next, 90.0, Vec2::new(2.0, 1.0)).apply(Vec2::new(4.0, 0.0));
+        close(scaled_center, center);
     }
 }
