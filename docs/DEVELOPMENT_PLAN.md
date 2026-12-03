@@ -78,7 +78,7 @@ Editor giữ format nội bộ để undo/diff. Thêm adapter xuất, không đ�
 | 3.1 | Đặc tả lệch format | [SCENE_FORMAT_MAPPING.md](SCENE_FORMAT_MAPPING.md), `data/export/cocos38-mapping.json`, `tests/fixtures/cocos38/`, `tools/check-scene-format.mjs` | Đã đối chiếu 2026-12-03: 5 fixture thật, 51 object, 8 component / 59 property, 82 reference; static check pass. Chưa có exporter/engine load. |
 | 3.2 | Export `.scene` | `infrastructure/scene_export/`, Build opt-in | Đã thêm adapter 2026-12-03: strict two-pass, 8 builtin, registry class/asset, typed values, globals, diagnostic, `scenes/current.cocos.scene`. 6 test chưa chạy. Engine load E2 vẫn pending. |
 | 3.3 | Export `.prefab` | `scene_export/prefab.rs`, Build opt-in | Đã thêm 2026-12-03: plain native prefab, resolve variant chain, explicit flatten nested/scene snapshots, dependency/override validation, file IDs + prefab metadata; 7 test chưa chạy. Chưa native instance inheritance/byte compatibility. |
-| 3.4 | Round-trip tối thiểu | `tests/editor_flow.rs` | Export rồi đọc lại ra cùng cây node (id có thể đổi; hierarchy + property thì không). |
+| 3.4 | Round-trip tối thiểu | `examples/export_runtime_fixtures.rs`, engine `scripts/editor-export-smoke/` | Đã thêm harness 2026-12-03. Export thật từ Rust -> Cocos ESM deserialize/Details/instantiate -> assert hierarchy/TRS/props/refs. Chưa chạy end-to-end; import/bundle và reverse importer chưa có. |
 
 ### Phase 4 — Preview chạy script
 

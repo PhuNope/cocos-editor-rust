@@ -137,3 +137,15 @@ Common encoder reserves graph indices for nodes/components, writes cc.Prefab at 
 Strict preflight rejects ambiguous added-node IDs rather than using the domain's renumbering without Value::Node remap, duplicate graph IDs, missing/removed parents, stale component overrides, dangling values, unsupported fields/classes/assets. Existing editor-side remapping may have produced stale references before export; if an old ID still identifies a different existing node this cannot be detected by export alone. Correct editor-side clone/variant remapping separately. Nonempty tags warn. Flattened prefab fileId format, actual engine deserialize/instantiate and runtime registration are unverified. No byte-compatibility claim.
 
 Run `cargo test --test prefab_export` (7 tests: native metadata/root TRS/forward reference, variant chain/explicit policy, nested snapshot, missing dependency/cycle/stale override, added ID collision, scene instance flatten, build preflight/legacy preview). Not run in this session (Cargo/Rustc missing, direct GitHub DNS failure). Next: Phase 3.4/E2 actual engine load and instantiate, graph/value comparison, fix incompatibilities. No engine source changes.
+
+## Phase 3.4 / Engine E2 acceptance harness
+
+The Rust example generates native artifacts using the actual production exporter, not copied reference tables. Manifest v1 is written last. It exports a minimal scene with Canvas forward camera ref, mixed-axis TRS, SpriteFrame, script scalars/Vec3/nested/array/node and prefab refs, a materialized scene instance, a base prefab, and a flattened variant with transform and label overrides.
+
+```sh
+cargo run --example export_runtime_fixtures -- ../engine-smoke-fixtures
+# In sibling engine checkout, after npm install:
+npm run test:editor-export -- ../engine-smoke-fixtures
+```
+
+See [engine smoke documentation](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/EDITOR_EXPORT_SMOKE.md). The engine harness builds ESM using ccbuild and runs Chromium with actual deserialize, Details and instantiate. It validates deferred UUID types and assignments using an explicit in-memory fixture asset map; actual asset-manager import/bundle, texture pixels, director startup, script lifecycle and rendering remain untested. It asserts engine object graph rather than implementing a reverse editor importer. Status: harness implemented, actual Rust build/test, fixture generation, engine build and runtime execution NOT run in this session. Keep E2/3.4 acceptance open and fix failures before real preview.

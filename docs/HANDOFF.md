@@ -17,10 +17,13 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Phase 3.1: contract [SCENE_FORMAT_MAPPING.md](SCENE_FORMAT_MAPPING.md), inventory JSON và 5 fixture Cocos 3.8.8 thật từ engine HEAD 6f485e3c. Static check pass.
 - Phase 3.2: native scene exporter có implementation trong `infrastructure/scene_export/`; Build opt-in tạo `scenes/current.cocos.scene`, legacy preview giữ nguyên. Runtime load chưa nghiệm thu.
 - Phase 3.3: Prefab/Variant Exporter có implementation. Build opt-in `Export flattened prefabs` tạo `native-prefabs/<asset-relative-path>.prefab`, explicit flatten scene instances nếu bật cả native scene; nguồn không đổi.
+- Phase 3.4/E2: cross-repo harness có code, chưa chạy. `cargo run --example export_runtime_fixtures -- ../engine-smoke-fixtures`, sau đó ở engine `npm run test:editor-export -- ../engine-smoke-fixtures`.
 - `cocos-shared/engine-features/README.md` vẫn là source of truth.
 - Workflow: push `main`. Chưa tag.
 
 ## Phiên này đã làm
+
+- Phase 3.4/E2: Rust example sinh fixture bằng chính exporter 3.2/3.3, base + variant override, SceneAsset có Canvas/Camera, mixed Euler, UITransform, SpriteFrame, script E2Probe/E2Stats scalar/vec/array/nested/node/Prefab refs, flattened snapshot. Manifest v1 ghi cuối. Engine repo thêm standalone Chromium smoke runner build ESM và native deserialize/Details/instantiate; so sánh graph/value/reference và clone isolation. Không thêm dependency Rust, không đổi format lưu, không sửa engine core.
 
 - Phase 3.3: `scene_export/prefab.rs` PrefabCatalog resolve UUID trước, fallback URL, cache, cycle/depth guard cả variant/nested; validate topology, stale overrides, removed root/parents, ambiguous added IDs trước domain `apply_overrides`. Giữ nested snapshot đã materialize, không instantiate lại. Chung `export_graph` cho scene/prefab, `LinkPolicy` default Reject; native prefab có `cc.Prefab`, `cc.PrefabInfo`, `cc.CompPrefabInfo`, local stable fileId, không SceneGlobals. Build preflight tất cả native artifacts trước clear, report native_prefabs và warnings; giữ legacy assets/preview. 7 integration tests mới trong `tests/prefab_export.rs` chưa chạy.
 
@@ -38,6 +41,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Domain không đổi. Logic nằm trong presentation (`scene.rs`: `world_corners`, `nearest_vertex`, `nearest_vertex_pair`, `constrained_delta`).
 
 ## Chưa kiểm chứng
+
+- Phase 3.4/E2: sandbox có Node v22.16.0 và Chromium, không Cargo/Rustc, GitHub direct DNS lỗi; chưa chạy fixture generator, Cargo test, ccbuild hay browser smoke thực tế. Engine fork Jest setup thiếu tests/; dùng standalone runner. Deferred asset injection bằng SpriteFrame rỗng + Prefab fixture, chưa import texture/.meta/bundle, chưa init director/game/render/lifecycle. Round-trip chỉ export -> engine object graph assertions, chưa reverse importer. E2 acceptance chưa pass; không chuyển sang Phase 4 trước khi xử lý failure.
 
 - Phase 3.3: không có Cargo/Rustc và DNS GitHub trực tiếp lỗi; chưa compile/test/screenshot hoặc deserialize/instantiate engine. Flatten chỉ snapshot cuối cùng, không native nested instance/variant inheritance, không tự refresh snapshot nếu base thay đổi; không sửa nguồn. Variant added ID collision, duplicate node/component ID, stale override, thiếu/excluded dependency hoặc unresolved reference sẽ fail (không đoán remap). Existing domain copy/instantiate/remap có thể để Value::Node stale; exporter không thể phát hiện reference trỏ sai nhưng vẫn tồn tại. Cần test/correct editor-side remapping riêng. Build registry asset/class vẫn explicit; chưa import/bundle. Opt-in prefab export xử lý tất cả prefab trong runtime build walk, nên một asset lỗi làm fail preflight. Native prefab IDs/format chưa được Cocos xác nhận.
 
@@ -60,7 +65,7 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
-1. Nghiệm thu 3.2–3.3 (`cargo test --test scene_export`, `cargo test --test prefab_export`, `cargo test --workspace`, Build UI). Phase 3.4/E2: engine actual deserialize SceneAsset/Prefab + instantiate, resolve assets/classes, compare graph/props/refs; fix issues trước Phase 4. Nghiệm thu 2.1–2.4 vẫn pending (edge-only snap thiếu).
+1. Nghiệm thu 3.2–3.4/E2: `cargo test --test scene_export`, `cargo test --test prefab_export`, `cargo test --workspace`, Build UI, sinh fixture bằng example và chạy engine `npm run test:editor-export -- ../engine-smoke-fixtures` ([engine smoke docs](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/EDITOR_EXPORT_SMOKE.md)); sửa lỗi thực tế trước Phase 4. Nghiệm thu 2.1–2.4 vẫn pending (edge-only snap thiếu).
 2. Không đổi `EDITOR_PROGRAM`.
 3. Chưa tag release (Dashboard Download vẫn trống đến khi có tag `v*`).
 
@@ -77,6 +82,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — Phase 3.4/E2: fixture generator + cross-repo engine smoke harness; chưa chạy end-to-end, không tag.
 
 - 2026-12-03 — Phase 3.3: native prefab exporter, variant dependency validation, explicit snapshot flatten, Build opt-in + 7 integration tests chưa chạy. Không tag.
 
