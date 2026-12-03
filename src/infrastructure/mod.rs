@@ -10,3 +10,5 @@ pub mod programs;
 pub mod packages;
 pub mod scene_export;
 pub mod ts_scripts;
+
+pub mod semantic_metadata;

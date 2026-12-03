@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- S1/S1a Rust metadata adapter: domain/semantic.rs typed v3 recursive schemas, validation/candidate query; application SemanticMetadataSource port and infrastructure JSON reader (8 MiB). Five new tests in tests/semantic_metadata.rs, chưa compile/chạy do Cargo/Rustc absent. No integration into SchemaRegistry/Inspector/Build, TS code unchanged.
+
 - S1a generated bindings: strict semantic mode, binding-fields.cjs merges inherited @property/serialization fields, generate.cjs emits actual named constructor imports + managedBindings/hostSchemas, stable IDs and deterministic regenerate. 13/13 semantic/generator tests PASS incl actual shared codec roundtrip with fixture cc native stubs; 20/20 runtime regressions PASS. Runtime unchanged, Engine docs only.
 
 - S3/S3b inline object: exact registered class by-value schema/codec, nested managed/external refs, shared quota, preflight, callback order; transitive asset scope validates registered candidates even null/empty. Actual TS5.8.3 strict ES2015 compile + 20/20 Node tests PASS. Sync Engine; update fallback dts.
@@ -107,6 +109,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- G0: chạy cargo test --test semantic_metadata, cargo test --workspace trên toolchain hỗ trợ; validate actual strict generator artifact. Sau đó opt-in generation/freshness adapter, Build/Preview/Inspector wiring. Rust baseline chưa nghiệm thu. Không activate stale index hoặc coi managedEligible là runtime allowlist.
+
 - Typed Rust metadata consumer/port, opt-in Editor/Build integration and actual Cocos declarations/property options/module scope. Generator currently standalone CLI, named exports/bare/no-arg fields only, separate bootstrap; compile generated module before use. No Cargo/native acceptance. G0/E2/E7 open.
 
 - Generated metadata binding adapter (semantic index v3 + real constructors, inherited and @property field metadata), then typed Rust consumer and native E2/E7 integration. Explicit bindings still required; no actual AssetManager/native/Rust acceptance. Asset scope conservative across registered candidates. No tag.
@@ -152,6 +156,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — Rust semantic metadata consumer/port baseline, 5 integration tests added NOT run, no tag.
 
 - 2026-12-03 — S1a generated binding CLI baseline, 13 semantic/generator + 20 runtime tests pass; no native integration/tag.
 

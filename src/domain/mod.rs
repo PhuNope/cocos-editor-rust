@@ -12,3 +12,5 @@ pub use math::{Affine2, Color, Vec2, Vec3};
 pub use scene::{Component, ComponentId, Node, NodeId, Scene, Subtree};
 pub use schema::{ComponentSchema, PropertySchema, SchemaRegistry};
 pub use value::{Value, ValueKind};
+
+pub mod semantic;

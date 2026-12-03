@@ -75,3 +75,8 @@ pub trait SettingsStore {
     /// Where a scope is stored, shown to the person.
     fn location(&self, scope: super::settings::SettingsScope) -> String;
 }
+
+/// Loads a validated semantic snapshot; callers own generation/freshness policy.
+pub trait SemanticMetadataSource {
+    fn load(&self) -> Result<crate::domain::semantic::SemanticIndex, String>;
+}

@@ -112,3 +112,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Runtime regression suite now 20 tests. Inline object values require exact registered class and clone by occurrence; do not use as Map object keys. Asset scope validates transitive reachable bindings. Generated bindings/native acceptance still pending.
 
 - Run `tools/semantic-index` npm test (13 cases) and standalone runtime tests (20). Generator CLI uses strict mode and same persistent IDs; compile emitted bindings before use, never consume stale output after failure. No native activation or claims without E2/E7. See generated binding checkpoint.
+
+- Rust semantic metadata baseline: run `cargo test --test semantic_metadata` then workspace tests on configured toolchain. Five tests added but not run in sandbox. Do not activate this consumer without successful generation/freshness policy and actual producer compatibility; bindingReady/managedEligible not runtime authorization.
