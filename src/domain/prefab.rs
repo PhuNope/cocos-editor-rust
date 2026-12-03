@@ -33,7 +33,14 @@ impl PrefabAsset {
     /// Prefab from an instance (or plain) subtree. Nodes keep the ids they have in the file
     /// (`file_id` for linked nodes) so instances stay matched after an Apply.
     pub fn from_subtree(tree: &Subtree) -> PrefabAsset {
-        let mut next = tree.nodes.iter().filter_map(|n| n.prefab.as_ref().map(|l| l.file_id)).max().unwrap_or(0).max(tree.nodes.iter().map(|n| n.id.0).max().unwrap_or(0)) + 1;
+        let mut next = tree
+            .nodes
+            .iter()
+            .filter_map(|n| n.prefab.as_ref().map(|l| l.file_id))
+            .max()
+            .unwrap_or(0)
+            .max(tree.nodes.iter().map(|n| n.id.0).max().unwrap_or(0))
+            + 1;
         let mut ids: BTreeMap<NodeId, NodeId> = BTreeMap::new();
         let mut used = std::collections::BTreeSet::new();
         for n in &tree.nodes {
@@ -49,28 +56,66 @@ impl PrefabAsset {
             };
             ids.insert(n.id, id);
         }
+        let outer = tree
+            .nodes
+            .iter()
+            .find(|n| n.id == tree.root)
+            .and_then(|n| n.prefab.as_ref().map(|l| l.asset.clone()));
         let nodes = tree
             .nodes
             .iter()
             .map(|n| {
                 let mut c = n.clone();
                 c.id = ids[&n.id];
-                c.parent = if n.id == tree.root { None } else { n.parent.map(|p| *ids.get(&p).unwrap_or(&p)) };
+                c.parent = if n.id == tree.root {
+                    None
+                } else {
+                    n.parent.map(|p| *ids.get(&p).unwrap_or(&p))
+                };
                 c.children = n.children.iter().map(|ch| ids[ch]).collect();
-                c.prefab = None;
+                // A nested instance keeps its own prefab link. Links to the prefab being saved do not.
+                c.prefab = n
+                    .prefab
+                    .clone()
+                    .filter(|l| outer.as_ref() != Some(&l.asset));
                 c
             })
             .collect();
-        PrefabAsset { kind: "prefab".into(), root: ids[&tree.root], nodes }
+        PrefabAsset {
+            kind: "prefab".into(),
+            root: ids[&tree.root],
+            nodes,
+        }
     }
 
     /// A new instance under `parent` at `index`, with fresh ids and links to this prefab.
-    pub fn instantiate(&self, scene: &mut Scene, parent: NodeId, index: usize, asset: &str, url: &str) -> Subtree {
-        let as_tree = Subtree { root: self.root, parent: Some(parent), index, nodes: self.nodes.clone() };
+    pub fn instantiate(
+        &self,
+        scene: &mut Scene,
+        parent: NodeId,
+        index: usize,
+        asset: &str,
+        url: &str,
+    ) -> Subtree {
+        let as_tree = Subtree {
+            root: self.root,
+            parent: Some(parent),
+            index,
+            nodes: self.nodes.clone(),
+        };
         let mut copy = scene.clone_with_new_ids(&as_tree);
         // clone_with_new_ids keeps the order of nodes, so file ids line up with copies by position.
         for (n, original) in copy.nodes.iter_mut().zip(self.nodes.iter()) {
-            n.prefab = Some(PrefabLink { asset: asset.to_owned(), url: url.to_owned(), file_id: original.id.0, root: original.id == self.root });
+            if let Some(inner) = original.prefab.clone() {
+                n.prefab = Some(inner);
+            } else {
+                n.prefab = Some(PrefabLink {
+                    asset: asset.to_owned(),
+                    url: url.to_owned(),
+                    file_id: original.id.0,
+                    root: original.id == self.root,
+                });
+            }
         }
         copy.parent = Some(parent);
         copy.index = index;
@@ -195,18 +240,28 @@ pub enum PrefabFile {
 
 impl PrefabFile {
     pub fn from_json(text: &str) -> Result<PrefabFile, String> {
-        let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not a prefab file ({e})"))?;
+        let v: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("not a prefab file ({e})"))?;
         if v.get("__type__").and_then(|t| t.as_str()) == Some(VARIANT_KIND) {
-            serde_json::from_value(v).map(PrefabFile::Variant).map_err(|e| format!("not a prefab variant ({e})"))
+            serde_json::from_value(v)
+                .map(PrefabFile::Variant)
+                .map_err(|e| format!("not a prefab variant ({e})"))
         } else {
-            serde_json::from_value(v).map(PrefabFile::Prefab).map_err(|e| format!("not a prefab file ({e})"))
+            serde_json::from_value(v)
+                .map(PrefabFile::Prefab)
+                .map_err(|e| format!("not a prefab file ({e})"))
         }
     }
 }
 
 impl PrefabVariant {
     pub fn new(base: &str, base_url: &str, overrides: VariantOverrides) -> Self {
-        Self { kind: VARIANT_KIND.into(), base: base.into(), base_url: base_url.into(), overrides }
+        Self {
+            kind: VARIANT_KIND.into(),
+            base: base.into(),
+            base_url: base_url.into(),
+            overrides,
+        }
     }
 
     pub fn to_json(&self) -> String {
@@ -221,7 +276,10 @@ fn keyed(components: &[super::scene::Component]) -> Vec<(ComponentKey, &super::s
         .iter()
         .map(|c| {
             let n = seen.entry(c.type_id.as_str()).or_default();
-            let k = ComponentKey { type_id: c.type_id.clone(), nth: *n };
+            let k = ComponentKey {
+                type_id: c.type_id.clone(),
+                nth: *n,
+            };
             *n += 1;
             (k, c)
         })
@@ -256,9 +314,18 @@ pub fn diff_prefabs(base: &PrefabAsset, target: &PrefabAsset) -> VariantOverride
         for (k, bc) in &bk {
             match tk.iter().find(|(tk, _)| tk == k) {
                 Some((_, tc)) => {
-                    let props: BTreeMap<String, super::Value> = tc.props.iter().filter(|(name, v)| bc.props.get(*name) != Some(*v)).map(|(n, v)| (n.clone(), v.clone())).collect();
+                    let props: BTreeMap<String, super::Value> = tc
+                        .props
+                        .iter()
+                        .filter(|(name, v)| bc.props.get(*name) != Some(*v))
+                        .map(|(n, v)| (n.clone(), v.clone()))
+                        .collect();
                     if !props.is_empty() || tc.enabled != bc.enabled {
-                        o.components.push(ComponentOverride { key: k.clone(), enabled: (tc.enabled != bc.enabled).then_some(tc.enabled), props });
+                        o.components.push(ComponentOverride {
+                            key: k.clone(),
+                            enabled: (tc.enabled != bc.enabled).then_some(tc.enabled),
+                            props,
+                        });
                     }
                 }
                 None => o.removed_components.push(k.clone()),
@@ -278,8 +345,13 @@ pub fn diff_prefabs(base: &PrefabAsset, target: &PrefabAsset) -> VariantOverride
         if base_by.contains_key(&t.id.0) {
             continue;
         }
-        let Some(parent) = t.parent.filter(|p| base_by.contains_key(&p.0)) else { continue };
-        let index = target_by.get(&parent.0).and_then(|p| p.children.iter().position(|c| *c == t.id)).unwrap_or(0);
+        let Some(parent) = t.parent.filter(|p| base_by.contains_key(&p.0)) else {
+            continue;
+        };
+        let index = target_by
+            .get(&parent.0)
+            .and_then(|p| p.children.iter().position(|c| *c == t.id))
+            .unwrap_or(0);
         let mut nodes = Vec::new();
         let mut stack = vec![t.id];
         while let Some(id) = stack.pop() {
@@ -288,7 +360,11 @@ pub fn diff_prefabs(base: &PrefabAsset, target: &PrefabAsset) -> VariantOverride
                 stack.extend(n.children.iter().rev().copied());
             }
         }
-        out.added.push(AddedSubtree { parent: parent.0, index, nodes });
+        out.added.push(AddedSubtree {
+            parent: parent.0,
+            index,
+            nodes,
+        });
     }
     out
 }
@@ -298,7 +374,12 @@ pub fn apply_overrides(base: &PrefabAsset, o: &VariantOverrides) -> PrefabAsset 
     let mut nodes: Vec<Node> = base.nodes.clone();
     // Removed nodes and everything under them.
     let mut gone: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
-    let mut stack: Vec<u64> = o.removed.iter().copied().filter(|id| *id != base.root.0).collect();
+    let mut stack: Vec<u64> = o
+        .removed
+        .iter()
+        .copied()
+        .filter(|id| *id != base.root.0)
+        .collect();
     while let Some(id) = stack.pop() {
         if gone.insert(id)
             && let Some(n) = nodes.iter().find(|n| n.id.0 == id)
@@ -311,7 +392,9 @@ pub fn apply_overrides(base: &PrefabAsset, o: &VariantOverrides) -> PrefabAsset 
         n.children.retain(|c| !gone.contains(&c.0));
     }
     for n in &mut nodes {
-        let Some(ov) = o.nodes.get(&n.id.0) else { continue };
+        let Some(ov) = o.nodes.get(&n.id.0) else {
+            continue;
+        };
         if let Some(v) = &ov.name {
             n.name = v.clone();
         }
@@ -372,13 +455,23 @@ pub fn apply_overrides(base: &PrefabAsset, o: &VariantOverrides) -> PrefabAsset 
             used.insert(id);
             remap.insert(n.id.0, id);
         }
-        let Some(first) = add.nodes.first() else { continue };
+        let Some(first) = add.nodes.first() else {
+            continue;
+        };
         let root_id = NodeId(remap[&first.id.0]);
         for n in &add.nodes {
             let mut c = n.clone();
             c.id = NodeId(remap[&n.id.0]);
-            c.parent = if n.id == first.id { Some(NodeId(add.parent)) } else { n.parent.map(|p| NodeId(*remap.get(&p.0).unwrap_or(&p.0))) };
-            c.children = n.children.iter().map(|ch| NodeId(*remap.get(&ch.0).unwrap_or(&ch.0))).collect();
+            c.parent = if n.id == first.id {
+                Some(NodeId(add.parent))
+            } else {
+                n.parent.map(|p| NodeId(*remap.get(&p.0).unwrap_or(&p.0)))
+            };
+            c.children = n
+                .children
+                .iter()
+                .map(|ch| NodeId(*remap.get(&ch.0).unwrap_or(&ch.0)))
+                .collect();
             c.prefab = None;
             nodes.push(c);
         }
@@ -387,7 +480,324 @@ pub fn apply_overrides(base: &PrefabAsset, o: &VariantOverrides) -> PrefabAsset 
             p.children.insert(at, root_id);
         }
     }
-    PrefabAsset { kind: "prefab".into(), root: base.root, nodes }
+    PrefabAsset {
+        kind: "prefab".into(),
+        root: base.root,
+        nodes,
+    }
+}
+
+/// One field of a prefab instance that can be applied or reverted on its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrefabField {
+    Name,
+    Active,
+    Position,
+    Rotation,
+    Scale,
+    Layer,
+    Tag,
+    ComponentProp {
+        type_id: String,
+        nth: usize,
+        name: String,
+    },
+}
+
+/// `true` when `instance` differs from the prefab node. The instance root's transform and name
+/// are its place in the parent, not an override.
+pub fn field_is_override(instance: &Node, prefab: &Node, field: &PrefabField) -> bool {
+    let root = instance.prefab.as_ref().is_some_and(|l| l.root);
+    match field {
+        PrefabField::Name => !root && instance.name != prefab.name,
+        PrefabField::Active => instance.active != prefab.active,
+        PrefabField::Position => !root && instance.position != prefab.position,
+        PrefabField::Rotation => !root && instance.rotation != prefab.rotation,
+        PrefabField::Scale => !root && instance.scale != prefab.scale,
+        PrefabField::Layer => instance.layer != prefab.layer,
+        PrefabField::Tag => instance.tag != prefab.tag,
+        PrefabField::ComponentProp { type_id, nth, name } => {
+            prop_of(instance, type_id, *nth, name) != prop_of(prefab, type_id, *nth, name)
+        }
+    }
+}
+
+/// Raw equality, including the instance root's placement (which is not an override).
+pub fn field_equals(a: &Node, b: &Node, field: &PrefabField) -> bool {
+    match field {
+        PrefabField::Name => a.name == b.name,
+        PrefabField::Active => a.active == b.active,
+        PrefabField::Position => a.position == b.position,
+        PrefabField::Rotation => a.rotation == b.rotation,
+        PrefabField::Scale => a.scale == b.scale,
+        PrefabField::Layer => a.layer == b.layer,
+        PrefabField::Tag => a.tag == b.tag,
+        PrefabField::ComponentProp { type_id, nth, name } => {
+            prop_of(a, type_id, *nth, name) == prop_of(b, type_id, *nth, name)
+        }
+    }
+}
+
+fn prop_of(node: &Node, type_id: &str, nth: usize, name: &str) -> Option<super::Value> {
+    nth_component(node, type_id, nth).and_then(|c| c.props.get(name).cloned())
+}
+
+/// Copy one field from `source` onto `target`. False when the component is missing on either.
+pub fn copy_field(source: &Node, target: &mut Node, field: &PrefabField) -> bool {
+    match field {
+        PrefabField::Name => target.name = source.name.clone(),
+        PrefabField::Active => target.active = source.active,
+        PrefabField::Position => target.position = source.position,
+        PrefabField::Rotation => target.rotation = source.rotation,
+        PrefabField::Scale => target.scale = source.scale,
+        PrefabField::Layer => target.layer = source.layer,
+        PrefabField::Tag => target.tag = source.tag.clone(),
+        PrefabField::ComponentProp { type_id, nth, name } => {
+            let Some(value) = prop_of(source, type_id, *nth, name) else {
+                return false;
+            };
+            let Some(comp) = target
+                .components
+                .iter_mut()
+                .filter(|c| c.type_id == *type_id)
+                .nth(*nth)
+            else {
+                return false;
+            };
+            comp.props.insert(name.clone(), value);
+        }
+    }
+    true
+}
+
+/// Write one field of node `file_id` inside a plain prefab. False if that node cannot take it.
+pub fn set_prefab_field(
+    prefab: &mut PrefabAsset,
+    file_id: u64,
+    field: &PrefabField,
+    source: &Node,
+) -> bool {
+    let Some(n) = prefab.nodes.iter_mut().find(|n| n.id.0 == file_id) else {
+        return false;
+    };
+    copy_field(source, n, field)
+}
+
+/// Record one field on a variant. `same_as_base` drops the override so the variant follows the base.
+pub fn write_variant_field(
+    o: &mut VariantOverrides,
+    file_id: u64,
+    field: &PrefabField,
+    source: &Node,
+    same_as_base: bool,
+) {
+    let entry = o.nodes.entry(file_id).or_default();
+    match field {
+        PrefabField::Name => entry.name = (!same_as_base).then(|| source.name.clone()),
+        PrefabField::Active => entry.active = (!same_as_base).then_some(source.active),
+        PrefabField::Position => entry.position = (!same_as_base).then_some(source.position),
+        PrefabField::Rotation => entry.rotation = (!same_as_base).then_some(source.rotation),
+        PrefabField::Scale => entry.scale = (!same_as_base).then_some(source.scale),
+        PrefabField::Layer => entry.layer = (!same_as_base).then_some(source.layer),
+        PrefabField::Tag => entry.tag = (!same_as_base).then(|| source.tag.clone()),
+        PrefabField::ComponentProp { type_id, nth, name } => {
+            let key = ComponentKey {
+                type_id: type_id.clone(),
+                nth: *nth,
+            };
+            if same_as_base {
+                if let Some(co) = entry.components.iter_mut().find(|c| c.key == key) {
+                    co.props.remove(name);
+                }
+            } else if let Some(value) = prop_of(source, type_id, *nth, name) {
+                if let Some(co) = entry.components.iter_mut().find(|c| c.key == key) {
+                    co.props.insert(name.clone(), value);
+                } else {
+                    entry.components.push(ComponentOverride {
+                        key,
+                        enabled: None,
+                        props: BTreeMap::from([(name.clone(), value)]),
+                    });
+                }
+            }
+            entry
+                .components
+                .retain(|c| c.enabled.is_some() || !c.props.is_empty());
+        }
+    }
+    if entry.is_empty() {
+        o.nodes.remove(&file_id);
+    }
+}
+
+pub fn nth_component<'a>(
+    node: &'a Node,
+    type_id: &str,
+    nth: usize,
+) -> Option<&'a super::scene::Component> {
+    node.components
+        .iter()
+        .filter(|c| c.type_id == type_id)
+        .nth(nth)
+}
+
+/// Replace nested instances of `inner_uuid` inside `host` with `new_inner`, keeping overrides
+/// the host already had relative to `old_inner`. Returns None when `host` does not contain it.
+/// One pass: it does not walk into the replacement looking for another copy of the same prefab.
+pub fn refresh_nested(
+    host: &PrefabAsset,
+    inner_uuid: &str,
+    inner_url: &str,
+    old_inner: &PrefabAsset,
+    new_inner: &PrefabAsset,
+) -> Option<PrefabAsset> {
+    let roots: Vec<NodeId> = host
+        .nodes
+        .iter()
+        .filter(|n| {
+            n.prefab
+                .as_ref()
+                .is_some_and(|l| l.root && l.asset == inner_uuid)
+        })
+        .map(|n| n.id)
+        .collect();
+    // An instance of this prefab nested inside another instance of it is replaced with the outer one.
+    let roots: Vec<NodeId> = roots
+        .iter()
+        .copied()
+        .filter(|r| {
+            !roots
+                .iter()
+                .any(|other| *other != *r && descendant_ids(&host.nodes, *other).contains(r))
+        })
+        .collect();
+    if roots.is_empty() {
+        return None;
+    }
+    let mut nodes = host.nodes.clone();
+    for root in roots {
+        if !nodes.iter().any(|n| n.id == root) {
+            continue;
+        }
+        let parent = nodes.iter().find(|n| n.id == root).and_then(|n| n.parent);
+        let index = parent
+            .and_then(|p| nodes.iter().find(|n| n.id == p))
+            .and_then(|p| p.children.iter().position(|c| *c == root))
+            .unwrap_or(0);
+        let remove = descendant_ids(&nodes, root);
+        let prior_links: BTreeMap<NodeId, PrefabLink> = nodes
+            .iter()
+            .filter(|n| remove.contains(&n.id))
+            .filter_map(|n| n.prefab.clone().map(|l| (n.id, l)))
+            .collect();
+        let nested = subtree_asset(&nodes, root);
+        let overrides = diff_prefabs(old_inner, &nested);
+        let updated = apply_overrides(new_inner, &overrides);
+        nodes.retain(|n| !remove.contains(&n.id));
+        for n in &mut nodes {
+            n.children.retain(|c| !remove.contains(c));
+        }
+        let mut used: std::collections::BTreeSet<u64> = nodes.iter().map(|n| n.id.0).collect();
+        let mut next = used.iter().copied().max().unwrap_or(0) + 1;
+        let mut remap: BTreeMap<NodeId, NodeId> = BTreeMap::new();
+        for n in &updated.nodes {
+            let id = if used.contains(&n.id.0) {
+                while used.contains(&next) {
+                    next += 1;
+                }
+                let id = next;
+                next += 1;
+                id
+            } else {
+                n.id.0
+            };
+            used.insert(id);
+            remap.insert(n.id, NodeId(id));
+        }
+        let new_root = remap[&updated.root];
+        let inner_ids: BTreeMap<u64, Option<PrefabLink>> = new_inner
+            .nodes
+            .iter()
+            .map(|n| (n.id.0, n.prefab.clone()))
+            .collect();
+        for n in &updated.nodes {
+            let mut c = n.clone();
+            let file_id = c.id.0;
+            let is_root = c.id == updated.root;
+            c.id = remap[&n.id];
+            c.parent = if is_root {
+                parent
+            } else {
+                c.parent.and_then(|p| remap.get(&p).copied())
+            };
+            c.children = c
+                .children
+                .iter()
+                .filter_map(|ch| remap.get(ch).copied())
+                .collect();
+            c.prefab = match inner_ids.get(&file_id) {
+                Some(Some(l)) if l.asset != inner_uuid => Some(l.clone()),
+                Some(_) => Some(PrefabLink {
+                    asset: inner_uuid.to_owned(),
+                    url: inner_url.to_owned(),
+                    file_id,
+                    root: is_root,
+                }),
+                None => prior_links
+                    .get(&n.id)
+                    .cloned()
+                    .filter(|l| l.asset != inner_uuid),
+            };
+            nodes.push(c);
+        }
+        if let Some(p) = parent
+            && let Some(p) = nodes.iter_mut().find(|n| n.id == p)
+        {
+            let at = index.min(p.children.len());
+            p.children.insert(at, new_root);
+        }
+    }
+    Some(PrefabAsset {
+        kind: host.kind.clone(),
+        root: host.root,
+        nodes,
+    })
+}
+
+fn descendant_ids(nodes: &[Node], root: NodeId) -> std::collections::BTreeSet<NodeId> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if !out.insert(id) {
+            continue;
+        }
+        if let Some(n) = nodes.iter().find(|n| n.id == id) {
+            stack.extend(n.children.iter().copied());
+        }
+    }
+    out
+}
+
+fn subtree_asset(nodes: &[Node], root: NodeId) -> PrefabAsset {
+    let ids = descendant_ids(nodes, root);
+    let kept: Vec<Node> = nodes
+        .iter()
+        .filter(|n| ids.contains(&n.id))
+        .map(|n| {
+            let mut c = n.clone();
+            if c.id == root {
+                c.parent = None;
+            }
+            c.children.retain(|ch| ids.contains(ch));
+            c.prefab = None;
+            c
+        })
+        .collect();
+    PrefabAsset {
+        kind: "prefab".into(),
+        root,
+        nodes: kept,
+    }
 }
 
 /// How many nodes of an instance differ from the prefab (ignoring the root's transform and
@@ -407,14 +817,25 @@ pub fn count_overrides(instance: &Subtree, prefab: &PrefabAsset) -> usize {
         };
         seen.insert(link.file_id);
         let same_comps = n.components.len() == p.components.len()
-            && n.components.iter().zip(&p.components).all(|(a, b)| a.type_id == b.type_id && a.enabled == b.enabled && a.props == b.props);
+            && n.components.iter().zip(&p.components).all(|(a, b)| {
+                a.type_id == b.type_id && a.enabled == b.enabled && a.props == b.props
+            });
         let same_node = n.active == p.active && n.layer == p.layer && n.tag == p.tag;
-        let same_transform = link.root || (n.position == p.position && n.rotation == p.rotation && n.scale == p.scale && n.name == p.name);
+        let same_transform = link.root
+            || (n.position == p.position
+                && n.rotation == p.rotation
+                && n.scale == p.scale
+                && n.name == p.name);
         if !(same_comps && same_node && same_transform) {
             count += 1;
         }
     }
-    count + prefab.nodes.iter().filter(|n| !seen.contains(&n.id.0)).count()
+    count
+        + prefab
+            .nodes
+            .iter()
+            .filter(|n| !seen.contains(&n.id.0))
+            .count()
 }
 
 #[cfg(test)]
@@ -431,7 +852,11 @@ mod tests {
         assert!(prefab.nodes.iter().all(|n| n.prefab.is_none()));
         let scene_root = s.root;
         let inst = prefab.instantiate(&mut s, scene_root, 0, "uuid-1", "db://assets/e.prefab");
-        assert!(inst.nodes.iter().all(|n| n.prefab.as_ref().is_some_and(|l| l.asset == "uuid-1")));
+        assert!(
+            inst.nodes
+                .iter()
+                .all(|n| n.prefab.as_ref().is_some_and(|l| l.asset == "uuid-1"))
+        );
         assert_eq!(count_overrides(&inst, &prefab), 0);
         let root = inst.root;
         s.insert_subtree(inst).unwrap();
@@ -456,16 +881,29 @@ mod tests {
         let a = s.create_node(s.root, "Enemy", None).unwrap();
         let eye = s.create_node(a, "Eye", None).unwrap();
         let _tail = s.create_node(a, "Tail", None).unwrap();
-        s.node_mut(a).unwrap().components.push(Component { id: ComponentId(900), type_id: "Hp".into(), enabled: true, props: [("max".to_owned(), Value::Int(10))].into() });
+        s.node_mut(a).unwrap().components.push(Component {
+            id: ComponentId(900),
+            type_id: "Hp".into(),
+            enabled: true,
+            props: [("max".to_owned(), Value::Int(10))].into(),
+        });
         let base = PrefabAsset::from_subtree(&s.snapshot(a).unwrap());
 
         // The variant: more hp, no tail, a hat on the eye, the eye hidden.
         let mut v = base.clone();
         let root = v.root;
-        v.nodes.iter_mut().find(|n| n.id == root).unwrap().components[0].props.insert("max".into(), Value::Int(30));
+        v.nodes
+            .iter_mut()
+            .find(|n| n.id == root)
+            .unwrap()
+            .components[0]
+            .props
+            .insert("max".into(), Value::Int(30));
         let tail = v.nodes.iter().find(|n| n.name == "Tail").unwrap().id;
         v.nodes.retain(|n| n.id != tail);
-        v.nodes.iter_mut().for_each(|n| n.children.retain(|c| *c != tail));
+        v.nodes
+            .iter_mut()
+            .for_each(|n| n.children.retain(|c| *c != tail));
         let eye_id = v.nodes.iter().find(|n| n.name == "Eye").unwrap().id;
         let mut hat = v.nodes.iter().find(|n| n.id == eye_id).unwrap().clone();
         hat.id = NodeId(777);
@@ -482,16 +920,225 @@ mod tests {
         assert_eq!(o.added.len(), 1);
         assert_eq!(o.nodes.len(), 2, "root hp + eye active");
         let rebuilt = apply_overrides(&base, &o);
-        assert!(diff_prefabs(&rebuilt, &v).count() == 0, "apply(diff) gives the variant back");
+        assert!(
+            diff_prefabs(&rebuilt, &v).count() == 0,
+            "apply(diff) gives the variant back"
+        );
 
         // A base edit (rename the eye) flows into the variant; the variant's own edits stay.
         let mut base2 = base.clone();
-        base2.nodes.iter_mut().find(|n| n.id == eye_id).unwrap().name = "BigEye".into();
+        base2
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == eye_id)
+            .unwrap()
+            .name = "BigEye".into();
         let v2 = apply_overrides(&base2, &o);
         let e2 = v2.nodes.iter().find(|n| n.id == eye_id).unwrap();
         assert_eq!(e2.name, "BigEye");
         assert!(!e2.active);
         assert!(v2.nodes.iter().any(|n| n.name == "Hat"));
         let _ = eye;
+    }
+
+    #[test]
+    fn nested_instance_survives_in_the_host_and_follows_the_inner_prefab() {
+        let mut s = Scene::new("s");
+        let body = s.create_node(s.root, "Body", None).unwrap();
+        let _eye = s.create_node(body, "Eye", None).unwrap();
+        let inner = PrefabAsset::from_subtree(&s.snapshot(body).unwrap());
+        let rig = s.create_node(s.root, "Rig", None).unwrap();
+        let inst = inner.instantiate(&mut s, rig, 0, "uuid-b", "db://assets/b.prefab");
+        assert!(inst.nodes.iter().any(|n| {
+            n.prefab
+                .as_ref()
+                .is_some_and(|l| l.asset == "uuid-b" && l.root)
+        }));
+        s.insert_subtree(inst).unwrap();
+        let host = PrefabAsset::from_subtree(&s.snapshot(rig).unwrap());
+        assert!(
+            host.nodes
+                .iter()
+                .find(|n| n.id == host.root)
+                .unwrap()
+                .prefab
+                .is_none()
+        );
+        assert!(
+            host.nodes
+                .iter()
+                .any(|n| n.prefab.as_ref().is_some_and(|l| l.asset == "uuid-b"))
+        );
+
+        let mut changed = inner.clone();
+        changed
+            .nodes
+            .iter_mut()
+            .find(|n| n.name == "Eye")
+            .unwrap()
+            .active = false;
+        let updated =
+            refresh_nested(&host, "uuid-b", "db://assets/b.prefab", &inner, &changed).unwrap();
+        let eye = updated.nodes.iter().find(|n| n.name == "Eye").unwrap();
+        assert!(!eye.active);
+        assert_eq!(eye.prefab.as_ref().unwrap().asset, "uuid-b");
+        let again = refresh_nested(
+            &updated,
+            "uuid-b",
+            "db://assets/b.prefab",
+            &changed,
+            &changed,
+        )
+        .unwrap();
+        assert!(!again.nodes.iter().find(|n| n.name == "Eye").unwrap().active);
+        assert!(refresh_nested(&host, "other", "db://x", &inner, &changed).is_none());
+
+        // A second refresh must not retarget the host root, and instantiating the host keeps B's link.
+        assert!(
+            updated
+                .nodes
+                .iter()
+                .find(|n| n.id == updated.root)
+                .unwrap()
+                .prefab
+                .is_none()
+        );
+        let mut scene = Scene::new("out");
+        let parent = scene.root;
+        let inst = updated.instantiate(&mut scene, parent, 0, "uuid-a", "db://assets/a.prefab");
+        assert!(
+            inst.nodes
+                .iter()
+                .find(|n| n.id == inst.root)
+                .unwrap()
+                .prefab
+                .as_ref()
+                .is_some_and(|l| l.asset == "uuid-a" && l.root)
+        );
+        assert!(inst.nodes.iter().any(|n| {
+            n.prefab
+                .as_ref()
+                .is_some_and(|l| l.asset == "uuid-b" && l.root)
+        }));
+    }
+
+    #[test]
+    fn refresh_keeps_host_overrides_and_one_field_does_not_rewrite_the_rest() {
+        use crate::domain::{Component, ComponentId, Value};
+        let mut s = Scene::new("s");
+        let body = s.create_node(s.root, "Body", None).unwrap();
+        let _eye = s.create_node(body, "Eye", None).unwrap();
+        s.node_mut(body).unwrap().components.push(Component {
+            id: ComponentId(3),
+            type_id: "Hp".into(),
+            enabled: true,
+            props: [
+                ("max".into(), Value::Int(10)),
+                ("min".into(), Value::Int(1)),
+            ]
+            .into(),
+        });
+        let inner = PrefabAsset::from_subtree(&s.snapshot(body).unwrap());
+        let rig = s.create_node(s.root, "Rig", None).unwrap();
+        let nested_tree = inner.instantiate(&mut s, rig, 0, "uuid-b", "db://assets/b.prefab");
+        s.insert_subtree(nested_tree).unwrap();
+        let nested = s.node(rig).unwrap().children[0];
+        let eye_id = s
+            .node(nested)
+            .unwrap()
+            .children
+            .iter()
+            .copied()
+            .find(|id| s.node(*id).unwrap().name == "Eye")
+            .unwrap();
+        s.node_mut(eye_id).unwrap().name = "Big".into();
+        s.create_node(nested, "Hat", None).unwrap();
+        let host = PrefabAsset::from_subtree(&s.snapshot(rig).unwrap());
+
+        let mut changed = inner.clone();
+        changed
+            .nodes
+            .iter_mut()
+            .find(|n| n.name == "Eye")
+            .unwrap()
+            .active = false;
+        let updated =
+            refresh_nested(&host, "uuid-b", "db://assets/b.prefab", &inner, &changed).unwrap();
+        let eye = updated.nodes.iter().find(|n| n.name == "Big").unwrap();
+        assert!(!eye.active, "base edit arrives");
+        assert_eq!(eye.prefab.as_ref().unwrap().asset, "uuid-b");
+        let hat = updated.nodes.iter().find(|n| n.name == "Hat").unwrap();
+        assert!(
+            hat.prefab.is_none(),
+            "a node the host added is not part of B"
+        );
+
+        let file_id = updated
+            .nodes
+            .iter()
+            .find(|n| n.prefab.as_ref().is_some_and(|l| l.root))
+            .unwrap()
+            .prefab
+            .as_ref()
+            .unwrap()
+            .file_id;
+        let mut only = inner.clone();
+        let source = Node {
+            components: vec![Component {
+                id: ComponentId(1),
+                type_id: "Hp".into(),
+                enabled: true,
+                props: [("max".into(), Value::Int(40))].into(),
+            }],
+            ..s.node(body).unwrap().clone()
+        };
+        assert!(set_prefab_field(
+            &mut only,
+            file_id,
+            &PrefabField::ComponentProp {
+                type_id: "Hp".into(),
+                nth: 0,
+                name: "max".into()
+            },
+            &source
+        ));
+        let hp = only
+            .nodes
+            .iter()
+            .find(|n| n.id.0 == file_id)
+            .unwrap()
+            .components[0]
+            .props
+            .clone();
+        assert_eq!(hp.get("max"), Some(&Value::Int(40)));
+        assert_eq!(
+            hp.get("min"),
+            Some(&Value::Int(1)),
+            "the other property stays"
+        );
+
+        let root = inner.nodes.iter().find(|n| n.id == inner.root).unwrap();
+        assert!(!field_is_override(root, root, &PrefabField::Position));
+        let mut overrides = VariantOverrides::default();
+        let hidden = Node {
+            active: false,
+            ..source.clone()
+        };
+        write_variant_field(
+            &mut overrides,
+            file_id,
+            &PrefabField::Active,
+            &hidden,
+            false,
+        );
+        assert_eq!(
+            overrides.nodes.get(&file_id).and_then(|n| n.active),
+            Some(false)
+        );
+        write_variant_field(&mut overrides, file_id, &PrefabField::Active, &hidden, true);
+        assert!(
+            overrides.nodes.get(&file_id).is_none(),
+            "matching the base drops the override"
+        );
     }
 }

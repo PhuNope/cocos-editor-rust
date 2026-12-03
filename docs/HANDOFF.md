@@ -6,41 +6,47 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 ## State (2026-12-03)
 
 - Ba repo: editor + `cocos-shared/` = [cocos-editor-rust](https://github.com/PhuNope/cocos-editor-rust), Dashboard = cocos-dashboard-rust, engine = cc-engine-custom.
-- Prefab edit mode (phase 1.1): double-click `.prefab` thường (không phải variant) gửi `edit-prefab`. Cảnh cũ nằm trong `PrefabEditSession`. Save ghi lại file. Exit trả scene và undo stack cũ. Variant vẫn Instantiate khi double-click.
-- Nút Hierarchy: Save / Exit. Inspector: Edit Prefab khi không phải variant. Ctrl+S khi đang sửa prefab gọi `save_prefab_edit`.
-- `Scene::from_prefab` / `prefab_parts` là đường domain. Chưa có nested apply (1.2) hay override từng property (1.3).
-- `cocos-shared/engine-features/README.md` ghi đây là source of truth.
+- Prefab edit mode (phase 1.1) vẫn như phiên trước.
+- Phase 1.2 nested prefab: `from_subtree` / `instantiate` / Create Prefab giữ link của prefab lồng. `refresh_nested` thay instance B trong file A, giữ override của A. `apply_prefab` ghi các host plain (một lượt), revert instance trong scene. Instance lồng nằm trong instance host đang revert thì không revert lần nữa. Prefab đang mở trong edit mode không bị ghi đè.
+- Phase 1.3: property lệch prefab được vẽ đậm (label vẽ hai lần) và có thanh nhỏ ở Active. Chuột phải: Apply property / Revert property. Không Apply cả cây. Root name/position/rotation/scale không tính là override.
+- `cocos-shared/engine-features/README.md` vẫn là source of truth.
 - Workflow: push `main`. Chưa tag.
 
 ## Phiên này đã làm
 
-- Phase 1.1 prefab edit mode.
-- README engine-features: nguồn thật, liệt kê đủ 6 file kể cả `InspectorAttributes.ts` và `EditorApi.ts`.
+- 1.2: giữ link nested khi save/instantiate; Apply B cập nhật prefab cha plain và instance trong scene.
+- 1.3: `PrefabField`, `apply_prefab_field` / `revert_prefab_field`, menu trên Inspector (node + component property).
+- Test domain: nested sống sót trong host, override của host (đổi tên, node thêm) còn sau refresh, một property không đụng property kia.
 
 ## Chưa kiểm chứng
 
-- `cargo test` (máy sandbox không link được GTK/`eframe`).
-- Chuột thật: double-click prefab, Save, Exit, scene cũ còn đúng.
-- Prefab có node id trùng, hoặc prefab rỗng.
+- Chuột thật: Apply prefab lồng, chuột phải Apply/Revert property, label đậm.
+- `cargo test` cả crate editor: sandbox không bật được `x11`/`wayland` của `winit` khi `eframe` tắt default features. Riêng `cargo test --lib domain::prefab::tests` đã pass (4 tests) sau khi bật tạm feature đó, không commit thay đổi Cargo.
+- Variant của host không được rewrite khi Apply B (chỉ file plain). Apply một property không sửa file prefab cha đang nhúng B; instance trong scene thì có, nếu giá trị còn bằng giá trị cũ.
+- Node thêm vào trong nested instance mà chính nó là prefab khác: link được giữ nếu id không bị đổi khi diff. Chưa thử trên UI.
+- Prefab edit mode đang mở chính là host: file không ghi; instance B trong cây đang sửa được revert. Save sau đó mới ghi A.
 
 ## Việc kế
 
-1. Phase 1.2 nested prefab, rồi 1.3 override từng property.
+1. Phase 1.4 danh sách override của variant, khi chủ repo muốn. Chưa sang phase 2.
 2. Không đổi `EDITOR_PROGRAM`.
-3. Chưa tag release (Dashboard D0 đang chờ bản `v*` mới có gì để tải).
+3. Chưa tag release (Dashboard Download vẫn trống đến khi có tag `v*`).
 
 ## Bẫy
 
 - `egui` `dnd_release_payload` nuốt payload sai kiểu. Mọi drop dùng `presentation/dnd.rs` `released::<T>()`.
 - Popup đóng khi click bên trong: `PopupCloseBehavior::CloseOnClickOutside`.
-- Glyph emoji thành ô vuông; icon vẽ bằng `cocos_shared::theme`.
+- Glyph emoji thành ô vuông; icon vẽ bằng `cocos_shared::theme`. Label đậm của override là vẽ galley hai lần, không phải font bold.
 - `.cargo/config.toml` trỏ `dlltool` tuyệt đối máy cũ. Không đổi toolchain sang LLVM dlltool.
 - UUID suy từ url. Folder `editor` hoặc `.editor-only` không được build.
 - `open_scene` / `new_scene` từ chối khi đang ở prefab edit mode, để khỏi mất scene đang cất.
 - Sửa `engine-features/` ở repo engine sẽ bị sync đè. Sửa bản trong `cocos-shared`.
+- Apply cả prefab không revert instance nguồn, và không revert instance con nếu tổ tiên của nó cũng đang revert (tránh RemoveNode hai lần).
+- `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
 
+- 2026-12-03 — Phase 1.2 nested prefab và 1.3 Apply/Revert từng property.
 - 2026-12-03 — Prefab edit mode (1.1) và README source-of-truth cho engine-features.
 - 2026-12-03 — Plan: user chỉ tải Dashboard; editor được lấy theo D0.
 - 2026-12-03 — Thêm development plan + cập nhật handoff.

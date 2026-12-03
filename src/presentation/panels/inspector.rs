@@ -11,6 +11,7 @@ use crate::application::commands::{
     Batch, Command, MoveComponent, NodeField, SetComponentEnabled, SetNodeField, SetProperty,
 };
 use crate::application::{EditorContext, Selection};
+use crate::domain::prefab::PrefabField;
 use crate::domain::schema::EnumItem;
 use crate::domain::{Component, ComponentId, NodeId, PropertySchema, Value, ValueKind};
 use crate::extension::api::{ComponentView, DrawEnv, Panel, PanelEnv};
@@ -33,6 +34,8 @@ pub struct InspectorPanel {
     /// (root, history version) -> overrides, so the prefab file isn't read every frame.
     prefab_overrides: Option<((u64, u64), Option<usize>)>,
     prefab_base_cache: Option<((u64, u64), Option<String>)>,
+    /// Resolved prefab by uuid, cached for one history version (override marks).
+    prefab_resolved: HashMap<String, (u64, crate::domain::prefab::PrefabAsset)>,
 }
 
 fn gesture(parts: impl Hash) -> u64 {
@@ -112,33 +115,55 @@ impl InspectorPanel {
     fn node_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv, nodes: &[NodeId]) {
         let first = env.ctx.scene.node(nodes[0]).cloned().expect("filtered");
         let is_root = first.id == env.ctx.scene.root;
+        let over_active = self.field_overridden(env.ctx, first.id, &PrefabField::Active);
+        let over_name = self.field_overridden(env.ctx, first.id, &PrefabField::Name);
+        let mut header_menus: Vec<(egui::Response, PrefabField)> = Vec::new();
         // Header: active toggle + name.
         ui.horizontal(|ui| {
             let mut active = first.active;
-            if !is_root
-                && ui
+            if !is_root {
+                if over_active {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, 1.0, egui::Color32::from_rgb(140, 190, 255));
+                }
+                let r = ui
                     .checkbox(&mut active, "")
-                    .on_hover_text("Enable or disable node")
-                    .changed()
-            {
-                let cmds = nodes
-                    .iter()
-                    .map(|n| {
-                        Box::new(SetNodeField::new(*n, NodeField::Active(active)))
-                            as Box<dyn Command>
-                    })
-                    .collect();
-                env.ctx.execute(Box::new(Batch::new("Toggle active", cmds)));
+                    .on_hover_text("Enable or disable node");
+                if r.changed() {
+                    let cmds = nodes
+                        .iter()
+                        .map(|n| {
+                            Box::new(SetNodeField::new(*n, NodeField::Active(active)))
+                                as Box<dyn Command>
+                        })
+                        .collect();
+                    env.ctx.execute(Box::new(Batch::new("Toggle active", cmds)));
+                }
+                if over_active {
+                    header_menus.push((r, PrefabField::Active));
+                }
             }
             let mut name = first.name.clone();
-            let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
+            let mut edit = egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY);
+            if over_name {
+                edit = edit.text_color(egui::Color32::from_rgb(236, 242, 255));
+            }
+            let r = ui.add(edit);
             if r.changed() && nodes.len() == 1 {
                 env.ctx.execute_gesture(
                     Box::new(SetNodeField::new(first.id, NodeField::Name(name))),
                     Some(gesture(("name", first.id))),
                 );
             }
+            if over_name {
+                header_menus.push((r, PrefabField::Name));
+            }
         });
+        for (r, field) in header_menus {
+            prefab_field_menu(r, env.ctx, first.id, field);
+        }
         if nodes.len() > 1 {
             ui.label(
                 RichText::new(format!(
@@ -157,107 +182,154 @@ impl InspectorPanel {
         }
 
         // Node section: transform and layer, drawn with the same drawers as components.
-        let draw_env = DrawEnv {
-            assets: &env.ctx.assets,
-            asset_types: &env.ctx.asset_types,
-            scene: &env.ctx.scene,
-            label_width: env.ctx.profile.theme.label_width,
-            schemas: &env.ctx.schemas,
-            reg: env.reg,
-        };
+        let over_pos = self.field_overridden(env.ctx, first.id, &PrefabField::Position);
+        let over_rot = self.field_overridden(env.ctx, first.id, &PrefabField::Rotation);
+        let over_scale = self.field_overridden(env.ctx, first.id, &PrefabField::Scale);
+        let over_layer = self.field_overridden(env.ctx, first.id, &PrefabField::Layer);
+        let over_tag = self.field_overridden(env.ctx, first.id, &PrefabField::Tag);
+        let layers_enum: Vec<EnumItem> = env
+            .ctx
+            .profile
+            .project
+            .layers
+            .iter()
+            .map(|l| EnumItem {
+                name: l.name.clone(),
+                value: l.value,
+            })
+            .collect();
+        let tags = env.ctx.profile.project.tags.clone();
+        let reg = env.reg;
+        let mut node_menus: Vec<(egui::Response, PrefabField)> = Vec::new();
         let mut node_edits: Vec<NodeField> = Vec::new();
-        egui::CollapsingHeader::new(RichText::new("Node").strong())
-            .default_open(true)
-            .show(ui, |ui| {
-                let vec_prop = |name: &str| PropertySchema {
-                    step: Some(1.0),
-                    ..schema(name, ValueKind::Vec3)
-                };
-                let mut pos = Value::Vec3(first.position);
-                if env
-                    .reg
-                    .draw_property(ui, &vec_prop("position"), &mut pos, &draw_env)
-                    && let Value::Vec3(v) = pos
-                {
-                    node_edits.push(NodeField::Position(v));
-                }
-                let mut rot = Value::Vec3(first.rotation);
-                if env.reg.draw_property(
-                    ui,
-                    &PropertySchema {
-                        unit: Some("°".into()),
-                        ..vec_prop("rotation")
-                    },
-                    &mut rot,
-                    &draw_env,
-                ) && let Value::Vec3(v) = rot
-                {
-                    node_edits.push(NodeField::Rotation(v));
-                }
-                let mut sc = Value::Vec3(first.scale);
-                if env.reg.draw_property(
-                    ui,
-                    &PropertySchema {
-                        step: Some(0.01),
-                        ..schema("scale", ValueKind::Vec3)
-                    },
-                    &mut sc,
-                    &draw_env,
-                ) && let Value::Vec3(v) = sc
-                {
-                    node_edits.push(NodeField::Scale(v));
-                }
-                let layers = PropertySchema {
-                    // Layers come from Project Settings.
-                    enum_list: env
-                        .ctx
-                        .profile
-                        .project
-                        .layers
-                        .iter()
-                        .map(|l| EnumItem {
-                            name: l.name.clone(),
-                            value: l.value,
-                        })
-                        .collect(),
-                    ..schema("layer", ValueKind::Enum)
-                };
-                let mut layer = Value::Enum(first.layer);
-                if env.reg.draw_property(ui, &layers, &mut layer, &draw_env)
-                    && let Value::Enum(l) = layer
-                {
-                    node_edits.push(NodeField::Layer(l));
-                }
-                // Tag (Project Settings > Tags).
-                ui.horizontal(|ui| {
-                    let w = (ui.available_width() * draw_env.label_width).clamp(60.0, 220.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(w, 18.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(w);
-                            ui.label("Tag");
-                        },
-                    );
-                    let mut tag = first.tag.clone();
-                    egui::ComboBox::from_id_salt("node-tag")
-                        .selected_text(if tag.is_empty() {
-                            "Untagged".to_owned()
-                        } else {
-                            tag.clone()
-                        })
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut tag, String::new(), "Untagged");
-                            for t in &env.ctx.profile.project.tags {
-                                ui.selectable_value(&mut tag, t.clone(), t);
+        {
+            let mut draw_env = DrawEnv {
+                assets: &env.ctx.assets,
+                asset_types: &env.ctx.asset_types,
+                scene: &env.ctx.scene,
+                label_width: env.ctx.profile.theme.label_width,
+                schemas: &env.ctx.schemas,
+                reg,
+                emphasis: false,
+            };
+            egui::CollapsingHeader::new(RichText::new("Node").strong())
+                .default_open(true)
+                .show(ui, |ui| {
+                    let vec_prop = |name: &str| PropertySchema {
+                        step: Some(1.0),
+                        ..schema(name, ValueKind::Vec3)
+                    };
+                    let mut pos = Value::Vec3(first.position);
+                    draw_env.emphasis = over_pos;
+                    let pos_row = ui.scope(|ui| {
+                        if reg.draw_property(ui, &vec_prop("position"), &mut pos, &draw_env)
+                            && let Value::Vec3(v) = pos
+                        {
+                            node_edits.push(NodeField::Position(v));
+                        }
+                    });
+                    if over_pos {
+                        node_menus.push((pos_row.response, PrefabField::Position));
+                    }
+                    let mut rot = Value::Vec3(first.rotation);
+                    draw_env.emphasis = over_rot;
+                    let rot_row = ui.scope(|ui| {
+                        if reg.draw_property(
+                            ui,
+                            &PropertySchema {
+                                unit: Some("°".into()),
+                                ..vec_prop("rotation")
+                            },
+                            &mut rot,
+                            &draw_env,
+                        ) && let Value::Vec3(v) = rot
+                        {
+                            node_edits.push(NodeField::Rotation(v));
+                        }
+                    });
+                    if over_rot {
+                        node_menus.push((rot_row.response, PrefabField::Rotation));
+                    }
+                    let mut sc = Value::Vec3(first.scale);
+                    draw_env.emphasis = over_scale;
+                    let scale_row = ui.scope(|ui| {
+                        if reg.draw_property(
+                            ui,
+                            &PropertySchema {
+                                step: Some(0.01),
+                                ..schema("scale", ValueKind::Vec3)
+                            },
+                            &mut sc,
+                            &draw_env,
+                        ) && let Value::Vec3(v) = sc
+                        {
+                            node_edits.push(NodeField::Scale(v));
+                        }
+                    });
+                    if over_scale {
+                        node_menus.push((scale_row.response, PrefabField::Scale));
+                    }
+                    let layers = PropertySchema {
+                        enum_list: layers_enum.clone(),
+                        ..schema("layer", ValueKind::Enum)
+                    };
+                    let mut layer = Value::Enum(first.layer);
+                    draw_env.emphasis = over_layer;
+                    let layer_row = ui.scope(|ui| {
+                        if reg.draw_property(ui, &layers, &mut layer, &draw_env)
+                            && let Value::Enum(l) = layer
+                        {
+                            node_edits.push(NodeField::Layer(l));
+                        }
+                    });
+                    if over_layer {
+                        node_menus.push((layer_row.response, PrefabField::Layer));
+                    }
+                    draw_env.emphasis = over_tag;
+                    let tag_row = ui.scope(|ui| {
+                        ui.horizontal(|ui| {
+                            let w =
+                                (ui.available_width() * draw_env.label_width).clamp(60.0, 220.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, 18.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_min_width(w);
+                                    let color = if over_tag {
+                                        egui::Color32::from_rgb(236, 242, 255)
+                                    } else {
+                                        ui.visuals().text_color()
+                                    };
+                                    ui.label(RichText::new("Tag").color(color));
+                                },
+                            );
+                            let mut tag = first.tag.clone();
+                            egui::ComboBox::from_id_salt("node-tag")
+                                .selected_text(if tag.is_empty() {
+                                    "Untagged".to_owned()
+                                } else {
+                                    tag.clone()
+                                })
+                                .width(ui.available_width())
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut tag, String::new(), "Untagged");
+                                    for t in &tags {
+                                        ui.selectable_value(&mut tag, t.clone(), t);
+                                    }
+                                });
+                            if tag != first.tag {
+                                node_edits.push(NodeField::Tag(tag));
                             }
                         });
-                    if tag != first.tag {
-                        node_edits.push(NodeField::Tag(tag));
+                    });
+                    if over_tag {
+                        node_menus.push((tag_row.response, PrefabField::Tag));
                     }
                 });
-            });
+        }
+        for (r, field) in node_menus {
+            prefab_field_menu(r, env.ctx, first.id, field);
+        }
         for e in node_edits {
             let slot = format!("{e:?}")
                 .split('(')
@@ -278,7 +350,12 @@ impl InspectorPanel {
         let comps = first.components.clone();
         for (idx, comp) in comps.iter().enumerate() {
             ui.push_id(comp.id.0, |ui| {
-                self.component_ui(ui, env, nodes, &first.id, comp, idx, comps.len())
+                let nth = comps
+                    .iter()
+                    .take(idx)
+                    .filter(|c| c.type_id == comp.type_id)
+                    .count();
+                self.component_ui(ui, env, nodes, &first.id, comp, idx, comps.len(), nth)
             });
         }
 
@@ -351,8 +428,10 @@ impl InspectorPanel {
         comp: &Component,
         idx: usize,
         count: usize,
+        nth: usize,
     ) {
         let schema = env.ctx.schemas.get(&comp.type_id).cloned();
+        let overridden = self.overridden_component_props(env.ctx, *node_id, &comp.type_id, nth);
         let title = schema
             .as_ref()
             .map(|s| s.label())
@@ -424,6 +503,7 @@ impl InspectorPanel {
                         label_width: ctx_ref.profile.theme.label_width,
                         schemas: &ctx_ref.schemas,
                         reg: env.reg,
+                        emphasis: false,
                     },
                     reg: env.reg,
                     edits: Vec::new(),
@@ -431,6 +511,8 @@ impl InspectorPanel {
                     store_writes: Vec::new(),
                     store: &ctx_ref.store,
                     interpolate: &interp,
+                    overridden: &overridden,
+                    component_nth: nth,
                 };
                 ui.indent("body", |ui| {
                     for (_, e) in &editors {
@@ -895,6 +977,7 @@ impl InspectorPanel {
             label_width: env.ctx.profile.theme.label_width,
             schemas: &env.ctx.schemas,
             reg: env.reg,
+            emphasis: false,
         };
         let mut changed = false;
         let mut field = String::new();
@@ -941,6 +1024,93 @@ impl InspectorPanel {
             self.scriptables.insert(url.to_owned(), asset);
             self.scriptables_version = env.ctx.history.version();
         }
+    }
+
+    fn prefab_of<'a>(
+        &'a mut self,
+        ctx: &EditorContext,
+        uuid: &str,
+    ) -> Option<&'a crate::domain::prefab::PrefabAsset> {
+        let version = ctx.history.version();
+        let stale = self
+            .prefab_resolved
+            .get(uuid)
+            .is_none_or(|(v, _)| *v != version);
+        if stale {
+            match ctx.load_prefab(uuid) {
+                Ok((_, p)) => {
+                    self.prefab_resolved.insert(uuid.to_owned(), (version, p));
+                }
+                Err(_) => {
+                    self.prefab_resolved.remove(uuid);
+                    return None;
+                }
+            }
+        }
+        self.prefab_resolved.get(uuid).map(|(_, p)| p)
+    }
+
+    fn field_overridden(&mut self, ctx: &EditorContext, node: NodeId, field: &PrefabField) -> bool {
+        let Some(n) = ctx.scene.node(node).cloned() else {
+            return false;
+        };
+        let Some(link) = n.prefab.clone() else {
+            return false;
+        };
+        let Some(prefab) = self.prefab_of(ctx, &link.asset) else {
+            return false;
+        };
+        let Some(base) = prefab.nodes.iter().find(|p| p.id.0 == link.file_id) else {
+            return false;
+        };
+        crate::domain::prefab::field_is_override(&n, base, field)
+    }
+
+    fn overridden_component_props(
+        &mut self,
+        ctx: &EditorContext,
+        node: NodeId,
+        type_id: &str,
+        nth: usize,
+    ) -> std::collections::BTreeSet<String> {
+        let mut out = std::collections::BTreeSet::new();
+        let Some(n) = ctx.scene.node(node).cloned() else {
+            return out;
+        };
+        let Some(link) = n.prefab.clone() else {
+            return out;
+        };
+        let Some(prefab) = self.prefab_of(ctx, &link.asset) else {
+            return out;
+        };
+        let Some(base) = prefab
+            .nodes
+            .iter()
+            .find(|p| p.id.0 == link.file_id)
+            .cloned()
+        else {
+            return out;
+        };
+        let names: Vec<String> = ctx
+            .schemas
+            .get(type_id)
+            .map(|s| s.properties.iter().map(|p| p.name.clone()).collect())
+            .unwrap_or_else(|| {
+                crate::domain::prefab::nth_component(&n, type_id, nth)
+                    .map(|c| c.props.keys().cloned().collect())
+                    .unwrap_or_default()
+            });
+        for name in names {
+            let field = PrefabField::ComponentProp {
+                type_id: type_id.to_owned(),
+                nth,
+                name: name.clone(),
+            };
+            if crate::domain::prefab::field_is_override(&n, &base, &field) {
+                out.insert(name);
+            }
+        }
+        out
     }
 
     /// Unity-style prefab bar: which prefab, how many overrides, Select / Apply / Revert / Unlink.
@@ -1064,6 +1234,24 @@ impl InspectorPanel {
             }
         }
     }
+}
+
+fn prefab_field_menu(
+    resp: egui::Response,
+    ctx: &mut EditorContext,
+    node: NodeId,
+    field: PrefabField,
+) {
+    resp.context_menu(|ui| {
+        if ui.button("Apply property").clicked() {
+            ctx.apply_prefab_field(node, field.clone());
+            ui.close();
+        }
+        if ui.button("Revert property").clicked() {
+            ctx.revert_prefab_field(node, field.clone());
+            ui.close();
+        }
+    });
 }
 
 fn schema(name: &str, kind: ValueKind) -> PropertySchema {

@@ -86,6 +86,27 @@ fn str_arg<'a>(args: &'a Json, key: &str) -> Option<&'a str> {
         .or_else(|| args.as_str())
 }
 
+fn prefab_field_arg(args: &Json) -> Option<(NodeId, crate::domain::prefab::PrefabField)> {
+    use crate::domain::prefab::PrefabField;
+    let node = NodeId(args.get("node")?.as_u64()?);
+    let field = match args.get("field")?.as_str()? {
+        "name" => PrefabField::Name,
+        "active" => PrefabField::Active,
+        "position" => PrefabField::Position,
+        "rotation" => PrefabField::Rotation,
+        "scale" => PrefabField::Scale,
+        "layer" => PrefabField::Layer,
+        "tag" => PrefabField::Tag,
+        "prop" => PrefabField::ComponentProp {
+            type_id: args.get("type")?.as_str()?.to_owned(),
+            nth: args.get("nth")?.as_u64()? as usize,
+            name: args.get("name")?.as_str()?.to_owned(),
+        },
+        _ => return None,
+    };
+    Some((node, field))
+}
+
 /// The editor's own messages. Names follow the original's package manifests.
 pub fn register_builtin(r: &mut MessageRouter) {
     const O: &str = "editor";
@@ -109,6 +130,16 @@ pub fn register_builtin(r: &mut MessageRouter) {
     });
     r.on("save-prefab-edit", O, |c, _| c.save_prefab_edit());
     r.on("exit-prefab-edit", O, |c, _| c.exit_prefab_edit(false));
+    r.on("apply-prefab-field", O, |c, a| {
+        if let Some((node, field)) = prefab_field_arg(a) {
+            c.apply_prefab_field(node, field);
+        }
+    });
+    r.on("revert-prefab-field", O, |c, a| {
+        if let Some((node, field)) = prefab_field_arg(a) {
+            c.revert_prefab_field(node, field);
+        }
+    });
     r.on("remove-node", O, |c, _| c.delete_selected());
     r.on("delete", O, |c, _| c.delete_selected());
     r.on("duplicate-node", O, |c, _| c.duplicate_selected());

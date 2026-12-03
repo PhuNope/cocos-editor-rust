@@ -12,17 +12,37 @@ use crate::presentation::panels::hierarchy::NodeDrag;
 use crate::presentation::ping;
 
 /// Label column + editor column, the inspector's two-column row.
-pub fn prop_row<R>(ui: &mut Ui, prop: &PropertySchema, env: &DrawEnv, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub fn prop_row<R>(
+    ui: &mut Ui,
+    prop: &PropertySchema,
+    env: &DrawEnv,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
     ui.horizontal(|ui| {
         let w = (ui.available_width() * env.label_width).clamp(60.0, 220.0);
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ui.spacing().interact_size.y), egui::Sense::hover());
+        let (rect, resp) = ui.allocate_exact_size(
+            egui::vec2(w, ui.spacing().interact_size.y),
+            egui::Sense::hover(),
+        );
         let mut label = prop.label();
         if let Some(u) = &prop.unit {
             label = format!("{label} ({u})");
         }
-        let galley = ui.painter().layout(label, egui::FontId::proportional(12.0), ui.visuals().text_color(), w - 4.0);
+        let color = if env.emphasis {
+            egui::Color32::from_rgb(236, 242, 255)
+        } else {
+            ui.visuals().text_color()
+        };
+        let galley = ui
+            .painter()
+            .layout(label, egui::FontId::proportional(12.0), color, w - 4.0);
         let galley_h = galley.size().y;
-        ui.painter().galley(egui::pos2(rect.left(), rect.center().y - galley_h / 2.0), galley, ui.visuals().text_color());
+        let pos = egui::pos2(rect.left(), rect.center().y - galley_h / 2.0);
+        ui.painter().galley(pos, galley.clone(), color);
+        if env.emphasis {
+            ui.painter()
+                .galley(pos + egui::vec2(0.65, 0.0), galley, color);
+        }
         if let Some(t) = &prop.tooltip {
             resp.on_hover_text(t);
         }
@@ -39,13 +59,23 @@ fn drag(ui: &mut Ui, v: &mut f64, prop: &PropertySchema, speed: f64) -> bool {
     ui.add(d).changed()
 }
 
-fn axis(ui: &mut Ui, name: &str, color: Color32, v: &mut f64, prop: &PropertySchema, width: f32) -> bool {
+fn axis(
+    ui: &mut Ui,
+    name: &str,
+    color: Color32,
+    v: &mut f64,
+    prop: &PropertySchema,
+    width: f32,
+) -> bool {
     ui.label(egui::RichText::new(name).color(color).small());
-    let mut d = DragValue::new(v).speed(prop.step.unwrap_or(0.1)).max_decimals(3);
+    let mut d = DragValue::new(v)
+        .speed(prop.step.unwrap_or(0.1))
+        .max_decimals(3);
     if prop.min.is_some() || prop.max.is_some() {
         d = d.range(prop.min.unwrap_or(f64::MIN)..=prop.max.unwrap_or(f64::MAX));
     }
-    ui.add_sized([width, ui.spacing().interact_size.y], d).changed()
+    ui.add_sized([width, ui.spacing().interact_size.y], d)
+        .changed()
 }
 
 const X: Color32 = Color32::from_rgb(230, 90, 90);
@@ -69,9 +99,15 @@ impl PropertyDrawer for NumberDrawer {
     fn ui(&self, ui: &mut Ui, p: &PropertySchema, v: &mut Value, env: &DrawEnv) -> bool {
         let mut f = v.as_f64().unwrap_or(0.0);
         let int = p.kind == ValueKind::Int;
-        let c = prop_row(ui, p, env, |ui| drag(ui, &mut f, p, if int { 1.0 } else { 0.1 }));
+        let c = prop_row(ui, p, env, |ui| {
+            drag(ui, &mut f, p, if int { 1.0 } else { 0.1 })
+        });
         if c {
-            *v = if int { Value::Int(f.round() as i64) } else { Value::Float(f) };
+            *v = if int {
+                Value::Int(f.round() as i64)
+            } else {
+                Value::Float(f)
+            };
         }
         c
     }
@@ -91,7 +127,11 @@ impl PropertyDrawer for SliderDrawer {
             ui.add(s).changed()
         });
         if c {
-            *v = if p.kind == ValueKind::Int { Value::Int(f.round() as i64) } else { Value::Float(f) };
+            *v = if p.kind == ValueKind::Int {
+                Value::Int(f.round() as i64)
+            } else {
+                Value::Float(f)
+            };
         }
         c
     }
@@ -107,7 +147,13 @@ impl PropertyDrawer for AngleDrawer {
             let painter = ui.painter();
             painter.circle_stroke(rect.center(), 8.0, (1.0, ui.visuals().text_color()));
             let a = (f as f32).to_radians();
-            painter.line_segment([rect.center(), rect.center() + egui::vec2(a.cos(), -a.sin()) * 8.0], (1.5, Z));
+            painter.line_segment(
+                [
+                    rect.center(),
+                    rect.center() + egui::vec2(a.cos(), -a.sin()) * 8.0,
+                ],
+                (1.5, Z),
+            );
             let mut changed = false;
             if resp.dragged()
                 && let Some(pos) = resp.interact_pointer_pos()
@@ -116,7 +162,9 @@ impl PropertyDrawer for AngleDrawer {
                 f = (-d.y).atan2(d.x).to_degrees().round() as f64;
                 changed = true;
             }
-            changed | ui.add(DragValue::new(&mut f).speed(1.0).suffix("°")).changed()
+            changed
+                | ui.add(DragValue::new(&mut f).speed(1.0).suffix("°"))
+                    .changed()
         });
         if c {
             *v = Value::Float(f);
@@ -131,9 +179,15 @@ impl PropertyDrawer for StringDrawer {
         let mut s = v.as_str().unwrap_or_default().to_owned();
         let c = prop_row(ui, p, env, |ui| {
             if p.multiline {
-                ui.add(egui::TextEdit::multiline(&mut s).desired_rows(3).desired_width(f32::INFINITY)).changed()
+                ui.add(
+                    egui::TextEdit::multiline(&mut s)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
             } else {
-                ui.add(egui::TextEdit::singleline(&mut s).desired_width(f32::INFINITY)).changed()
+                ui.add(egui::TextEdit::singleline(&mut s).desired_width(f32::INFINITY))
+                    .changed()
             }
         });
         if c {
@@ -167,7 +221,9 @@ impl PropertyDrawer for Vec3Drawer {
         };
         let c = prop_row(ui, p, env, |ui| {
             let w = ((ui.available_width() - 45.0) / 3.0).max(36.0);
-            axis(ui, "X", X, &mut a.x, p, w) | axis(ui, "Y", Y, &mut a.y, p, w) | axis(ui, "Z", Z, &mut a.z, p, w)
+            axis(ui, "X", X, &mut a.x, p, w)
+                | axis(ui, "Y", Y, &mut a.y, p, w)
+                | axis(ui, "Z", Z, &mut a.z, p, w)
         });
         if c {
             *v = Value::Vec3(a);
@@ -182,9 +238,18 @@ impl PropertyDrawer for ColorDrawer {
         let c0 = v.as_color().unwrap_or(Color::WHITE);
         let mut c32 = Color32::from_rgba_unmultiplied(c0.r, c0.g, c0.b, c0.a);
         let changed = prop_row(ui, p, env, |ui| {
-            let r = egui::color_picker::color_edit_button_srgba(ui, &mut c32, egui::color_picker::Alpha::OnlyBlend).changed();
+            let r = egui::color_picker::color_edit_button_srgba(
+                ui,
+                &mut c32,
+                egui::color_picker::Alpha::OnlyBlend,
+            )
+            .changed();
             let [r_, g, b, a] = c32.to_srgba_unmultiplied();
-            ui.label(egui::RichText::new(format!("#{r_:02X}{g:02X}{b:02X}{a:02X}")).monospace().small());
+            ui.label(
+                egui::RichText::new(format!("#{r_:02X}{g:02X}{b:02X}{a:02X}"))
+                    .monospace()
+                    .small(),
+            );
             r
         });
         if changed {
@@ -200,13 +265,21 @@ impl PropertyDrawer for EnumDrawer {
     fn ui(&self, ui: &mut Ui, p: &PropertySchema, v: &mut Value, env: &DrawEnv) -> bool {
         let cur = v.as_f64().unwrap_or(0.0) as i64;
         let mut sel = cur;
-        let name = p.enum_list.iter().find(|e| e.value == cur).map(|e| e.name.clone()).unwrap_or_else(|| cur.to_string());
+        let name = p
+            .enum_list
+            .iter()
+            .find(|e| e.value == cur)
+            .map(|e| e.name.clone())
+            .unwrap_or_else(|| cur.to_string());
         prop_row(ui, p, env, |ui| {
-            egui::ComboBox::from_id_salt(&p.name).selected_text(name).width(ui.available_width()).show_ui(ui, |ui| {
-                for e in &p.enum_list {
-                    ui.selectable_value(&mut sel, e.value, &e.name);
-                }
-            });
+            egui::ComboBox::from_id_salt(&p.name)
+                .selected_text(name)
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for e in &p.enum_list {
+                        ui.selectable_value(&mut sel, e.value, &e.name);
+                    }
+                });
         });
         if sel != cur {
             *v = Value::Enum(sel);
@@ -227,14 +300,31 @@ impl PropertyDrawer for AssetDrawer {
         };
         let wanted = p.asset_type.as_deref();
         let type_label = asset_type_label(env, wanted);
-        let asset = cur.as_deref().and_then(|u| env.assets.iter().find(|a| a.uuid == u));
-        let (icon, tint) = asset.map(|a| asset_icon(env, a)).unwrap_or(("", Color32::GRAY));
+        let asset = cur
+            .as_deref()
+            .and_then(|u| env.assets.iter().find(|a| a.uuid == u));
+        let (icon, tint) = asset
+            .map(|a| asset_icon(env, a))
+            .unwrap_or(("", Color32::GRAY));
         let mut new = cur.clone();
         prop_row(ui, p, env, |ui| {
-            let field = ObjectField::new(ui.make_persistent_id(("asset-field", &p.name)), type_label.clone())
-                .value(asset.map(|a| a.name.rsplit_once('.').map(|x| x.0).unwrap_or(&a.name).to_owned()), icon, tint)
-                .missing(cur.is_some() && asset.is_none())
-                .enabled(!p.readonly);
+            let field = ObjectField::new(
+                ui.make_persistent_id(("asset-field", &p.name)),
+                type_label.clone(),
+            )
+            .value(
+                asset.map(|a| {
+                    a.name
+                        .rsplit_once('.')
+                        .map(|x| x.0)
+                        .unwrap_or(&a.name)
+                        .to_owned()
+                }),
+                icon,
+                tint,
+            )
+            .missing(cur.is_some() && asset.is_none())
+            .enabled(!p.readonly);
             let r = field.show::<AssetDrag, String>(
                 ui,
                 |d| match env.assets.iter().find(|a| a.uuid == d.0) {
@@ -248,7 +338,13 @@ impl PropertyDrawer for AssetDrawer {
                         .filter(|a| !a.is_dir && a.matches(wanted))
                         .map(|a| {
                             let (icon, tint) = asset_icon(env, a);
-                            PickItem { key: a.uuid.clone(), label: a.name.clone(), detail: a.url.trim_start_matches("db://").to_owned(), icon: icon.to_owned(), tint }
+                            PickItem {
+                                key: a.uuid.clone(),
+                                label: a.name.clone(),
+                                detail: a.url.trim_start_matches("db://").to_owned(),
+                                icon: icon.to_owned(),
+                                tint,
+                            }
                         })
                         .collect()
                 },
@@ -262,13 +358,19 @@ impl PropertyDrawer for AssetDrawer {
                 ping::ping_asset(ui.ctx(), &a.url);
             }
             r.response.context_menu(|ui| {
-                if ui.add_enabled(asset.is_some(), egui::Button::new("Locate in Assets")).clicked() {
+                if ui
+                    .add_enabled(asset.is_some(), egui::Button::new("Locate in Assets"))
+                    .clicked()
+                {
                     if let Some(a) = asset {
                         ping::ping_asset(ui.ctx(), &a.url);
                     }
                     ui.close();
                 }
-                if ui.add_enabled(cur.is_some() && !p.readonly, egui::Button::new("Clear")).clicked() {
+                if ui
+                    .add_enabled(cur.is_some() && !p.readonly, egui::Button::new("Clear"))
+                    .clicked()
+                {
                     new = None;
                     ui.close();
                 }
@@ -288,7 +390,11 @@ fn asset_type_label(env: &DrawEnv, wanted: Option<&str>) -> String {
         None => "Asset".into(),
         Some(w) => match w.strip_prefix("so:") {
             Some(class) => class.to_owned(),
-            None => env.asset_types.decl(w).map(|d| d.label.clone()).unwrap_or_else(|| crate::domain::schema::humanize(w)),
+            None => env
+                .asset_types
+                .decl(w)
+                .map(|d| d.label.clone())
+                .unwrap_or_else(|| crate::domain::schema::humanize(w)),
         },
     }
 }
@@ -296,8 +402,14 @@ fn asset_type_label(env: &DrawEnv, wanted: Option<&str>) -> String {
 /// The glyph and tint the Assets panel shows for an asset.
 fn asset_icon<'e>(env: &DrawEnv<'e>, a: &crate::domain::asset::AssetInfo) -> (&'e str, Color32) {
     let decl = env.asset_types.decl(&a.asset_type);
-    let icon = decl.map(|d| d.icon.as_str()).filter(|i| !i.is_empty()).unwrap_or("📄");
-    let tint = decl.and_then(|d| d.color).map(|c| Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(Color32::from_gray(170));
+    let icon = decl
+        .map(|d| d.icon.as_str())
+        .filter(|i| !i.is_empty())
+        .unwrap_or("📄");
+    let tint = decl
+        .and_then(|d| d.color)
+        .map(|c| Color32::from_rgb(c[0], c[1], c[2]))
+        .unwrap_or(Color32::from_gray(170));
     (icon, tint)
 }
 
@@ -313,15 +425,22 @@ impl PropertyDrawer for NodeRefDrawer {
         };
         let wanted = p.component_type.as_deref();
         let fits = |n: &crate::domain::Node| wanted.is_none_or(|t| node_has_class(env, n, t));
-        let type_label = wanted.map(|t| t.rsplit('.').next().unwrap_or(t).to_owned()).unwrap_or_else(|| "Node".into());
+        let type_label = wanted
+            .map(|t| t.rsplit('.').next().unwrap_or(t).to_owned())
+            .unwrap_or_else(|| "Node".into());
         let node = cur.and_then(|n| env.scene.node(n));
         let mut new = cur;
         prop_row(ui, p, env, |ui| {
-            let icon = node.map(crate::presentation::panels::hierarchy::node_icon).unwrap_or("");
-            let field = ObjectField::new(ui.make_persistent_id(("node-field", &p.name)), type_label.clone())
-                .value(node.map(|n| n.name.clone()), icon, Color32::from_gray(190))
-                .missing(cur.is_some() && node.is_none())
-                .enabled(!p.readonly);
+            let icon = node
+                .map(crate::presentation::panels::hierarchy::node_icon)
+                .unwrap_or("");
+            let field = ObjectField::new(
+                ui.make_persistent_id(("node-field", &p.name)),
+                type_label.clone(),
+            )
+            .value(node.map(|n| n.name.clone()), icon, Color32::from_gray(190))
+            .missing(cur.is_some() && node.is_none())
+            .enabled(!p.readonly);
             let r = field.show::<NodeDrag, NodeId>(
                 ui,
                 |d| match env.scene.node(d.0) {
@@ -355,13 +474,19 @@ impl PropertyDrawer for NodeRefDrawer {
                 }
             }
             r.response.context_menu(|ui| {
-                if ui.add_enabled(node.is_some(), egui::Button::new("Select in Hierarchy")).clicked() {
+                if ui
+                    .add_enabled(node.is_some(), egui::Button::new("Select in Hierarchy"))
+                    .clicked()
+                {
                     if let Some(n) = cur {
                         ping::request_select_node(ui.ctx(), n);
                     }
                     ui.close();
                 }
-                if ui.add_enabled(cur.is_some() && !p.readonly, egui::Button::new("Clear")).clicked() {
+                if ui
+                    .add_enabled(cur.is_some() && !p.readonly, egui::Button::new("Clear"))
+                    .clicked()
+                {
                     new = None;
                     ui.close();
                 }
@@ -380,7 +505,9 @@ fn node_has_class(env: &DrawEnv, n: &crate::domain::Node, class: &str) -> bool {
     n.components.iter().any(|c| {
         c.type_id == class
             || c.type_id.strip_prefix("cc.") == Some(class)
-            || env.schemas.get(&c.type_id).is_some_and(|s| s.script_class.as_deref() == Some(class) || s.implements.iter().any(|i| i == class))
+            || env.schemas.get(&c.type_id).is_some_and(|s| {
+                s.script_class.as_deref() == Some(class) || s.implements.iter().any(|i| i == class)
+            })
     })
 }
 
@@ -406,39 +533,46 @@ impl PropertyDrawer for ArrayDrawer {
         };
         let ek = p.element_kind.unwrap_or(ValueKind::Float);
         let mut changed = false;
-        egui::CollapsingHeader::new(format!("{} [{}]", p.label(), items.len())).id_salt(("arr", &p.name)).show(ui, |ui| {
-            let mut remove = None;
-            for (i, item) in items.iter_mut().enumerate() {
-                let ep = PropertySchema { name: format!("{}[{i}]", p.name), kind: ek, display_name: Some(format!("{i}")), ..element_schema(p, ek) };
-                ui.horizontal(|ui| {
-                    if ui.small_button("×").on_hover_text("Remove").clicked() {
-                        remove = Some(i);
-                    }
-                    let d: &dyn PropertyDrawer = match ek {
-                        ValueKind::Bool => &BoolDrawer,
-                        ValueKind::Int | ValueKind::Float => &NumberDrawer,
-                        ValueKind::String => &StringDrawer,
-                        ValueKind::Vec2 => &Vec2Drawer,
-                        ValueKind::Vec3 => &Vec3Drawer,
-                        ValueKind::Color => &ColorDrawer,
-                        ValueKind::Enum => &EnumDrawer,
-                        ValueKind::Asset => &AssetDrawer,
-                        ValueKind::Node => &NodeRefDrawer,
-                        ValueKind::Object => &ObjectDrawer,
-                        ValueKind::Array => return,
+        egui::CollapsingHeader::new(format!("{} [{}]", p.label(), items.len()))
+            .id_salt(("arr", &p.name))
+            .show(ui, |ui| {
+                let mut remove = None;
+                for (i, item) in items.iter_mut().enumerate() {
+                    let ep = PropertySchema {
+                        name: format!("{}[{i}]", p.name),
+                        kind: ek,
+                        display_name: Some(format!("{i}")),
+                        ..element_schema(p, ek)
                     };
-                    ui.vertical(|ui| changed |= d.ui(ui, &ep, item, env));
-                });
-            }
-            if let Some(i) = remove {
-                items.remove(i);
-                changed = true;
-            }
-            if ui.small_button("+ Add element").clicked() {
-                items.push(Value::zero(ek));
-                changed = true;
-            }
-        });
+                    ui.horizontal(|ui| {
+                        if ui.small_button("×").on_hover_text("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                        let d: &dyn PropertyDrawer = match ek {
+                            ValueKind::Bool => &BoolDrawer,
+                            ValueKind::Int | ValueKind::Float => &NumberDrawer,
+                            ValueKind::String => &StringDrawer,
+                            ValueKind::Vec2 => &Vec2Drawer,
+                            ValueKind::Vec3 => &Vec3Drawer,
+                            ValueKind::Color => &ColorDrawer,
+                            ValueKind::Enum => &EnumDrawer,
+                            ValueKind::Asset => &AssetDrawer,
+                            ValueKind::Node => &NodeRefDrawer,
+                            ValueKind::Object => &ObjectDrawer,
+                            ValueKind::Array => return,
+                        };
+                        ui.vertical(|ui| changed |= d.ui(ui, &ep, item, env));
+                    });
+                }
+                if let Some(i) = remove {
+                    items.remove(i);
+                    changed = true;
+                }
+                if ui.small_button("+ Add element").clicked() {
+                    items.push(Value::zero(ek));
+                    changed = true;
+                }
+            });
         if changed {
             *v = Value::Array(items);
         }
@@ -504,9 +638,22 @@ impl PropertyDrawer for BitmaskDrawer {
 pub struct ObjectDrawer;
 impl PropertyDrawer for ObjectDrawer {
     fn ui(&self, ui: &mut Ui, p: &PropertySchema, v: &mut Value, env: &DrawEnv) -> bool {
-        let type_id = p.object_type.clone().or_else(|| if let Value::Object { type_id, .. } = v { Some(type_id.clone()) } else { None }).unwrap_or_default();
+        let type_id = p
+            .object_type
+            .clone()
+            .or_else(|| {
+                if let Value::Object { type_id, .. } = v {
+                    Some(type_id.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
         let Some(schema) = env.schemas.get(&type_id).cloned() else {
-            ui.label(format!("{}: unknown serializable type '{type_id}'", p.label()));
+            ui.label(format!(
+                "{}: unknown serializable type '{type_id}'",
+                p.label()
+            ));
             return false;
         };
         let mut fields = match v {
@@ -514,26 +661,31 @@ impl PropertyDrawer for ObjectDrawer {
             _ => Default::default(),
         };
         let mut changed = false;
-        egui::CollapsingHeader::new(format!("{}  ({})", p.label(), schema.label())).id_salt(("obj", &p.name)).show(ui, |ui| {
-            for fp in schema.ordered_properties() {
-                if fp.hidden {
-                    continue;
-                }
-                if let Some(c) = &fp.visible_if
-                    && !c.holds(fields.get(&c.property))
-                {
-                    continue;
-                }
-                crate::extension::api::draw_attributes(ui, fp);
-                let mut fv = fields.get(&fp.name).cloned().unwrap_or_else(|| fp.default_value());
-                ui.push_id(&fp.name, |ui| {
-                    if env.reg.draw_property(ui, fp, &mut fv, env) {
-                        fields.insert(fp.name.clone(), fv);
-                        changed = true;
+        egui::CollapsingHeader::new(format!("{}  ({})", p.label(), schema.label()))
+            .id_salt(("obj", &p.name))
+            .show(ui, |ui| {
+                for fp in schema.ordered_properties() {
+                    if fp.hidden {
+                        continue;
                     }
-                });
-            }
-        });
+                    if let Some(c) = &fp.visible_if
+                        && !c.holds(fields.get(&c.property))
+                    {
+                        continue;
+                    }
+                    crate::extension::api::draw_attributes(ui, fp);
+                    let mut fv = fields
+                        .get(&fp.name)
+                        .cloned()
+                        .unwrap_or_else(|| fp.default_value());
+                    ui.push_id(&fp.name, |ui| {
+                        if env.reg.draw_property(ui, fp, &mut fv, env) {
+                            fields.insert(fp.name.clone(), fv);
+                            changed = true;
+                        }
+                    });
+                }
+            });
         if changed {
             *v = Value::Object { type_id, fields };
         }

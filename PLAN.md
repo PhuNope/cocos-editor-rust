@@ -89,7 +89,10 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
        instantiate (Hierarchy, Scene, Inspector button); blue instances; Inspector bar with override count, Select / Apply
        (updates other instances) / Revert / Unlink; all undoable. Prefab edit mode (2026-12-03): double-click a plain
        prefab (or Inspector > Edit Prefab) opens it alone; Save writes the file; Exit restores the scene and its undo
-       stack. A variant still instantiates on double-click. Next: nested prefabs, per-property override marks.
+       stack. A variant still instantiates on double-click. Nested prefabs (2026-12-03): saving or instantiating
+       keeps an inner prefab link, and Apply on B rewrites plain host prefabs that embed B (one pass, no loop)
+       then refreshes their scene instances. Per-property (2026-12-03): a field that differs from the prefab is
+       drawn heavier; right-click Apply property / Revert property writes or restores that field only.
 3. [x] Project Settings / Preferences / Shortcuts windows (2026-12-01). Next: physics layers matrix.
 4. [x] Tags & Layers in Project Settings; Inspector Layer and Tag fields (node.tag) use them.
 5. [x] Inspector Debug mode; TS attributes `@header`, `@space`, `@hideInInspector`, `@readOnly`, `@textArea` (2026-12-01).

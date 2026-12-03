@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::Value as Json;
 
 use super::commands::{
-    AddComponent, Batch, Command, InsertSubtree, RemoveComponent, RemoveNode, Reparent,
+    AddComponent, Batch, Command, InsertSubtree, NodeField, RemoveComponent, RemoveNode, Reparent,
+    SetNodeField, SetProperty,
 };
 use super::console::{Console, LogLevel};
 use super::history::History;
@@ -18,7 +19,54 @@ use super::selection::{Selection, SelectionService};
 use super::settings::{SettingsScope, get_path, set_path};
 use super::templates::{NodeFactory, TemplateRegistry};
 use crate::domain::asset::{AssetInfo, AssetTypeTable};
-use crate::domain::{NodeId, Scene, SchemaRegistry, Subtree};
+use crate::domain::prefab::{self, PrefabField};
+use crate::domain::{Node, NodeId, Scene, SchemaRegistry, Subtree};
+
+/// One scene edit that sets `field` on `node` to the value `source` has.
+fn field_edit(
+    node: NodeId,
+    target: &Node,
+    field: &PrefabField,
+    source: &Node,
+) -> Option<Box<dyn Command>> {
+    match field {
+        PrefabField::Name => Some(Box::new(SetNodeField::new(
+            node,
+            NodeField::Name(source.name.clone()),
+        ))),
+        PrefabField::Active => Some(Box::new(SetNodeField::new(
+            node,
+            NodeField::Active(source.active),
+        ))),
+        PrefabField::Position => Some(Box::new(SetNodeField::new(
+            node,
+            NodeField::Position(source.position),
+        ))),
+        PrefabField::Rotation => Some(Box::new(SetNodeField::new(
+            node,
+            NodeField::Rotation(source.rotation),
+        ))),
+        PrefabField::Scale => Some(Box::new(SetNodeField::new(
+            node,
+            NodeField::Scale(source.scale),
+        ))),
+        PrefabField::Layer => Some(Box::new(SetNodeField::new(
+            node,
+            NodeField::Layer(source.layer),
+        ))),
+        PrefabField::Tag => Some(Box::new(SetNodeField::new(
+            node,
+            NodeField::Tag(source.tag.clone()),
+        ))),
+        PrefabField::ComponentProp { type_id, nth, name } => {
+            let comp = prefab::nth_component(target, type_id, *nth)?;
+            let value = prefab::nth_component(source, type_id, *nth)?
+                .get(name)?
+                .clone();
+            Some(Box::new(SetProperty::new(node, comp.id, name, value)))
+        }
+    }
+}
 
 /// A request to the editor shell (layout, windows) made from inside a use case or message.
 #[derive(Clone, Debug, PartialEq)]
@@ -1018,12 +1066,16 @@ impl EditorContext {
             .map(|(n, p)| {
                 (
                     n.id,
-                    Some(PrefabLink {
-                        asset: uuid.clone(),
-                        url: url.clone(),
-                        file_id: p.id.0,
-                        root: p.id == target.root,
-                    }),
+                    if p.prefab.is_some() {
+                        p.prefab.clone()
+                    } else {
+                        Some(PrefabLink {
+                            asset: uuid.clone(),
+                            url: url.clone(),
+                            file_id: p.id.0,
+                            root: p.id == target.root,
+                        })
+                    },
                 )
             })
             .collect();
@@ -1078,12 +1130,16 @@ impl EditorContext {
             .map(|(n, p)| {
                 (
                     n.id,
-                    Some(crate::domain::prefab::PrefabLink {
-                        asset: uuid.clone(),
-                        url: url.clone(),
-                        file_id: p.id.0,
-                        root: p.id == prefab.root,
-                    }),
+                    if p.prefab.is_some() {
+                        p.prefab.clone()
+                    } else {
+                        Some(crate::domain::prefab::PrefabLink {
+                            asset: uuid.clone(),
+                            url: url.clone(),
+                            file_id: p.id.0,
+                            root: p.id == prefab.root,
+                        })
+                    },
                 )
             })
             .collect();
@@ -1214,6 +1270,7 @@ impl EditorContext {
         };
         let saved = prefab;
         let prefab = resolved;
+        let old_resolved = self.load_prefab(&asset.uuid).ok().map(|(_, p)| p);
         let before = self.asset_repo.read_text(&asset.url).ok();
         let mut cmds: Vec<Box<dyn Command>> = vec![Box::new(super::commands::WriteAssetText::new(
             self.asset_repo.clone(),
@@ -1221,6 +1278,7 @@ impl EditorContext {
             before,
             text,
         ))];
+        // Nested instances inside the applied prefab keep their own link. The rest point at this asset.
         let links: Vec<_> = tree
             .nodes
             .iter()
@@ -1228,12 +1286,16 @@ impl EditorContext {
             .map(|(n, p)| {
                 (
                     n.id,
-                    Some(crate::domain::prefab::PrefabLink {
-                        asset: asset.uuid.clone(),
-                        url: asset.url.clone(),
-                        file_id: p.id.0,
-                        root: p.id == saved.root,
-                    }),
+                    if p.prefab.is_some() {
+                        p.prefab.clone()
+                    } else {
+                        Some(crate::domain::prefab::PrefabLink {
+                            asset: asset.uuid.clone(),
+                            url: asset.url.clone(),
+                            file_id: p.id.0,
+                            root: p.id == saved.root,
+                        })
+                    },
                 )
             })
             .collect();
@@ -1242,6 +1304,12 @@ impl EditorContext {
             links,
         )));
         // Other instances follow the new prefab, and so do instances of its variants.
+        // A host prefab that embeds this one is rewritten once; its scene instances are reverted
+        // from that rewrite. A nested root inside a host instance is not reverted on its own.
+        let editing = self.prefab_edit.as_ref().map(|s| s.url.clone());
+        let hosts =
+            self.refreshed_host_prefabs(&asset, old_resolved.as_ref(), &prefab, editing.as_deref());
+        let mut planned: Vec<(NodeId, crate::domain::prefab::PrefabAsset, AssetInfo)> = Vec::new();
         let others: Vec<(NodeId, String)> = self
             .scene
             .nodes()
@@ -1266,17 +1334,99 @@ impl EditorContext {
                     _ => continue,
                 }
             };
-            if let Some(c) = self.revert_commands(*o, &p, &a) {
+            planned.push((*o, p, a));
+        }
+        for (host, updated) in &hosts {
+            let before = self.asset_repo.read_text(&host.url).ok();
+            cmds.push(Box::new(super::commands::WriteAssetText::new(
+                self.asset_repo.clone(),
+                &host.url,
+                before,
+                updated.to_json(),
+            )));
+            for n in self.scene.nodes() {
+                if n.id == root {
+                    continue;
+                }
+                if n.prefab
+                    .as_ref()
+                    .is_some_and(|l| l.root && l.asset == host.uuid)
+                {
+                    planned.push((n.id, updated.clone(), host.clone()));
+                }
+            }
+        }
+        let ids: std::collections::BTreeSet<NodeId> =
+            planned.iter().map(|(id, _, _)| *id).collect();
+        planned.retain(|(id, _, _)| !Self::has_ancestor_in(&self.scene, *id, &ids));
+        let updated_count = planned.len();
+        for (o, p, a) in planned {
+            if let Some(c) = self.revert_commands(o, &p, &a) {
                 cmds.extend(c);
             }
         }
         if self.execute(Box::new(Batch::new("Apply prefab", cmds))) {
             self.console.info(format!(
                 "Applied to {} ({} other instance(s) updated)",
-                asset.url,
-                others.len()
+                asset.url, updated_count
             ));
         }
+    }
+
+    /// Plain prefab files that contain an instance of `applied`, rewritten in memory.
+    /// The open prefab-edit file is skipped so an unsaved outer edit is not overwritten.
+    fn refreshed_host_prefabs(
+        &self,
+        applied: &AssetInfo,
+        old_inner: Option<&crate::domain::prefab::PrefabAsset>,
+        new_inner: &crate::domain::prefab::PrefabAsset,
+        editing_url: Option<&str>,
+    ) -> Vec<(AssetInfo, crate::domain::prefab::PrefabAsset)> {
+        let Some(old_inner) = old_inner else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let hosts: Vec<AssetInfo> = self
+            .assets
+            .iter()
+            .filter(|a| a.asset_type == "prefab" && a.uuid != applied.uuid)
+            .cloned()
+            .collect();
+        for host in hosts {
+            if editing_url == Some(host.url.as_str()) {
+                continue;
+            }
+            let Ok((_, crate::domain::prefab::PrefabFile::Prefab(file))) =
+                self.prefab_file(&host.uuid)
+            else {
+                continue;
+            };
+            if let Some(updated) = crate::domain::prefab::refresh_nested(
+                &file,
+                &applied.uuid,
+                &applied.url,
+                old_inner,
+                new_inner,
+            ) {
+                out.push((host, updated));
+            }
+        }
+        out
+    }
+
+    fn has_ancestor_in(
+        scene: &Scene,
+        id: NodeId,
+        ids: &std::collections::BTreeSet<NodeId>,
+    ) -> bool {
+        let mut cur = scene.node(id).and_then(|n| n.parent);
+        while let Some(p) = cur {
+            if ids.contains(&p) {
+                return true;
+            }
+            cur = scene.node(p).and_then(|n| n.parent);
+        }
+        false
     }
 
     fn revert_commands(
@@ -1326,6 +1476,128 @@ impl EditorContext {
         if let Some(cmds) = self.revert_commands(root, &prefab, &asset) {
             self.execute(Box::new(Batch::new("Revert prefab", cmds)));
             self.selection.select_node(root);
+        }
+    }
+
+    /// Write a single overridden field back to the prefab. Other instances change only when
+    /// they still have the old value. Does not Apply the rest of the instance.
+    pub fn apply_prefab_field(&mut self, node: NodeId, field: crate::domain::prefab::PrefabField) {
+        use crate::domain::prefab::{field_equals, field_is_override, set_prefab_field};
+        let Some(source) = self.scene.node(node).cloned() else {
+            return;
+        };
+        let Some(link) = source.prefab.clone() else {
+            return;
+        };
+        let Ok((asset, resolved)) = self.load_prefab(&link.asset) else {
+            return;
+        };
+        let Some(old_node) = resolved
+            .nodes
+            .iter()
+            .find(|n| n.id.0 == link.file_id)
+            .cloned()
+        else {
+            self.console
+                .error("That node is not in the prefab any more");
+            return;
+        };
+        if !field_is_override(&source, &old_node, &field) {
+            return;
+        }
+        let (text, new_node) = match self.prefab_file(&asset.uuid).map(|x| x.1) {
+            Ok(crate::domain::prefab::PrefabFile::Variant(v)) => {
+                let Ok(base) = self.resolve_prefab(&v.base, None) else {
+                    self.console.error("The variant's base prefab is missing");
+                    return;
+                };
+                let mut next = resolved.clone();
+                if !set_prefab_field(&mut next, link.file_id, &field, &source) {
+                    self.console.error("Can't apply that property");
+                    return;
+                }
+                let overrides = crate::domain::prefab::diff_prefabs(&base, &next);
+                let written = next.nodes.iter().find(|n| n.id.0 == link.file_id).cloned();
+                let base_url = self
+                    .asset(&v.base)
+                    .map(|a| a.url.clone())
+                    .unwrap_or(v.base_url);
+                (
+                    crate::domain::prefab::PrefabVariant::new(&v.base, &base_url, overrides)
+                        .to_json(),
+                    written,
+                )
+            }
+            Ok(crate::domain::prefab::PrefabFile::Prefab(mut file)) => {
+                if !set_prefab_field(&mut file, link.file_id, &field, &source) {
+                    self.console.error("Can't apply that property");
+                    return;
+                }
+                let written = file.nodes.iter().find(|n| n.id.0 == link.file_id).cloned();
+                (file.to_json(), written)
+            }
+            Err(e) => {
+                self.console.error(e);
+                return;
+            }
+        };
+        let Some(new_node) = new_node else {
+            return;
+        };
+        let before = self.asset_repo.read_text(&asset.url).ok();
+        let mut cmds: Vec<Box<dyn Command>> = vec![Box::new(super::commands::WriteAssetText::new(
+            self.asset_repo.clone(),
+            &asset.url,
+            before,
+            text,
+        ))];
+        let targets: Vec<NodeId> = self
+            .scene
+            .nodes()
+            .filter(|n| n.id != node)
+            .filter_map(|n| {
+                let l = n.prefab.as_ref()?;
+                (l.file_id == link.file_id && self.prefab_inherits(&l.asset, &link.asset))
+                    .then_some(n.id)
+            })
+            .collect();
+        for id in targets {
+            let Some(inst) = self.scene.node(id).cloned() else {
+                continue;
+            };
+            if !field_equals(&inst, &old_node, &field) {
+                continue;
+            }
+            if let Some(cmd) = field_edit(id, &inst, &field, &new_node) {
+                cmds.push(cmd);
+            }
+        }
+        if self.execute(Box::new(Batch::new("Apply property", cmds))) {
+            self.console
+                .info(format!("Applied one property to {}", asset.url));
+        }
+    }
+
+    /// Put one field back to the prefab value. The prefab file is not changed.
+    pub fn revert_prefab_field(&mut self, node: NodeId, field: crate::domain::prefab::PrefabField) {
+        use crate::domain::prefab::{field_equals, field_is_override};
+        let Some(inst) = self.scene.node(node).cloned() else {
+            return;
+        };
+        let Some(link) = inst.prefab.clone() else {
+            return;
+        };
+        let Ok((_, prefab)) = self.load_prefab(&link.asset) else {
+            return;
+        };
+        let Some(src) = prefab.nodes.iter().find(|n| n.id.0 == link.file_id) else {
+            return;
+        };
+        if field_equals(&inst, src, &field) || !field_is_override(&inst, src, &field) {
+            return;
+        }
+        if let Some(cmd) = field_edit(node, &inst, &field, src) {
+            self.execute(cmd);
         }
     }
 

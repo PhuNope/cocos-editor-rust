@@ -7,7 +7,9 @@ use serde_json::Value as Json;
 
 use crate::application::EditorContext;
 use crate::domain::asset::AssetInfo;
-use crate::domain::{Affine2, Component, ComponentSchema, Node, PropertySchema, Scene, Value, Vec2};
+use crate::domain::{
+    Affine2, Component, ComponentSchema, Node, PropertySchema, Scene, Value, Vec2,
+};
 
 use super::registry::Registries;
 
@@ -38,6 +40,8 @@ pub struct DrawEnv<'a> {
     pub schemas: &'a crate::domain::SchemaRegistry,
     /// Drawers, for drawing nested fields.
     pub reg: &'a Registries,
+    /// Overridden prefab fields draw their label heavier.
+    pub emphasis: bool,
 }
 
 /// Draws and edits one property value. Return true when the value changed.
@@ -62,6 +66,10 @@ pub struct ComponentView<'a> {
     pub store: &'a std::collections::BTreeMap<String, Json>,
     /// Text interpolation from the editor (`{scene.nodes}`...).
     pub interpolate: &'a dyn Fn(&str) -> String,
+    /// Property names that differ from the prefab (empty when this node is not an instance).
+    pub overridden: &'a std::collections::BTreeSet<String>,
+    /// Which component of `type_id` this is (0 = first). Used by per-property Apply.
+    pub component_nth: usize,
 }
 
 impl ComponentView<'_> {
@@ -73,7 +81,11 @@ impl ComponentView<'_> {
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.clone())
             .or_else(|| self.component.get(name).cloned())
-            .or_else(|| self.schema.and_then(|s| s.property(name)).map(|p| p.default_value()))
+            .or_else(|| {
+                self.schema
+                    .and_then(|s| s.property(name))
+                    .map(|p| p.default_value())
+            })
     }
 
     pub fn set(&mut self, name: &str, v: Value) {
@@ -100,11 +112,52 @@ impl ComponentView<'_> {
         }
         draw_attributes(ui, &prop);
         let mut v = self.value(name).unwrap_or_else(|| prop.default_value());
-        let changed = ui.add_enabled_ui(!prop.readonly, |ui| self.reg.draw_property(ui, &prop, &mut v, &self.env)).inner;
-        if changed {
+        let overridden = self.overridden.contains(&prop.name);
+        self.env.emphasis = overridden;
+        let response = ui.scope(|ui| {
+            ui.add_enabled_ui(!prop.readonly, |ui| {
+                self.reg.draw_property(ui, &prop, &mut v, &self.env)
+            })
+            .inner
+        });
+        if overridden {
+            let node = self.node.id.0;
+            let type_id = self.component.type_id.clone();
+            let nth = self.component_nth;
+            let prop_name = prop.name.clone();
+            let mut apply = None;
+            response.response.context_menu(|ui| {
+                if ui.button("Apply property").clicked() {
+                    apply = Some(true);
+                    ui.close();
+                }
+                if ui.button("Revert property").clicked() {
+                    apply = Some(false);
+                    ui.close();
+                }
+            });
+            if let Some(apply) = apply {
+                let args = serde_json::json!({
+                    "node": node,
+                    "field": "prop",
+                    "type": type_id,
+                    "nth": nth,
+                    "name": prop_name,
+                });
+                self.post(
+                    if apply {
+                        "apply-prefab-field"
+                    } else {
+                        "revert-prefab-field"
+                    },
+                    args,
+                );
+            }
+        }
+        if response.inner {
             self.set(name, v);
         }
-        changed
+        response.inner
     }
 }
 
@@ -158,11 +211,22 @@ impl SceneDraw<'_> {
     /// Size and anchor from the node's UITransform (or a default box).
     pub fn rect_corners(&self, default: (f64, f64)) -> [Pos2; 4] {
         let ut = self.node.component("cc.UITransform");
-        let size = ut.and_then(|c| c.get("contentSize")).and_then(Value::as_vec2).unwrap_or(Vec2::new(default.0, default.1));
-        let anchor = ut.and_then(|c| c.get("anchorPoint")).and_then(Value::as_vec2).unwrap_or(Vec2::new(0.5, 0.5));
+        let size = ut
+            .and_then(|c| c.get("contentSize"))
+            .and_then(Value::as_vec2)
+            .unwrap_or(Vec2::new(default.0, default.1));
+        let anchor = ut
+            .and_then(|c| c.get("anchorPoint"))
+            .and_then(Value::as_vec2)
+            .unwrap_or(Vec2::new(0.5, 0.5));
         let x0 = -anchor.x * size.x;
         let y0 = -anchor.y * size.y;
-        let pts = [Vec2::new(x0, y0), Vec2::new(x0 + size.x, y0), Vec2::new(x0 + size.x, y0 + size.y), Vec2::new(x0, y0 + size.y)];
+        let pts = [
+            Vec2::new(x0, y0),
+            Vec2::new(x0 + size.x, y0),
+            Vec2::new(x0 + size.x, y0 + size.y),
+            Vec2::new(x0, y0 + size.y),
+        ];
         pts.map(|p| (self.to_screen)(self.world.apply(p)))
     }
 }
