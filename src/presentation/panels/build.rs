@@ -33,6 +33,10 @@ impl Panel for BuildPanel {
             ui.checkbox(&mut o.native_scene, "Export Cocos 3.8 .scene")
                 .on_hover_text("Strict export for Build only; Preview keeps its existing format. Runtime class/asset IDs: settings/cocos-export.json.");
             ui.end_row();
+            ui.label("Native prefabs");
+            ui.checkbox(&mut o.native_prefabs, "Export flattened prefabs")
+                .on_hover_text("Build only: export plain native prefabs, flatten variants/nested snapshots and allow flattening scene instances when Native scene is enabled. Editor sources stay unchanged.");
+            ui.end_row();
             ui.label("Extra defines").on_hover_text("For // #if NAME ... // #endif in scripts. EDITOR is always off in builds.");
             if ui.text_edit_singleline(defines_text).changed() {
                 o.defines = defines_text.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
@@ -89,6 +93,9 @@ impl Panel for BuildPanel {
                 });
                 if let Some(path) = &r.native_scene {
                     ui.label(format!("Native scene: {}",path.display()));
+                }
+                if !r.native_prefabs.is_empty() {
+                    ui.label(format!("Native prefabs: {} (flattened; see native-prefabs/)",r.native_prefabs.len()));
                 }
                 for w in &r.warnings {
                     ui.colored_label(pal.warn, w);

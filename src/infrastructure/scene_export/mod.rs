@@ -1,5 +1,6 @@
 //! Native Cocos 3.8 dynamic object table. Never mutates the editor scene.
 mod graph;
+pub mod prefab;
 mod values;
 pub mod registry;
 
@@ -41,39 +42,70 @@ struct Mapping {
     components: BTreeMap<String, BTreeMap<String, FieldRule>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkPolicy {
+    #[default]
+    Reject,
+    Flatten,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AssetKind { Scene, Prefab }
+
 pub fn export_scene(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver) -> Result<SceneExport, Diagnostic> {
+    export_scene_with_policy(scene, namespace, resolver, LinkPolicy::Reject)
+}
+
+pub fn export_scene_with_policy(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, links: LinkPolicy) -> Result<SceneExport, Diagnostic> {
+    export_graph(scene, namespace, resolver, AssetKind::Scene, links)
+}
+
+fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, kind: AssetKind, links: LinkPolicy) -> Result<SceneExport, Diagnostic> {
     let mapping: Mapping = serde_json::from_str(MAPPING).map_err(|e| error("mapping", e.to_string()))?;
     if mapping.version != 1 { return Err(error("mapping", "unsupported mapping version")); }
     let graph = Graph::allocate(scene)?;
     let mut table = vec![Json::Null; graph.count];
     let mut warnings = Vec::new();
     let root = scene.node(scene.root).ok_or_else(|| error("scene.root", "missing root"))?;
-    if !root.active || root.position != Vec3::ZERO || root.rotation != Vec3::ZERO || root.scale != Vec3::ONE
-        || !root.components.is_empty() || root.prefab.is_some() {
+    if kind == AssetKind::Scene && (!root.active || root.position != Vec3::ZERO || root.rotation != Vec3::ZERO || root.scale != Vec3::ONE
+        || !root.components.is_empty() || root.prefab.is_some()) {
         return Err(error("scene.root", "synthetic root must be active, identity TRS, and have no components/prefab link"));
     }
-    table[0] = json!({"__type__":"cc.SceneAsset","_name":scene.name,"_objFlags":0,"_native":"","scene":reference(1)});
+    table[0] = match kind {
+        AssetKind::Scene => json!({"__type__":"cc.SceneAsset","_name":scene.name,"_objFlags":0,"_native":"","scene":reference(1)}),
+        AssetKind::Prefab => json!({"__type__":"cc.Prefab","_name":scene.name,"_objFlags":0,"_native":"","data":reference(1),
+            "optimizationPolicy":0,"asyncLoadAssets":false,"persistent":false}),
+    };
     let globals_index = table.len();
     for id in &graph.order {
         let node = scene.node(*id).ok_or_else(|| error("scene", "missing node after allocation"))?;
         let path = format!("node[{}]", id.0);
-        if node.prefab.is_some() { return Err(error(&path, "prefab instance links require explicit flattening (phase 3.3)")); }
+        if let Some(link) = &node.prefab {
+            if links == LinkPolicy::Reject { return Err(error(&path, "prefab instance links require explicit flattening")); }
+            if link.root { warnings.push(error(&path, format!("flattened prefab instance {} (snapshot; native inheritance not retained)", link.asset))); }
+        }
         if !node.tag.is_empty() { warnings.push(error(&path, format!("editor tag '{}' has no native mapping", node.tag))); }
         let children: Vec<_> = node.children.iter().map(|id| reference(graph.nodes[id])).collect();
         let components: Vec<_> = node.components.iter().map(|c| reference(graph.components[&c.id])).collect();
         let index = graph.nodes[id];
-        if *id == scene.root {
+        if kind == AssetKind::Scene && *id == scene.root {
             table[index] = json!({"__type__":"cc.Scene","_name":scene.name,"_objFlags":0,"_parent":null,
                 "_children":children,"_active":true,"_components":[],"_prefab":null,"autoReleaseAssets":false,
                 "_globals":reference(globals_index),"_id":stable_id(namespace,"node",id.0)});
             continue;
         }
         let layer = u32::try_from(node.layer).map_err(|_| error(&path,"layer must be a u32 mask"))?;
+        let prefab_info = if kind == AssetKind::Prefab {
+            let info = table.len();
+            table.push(json!({"__type__":"cc.PrefabInfo","root":reference(1),"asset":reference(0),
+                "fileId":stable_id(namespace,"prefab-node",id.0)}));
+            reference(info)
+        } else { Json::Null };
         table[index] = json!({"__type__":"cc.Node","_name":node.name,"_objFlags":0,
             "_parent":node.parent.map(|p|reference(graph.nodes[&p])),"_children":children,"_active":node.active,
-            "_components":components,"_prefab":null,"_lpos":vec3(node.position,&path)?,
+            "_components":components,"_prefab":prefab_info,"_lpos":vec3(node.position,&path)?,
             "_lrot":quaternion(node.rotation,&path)?,"_lscale":vec3(node.scale,&path)?,
-            "_euler":vec3(node.rotation,&path)?,"_layer":layer,"_id":stable_id(namespace,"node",id.0)});
+            "_euler":vec3(node.rotation,&path)?,"_layer":layer,"_id":if kind == AssetKind::Prefab { String::new() } else { stable_id(namespace,"node",id.0) }});
         for component in &node.components {
             let cpath = format!("{path}.component[{}:{}]", component.id.0, component.type_id);
             let (class_id, fields) = if let Some(fields) = mapping.components.get(&component.type_id) {
@@ -85,8 +117,13 @@ pub fn export_scene(scene: &Scene, namespace: &str, resolver: &dyn ExportResolve
                 (class.class_id.clone(), &class.fields)
             };
             if class_id.trim().is_empty() { return Err(error(&cpath,"empty runtime class ID")); }
+            let component_info = if kind == AssetKind::Prefab {
+                let info = table.len();
+                table.push(json!({"__type__":"cc.CompPrefabInfo","fileId":stable_id(namespace,"prefab-component",component.id.0)}));
+                reference(info)
+            } else { Json::Null };
             let mut record = json!({"__type__":class_id,"_name":"","_objFlags":0,"node":reference(index),
-                "_enabled":component.enabled,"__prefab":null,"_id":stable_id(namespace,"component",component.id.0)});
+                "_enabled":component.enabled,"__prefab":component_info,"_id":if kind == AssetKind::Prefab { String::new() } else { stable_id(namespace,"component",component.id.0) }});
             let encoder = Encoder { scene, graph: &graph, resolver };
             let props = encoder.fields(&component.props, fields, &cpath)?;
             let obj = record.as_object_mut().expect("component record");
@@ -103,9 +140,11 @@ pub fn export_scene(scene: &Scene, namespace: &str, resolver: &dyn ExportResolve
             table[graph.components[&component.id]] = record;
         }
     }
-    let mut globals: Vec<Json> = serde_json::from_str(GLOBALS).map_err(|e| error("globals",e.to_string()))?;
-    for item in &mut globals { offset_refs(item, globals_index)?; }
-    table.extend(globals);
+    if kind == AssetKind::Scene {
+        let mut globals: Vec<Json> = serde_json::from_str(GLOBALS).map_err(|e| error("globals",e.to_string()))?;
+        for item in &mut globals { offset_refs(item, globals_index)?; }
+        table.extend(globals);
+    }
     Ok(SceneExport { table, warnings })
 }
 

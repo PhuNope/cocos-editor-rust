@@ -11,7 +11,9 @@ use std::time::Instant;
 
 use crate::application::build::{BuildInput, BuildOptions, BuildReport, Builder};
 use crate::infrastructure::fs_repos::ProjectPaths;
-use crate::infrastructure::scene_export::{SceneExport, export_scene, registry::ProjectRegistry};
+use crate::domain::prefab::PrefabFile;
+use crate::infrastructure::scene_export::{LinkPolicy, SceneExport, export_scene_with_policy,
+    prefab::{PrefabCatalog, export_prefab}, registry::ProjectRegistry};
 use ts_transform::{TransformContext, TransformReport, interface_registry_ts, transform};
 
 const PREVIEW_RUNTIME_JS: &str = include_str!("../../../data/templates/preview-runtime.js");
@@ -91,7 +93,7 @@ fn escape_html(s: &str) -> String {
 
 /// Explicit project mapping is optional for built-in-only scenes. It is never inferred
 /// from a URL-derived editor UUID. Only assets in the build walk may be resolved.
-fn prepare_native_scene(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf]) -> Result<SceneExport,String> {
+fn native_registry(paths: &ProjectPaths, files: &[PathBuf]) -> Result<ProjectRegistry,String> {
     let config = paths.root.join("settings").join("cocos-export.json");
     let mut registry: ProjectRegistry = match fs::read_to_string(&config) {
         Ok(text) => serde_json::from_str(&text).map_err(|e|format!("{}: {e}",config.display()))?,
@@ -101,8 +103,53 @@ fn prepare_native_scene(paths: &ProjectPaths, input: &BuildInput, files: &[PathB
     registry.restrict_assets(files.iter()
         .filter(|p| !p.extension().and_then(|e|e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ts") || e.eq_ignore_ascii_case("meta")))
         .map(|p|crate::domain::asset::uuid_for_url(&paths.to_url(p))).collect());
-    let namespace = input.scene_url.clone().unwrap_or_else(||format!("unsaved:{}",input.scene.name));
-    export_scene(input.scene,&namespace,&registry).map_err(|e|format!("Native scene export: {e}"))
+    Ok(registry)
+}
+
+#[derive(Default)]
+struct NativeArtifacts {
+    scene: Option<SceneExport>,
+    prefabs: Vec<(PathBuf, SceneExport)>,
+}
+
+fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], opts: &BuildOptions) -> Result<NativeArtifacts,String> {
+    let mut artifacts = NativeArtifacts::default();
+    if opts.preview || (!opts.native_scene && !opts.native_prefabs) { return Ok(artifacts); }
+    let registry = native_registry(paths,files)?;
+    let links = if opts.native_prefabs { LinkPolicy::Flatten } else { LinkPolicy::Reject };
+    if opts.native_prefabs {
+        let mut catalog = PrefabCatalog::default();
+        let mut source_paths = BTreeMap::new();
+        for path in files.iter().filter(|p|p.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("prefab"))) {
+            let url = paths.to_url(path);
+            let text = fs::read_to_string(path).map_err(|e|format!("{url}: {e}"))?;
+            let file = PrefabFile::from_json(&text).map_err(|e|format!("{url}: {e}"))?;
+            catalog.insert(url.clone(),file).map_err(|e|e.to_string())?;
+            source_paths.insert(url,path);
+        }
+        let resolved = catalog.resolve_all().map_err(|e|format!("Native prefab export: {e}"))?;
+        for (url,prefab) in resolved {
+            let source = source_paths[&url];
+            let name = source.file_stem().and_then(|s|s.to_str()).ok_or_else(||format!("Invalid prefab name {url}"))?;
+            let rel = source.strip_prefix(paths.assets_dir()).map_err(|e|e.to_string())?;
+            let artifact = export_prefab(&prefab,name,&url,&registry,links)
+                .map_err(|e|format!("Native prefab export {url}: {e}"))?;
+            artifacts.prefabs.push((rel.to_path_buf(),artifact));
+        }
+        if opts.native_scene {
+            for node in input.scene.nodes() {
+                if let Some(link) = &node.prefab {
+                    catalog.validate_link(link).map_err(|e|format!("Native scene node {}: {e}",node.id.0))?;
+                }
+            }
+        }
+    }
+    if opts.native_scene {
+        let namespace = input.scene_url.clone().unwrap_or_else(||format!("unsaved:{}",input.scene.name));
+        artifacts.scene = Some(export_scene_with_policy(input.scene,&namespace,&registry,links)
+            .map_err(|e|format!("Native scene export: {e}"))?);
+    }
+    Ok(artifacts)
 }
 
 impl Builder for FsBuilder {
@@ -114,9 +161,7 @@ impl Builder for FsBuilder {
         let mut editor_dirs = Vec::new();
         walk(&assets_dir, &mut files, &mut editor_dirs);
         // Validate before clearing the previous build, so export errors do not destroy it.
-        let native = if opts.native_scene && !opts.preview {
-            Some(prepare_native_scene(&self.paths,input,&files)?)
-        } else { None };
+        let native = prepare_native(&self.paths,input,&files,opts)?;
         // Start clean: only this build's own output folder inside the project is replaced.
         if out.exists() {
             fs::remove_dir_all(&out).map_err(|e| format!("can't clear {}: {e}", out.display()))?;
@@ -174,11 +219,18 @@ impl Builder for FsBuilder {
         // The open scene as the editor has it now (unsaved changes included).
         let scene_json = serde_json::to_string(input.scene).map_err(|e| e.to_string())?;
         write(&out.join("scenes").join("current.scene.json"), &scene_json)?;
-        if let Some(native) = native {
+        if let Some(native) = native.scene {
             let path=out.join("scenes").join("current.cocos.scene");
             write(&path,&serde_json::to_string_pretty(&native.table).map_err(|e|e.to_string())?)?;
             report.native_scene=Some(path);
             tr.warnings.extend(native.warnings.iter().map(|w|format!("Native scene: {w}")));
+        }
+
+        for (relative,artifact) in native.prefabs {
+            let path = out.join("native-prefabs").join(relative);
+            write(&path,&serde_json::to_string_pretty(&artifact.table).map_err(|e|e.to_string())?)?;
+            tr.warnings.extend(artifact.warnings.iter().map(|w|format!("Native prefab {}: {w}",path.display())));
+            report.native_prefabs.push(path);
         }
 
         if opts.platform == "web" {

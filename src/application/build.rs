@@ -27,11 +27,14 @@ pub struct BuildOptions {
     /// Opt-in strict Cocos 3.8 scene artifact for non-preview builds.
     #[serde(default)]
     pub native_scene: bool,
+    /// Explicitly flatten prefab variants and nested snapshots in native outputs.
+    #[serde(default)]
+    pub native_prefabs: bool,
 }
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false }
+        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false }
     }
 }
 
@@ -71,6 +74,9 @@ pub struct BuildReport {
     /// Native scene artifact (not an engine-load guarantee).
     #[serde(default)]
     pub native_scene: Option<PathBuf>,
+    /// Standalone native prefab artifacts; source editor assets stay unchanged.
+    #[serde(default)]
+    pub native_prefabs: Vec<PathBuf>,
     pub files_copied: usize,
     pub scripts: usize,
     pub scenes: usize,
