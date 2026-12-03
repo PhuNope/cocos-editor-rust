@@ -124,3 +124,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - Standalone runtime serialization: `SerializationMetadata.ts` decorator metadata, `SerializableMap.ts` composition, `ManagedGraph.ts` trusted registry + host-scoped codec. Separate from legacy value codec and native loader; explicit bindings only. Rust sync embeds modules; generated bindings and typed metadata port planned.
 
 - ManagedGraphCodec S3/S3b adds recursive Record/Map tags to v1, typed key schemas and preflight duplicate validation; collection containers by-value, managed references shared through graph. No native loader activation.
+
+- `ExternalReference.ts` isolates trusted preloaded object lookup/identity/type-check port from graph codec. Operation cache, external refs as typed Map keys/values, no Cocos dependency or asset loading; native adapter will be supplied by E7/scene loader.

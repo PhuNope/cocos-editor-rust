@@ -177,3 +177,5 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 - S1/S2 checkpoint: zero-arg public decorators, SerializableMap runtime wrapper, explicit-binding ManagedGraphCodec standalone; strict ES2015 TS compile and 7 Node tests passed. S3/S3b persistence, generated registry and native/Rust integration pending.
 
 - S3/S3b checkpoint: standalone Record/Map persistence shares managed graph, 12 Node tests pass; external refs, inline objects, generated bindings, native/Rust/Inspector pending.
+
+- S3b external resolver baseline: optional trusted synchronous port, canonical external identity and scope checks in standalone graph codec, 16 Node tests pass. Actual Cocos asset loading, inline codec, bindings and Rust integration pending.

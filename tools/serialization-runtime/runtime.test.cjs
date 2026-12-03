@@ -78,3 +78,46 @@ test('nested maps and primitive key distinction, unsafe and unsupported keys',()
     const record={r:{kind:'record',key:{kind:'string'},value:{kind:'number'},partial:false}};assert.throws(()=>codec.encode({r:JSON.parse('{"__proto__":1}')},record),/Unsafe record key/);
     const cycle={};cycle.self=cycle;assert.throws(()=>codec.encode({r:cycle},{r:{kind:'record',key:{kind:'string'},partial:false,value:record.r}}),/Cyclic collection/);
 });
+
+const externalRule=(referenceKind,classId)=>({kind:'external-reference',referenceKind,classId});
+function externalFixture(){
+    const sword={id:'item/sword',kind:'scriptable',classId:'Item'}, frame={id:'atlas#frame',kind:'asset',classId:'cc.SpriteFrame'}, node={id:'node/1',kind:'node',classId:'cc.Node'}, component={id:'component/1',kind:'component',classId:'Player'};
+    const objects=[sword,frame,node,component]; let resolutions=0;
+    const resolver={identify:(v,k)=>objects.includes(v)&&v.kind===k?v.id:undefined,resolve:(k,id)=>{resolutions++;return objects.find(v=>v.kind===k&&v.id===id)},isAssignable:(v,s)=>v.kind===s.referenceKind&&v.classId===s.classId};
+    return {sword,frame,node,component,resolver,objects,resolutions:()=>resolutions};
+}
+test('external map keys and nested values retain preloaded canonical identity',()=>{
+    const f=externalFixture(), item=externalRule('scriptable','Item'), sprite=externalRule('asset','cc.SpriteFrame');
+    const schema={item,inventory:{kind:'map',key:item,value:{kind:'number'}},sprites:{kind:'record',partial:false,key:{kind:'string'},value:sprite},targets:{kind:'map',key:externalRule('node','cc.Node'),value:externalRule('component','Player')}};
+    const host={item:f.sword,inventory:new SerializableMap([[f.sword,3]]),sprites:{icon:f.frame},targets:new SerializableMap([[f.node,f.component]])};
+    const codec=new ManagedGraphCodec([],{scope:'scene',resolver:f.resolver}), doc=codec.encode(host,schema);
+    assert.deepEqual(doc.props.item,{t:'external_ref',v:{kind:'scriptable',id:'item/sword'}});assert.equal(Object.keys(doc.managed_objects).length,0);
+    const before=f.resolutions();const copy=codec.decode(JSON.parse(JSON.stringify(doc)),()=>({onAfterDeserialize(){assert.equal(this.inventory.get(this.item),3)}}),schema);
+    assert.equal(f.resolutions()-before,4);assert.equal(copy.item,f.sword);assert.equal(copy.inventory.get(f.sword),3);assert.equal(copy.sprites.icon,f.frame);assert.equal(copy.targets.get(f.node),f.component);assert.deepEqual(codec.encode(copy,schema),doc);
+});
+test('external identity inside managed fields resolves before callbacks',()=>{
+    const f=externalFixture(), asset=externalRule('asset','cc.SpriteFrame');
+    class Data{onAfterDeserialize(){assert.equal(this.icon,f.frame)}}
+    const binding={classId:'Data',ctor:Data,fields:{icon:asset}}, schema={data:{kind:'managed-reference',classId:'Data'},icon:asset};
+    const data=new Data();data.icon=f.frame;const codec=new ManagedGraphCodec([binding],{scope:'asset',resolver:f.resolver});const copy=codec.decode(codec.encode({data,icon:f.frame},schema),()=>({}),schema);
+    assert.equal(copy.data.icon,copy.icon);assert.equal(copy.icon,f.frame);
+});
+test('external preflight rejects missing, wrong-kind, wrong-class, duplicate and alias keys',()=>{
+    const f=externalFixture(), key=externalRule('scriptable','Item'), schema={...root,inventory:{kind:'map',key,value:{kind:'number'}}};const host=fixture();host.inventory=new SerializableMap([[f.sword,3]]);
+    const codec=new ManagedGraphCodec(bindings,{scope:'scene',resolver:f.resolver});const doc=codec.encode(host,schema);
+    for(const change of [d=>d.props.inventory.v[0].key.v.id='missing',d=>d.props.inventory.v[0].key.v.kind='asset',d=>d.props.inventory.v[0].key.v.extra=1,d=>d.props.inventory.v.push({key:{t:'external_ref',v:{id:f.sword.id,kind:'scriptable'}},value:{t:'int',v:9}})]){
+        const broken=JSON.parse(JSON.stringify(doc));change(broken);const before=constructed;let called=false;assert.throws(()=>codec.decode(broken,()=>{called=true;return new Host()},schema));assert.equal(constructed,before);assert.equal(called,false);
+    }
+    const wrong={...schema,inventory:{...schema.inventory,key:{...key,classId:'Other'}}};assert.throws(()=>codec.decode(doc,()=>new Host(),wrong),/Incompatible external/);
+    const alias=JSON.parse(JSON.stringify(doc));alias.props.inventory.v[0].key.v.id='alias';const resolver={...f.resolver,resolve:(k,id)=>id==='alias'?f.sword:f.resolver.resolve(k,id)};
+    assert.throws(()=>new ManagedGraphCodec(bindings,{scope:'scene',resolver}).decode(alias,()=>new Host(),schema),/Noncanonical/);
+});
+test('scope, resolver requirement, overlapping graph and noncanonical encode fail',()=>{
+    const f=externalFixture(), node=externalRule('node','cc.Node'), schema={n:node}, host={n:f.node};
+    assert.throws(()=>new ManagedGraphCodec([]).encode(host,schema),/resolver and scope/);
+    assert.throws(()=>new ManagedGraphCodec([],{scope:'asset',resolver:f.resolver}).encode(host,schema),/Asset scope/);
+    const doc=new ManagedGraphCodec([],{scope:'scene',resolver:f.resolver}).encode(host,schema);assert.throws(()=>new ManagedGraphCodec([],{scope:'asset',resolver:f.resolver}).decode(doc,()=>({}),schema),/Asset scope/);
+    assert.throws(()=>new ManagedGraphCodec([],{scope:'scene',resolver:{...f.resolver,resolve:()=>({...f.node}),identify:()=>f.node.id,isAssignable:()=>true}}).encode(host,schema),/original instance/);
+    const h=fixture(), fake={identify:()=> 'x',resolve:()=>h.a,isAssignable:()=>true};assert.throws(()=>new ManagedGraphCodec(bindings,{scope:'scene',resolver:fake}).encode({n:h.a},schema),/overlaps managed/);
+    assert.throws(()=>new ManagedGraphCodec([],{scope:'scene',resolver:f.resolver}).decode(doc,()=>f.node,schema),/Invalid host factory/);
+});

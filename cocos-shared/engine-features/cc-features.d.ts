@@ -58,18 +58,37 @@ declare module 'cc' {
         [Symbol.iterator](): IterableIterator<[K, V]>;
         forEach(callback: (value: V, key: K, map: SerializableMap<K, V>) => void, thisArg?: unknown): void;
     }
+    export type ExternalReferenceKind = 'asset' | 'scriptable' | 'node' | 'component';
+    export interface ExternalReferenceSchema {
+        kind: 'external-reference';
+        referenceKind: ExternalReferenceKind;
+        classId: string;
+        nullable?: boolean;
+    }
+    export interface ExternalReferenceId { kind: ExternalReferenceKind; id: string }
+    export interface ExternalReferenceResolver {
+        identify(value: object, kind: ExternalReferenceKind): string | undefined;
+        resolve(kind: ExternalReferenceKind, id: string): object | undefined;
+        isAssignable(value: object, schema: ExternalReferenceSchema): boolean;
+    }
+    export interface ExternalReferenceOptions {
+        scope: 'scene' | 'asset';
+        resolver: ExternalReferenceResolver;
+    }
     export type RecordKeySchema = { kind: 'string' | 'number' } | { kind: 'literal-keys'; values: readonly string[] };
     export type MapKeySchema = { kind: 'boolean' | 'number' | 'string'; nullable?: false }
         | { kind: 'literal-keys'; values: readonly (string | number)[] }
         | { kind: 'managed-reference'; classId: string; nullable?: false }
-        | { kind: 'managed-reference'; interfaceId: string; nullable?: false };
+        | { kind: 'managed-reference'; interfaceId: string; nullable?: false }
+        | (ExternalReferenceSchema & { nullable?: false });
     export type ManagedSchema =
         | { kind: 'boolean' | 'number' | 'string'; nullable?: boolean }
         | { kind: 'array'; element: ManagedSchema; nullable?: boolean }
         | { kind: 'managed-reference'; classId: string; nullable?: boolean }
         | { kind: 'managed-reference'; interfaceId: string; nullable?: boolean }
         | { kind: 'record'; key: RecordKeySchema; value: ManagedSchema; partial: boolean; nullable?: boolean }
-        | { kind: 'map'; key: MapKeySchema; value: ManagedSchema; nullable?: boolean };
+        | { kind: 'map'; key: MapKeySchema; value: ManagedSchema; nullable?: boolean }
+        | ExternalReferenceSchema;
     export type ManagedFields = Readonly<Record<string, ManagedSchema>>;
     export interface ManagedClassBinding {
         classId: string;
@@ -81,7 +100,8 @@ declare module 'cc' {
     type ManagedWireValue = { t: 'null' } | { t: 'bool'; v: boolean } | { t: 'int' | 'float'; v: number }
         | { t: 'string'; v: string } | { t: 'array'; v: ManagedWireValue[] } | { t: 'managed_ref'; v: string }
         | { t: 'record'; v: {key: string; value: ManagedWireValue}[] }
-        | { t: 'map'; v: {key: ManagedWireValue; value: ManagedWireValue}[] };
+        | { t: 'map'; v: {key: ManagedWireValue; value: ManagedWireValue}[] }
+        | { t: 'external_ref'; v: ExternalReferenceId };
     interface ManagedWireObject { type_id: string; schema_version: 1; fields: Record<string, ManagedWireValue> }
     export interface ManagedGraphDocument {
         serialization_version: 1;
@@ -96,7 +116,8 @@ declare module 'cc' {
         private active;
         private matches;
         private run;
-        constructor(bindings: readonly ManagedClassBinding[]);
+        private readonly external?;
+        constructor(bindings: readonly ManagedClassBinding[], external?: ExternalReferenceOptions);
         encode(host: object, schema: ManagedFields): ManagedGraphDocument;
         decode<T extends object>(document: unknown, createHost: () => T, schema: ManagedFields): T;
     }

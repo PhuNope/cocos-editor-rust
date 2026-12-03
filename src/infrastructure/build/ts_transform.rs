@@ -57,7 +57,7 @@ pub fn transform(source: &str, file: &str, cx: &TransformContext) -> (String, Tr
 // ---- 4. engine features imported from 'cc' ---------------------------------------------------------
 
 /// Names the engine features module exports (see shared/engine-features).
-pub const FEATURE_NAMES: [&str; 43] = [
+pub const FEATURE_NAMES: [&str; 48] = [
     "header",
     "space",
     "hideInInspector",
@@ -90,6 +90,11 @@ pub const FEATURE_NAMES: [&str; 43] = [
     "ManagedSchema",
     "RecordKeySchema",
     "MapKeySchema",
+    "ExternalReferenceKind",
+    "ExternalReferenceSchema",
+    "ExternalReferenceId",
+    "ExternalReferenceResolver",
+    "ExternalReferenceOptions",
     "ManagedFields",
     "ManagedClassBinding",
     "ManagedGraphDocument",

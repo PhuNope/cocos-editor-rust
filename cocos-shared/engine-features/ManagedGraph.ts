@@ -1,18 +1,21 @@
 import { SerializableMap } from './SerializableMap';
+import { ExternalReferenceId, ExternalReferenceOptions, ExternalReferenceSchema, ExternalReferenceSession, externalIdentity, isExternalKind } from './ExternalReference';
 
 /** Standalone S2/S3 codec. Explicit trusted bindings; no Cocos/Node dependency. */
 export type RecordKeySchema = { kind: 'string' | 'number' } | { kind: 'literal-keys'; values: readonly string[] };
 export type MapKeySchema = { kind: 'boolean' | 'number' | 'string'; nullable?: false }
     | { kind: 'literal-keys'; values: readonly (string | number)[] }
     | { kind: 'managed-reference'; classId: string; nullable?: false }
-    | { kind: 'managed-reference'; interfaceId: string; nullable?: false };
+    | { kind: 'managed-reference'; interfaceId: string; nullable?: false }
+    | (ExternalReferenceSchema & { nullable?: false });
 export type ManagedSchema =
     | { kind: 'boolean' | 'number' | 'string'; nullable?: boolean }
     | { kind: 'array'; element: ManagedSchema; nullable?: boolean }
     | { kind: 'managed-reference'; classId: string; nullable?: boolean }
     | { kind: 'managed-reference'; interfaceId: string; nullable?: boolean }
     | { kind: 'record'; key: RecordKeySchema; value: ManagedSchema; partial: boolean; nullable?: boolean }
-    | { kind: 'map'; key: MapKeySchema; value: ManagedSchema; nullable?: boolean };
+    | { kind: 'map'; key: MapKeySchema; value: ManagedSchema; nullable?: boolean }
+    | ExternalReferenceSchema;
 export type ManagedFields = Readonly<Record<string, ManagedSchema>>;
 export interface ManagedClassBinding {
     classId: string;
@@ -24,7 +27,8 @@ export interface ManagedClassBinding {
 type WireValue = { t: 'null' } | { t: 'bool'; v: boolean } | { t: 'int' | 'float'; v: number }
     | { t: 'string'; v: string } | { t: 'array'; v: WireValue[] } | { t: 'managed_ref'; v: string }
     | { t: 'record'; v: {key: string; value: WireValue}[] }
-    | { t: 'map'; v: {key: WireValue; value: WireValue}[] };
+    | { t: 'map'; v: {key: WireValue; value: WireValue}[] }
+    | { t: 'external_ref'; v: ExternalReferenceId };
 interface WireObject { type_id: string; schema_version: 1; fields: Record<string, WireValue> }
 export interface ManagedGraphDocument {
     serialization_version: 1;
@@ -68,7 +72,7 @@ function validateKey(rule: RecordKeySchema | MapKeySchema, mode: 'record' | 'map
         return;
     }
     if (rule.kind === 'number' || rule.kind === 'string' || (mode === 'map' && rule.kind === 'boolean')) return;
-    if (mode === 'map' && rule.kind === 'managed-reference') { validateSchema(rule,path,depth); return; }
+    if (mode === 'map' && (rule.kind === 'managed-reference' || rule.kind === 'external-reference')) { validateSchema(rule,path,depth); return; }
     fail(path, 'Unsupported collection key schema');
 }
 function validateSchema(schema: ManagedSchema, path: string, depth = 0): void {
@@ -84,6 +88,9 @@ function validateSchema(schema: ManagedSchema, path: string, depth = 0): void {
         case 'map':
             validateKey(schema.key,'map',path+'.key',depth+1);
             validateSchema(schema.value,path+'.value',depth+1); return;
+        case 'external-reference':
+            if (!isExternalKind(schema.referenceKind) || typeof schema.classId !== 'string' || !schema.classId) fail(path,'Invalid external reference schema');
+            return;
         case 'managed-reference': {
             const c = 'classId' in schema, i = 'interfaceId' in schema;
             const id = c ? schema.classId : 'interfaceId' in schema ? schema.interfaceId : undefined;
@@ -115,7 +122,7 @@ export class ManagedGraphCodec {
     private ids = new WeakMap<object, string>();
     private nextId = 1;
     private active = false;
-    constructor(bindings: readonly ManagedClassBinding[]) {
+    constructor(bindings: readonly ManagedClassBinding[], private readonly external?: ExternalReferenceOptions) {
         for (const binding of bindings) {
             if (!binding.classId || typeof binding.ctor !== 'function' || !binding.ctor.prototype ||
                 this.byId.has(binding.classId) || this.byPrototype.has(binding.ctor.prototype)) fail('registry', 'Invalid or duplicate binding');
@@ -140,6 +147,7 @@ export class ManagedGraphCodec {
             validateFields(schema, 'host');
             const objects = dictionary<WireObject>(), queue: {value:object; binding:ManagedClassBinding; id:string}[] = [];
             const seen = new Map<object, string>(), containers = new Set<object>();
+            const external = new ExternalReferenceSession(this.external, value => value !== host && !this.byPrototype.has(Object.getPrototypeOf(value)));
             let count = 0;
             const write = (value: unknown, rule: ManagedSchema, path: string, depth: number): WireValue => {
                 if (++count > MAX_VALUES || depth > MAX_DEPTH) fail(path, 'Value quota exceeded');
@@ -177,6 +185,7 @@ export class ManagedGraphCodec {
                         return {t:'map',v:entries};
                     } finally { containers.delete(value); }
                 }
+                if (rule.kind === 'external-reference') return {t:'external_ref',v:external.write(value,rule,path)};
                 if (rule.kind === 'managed-reference') {
                     if (!value || typeof value !== 'object' || value === host) fail(path, 'Expected managed object distinct from host');
                     const binding = this.byPrototype.get(Object.getPrototypeOf(value));
@@ -233,6 +242,7 @@ export class ManagedGraphCodec {
                 bindings.set(id,binding);
             }
             const edges=new Map<string,Set<string>>();
+            const external = new ExternalReferenceSession(this.external, value => !this.byPrototype.has(Object.getPrototypeOf(value)));
             const read=(raw:unknown, rule:ManagedSchema, path:string, owner:string, depth:number, instances?:Map<string,object>):unknown=>{
                 if(++count>MAX_VALUES||depth>MAX_DEPTH)fail(path,'Value quota exceeded');
                 const w=plain(raw,path);
@@ -259,7 +269,7 @@ export class ManagedGraphCodec {
                             if(rule.key.kind==='literal-keys' && rule.key.values.indexOf(wire.v as string | number)<0)fail(at,'Unknown literal key');
                             const k=read(wire,keyRule,at+'.key',owner,depth+1,instances);
                             // Preflight uses the validated wire ID, not an unallocated object.
-                            const identity=JSON.stringify([wire.t,wire.v]);
+                            const identity=wire.t==='external_ref' ? JSON.stringify([wire.t,externalIdentity(wire.v as ExternalReferenceId)]) : JSON.stringify([wire.t,wire.v]);
                             if(seenKeys.has(identity))fail(at,'Duplicate map key');
                             seenKeys.add(identity);
                             const v=read(entry.value,rule.value,at+'.value',owner,depth+1,instances);
@@ -268,6 +278,10 @@ export class ManagedGraphCodec {
                     }
                     if(rule.kind==='record'){requiredKeys(rule,seenKeys,path);return record;}
                     return map;
+                }
+                if(rule.kind==='external-reference'){
+                    if(w.t!=='external_ref')fail(path,'Invalid external reference tag');
+                    return external.read(w.v,rule,path);
                 }
                 if(rule.kind==='managed-reference'){
                     const id=w.v, binding=typeof id==='string'&&bindings.get(id);
@@ -297,7 +311,7 @@ export class ManagedGraphCodec {
             const instances=new Map<string,object>(), allocated=new Set<object>();
             for(const id of ids){const binding=bindings.get(id)!;const value=new binding.ctor();if(Object.getPrototypeOf(value)!==binding.ctor.prototype||allocated.has(value))fail(id,'Invalid constructor result');allocated.add(value);instances.set(id,value);}
             const host=createHost();
-            if(!host||typeof host!=='object'||allocated.has(host))fail('host','Invalid host factory result');
+            if(!host||typeof host!=='object'||allocated.has(host)||external.contains(host))fail('host','Invalid host factory result');
             count=0;
             readFields(doc.props,schema,'host',instances,host);
             for(const id of ids)readFields(plain(table[id],id).fields,bindings.get(id)!.fields,id,instances,instances.get(id));

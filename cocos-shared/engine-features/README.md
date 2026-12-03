@@ -31,3 +31,6 @@ builds route these imports to a generated copy, so games work with the built-in 
 
 ## S3/S3b collection persistence (2026-12-03)
 ManagedGraphCodec now supports recursive typed Record and SerializableMap persistence under explicit schemas, preserving managed keys/values and insertion order. New record/map tags extend graph v1; old graph tags unchanged. Record null-prototype on decode; external refs/inline class values/native load/generated bindings remain pending. 12 standalone tests pass; see editor serialization roadmap. Supersedes earlier no-collection-persistence note.
+
+## External reference baseline (2026-12-03)
+ManagedGraphCodec accepts optional ExternalReferenceOptions with a synchronous trusted resolver for preloaded assets/SO/scene objects. Supports external-reference schema and external_ref wire tag including Map keys. No native AssetManager/UUID generation, no loader changes. 16 standalone tests pass. See serialization roadmap for scope/identity contract. Supersedes earlier no-external-reference statement for standalone codec only.

@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- S3b external resolver baseline: ExternalReference.ts, optional port/scope in ManagedGraphCodec, canonical preloaded Asset/SO/Node/Component identity in fields/map/record, duplicate/alias/type/scope preflight. TS5.8.3 strict ES2015 + 16/16 Node tests PASS; tested code hashes matched. Sync list/IDE declarations and legacy routing updated.
+
 - S3/S3b: ManagedGraphCodec hỗ trợ typed Record/Partial và SerializableMap, nested values, shared managed key/value/field identity, deterministic Record/order Map, preflight duplicate/unsafe/dangling key validation. TS5.8.3 strict ES2015 + 12/12 Node tests PASS, code/test blob hashes khớp. Update fallback dts/import routing; sync Engine.
 
 - S1/S2 standalone runtime: public zero-arg decorators, SerializableMap native Map wrapper, ManagedGraphCodec explicit trusted bindings + two-pass graph validation/hydration, alias/cycle/stable IDs/callbacks. TS5.8.3 strict ES2015 compile + 7/7 Node tests PASS, code/test hashes matched. Added exports, IDE dts, sync list/legacy reroute. Existing native/legacy loader unchanged.
@@ -101,6 +103,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- Inline object codec, generated metadata binding adapter, typed Rust consumer. Actual E7 AssetManager/scene ID/remap/native E2 acceptance pending. Resolver requires preloaded instances, caller owns class/scene/lifetime checks; null/empty collection scope validation still needs schema-level pass. No native/Rust test, no tag.
+
 - Tiếp external reference resolver/canonical identity + inline object codec, metadata binding adapter; sau đó Rust/Inspector và native E2/E7. G0/M2/M3 vẫn mở.
 
 - S3/S3b typed Record/Map persistence codec sharing ManagedGraph identity; generated bindings/metadata port and actual Cocos load later. G0/E2/M2/M3 still open. Never route new graph format through legacy deserializeValue.
@@ -140,6 +144,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — S3b external resolver baseline, 16/16 standalone tests PASS, no native acceptance, no tag.
 
 - 2026-12-03 — S3/S3b standalone collection codec, 12/12 tests PASS, no native/Rust acceptance, không tag.
 
