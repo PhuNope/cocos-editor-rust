@@ -7,3 +7,6 @@ export * from './ComponentQuery';
 export * from './SceneFormat';
 export * from './InspectorAttributes';
 export * from './EditorApi';
+export * from './SerializableMap';
+export * from './SerializationMetadata';
+export * from './ManagedGraph';

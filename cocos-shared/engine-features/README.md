@@ -25,3 +25,6 @@ builds route these imports to a generated copy, so games work with the built-in 
 
 ## Planned additions (not available in cc yet)
 `SerializeReference` and `SerializeRecord`: see [serialization roadmap](../../docs/SERIALIZATION_ROADMAP.md). Implement metadata, codecs and declarations in this source-of-truth folder then sync to engine; preserve existing ISerializable by-value behavior. No new exports in this docs-only update.
+
+## S1/S2 runtime baseline (2026-12-03)
+`SerializationMetadata.ts` implements zero-argument SerializeReference/SerializeRecord/SerializeMap decorators with inherited metadata. `SerializableMap.ts` implements a native Map-backed iterable dictionary. `ManagedGraph.ts` is an independent explicit-binding managed-reference graph codec, primitive/array/ref fields only. Not connected to Cocos deserialization or ScriptableObject.fromJson, existing value codec unchanged. No automatic registration, no Record/Map persistence yet. See editor `tools/serialization-runtime/README.md` for actual test command and limitations. Old compiled custom engine declarations must be rebuilt before new exports are visible. Earlier planned sections are superseded only for these baseline APIs.

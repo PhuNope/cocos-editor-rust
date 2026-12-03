@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- S1/S2 standalone runtime: public zero-arg decorators, SerializableMap native Map wrapper, ManagedGraphCodec explicit trusted bindings + two-pass graph validation/hydration, alias/cycle/stable IDs/callbacks. TS5.8.3 strict ES2015 compile + 7/7 Node tests PASS, code/test hashes matched. Added exports, IDE dts, sync list/legacy reroute. Existing native/legacy loader unchanged.
+
 - S1/S1a v3: symbols.cjs canonical configured cc symbol resolution (alias, _decorator.ccclass destructuring), category/ISerializable heritage/managedEligible preliminary check, external-reference schema Asset/SO/Node/Component keys/values, SO scene-ref diagnostic. 10/10 actual Node tests PASS TS5.8.3; all four git blob hashes match local. Ambient fixture cc declarations only, chưa actual runtime.
 
 - S1/S1a v2: tách schema.cjs, register class IDs trước field scan, baseClassIds/abstract/category, recursive @SerializeReference() class/interface/null/array, @SerializeRecord() Record/Partial/enum keys, @SerializeMap() generic typed map + managed object key. 7/7 Node tests PASS (TS5.8.3), cả 3 git blob hashes khớp source đã test. Chỉ discovery CLI, fixture stubs, chưa public decorators/codecs hoặc Rust/engine integration.
@@ -62,6 +64,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Chưa kiểm chứng
 
+- S1/S2: actual Cocos/TS4.9 build and Rust tests not run; Cargo/Rustc absent, GitHub direct DNS unavailable. No generated bindings/Rust metadata adapter, Record/Map persistence, external resolver, native prefab/SO/scene integration. Trusted per-host registry/factory/schema and parsed JSON only; callbacks no rollback; unknown fields fail. Old compiled engine declarations require rebuild. See SERIALIZATION_ROADMAP.md checkpoint.
+
 - v3: configured cc module identity != verified genuine declarations/runtime; managedEligible preliminary, inherited constructor access and full class constraints pending. Builtin class IDs limited/need native verification. Transitive SO scope, explicit args, real public decorators/Map/codec, Rust adapter/Build/registry, canonical asset resolver and native load pending. Cargo/Rustc absent, direct GitHub DNS failed. Existing editor/engine not changed.
 
 - S1/S1a v2: category và decorator/SerializableMap nhận diện qua symbol name, chưa canonical cc origin/eligibility; external asset/SO/node/component descriptors, explicit descriptors, generic aliases/union/readonly array/tuple, enum value constraints, package scope, rename/watch, runtime codecs và integration chưa làm. Cargo/Rustc thiếu, E2 chưa chạy. Xem checkpoint trong SERIALIZATION_ROADMAP.md.
@@ -92,6 +96,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Vertex snap: cần test UI node xoay, parent scale, multi-select, undo, zoom, axis và giữ/thả V. Đích không có UITransform bị loại; edge-only snap chưa triển khai. Không có Cargo/network trực tiếp trong phiên này; 3 test mới chưa chạy.
 
 ## Việc kế
+
+- S3/S3b typed Record/Map persistence codec sharing ManagedGraph identity; generated bindings/metadata port and actual Cocos load later. G0/E2/M2/M3 still open. Never route new graph format through legacy deserializeValue.
 
 - S1/S1a tiếp: version-3 metadata adapter/typed consumer and shared runtime schema/codec; verify actual cc declarations and candidate factory eligibility/transitive scope before activation. G0/E2/M2/M3 still open.
 
@@ -128,6 +134,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — S1/S2 runtime baseline, strict TS compile + 7/7 Node tests, no native/Rust acceptance, no tag.
 
 - 2026-12-03 — S1/S1a v3 canonical symbols and external-ref schema; 10/10 Node tests PASS; no Rust/runtime, không tag.
 

@@ -57,7 +57,7 @@ pub fn transform(source: &str, file: &str, cx: &TransformContext) -> (String, Tr
 // ---- 4. engine features imported from 'cc' ---------------------------------------------------------
 
 /// Names the engine features module exports (see shared/engine-features).
-pub const FEATURE_NAMES: [&str; 30] = [
+pub const FEATURE_NAMES: [&str; 41] = [
     "header",
     "space",
     "hideInInspector",
@@ -80,6 +80,17 @@ pub const FEATURE_NAMES: [&str; 30] = [
     "ISerializationCallbackReceiver",
     "deserializeValue",
     "serializeValue",
+    "SerializeReference",
+    "SerializeRecord",
+    "SerializeMap",
+    "getSerializationFields",
+    "SerializationFieldKind",
+    "SerializableMap",
+    "ManagedGraphCodec",
+    "ManagedSchema",
+    "ManagedFields",
+    "ManagedClassBinding",
+    "ManagedGraphDocument",
     "registerInterfaces",
     "implementsInterface",
     "getComponentByInterface",

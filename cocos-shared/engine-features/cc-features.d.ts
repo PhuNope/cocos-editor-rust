@@ -37,6 +37,61 @@ declare module 'cc' {
         getComponentsInChildren<T>(includeInactive?: boolean): T[];
     }
 
+    // S1/S2 standalone serialization runtime; native scene integration pending.
+    export type SerializationFieldKind = 'reference' | 'record' | 'map';
+    export function SerializeReference(): PropertyDecorator;
+    export function SerializeRecord(): PropertyDecorator;
+    export function SerializeMap(): PropertyDecorator;
+    export function getSerializationFields(target: object): ReadonlyMap<string, SerializationFieldKind>;
+    export class SerializableMap<K, V> implements Iterable<[K, V]> {
+        private readonly data;
+        constructor(entries?: Iterable<readonly [K, V]>);
+        get size(): number;
+        set(key: K, value: V): this;
+        get(key: K): V | undefined;
+        has(key: K): boolean;
+        delete(key: K): boolean;
+        clear(): void;
+        keys(): IterableIterator<K>;
+        values(): IterableIterator<V>;
+        entries(): IterableIterator<[K, V]>;
+        [Symbol.iterator](): IterableIterator<[K, V]>;
+        forEach(callback: (value: V, key: K, map: SerializableMap<K, V>) => void, thisArg?: unknown): void;
+    }
+    export type ManagedSchema =
+        | { kind: 'boolean' | 'number' | 'string'; nullable?: boolean }
+        | { kind: 'array'; element: ManagedSchema; nullable?: boolean }
+        | { kind: 'managed-reference'; classId: string; nullable?: boolean }
+        | { kind: 'managed-reference'; interfaceId: string; nullable?: boolean };
+    export type ManagedFields = Readonly<Record<string, ManagedSchema>>;
+    export interface ManagedClassBinding {
+        classId: string;
+        ctor: new () => object;
+        fields: ManagedFields;
+        baseClassIds?: readonly string[];
+        interfaceIds?: readonly string[];
+    }
+    type ManagedWireValue = { t: 'null' } | { t: 'bool'; v: boolean } | { t: 'int' | 'float'; v: number }
+        | { t: 'string'; v: string } | { t: 'array'; v: ManagedWireValue[] } | { t: 'managed_ref'; v: string };
+    interface ManagedWireObject { type_id: string; schema_version: 1; fields: Record<string, ManagedWireValue> }
+    export interface ManagedGraphDocument {
+        serialization_version: 1;
+        props: Record<string, ManagedWireValue>;
+        managed_objects: Record<string, ManagedWireObject>;
+    }
+    export class ManagedGraphCodec {
+        private readonly byId;
+        private readonly byPrototype;
+        private ids;
+        private nextId;
+        private active;
+        private matches;
+        private run;
+        constructor(bindings: readonly ManagedClassBinding[]);
+        encode(host: object, schema: ManagedFields): ManagedGraphDocument;
+        decode<T extends object>(document: unknown, createHost: () => T, schema: ManagedFields): T;
+    }
+
     // Inspector attributes (like Unity's [Header], [Space], [HideInInspector], [TextArea]).
     /** A bold title above the field. */
     export function header(title: string): (target: object, key: string) => void;
