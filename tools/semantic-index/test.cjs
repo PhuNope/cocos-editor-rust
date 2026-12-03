@@ -24,6 +24,7 @@ test('semantic aliases, inheritance, distinct names, nullable array and persiste
     assert.notEqual(id,other);
     const cls=name=>a.classes.find(c=>c.classId===name);
     assert.equal(cls('Base').abstract,true);
+    assert.deepEqual(cls('Melee').baseClassIds,['Base']);
     assert.deepEqual(cls('Melee').interfaces,[id,a.ids['attack.ts#IAdvanced']].sort());
     assert.deepEqual(cls('Other').interfaces,[other]);
     assert.deepEqual(cls('Enemy').fields,[{name:'list',schema:{kind:'array',nullable:false,element:{kind:'managed-reference',nullable:true,interfaceId:id}}},{name:'strategy',schema:{kind:'managed-reference',nullable:true,interfaceId:id}}]);
@@ -52,4 +53,49 @@ test('CLI persists IDs and leaves previous index on failed analysis',t=>{
     assert.notEqual(run().status,0);
     assert.equal(fs.readFileSync(out,'utf8'),before);
     assert.equal(fs.readFileSync(ids,'utf8'),mapping);
+});
+
+test('recursive record, partial finite keys, map and abstract references',t=>{
+    const f=fixture(t);
+    f.write('collections.ts',`import {ccclass,SerializeReference} from './decorators'; import type {IAttack} from './attack';
+        function SerializeRecord():PropertyDecorator{return ()=>{}}
+        function SerializeMap():PropertyDecorator{return ()=>{}}
+        class SerializableMap<K,V> extends Map<K,V>{}
+        @ccclass('Config') class Config { @SerializeReference() attack:IAttack|null=null; }
+        @ccclass('CollectionOwner') class Owner {
+            @SerializeReference() base:Base|null=null;
+            @SerializeRecord() counters:Record<string,number>={};
+            @SerializeRecord() nested:Partial<Record<'a'|'b',Record<string,(IAttack|null)[]>>>={};
+            @SerializeMap() weights=new SerializableMap<IAttack,Record<string,boolean>>();
+            @SerializeMap() objects=new SerializableMap<Config,Config[]>();
+        }
+        @ccclass('AbstractBase') abstract class Base { abstract run():void; }
+    `);
+    const r=analyze(ts,f.config), fields=Object.fromEntries(r.classes.find(c=>c.classId==='CollectionOwner').fields.map(x=>[x.name,x.schema]));
+    const ref={kind:'managed-reference',nullable:false,interfaceId:r.ids['attack.ts#IAttack']};
+    assert.deepEqual(fields.base,{kind:'managed-reference',nullable:true,classId:'AbstractBase'});
+    assert.deepEqual(fields.counters,{kind:'record',nullable:false,partial:false,key:{kind:'string'},value:{kind:'number',nullable:false}});
+    assert.deepEqual(fields.nested,{kind:'record',nullable:false,partial:true,key:{kind:'literal-keys',values:['a','b']},value:{kind:'record',nullable:false,partial:false,key:{kind:'string'},value:{kind:'array',nullable:false,element:{...ref,nullable:true}}}});
+    assert.deepEqual(fields.weights,{kind:'map',nullable:false,key:ref,value:{kind:'record',nullable:false,partial:false,key:{kind:'string'},value:{kind:'boolean',nullable:false}}});
+    assert.deepEqual(fields.objects,{kind:'map',nullable:false,key:{kind:'managed-reference',nullable:false,classId:'Config'},value:{kind:'array',nullable:false,element:{kind:'object',nullable:false,classId:'Config'}}});
+});
+test('unsafe record key, nullable map key and external class reference are rejected',t=>{
+    const f=fixture(t);
+    const prefix=`import {ccclass,SerializeReference} from './decorators'; function SerializeRecord():PropertyDecorator{return ()=>{}} function SerializeMap():PropertyDecorator{return ()=>{}} class SerializableMap<K,V> extends Map<K,V>{}`;
+    f.write('invalid.ts',prefix+`@ccclass('Invalid') class Invalid { @SerializeRecord() record:Partial<Record<'__proto__',number>>={}; }`);
+    assert.throws(()=>analyze(ts,f.config),/Unsafe record key/);
+    f.write('invalid.ts',prefix+`@ccclass('Invalid') class Invalid { @SerializeMap() map=new SerializableMap<string|null,number>(); }`);
+    assert.throws(()=>analyze(ts,f.config),/Nullable collection key/);
+    f.write('invalid.ts',prefix+`class Component{} @ccclass('External') class External extends Component{} @ccclass('Invalid') class Invalid { @SerializeReference() ref:External|null=null; }`);
+    assert.throws(()=>analyze(ts,f.config),/Unsupported serialization type/);
+});
+
+test('numeric enum keys, non-generic record aliases and unsupported undefined',t=>{
+    const f=fixture(t);
+    const prefix=`import {ccclass} from './decorators'; function SerializeRecord():PropertyDecorator{return ()=>{}} enum Kind { Fire=1, Ice=2 } type Counts=Record<Kind,number>;`;
+    f.write('enum.ts',prefix+`@ccclass('EnumOwner') class Owner { @SerializeRecord() counts:Counts={1:2,2:3}; }`);
+    const schema=analyze(ts,f.config).classes.find(c=>c.classId==='EnumOwner').fields[0].schema;
+    assert.deepEqual(schema.key,{kind:'literal-keys',values:['1','2']});
+    f.write('enum.ts',prefix+`@ccclass('EnumOwner') class Owner { @SerializeRecord() counts:Record<string,number|undefined>={}; }`);
+    assert.throws(()=>analyze(ts,f.config),/Undefined serialization value/);
 });

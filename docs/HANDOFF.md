@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- S1/S1a v2: tách schema.cjs, register class IDs trước field scan, baseClassIds/abstract/category, recursive @SerializeReference() class/interface/null/array, @SerializeRecord() Record/Partial/enum keys, @SerializeMap() generic typed map + managed object key. 7/7 Node tests PASS (TS5.8.3), cả 3 git blob hashes khớp source đã test. Chỉ discovery CLI, fixture stubs, chưa public decorators/codecs hoặc Rust/engine integration.
+
 - S1a baseline: tools/semantic-index/{index,test}.cjs + package.json (TS5.8.3 exact), semantic Program/TypeChecker, interface IDs persistent file#name, implements/inheritance, zero-arg SerializeReference interface/null/array schema; 4/4 node:test PASS with global TS5.8.3/Node22.16.0, local tested blob IDs match upload. No Cargo/engine execution.
 
 - Owner muốn không nhập interfaceId thủ công. Bổ sung S1a tự generate từ TS Program/TypeChecker chung Editor index và Build M2/M3, persistent IDs, explicit implements discovery, generated registration, generic ComponentQuery transform optional. Docs-only, chưa code.
@@ -58,6 +60,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Chưa kiểm chứng
 
+- S1/S1a v2: category và decorator/SerializableMap nhận diện qua symbol name, chưa canonical cc origin/eligibility; external asset/SO/node/component descriptors, explicit descriptors, generic aliases/union/readonly array/tuple, enum value constraints, package scope, rename/watch, runtime codecs và integration chưa làm. Cargo/Rustc thiếu, E2 chưa chạy. Xem checkpoint trong SERIALIZATION_ROADMAP.md.
+
 - S1a CLI only, no Editor/Build/registry/transform, no M2 complete, no Record/Map inference or class eligibility/rename migration, no external package/interface namespace/generic/merged support, no editor-only filtering. StrictNullChecks required (sample strict:false), decorator origin not checked; no tool lockfile yet. Do not use old output on nonzero exit. Cargo/Rustc absent, GitHub direct DNS fails; E2 blocked.
 
 - M1: chưa Cargo build/test/UI (Cargo/Rustc không có, direct GitHub DNS lỗi được kiểm tra lại). UI chỉ direct dependencies, dev list read-only; add/update exact stable x.y.z, registry names; manifest sửa tay cho spec khác. node_modules/lockfile indicator chỉ existence, không chứng nhận lock consistent hoặc installed version. npm ci kiểm tra lock; chưa tree, offline/cache option, cancellation, lock concurrency giữa nhiều editor process, transactional npm rollback, IDE resolution audit, npm compatibility Windows thực tế. Npm output không log để tránh leak private registry credentials; failure chỉ exit status, xem npm logs/terminal. Không claim CommonJS/ESM import runtime. E2 vẫn pending; M1 là task độc lập làm song song do blocker.
@@ -84,6 +88,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Vertex snap: cần test UI node xoay, parent scale, multi-select, undo, zoom, axis và giữ/thả V. Đích không có UITransform bị loại; edge-only snap chưa triển khai. Không có Cargo/network trực tiếp trong phiên này; 3 test mới chưa chạy.
 
 ## Việc kế
+
+- S1/S1a tiếp: canonical cc symbol origin + ISerializable eligibility, typed external refs, metadata adapter port và runtime registry/codec theo S2/S3/S3b. G0/E2/M2 vẫn chưa nghiệm thu. Không coi metadata v2 là runtime support.
 
 - S1a next: semantic descriptor coverage and eligibility, durable rename migration, package/target scope, wire via Rust port, M2/M3 shared resolver, generated registration and runtime tests. G0/E2 remains gate.
 
@@ -116,6 +122,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — S1/S1a recursive schema v2 (7/7 Node tests pass), chưa Rust/runtime, không tag.
 
 - 2026-12-03 — S1a semantic index CLI baseline, actual 4/4 Node tests pass, no Rust/engine build, no tag.
 

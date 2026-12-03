@@ -98,3 +98,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Serialization roadmap: `docs/SERIALIZATION_ROADMAP.md`. SerializeReference uses host-local stable IDs and two-pass graph hydration; SerializeRecord uses typed keys/values with collision/prototype safety. Preserve old inline values and unknown type payloads; commands own graph mutation and typed prefab overrides; actual engine clone/load required. Decorator API planned, not implemented.
 
 - Semantic index baseline: `tools/semantic-index/README.md`; run Node tests with pinned TS5.8.3. Keep TS compiler host-only. Do not treat discovery metadata as runtime registration or completed M2/M3. Keep persistent IDs in project VCS, one writer; fail on nonzero exit.
+
+- Semantic index v2: `tools/semantic-index/schema.cjs` handles recursive descriptors. Run all 7 Node tests with pinned compiler. Do not use provisional name-based categories as runtime allowlist, or treat fixture stubs as cc support. Next canonical symbol origin/eligibility and external refs.

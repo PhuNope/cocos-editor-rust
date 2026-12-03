@@ -72,3 +72,5 @@ Owner expanded scope on 2026-12-03: [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABI
 M2/M3 share a pinned TypeScript Program/TypeChecker metadata pass for Editor indexing and Build. Automatic interface tokens, implementation registration and decorated field schema (including SerializeReference/Record/Map), compiler-aware generic interface query lowering, generated runtime registration before scene load. See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md), S1a; no manual IDs for ordinary TS authoring, no runtime compiler. Planned only.
 
 S1a semantic index CLI baseline implemented and 4 tests passed using real TS5.8.3. Uses compiler resolution for semantic index only, not complete M2 target resolver or M3 bundler. See tools/semantic-index/README.md and serialization roadmap checkpoint.
+
+S1/S1a index v2: recursive schemas and class ancestry, Record/Partial and SerializableMap discovery, 7 actual Node tests pass. Still standalone host CLI, not complete M2/M3 nor runtime registration. See serialization roadmap checkpoint.

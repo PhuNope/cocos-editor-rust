@@ -169,3 +169,5 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 - Phase 9.6 / E8.2-S1a: automatic semantic interface metadata generation in Editor and Build, paired M2/M3. Default @SerializeReference() infers declared type, stable generated IDs, no manual @Implements. See SERIALIZATION_ROADMAP.md. Planned.
 
 - S1a baseline: standalone TypeScript semantic index CLI and 4 passing Node tests. Editor/Build integration, complete module resolution and runtime registration pending; see SERIALIZATION_ROADMAP.md.
+
+- S1/S1a checkpoint: semantic-index v2 recursive class/interface, Record/Partial, SerializableMap schemas; 7 Node tests pass. Runtime and Rust integration pending.
