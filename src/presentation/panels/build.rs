@@ -39,6 +39,10 @@ impl Panel for BuildPanel {
             ui.checkbox(&mut o.native_prefabs, "Export flattened prefabs")
                 .on_hover_text("Build only: export plain native prefabs, flatten variants/nested snapshots and allow flattening scene instances when Native scene is enabled. Editor sources stay unchanged.");
             ui.end_row();
+            ui.label("Semantic preflight");
+            ui.checkbox(&mut o.semantic_preflight, "Validate project TypeScript (experimental)")
+                .on_hover_text("Build and Browser Preview only. Requires strict TS project and trusted host tool paths. Runs synchronously; may block while checking. Does not compile target scripts or activate managed serialization.");
+            ui.end_row();
             ui.label("Extra defines").on_hover_text("For // #if NAME ... // #endif in scripts. EDITOR is always off in builds.");
             if ui.text_edit_singleline(defines_text).changed() {
                 o.defines = defines_text.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
@@ -133,6 +137,11 @@ impl Panel for BuildPanel {
                         ui.end_row();
                     }
                 });
+                if let Some(semantic) = &r.semantic_preflight {
+                    ui.label(format!("Semantic preflight: {} classes, {} managed candidates", semantic.classes, semantic.managed_candidates));
+                    ui.label(RichText::new(&semantic.fingerprint).monospace().small())
+                        .on_hover_text("Host-local authored-source fingerprint; not a build cache key.");
+                }
                 if let Some(path) = &r.native_scene {
                     ui.label(format!("Native scene: {}",path.display()));
                 }

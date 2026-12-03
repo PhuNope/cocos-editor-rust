@@ -1,0 +1,149 @@
+use cocos_editor_rs::application::build::{BuildInput, BuildOptions, Builder};
+use cocos_editor_rs::application::semantic_generation::{GeneratedSemanticSnapshot, SemanticGenerator};
+use cocos_editor_rs::domain::{Scene, semantic::{SemanticDocument, SemanticIndex}};
+use cocos_editor_rs::infrastructure::{build::FsBuilder, fs_repos::ProjectPaths};
+use std::{cell::Cell, fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use serde_json::json;
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+struct Project(PathBuf);
+impl Project {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "cocos-semantic-build-{}-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("assets")).unwrap();
+        Self(root)
+    }
+    fn builder(&self) -> FsBuilder { FsBuilder { paths: ProjectPaths { root: self.0.clone() } } }
+}
+impl Drop for Project { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+fn input(scene: &Scene) -> BuildInput<'_> {
+    BuildInput { project_name: "Test".into(), scene, scene_url: None, design: (640.0,480.0),
+        interfaces: Default::default(), implementations: Default::default() }
+}
+
+struct Fake {
+    generate: Result<GeneratedSemanticSnapshot, String>,
+    current: Result<bool, String>,
+    calls: Cell<usize>,
+}
+impl SemanticGenerator for Fake {
+    fn generate(&self, _: &Path) -> Result<GeneratedSemanticSnapshot, String> {
+        self.calls.set(self.calls.get()+1);
+        self.generate.clone()
+    }
+    fn is_current(&self, _: &Path, fingerprint: &str) -> Result<bool, String> {
+        self.calls.set(self.calls.get()+1);
+        assert_eq!(fingerprint, "a".repeat(64));
+        self.current.clone()
+    }
+}
+fn good() -> Fake {
+    let dto: SemanticDocument = serde_json::from_value(json!({
+        "version":3,"typescript":"5.8.3","bindingReady":true,
+        "classes":[],"interfaces":[],"ids":{},"warnings":[]
+    })).unwrap();
+    Fake { generate: Ok(GeneratedSemanticSnapshot {
+        index: SemanticIndex::try_from(dto).unwrap(), bindings_source: "// staged".into(),
+        fingerprint: "a".repeat(64)
+    }), current: Ok(true), calls: Cell::new(0) }
+}
+
+#[test]
+fn legacy_build_does_not_run_generator_and_old_report_deserializes() {
+    let project=Project::new();
+    let scene=Scene::new("Test");
+    let fake=Fake { generate: Err("not configured".into()), ..good() };
+    let old_options: BuildOptions=serde_json::from_value(json!({
+        "platform":"web","mode":"Debug","preview":false,"defines":[]
+    })).unwrap();
+    assert!(!old_options.semantic_preflight);
+    let report=project.builder().build_with_generator(&input(&scene),&old_options,Some(&fake)).unwrap();
+    assert_eq!(fake.calls.get(),0);
+    assert!(report.semantic_preflight.is_none());
+    let serialized=serde_json::to_value(&report).unwrap();
+    assert!(serialized.get("semantic_preflight").is_none());
+    let old: cocos_editor_rs::application::build::BuildReport=serde_json::from_value(serialized).unwrap();
+    assert!(old.semantic_preflight.is_none());
+}
+
+#[test]
+fn opt_in_build_and_browser_preview_report_validated_semantic_summary() {
+    let project=Project::new();
+    let scene=Scene::new("Test");
+    let fake=good();
+    for preview in [false,true] {
+        let opts=BuildOptions { semantic_preflight:true,preview,..Default::default() };
+        let report=project.builder().build_with_generator(&input(&scene),&opts,Some(&fake)).unwrap();
+        let semantic=report.semantic_preflight.unwrap();
+        assert_eq!(semantic.fingerprint,"a".repeat(64));
+        assert_eq!(semantic.classes,0);
+        let json: serde_json::Value=serde_json::from_slice(&fs::read(report.out_dir.join("build-report.json")).unwrap()).unwrap();
+        assert_eq!(json["semantic_preflight"]["fingerprint"],semantic.fingerprint);
+        assert!(report.warnings.iter().any(|w|w.contains("not activated")));
+        assert!(!report.out_dir.join("scripts/__generated__/serialization-bindings.ts").exists());
+        assert!(report.entry.unwrap().is_file());
+    }
+    assert_eq!(fake.calls.get(),4);
+}
+
+#[test]
+fn missing_failed_or_stale_semantics_preserve_previous_build_and_preview() {
+    let project=Project::new();
+    let scene=Scene::new("Test");
+    for preview in [false,true] {
+        let builder=project.builder();
+        let legacy=BuildOptions { preview,..Default::default() };
+        let report=builder.build_with_generator(&input(&scene),&legacy,None).unwrap();
+        let previous=report.out_dir.join("build-report.json");
+        let original=fs::read(&previous).unwrap();
+        let marker=report.out_dir.join("sentinel.txt");
+        fs::write(&marker,"keep").unwrap();
+        let opts=BuildOptions { semantic_preflight:true,..legacy };
+        let failed=Fake { generate: Err("compiler error".into()),..good() };
+        let stale=Fake { current: Ok(false),..good() };
+        let check_failed=Fake { current: Err("check error".into()),..good() };
+        for generator in [None,Some(&failed as &dyn SemanticGenerator),Some(&stale),Some(&check_failed)] {
+            let err=builder.build_with_generator(&input(&scene),&opts,generator).unwrap_err();
+            assert!(err.contains("Semantic preflight"));
+            assert_eq!(fs::read(&previous).unwrap(),original);
+            assert_eq!(fs::read_to_string(&marker).unwrap(),"keep");
+        }
+    }
+}
+
+/// Uses the disposable fixture from the TS generator acceptance step.
+#[test]
+#[ignore = "requires CI-generated project and configured host Node/compiler paths"]
+fn real_build_preflight() {
+    let root=PathBuf::from(std::env::var_os("COCOS_SEMANTIC_PROJECT").expect("fixture"));
+    let builder=FsBuilder { paths: ProjectPaths { root:root.clone() } };
+    let scene=Scene::new("Real preflight");
+    let opts=BuildOptions { semantic_preflight:true,..Default::default() };
+    let report=builder.build(&input(&scene),&opts).unwrap();
+    let semantic=report.semantic_preflight.as_ref().unwrap();
+    assert_eq!(semantic.classes,5);
+    assert_eq!(semantic.managed_candidates,2);
+    let preview=builder.build(&input(&scene),&BuildOptions { preview:true,..opts.clone() }).unwrap();
+    assert_eq!(preview.semantic_preflight.as_ref().unwrap().managed_candidates,2);
+    let marker=report.out_dir.join("previous.txt");
+    let preview_marker=preview.out_dir.join("previous.txt");
+    fs::write(&marker,"keep").unwrap();
+    fs::write(&preview_marker,"keep").unwrap();
+    let bad=root.join("assets/preflight-broken.ts");
+    fs::OpenOptions::new().write(true).create_new(true).open(&bad).unwrap();
+    fs::write(&bad,"const invalid: number = 'bad';").unwrap();
+    for preview in [false,true] {
+        let err=builder.build(&input(&scene),&BuildOptions{preview,..opts.clone()}).unwrap_err();
+        assert!(err.contains("Semantic preflight"));
+        assert!(err.contains("Semantic generator failed"));
+    }
+    fs::remove_file(bad).unwrap();
+    assert_eq!(fs::read_to_string(marker).unwrap(),"keep");
+    assert_eq!(fs::read_to_string(preview_marker).unwrap(),"keep");
+}

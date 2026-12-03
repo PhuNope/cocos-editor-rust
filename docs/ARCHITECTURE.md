@@ -136,3 +136,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - `application::semantic_generation` owns refresh/invalidation; `infrastructure::semantic_generator` invokes trusted Node staging CLI and validates outputs using existing metadata reader. No direct game source writes or automatic pipeline integration. Caller owns worker, input revision and publication/typecheck policy.
 
 - Semantic input fingerprint uses compiler-host observation/replay (`fingerprint.cjs`), strict output hash and read-only staged reanalysis. Application `checked_snapshot` fail-closed consumption; `has_snapshot` presence only. Host-local, not target module closure; worker and source-edit coordination required.
+
+- Application Build semantic_preflight use case orchestrates fresh generation and checked_snapshot; FsBuilder injects host Node adapter only when opt-in, before old output clear. BuildReport carries summary rather than registry. Presentation checkbox/report; no target script compile or bootstrap. Existing synchronous build and nontransactional output remain pending improvements.

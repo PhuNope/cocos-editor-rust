@@ -79,6 +79,13 @@ jobs:
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_metadata producer_generated_metadata -- --ignored --exact
       - name: Run actual Rust-to-Node generator service
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_generation real_generator_roundtrip -- --ignored --exact
+      - name: Run actual semantic Build and Browser Preview preflight
+        shell: pwsh
+        run: |
+          $env:COCOS_SEMANTIC_NODE = $env:COCOS_NODE_EXECUTABLE
+          $env:COCOS_SEMANTIC_TOOL = Join-Path $env:GITHUB_WORKSPACE "tools/semantic-index/snapshot.cjs"
+          $env:COCOS_SEMANTIC_TYPESCRIPT = Join-Path $env:GITHUB_WORKSPACE "tools/semantic-index/node_modules/typescript"
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_build real_build_preflight -- --ignored --exact
       - name: Workspace tests
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
       - name: Debug build

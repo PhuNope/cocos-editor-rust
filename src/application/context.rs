@@ -1886,6 +1886,12 @@ impl EditorContext {
         &mut self,
         opts: &super::build::BuildOptions,
     ) -> Option<super::build::BuildReport> {
+        if opts.semantic_preflight && self.packages_busy() {
+            let error = "Semantic preflight: wait for the active package operation to finish".to_owned();
+            self.console.error(error.clone());
+            self.last_build = Some(Err(error));
+            return None;
+        }
         let Some(builder) = &self.builder else {
             self.console.error("No build pipeline configured");
             return None;
@@ -1920,6 +1926,9 @@ impl EditorContext {
                     r.files_copied,
                     r.out_dir.display()
                 ));
+                if let Some(semantic) = &r.semantic_preflight {
+                    self.console.info(format!("Semantic preflight passed: {} classes, {} managed candidates", semantic.classes, semantic.managed_candidates));
+                }
                 for w in &r.warnings {
                     self.console.warn(w.clone());
                 }

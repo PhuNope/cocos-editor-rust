@@ -193,3 +193,5 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 - S1a generation service baseline: Rust port, fresh staging/process timeout/lock, validated in-memory metadata and binding source, explicit invalidation. Actual CI service test added but pending; no source fingerprint, watcher, Build/Preview activation. G0 pinned Editor + Dashboard host CI verified.
 
 - S1a fingerprint/checked snapshot baseline implemented; prior Rust generator service CI all green (47126544124), new tests pending. Host-local semantic digest and read-only reanalysis, not target bundle fingerprint. Opt-in pipeline integration and actual E2 next.
+
+- S1a/M3: fingerprint accepted in CI 47131441126; opt-in semantic preflight implemented in existing Build and Browser Preview, validates before output clear. New tests pending; synchronous experimental, no target compilation or runtime activation. M2/M3/G0 native E2 open.

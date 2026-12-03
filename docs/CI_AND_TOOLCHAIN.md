@@ -57,3 +57,6 @@ Editor run [47123641431](https://github.com/PhuNope/cocos-editor-rust/actions/ru
 
 ## Generator service acceptance and fingerprint extension
 Run [47126544124](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47126544124) at e431eb5 all three jobs SUCCESS, including actual Rust-to-Node roundtrip. New fingerprint revision extends the same tests; expect 16 semantic/generator and 20 runtime tests and one more Rust regular test. Review actual current CI before accepting fingerprint. No native E2 acceptance.
+
+## Semantic preflight gate
+Fingerprint run [47131441126](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47131441126) green: 36 host tests, 86 Rust workspace tests per platform, two explicit Windows integrations. New Windows step runs real_build_preflight with trusted host environment and disposable generated project; both Build and Browser Preview verify old output survives invalid source. New revision pending; see serialization checkpoint. No target/native acceptance.

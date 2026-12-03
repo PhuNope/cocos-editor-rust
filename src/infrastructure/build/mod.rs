@@ -9,7 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::application::build::{BuildInput, BuildOptions, BuildReport, Builder};
+use crate::application::build::{BuildInput, BuildOptions, BuildReport, Builder, semantic_preflight};
+use crate::application::semantic_generation::SemanticGenerator;
+use crate::infrastructure::semantic_generator::NodeSemanticGenerator;
 use crate::infrastructure::fs_repos::ProjectPaths;
 use crate::domain::prefab::PrefabFile;
 use crate::infrastructure::scene_export::{LinkPolicy, SceneExport, export_scene_with_policy,
@@ -154,6 +156,21 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
 
 impl Builder for FsBuilder {
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String> {
+        let generator = if opts.semantic_preflight {
+            Some(NodeSemanticGenerator::from_host_environment()
+                .map_err(|e| format!("Semantic preflight: {e}"))?)
+        } else { None };
+        self.build_with_generator(input, opts, generator.as_ref().map(|g| g as &dyn SemanticGenerator))
+    }
+}
+
+impl FsBuilder {
+    /// Dependency-injection entry point; production uses the trusted host adapter.
+    /// When disabled the generator is never called.
+    pub fn build_with_generator(
+        &self, input: &BuildInput, opts: &BuildOptions,
+        generator: Option<&dyn SemanticGenerator>,
+    ) -> Result<BuildReport, String> {
         let started = Instant::now();
         let out = self.out_dir(opts);
         let assets_dir = self.paths.assets_dir();
@@ -162,13 +179,19 @@ impl Builder for FsBuilder {
         walk(&assets_dir, &mut files, &mut editor_dirs);
         // Validate before clearing the previous build, so export errors do not destroy it.
         let native = prepare_native(&self.paths,input,&files,opts)?;
-        // Start clean: only this build's own output folder inside the project is replaced.
+        let semantic = if opts.semantic_preflight {
+            let generator = generator.ok_or("Semantic preflight: no generator configured")?;
+            Some(semantic_preflight(&self.paths.root, generator)
+                .map_err(|e| format!("Semantic preflight: {e}"))?)
+        } else { None };
+        // Start clean only after both native and semantic preflight succeeded.
+        // The semantic report describes authored project source, not the transformed output.
         if out.exists() {
             fs::remove_dir_all(&out).map_err(|e| format!("can't clear {}: {e}", out.display()))?;
         }
         fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let defines = opts.effective_defines();
-        let mut report = BuildReport { out_dir: out.clone(), defines: defines.iter().cloned().collect(), ..Default::default() };
+        let mut report = BuildReport { out_dir: out.clone(), defines: defines.iter().cloned().collect(), semantic_preflight: semantic, ..Default::default() };
         let mut tr = TransformReport::default();
 
         report.editor_folders_skipped = editor_dirs.len();
@@ -256,6 +279,9 @@ impl Builder for FsBuilder {
         report.generic_calls_rewritten = tr.generic_calls_rewritten;
         report.interface_calls_rewritten = tr.interface_calls_rewritten;
         report.warnings = tr.warnings;
+        if report.semantic_preflight.is_some() {
+            report.warnings.push("Semantic preflight validates authored project source only; generated registry is not activated and target scripts are not compiled.".into());
+        }
         report.millis = started.elapsed().as_millis();
         write(&out.join("build-report.json"), &serde_json::to_string_pretty(&report).unwrap_or_default())?;
         Ok(report)

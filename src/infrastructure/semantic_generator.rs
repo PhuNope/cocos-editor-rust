@@ -31,6 +31,23 @@ impl NodeSemanticGenerator {
     pub fn new(node: PathBuf, tool: PathBuf, typescript: PathBuf, timeout: Duration) -> Self {
         Self { node, tool, typescript, timeout }
     }
+
+    /// Machine-local launch configuration only. Never trust a game project's
+    /// settings to select an executable or compiler module.
+    pub fn from_host_environment() -> Result<Self, String> {
+        fn required_path(name: &str) -> Result<PathBuf, String> {
+            let value = std::env::var_os(name).ok_or_else(|| format!("Set {name} to an absolute trusted path before launching the editor"))?;
+            let path = PathBuf::from(value);
+            if !path.is_absolute() { return Err(format!("{name} must be an absolute trusted path")); }
+            Ok(path)
+        }
+        Ok(Self::new(
+            required_path("COCOS_SEMANTIC_NODE")?,
+            required_path("COCOS_SEMANTIC_TOOL")?,
+            required_path("COCOS_SEMANTIC_TYPESCRIPT")?,
+            Duration::from_secs(60),
+        ))
+    }
 }
 
 struct ProjectLock(PathBuf);

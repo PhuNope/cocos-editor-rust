@@ -2,11 +2,12 @@
 //! the editor only decides what goes in: the open scene, defines, and what the scripts declare.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::domain::Scene;
+use super::semantic_generation::{SemanticGenerationService, SemanticGenerator};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum BuildMode {
@@ -30,11 +31,14 @@ pub struct BuildOptions {
     /// Explicitly flatten prefab variants and nested snapshots in native outputs.
     #[serde(default)]
     pub native_prefabs: bool,
+    /// Opt-in strict project-source metadata validation (not runtime activation).
+    #[serde(default)]
+    pub semantic_preflight: bool,
 }
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false }
+        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false }
     }
 }
 
@@ -66,6 +70,30 @@ pub struct BuildInput<'a> {
     pub implementations: BTreeMap<String, Vec<String>>,
 }
 
+/// Validated project-source metadata summary, not a target bundle or runtime registry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SemanticPreflightReport {
+    pub fingerprint: String,
+    pub classes: usize,
+    pub managed_candidates: usize,
+}
+
+/// Always generate and recheck immediately before the caller's output mutation.
+pub fn semantic_preflight(
+    project_root: &Path,
+    generator: &dyn SemanticGenerator,
+) -> Result<SemanticPreflightReport, String> {
+    let mut service = SemanticGenerationService::default();
+    service.refresh(project_root, generator)?;
+    let snapshot = service.checked_snapshot(project_root, generator)?
+        .ok_or_else(|| "Semantic inputs changed; retry build".to_owned())?;
+    Ok(SemanticPreflightReport {
+        fingerprint: snapshot.fingerprint.clone(),
+        classes: snapshot.index.classes().count(),
+        managed_candidates: snapshot.index.classes().filter(|class| class.managed_eligible).count(),
+    })
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BuildReport {
     pub out_dir: PathBuf,
@@ -77,6 +105,8 @@ pub struct BuildReport {
     /// Standalone native prefab artifacts; source editor assets stay unchanged.
     #[serde(default)]
     pub native_prefabs: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_preflight: Option<SemanticPreflightReport>,
     pub files_copied: usize,
     pub scripts: usize,
     pub scenes: usize,
