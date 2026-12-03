@@ -65,7 +65,7 @@ Test: mở rộng `tests/editor_flow.rs`. Drop/UI thì thêm case trong `tests/u
 | 2.1 | Vertex snapping (giữ `V`) | Kéo handle hút vào vertex/cạnh gần nhất của sprite khác. Undo một bước. Đã thêm code 2026-12-03: giữ V hút cặp vertex UITransform gần nhất (24 px), giữ trục X/Y, đánh dấu điểm hút; test hình học đã thêm nhưng chưa chạy. Cạnh (edge-only) chưa hỗ trợ; cần nghiệm thu Undo/UI. |
 | 2.2 | Pivot / Center | Đã thêm code 2026-12-03: toolbar Pivot/Center, tâm world bounds của selection/subtree, Rotate/Scale cập nhật position + TRS cùng gesture. Rect giữ hành vi cũ. 4 test hình học chưa chạy; cần nghiệm thu UI, multi-select, undo. Multi-node dưới parent non-uniform scale có giới hạn TRS/shear. |
 | 2.3 | Local / Global | Đã thêm code 2026-12-03: Global world axes, Local theo world X của selected root đầu tiên + Y vuông góc; chung frame cho gizmo/hit-test/Move/Scale/grid/vertex snap, giữ frame khi drag. Rotate 2D chung Z. Non-uniform scale lệch trục xấp xỉ TRS (không shear). 7 unit test chưa chạy, cần nghiệm thu UI. |
-| 2.4 | Camera bookmarks | Lưu/nhảy pan+zoom, theo project (`settings/project.json` hoặc store), không hard-code trong UI. |
+| 2.4 | Camera bookmarks | Đã thêm code 2026-12-03: Bookmarks (Save new/restore/Update/Delete), world center + zoom lưu `settings/project.json` qua `SettingsStore`; validate, chống tên trùng, commit profile sau khi save thành công, clamp zoom giữ tâm. 3 unit + 2 integration test chưa chạy; cần nghiệm thu UI/reopen. |
 
 Scene view 3D không nằm trong phase này.
 

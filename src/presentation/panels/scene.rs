@@ -4,6 +4,7 @@
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
+use crate::application::camera_bookmarks::{BookmarkEdit, CameraView};
 use crate::application::commands::{Batch, Command, NodeField, SetNodeField, SetProperty};
 use crate::application::{Selection, UiRequest};
 use crate::domain::{Affine2, NodeId, Value, Vec2, Vec3};
@@ -136,13 +137,16 @@ pub struct ScenePanel {
     initialized: bool,
     gesture_counter: u64,
     show_grid: bool,
+    bookmarks_open: bool,
+    bookmark_name: String,
+    bookmark_error: Option<String>,
     /// Component types whose gizmos / editor icons are hidden.
     hidden_gizmos: std::collections::BTreeSet<String>,
 }
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, hidden_gizmos: Default::default() }
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default() }
     }
 }
 
@@ -175,12 +179,11 @@ impl Panel for ScenePanel {
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         let pal = theme::palette(ui);
-        let view = View { center: rect.center(), pan: self.pan, zoom: self.zoom };
-
         if let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameSelection) {
             env.ctx.ui_requests.remove(i);
             self.frame_selection(env, rect);
         }
+        let view = View { center: rect.center(), pan: self.pan, zoom: self.zoom };
 
         // Background, grid and origin axes (colours from the profile).
         painter.rect_filled(rect, 0.0, c32(prof.camera_color));
@@ -273,7 +276,7 @@ impl Panel for ScenePanel {
 
 impl ScenePanel {
     fn toolbar(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (t, icon, tip, _) in Tool::ALL {
                 if ui.add_enabled(self.drag.is_none(), egui::Button::selectable(self.tool == t, icon)).on_hover_text(tip).clicked() {
                     self.tool = t;
@@ -325,7 +328,16 @@ impl ScenePanel {
             if ui.button("1:1").on_hover_text("Reset zoom").clicked() {
                 self.zoom = 1.0;
             }
+            if ui.selectable_label(self.bookmarks_open, "Bookmarks").on_hover_text("Save or restore named project camera views").clicked() {
+                self.bookmarks_open = !self.bookmarks_open;
+                self.bookmark_error = None;
+            }
         });
+        if self.bookmarks_open {
+            ui.add_enabled_ui(self.drag.is_none() && self.box_select.is_none(), |ui| {
+                self.bookmark_panel(ui, env);
+            });
+        }
         if self.drag.is_none() && env.focused && !ui.ctx().egui_wants_keyboard_input() {
             for (t, _, _, key) in Tool::ALL {
                 if ui.input(|i| i.key_pressed(key) && i.modifiers.is_none()) {
@@ -333,6 +345,66 @@ impl ScenePanel {
                 }
             }
         }
+    }
+
+    fn camera_view(&self) -> Result<CameraView, String> {
+        CameraView::from_pan(Vec2::new(f64::from(self.pan.x), f64::from(self.pan.y)), self.zoom)
+    }
+
+    fn restore_camera(&mut self, view: CameraView, env: &PanelEnv) -> Result<(), String> {
+        let profile = &env.ctx.profile.scene;
+        let (pan, zoom) = view.to_pan(profile.min_zoom, profile.max_zoom)?;
+        self.pan = vec2(pan.x as f32, pan.y as f32);
+        self.zoom = zoom;
+        Ok(())
+    }
+
+    fn bookmark_panel(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.bookmark_name)
+                .hint_text("Bookmark name").desired_width(140.0));
+            if ui.button("Save new").clicked() {
+                let result = self.camera_view().and_then(|view| env.ctx.edit_camera_bookmark(
+                    BookmarkEdit::Add { name: self.bookmark_name.clone(), view }
+                ));
+                if result.is_ok() {
+                    self.bookmark_name.clear();
+                }
+                self.bookmark_error = result.err();
+            }
+        });
+        let bookmarks = env.ctx.camera_bookmarks().to_vec();
+        if bookmarks.is_empty() {
+            ui.label(egui::RichText::new("No camera bookmarks in this project").small().weak());
+        }
+        egui::ScrollArea::vertical().id_salt("scene-camera-bookmarks").max_height(140.0)
+            .auto_shrink([false, true]).show(ui, |ui| {
+                for bookmark in bookmarks {
+                    ui.push_id(&bookmark.name, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(bookmark.name.as_str()).on_hover_text("Restore camera view").clicked() {
+                                self.bookmark_error = self.restore_camera(bookmark.view, env).err();
+                            }
+                            ui.label(egui::RichText::new(format!("{:.0}%", bookmark.view.zoom * 100.0)).small().weak());
+                            if ui.button("Update").on_hover_text("Replace this bookmark with the current view").clicked() {
+                                self.bookmark_error = self.camera_view().and_then(|view| env.ctx.edit_camera_bookmark(
+                                    BookmarkEdit::Update { name: bookmark.name.clone(), view }
+                                )).err();
+                            }
+                            if ui.button("Delete").on_hover_text("Remove this bookmark from the project").clicked() {
+                                self.bookmark_error = env.ctx.edit_camera_bookmark(
+                                    BookmarkEdit::Remove { name: bookmark.name.clone() }
+                                ).err();
+                            }
+                        });
+                    });
+                }
+            });
+        if let Some(error) = &self.bookmark_error {
+            ui.colored_label(theme::palette(ui).error, error);
+        }
+        ui.separator();
     }
 
     fn draw_grid(&self, painter: &egui::Painter, rect: Rect, view: &View, color: Color32, base: f32) {

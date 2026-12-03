@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod build;
+pub mod camera_bookmarks;
 pub mod commands;
 pub mod console;
 pub mod context;

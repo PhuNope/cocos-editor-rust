@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::Value as Json;
 
+use super::camera_bookmarks::{BookmarkEdit, CameraBookmark};
 use super::commands::{
     AddComponent, Batch, Command, InsertSubtree, NodeField, RemoveComponent, RemoveNode, Reparent,
     SetNodeField, SetProperty,
@@ -2172,6 +2173,21 @@ impl EditorContext {
     }
 
     // ---- settings ---------------------------------------------------------------------------
+
+    pub fn camera_bookmarks(&self) -> &[CameraBookmark] {
+        &self.profile.project.camera_bookmarks
+    }
+
+    /// Persist before publishing the new profile; not an undoable scene change.
+    pub fn edit_camera_bookmark(&mut self, edit: BookmarkEdit) -> Result<(), String> {
+        let mut project = self.profile.project.clone();
+        edit.apply(&mut project.camera_bookmarks)?;
+        let value = serde_json::to_value(&project).map_err(|e| e.to_string())?;
+        let store = self.settings.as_ref().ok_or("No project settings store")?;
+        store.save(SettingsScope::Project, &value)?;
+        self.profile.project = project;
+        Ok(())
+    }
 
     pub fn set_settings_store(&mut self, s: Box<dyn SettingsStore>) {
         self.settings = Some(s);

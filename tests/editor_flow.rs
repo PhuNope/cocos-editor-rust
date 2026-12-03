@@ -436,3 +436,72 @@ fn script_dropped_on_hierarchy_adds_component_or_makes_node() {
     ctx.drop_script("db://assets/Hero.ts", Some(made));
     assert_eq!(ctx.scene.node(made).unwrap().components.iter().filter(|c| c.type_id == "game.Hero").count(), 2);
 }
+
+#[derive(Clone, Default)]
+struct MemoryProjectSettings {
+    value: Rc<RefCell<Option<serde_json::Value>>>,
+    fail: Rc<RefCell<bool>>,
+}
+
+impl cocos_editor_rs::application::ports::SettingsStore for MemoryProjectSettings {
+    fn load(&self, scope: cocos_editor_rs::application::settings::SettingsScope) -> Option<serde_json::Value> {
+        use cocos_editor_rs::application::settings::SettingsScope;
+        if scope == SettingsScope::Project { self.value.borrow().clone() } else { None }
+    }
+
+    fn save(&self, scope: cocos_editor_rs::application::settings::SettingsScope, value: &serde_json::Value) -> Result<(), String> {
+        use cocos_editor_rs::application::settings::SettingsScope;
+        assert_eq!(scope, SettingsScope::Project);
+        if *self.fail.borrow() {
+            return Err("simulated write failure".into());
+        }
+        *self.value.borrow_mut() = Some(value.clone());
+        Ok(())
+    }
+
+    fn location(&self, _: cocos_editor_rs::application::settings::SettingsScope) -> String {
+        "memory project settings".into()
+    }
+}
+
+#[test]
+fn camera_bookmarks_roundtrip_project_settings_and_isolate_projects() {
+    use cocos_editor_rs::application::camera_bookmarks::{BookmarkEdit, CameraView};
+    use cocos_editor_rs::domain::Vec2;
+
+    let store = MemoryProjectSettings::default();
+    *store.value.borrow_mut() = Some(serde_json::json!({"name": "legacy", "design_width": 800}));
+    let (mut ctx, _, _) = editor(MemScenes::default());
+    ctx.set_settings_store(Box::new(store.clone()));
+    ctx.load_settings();
+    assert!(ctx.camera_bookmarks().is_empty());
+    let view = CameraView { center: Vec2::new(12.0, 34.0), zoom: 0.5 };
+    ctx.edit_camera_bookmark(BookmarkEdit::Add { name: "HUD".into(), view }).unwrap();
+    let (mut reopened, _, _) = editor(MemScenes::default());
+    reopened.set_settings_store(Box::new(store));
+    reopened.load_settings();
+    assert_eq!(reopened.profile.project.name, "legacy");
+    assert_eq!(reopened.profile.project.design_width, 800.0);
+    assert_eq!(reopened.camera_bookmarks()[0].view, view);
+
+    let (mut other, _, _) = editor(MemScenes::default());
+    other.set_settings_store(Box::new(MemoryProjectSettings::default()));
+    other.load_settings();
+    assert!(other.camera_bookmarks().is_empty());
+}
+
+#[test]
+fn failed_camera_bookmark_write_keeps_live_state() {
+    use cocos_editor_rs::application::camera_bookmarks::{BookmarkEdit, CameraView};
+    use cocos_editor_rs::domain::Vec2;
+
+    let store = MemoryProjectSettings::default();
+    let (mut ctx, _, _) = editor(MemScenes::default());
+    ctx.set_settings_store(Box::new(store.clone()));
+    let view = CameraView { center: Vec2::default(), zoom: 1.0 };
+    ctx.edit_camera_bookmark(BookmarkEdit::Add { name: "A".into(), view }).unwrap();
+    *store.fail.borrow_mut() = true;
+    assert!(ctx.edit_camera_bookmark(BookmarkEdit::Remove { name: "A".into() }).is_err());
+    assert_eq!(ctx.camera_bookmarks().len(), 1);
+    assert_eq!(store.value.borrow().as_ref().unwrap()["camera_bookmarks"][0]["name"], "A");
+}

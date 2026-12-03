@@ -13,10 +13,13 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Phase 2.1 có implementation trên main: Vertex snapping (giữ V) trong Scene view khi kéo Move tool.
 - Phase 2.2: Pivot/Center trên toolbar, mặc định Pivot (gốc root đầu tiên); Center là tâm world bounds của UITransform trong selection/subtree, fallback origin. Rect không đổi.
 - Phase 2.3: Global/Local trên toolbar, Global mặc định. Local frame theo world X của selected root đầu tiên, Y vuông góc, fallback nếu scale suy biến; giữ frame lúc drag. Rect không đổi.
+- Phase 2.4: Camera Bookmarks trong Scene toolbar, lưu theo project (`settings/project.json`, `camera_bookmarks`). Chỉ lưu world center + zoom, không lưu scene/selection; không đổi scene history.
 - `cocos-shared/engine-features/README.md` vẫn là source of truth.
 - Workflow: push `main`. Chưa tag.
 
 ## Phiên này đã làm
+
+- Phase 2.4: module `application/camera_bookmarks.rs` (`CameraView`, `CameraBookmark`, `BookmarkEdit`), field default rỗng trong `ProjectProfile` (JSON cũ tương thích), `EditorContext::edit_camera_bookmark` persist qua port trước khi đổi live profile. UI toolbar Bookmarks mở vùng inline có Save new, restore bằng tên, Update, Delete và lỗi; toolbar wrap khi dock hẹp. Lưu world center + zoom, clamp zoom khi restore, không ghi runtime camera/scene. 3 unit + 2 integration tests với fake SettingsStore.
 
 - Phase 2.3: `TransformSpace`, `GizmoAxes`, `move_delta`, `scale_in_frame`, `projected_local_scale` trong `scene.rs`. Vẽ/hover hit-test/drag dùng cùng frame; Ctrl snap lượng dịch chuyển theo frame (thay vì làm tròn local position từng node), V snap chiếu correction lên trục đang kéo. Scale nhóm theo frame, chiếu world scale về local TRS giữ local rotation. Rotate chung Z trong 2D; reference ray theo space. 7 unit test mới, chưa chạy.
 
@@ -26,6 +29,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Domain không đổi. Logic nằm trong presentation (`scene.rs`: `world_corners`, `nearest_vertex`, `nearest_vertex_pair`, `constrained_delta`).
 
 ## Chưa kiểm chứng
+
+- Phase 2.4: chưa build/test/screenshot (container không có Cargo/Rustc; GitHub DNS trực tiếp không resolve). Cần test menu hẹp, restart thật, nhiều project, lỗi ghi file và khôi phục sau đổi min/max zoom. Bookmark theo project, không theo scene, không tự chuyển scene; Reset Project Settings xóa bookmarks theo default; chưa có rename riêng (Save new + Delete). Existing SettingsStore xử lý file như trước, không thêm adapter.
 
 - Phase 2.3: chưa build/test/screenshot do không có Cargo/Rustc, DNS GitHub trực tiếp không resolve. Cần test Local với parent xoay/scale, multi-select, hit handle, Ctrl/V, undo, scale âm/zero. Non-uniform scale lệch trục được xấp xỉ bằng projection về local TRS (có thể lệch tâm hình học nếu shear); không lưu shear. Global/Local là panel state chưa persist; Rotate 2D không khác trục Z. Toolbar có thể chật khi dock hẹp.
 
@@ -40,7 +45,7 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
-1. Nghiệm thu 2.1–2.3 (`cargo test --workspace`, UI/screenshot, undo; edge snap còn thiếu), sau đó 2.4 Camera bookmarks.
+1. Nghiệm thu 2.1–2.4 (`cargo test --workspace`, UI/screenshot, undo, reopen bookmarks; edge-only snap còn thiếu), sau đó Phase 3.1 đối chiếu format scene/prefab Cocos 3.8 thật với format nội bộ và `SceneFormat.ts`.
 2. Không đổi `EDITOR_PROGRAM`.
 3. Chưa tag release (Dashboard Download vẫn trống đến khi có tag `v*`).
 
@@ -57,6 +62,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — Phase 2.4 Camera Bookmarks: typed project settings + persistence use case + inline UI, 3 unit/2 integration test chưa chạy. Không tag.
 
 - 2026-12-03 — Phase 2.3 Local/Global: shared gizmo frame, axis-aware snap + scale, 7 unit test chưa chạy. Không tag.
 

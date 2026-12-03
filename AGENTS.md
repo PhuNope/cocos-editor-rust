@@ -69,6 +69,7 @@ synthetic pointer events) — use it to prove an interaction works.
   Draw icons with shapes (`theme::kebab_menu`, `theme::trash_button`, `theme::tree_arrow`).
 - **egui 0.37 API**: `App::ui(&mut self, ui, frame)`, `egui::Panel::left/top/bottom`,
   `Popup::*`, `UiBuilder::sense` (a container that senses clicks *before* its children).
+- **Camera bookmarks**: use `EditorContext::edit_camera_bookmark` and `SettingsScope::Project` via `SettingsStore` (`settings/project.json`); persist before changing live profile. Camera view stores world center + zoom, not scene transforms. Do not put camera bookmarks into scene history or write project files from panels.
 - **Dirty flag**: `History` compares a per-step *state id* with the saved one (not a counter), so
   undoing back to the saved state is clean.
 - **Prefab variants** resolve by base **uuid**, falling back to `base_url`. Asset uuids are

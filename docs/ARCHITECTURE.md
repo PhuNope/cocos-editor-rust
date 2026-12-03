@@ -44,6 +44,7 @@ presentation (egui)  ──►  extension (custom-editor API)  ──►  applic
   `build.rs` — `Builder`, `Launcher`; `engine.rs` — `EngineTools` (engine sync, IDE files).
 - `templates.rs` (node templates + `NodeFactory`), `selection.rs`, `keymap.rs`, `settings.rs`
   (settings pages from data), `profile.rs` (`EditorProfile`: theme, scene, programs, IDE, project),
+  `camera_bookmarks.rs` (typed project camera view, validation and edits; context persists through SettingsStore),
   `search.rs` (`t:Type` filters), `console.rs`.
 
 ## infrastructure/ — adapters
@@ -74,7 +75,7 @@ presentation (egui)  ──►  extension (custom-editor API)  ──►  applic
   also used by UI tests), `LaunchOptions` (`--project`, `--engine`), `GateApp` fallback.
 - `workbench.rs` — dock layout from data: groups, tabs, splits, drag tabs, floating panels.
 - `core_extension.rs` — registers the built-in panels/drawers through the public API.
-- `panels/` — `hierarchy`, `scene` (2D view, gizmos, drops, vertex snapping, Pivot/Center, Local/Global; orthonormal gizmo frame, gesture origin and selection bounds remain presentation state, scene edits via Batch commands), `game`, `inspector` (node, components,
+- `panels/` — `hierarchy`, `scene` (2D view, gizmos, drops, vertex snapping, Pivot/Center, Local/Global, Camera Bookmarks; orthonormal gizmo frame, gesture origin and selection bounds remain presentation state, scene edits via Batch commands), `game`, `inspector` (node, components,
   Add Component popup, prefab bar, asset inspectors, ScriptableObjects), `assets`, `console`,
   `build`, `extensions` (manager + history), `settings` (Preferences, Project Settings, Shortcuts).
 - `drawers.rs` — default property drawers; reference fields use `object_field.rs` (Unity-style

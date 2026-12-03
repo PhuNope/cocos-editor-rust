@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::camera_bookmarks::CameraBookmark;
+
 /// Theme colours live in the shared crate (the Dashboard uses them too).
 pub use cocos_shared::style::ThemeProfile;
 
@@ -113,6 +115,8 @@ pub struct ProjectProfile {
     /// Node layers (name + bit), shown in the Inspector's Layer field.
     pub layers: Vec<LayerDef>,
     pub tags: Vec<String>,
+    /// Named Scene View cameras shared with this project (not runtime camera nodes).
+    pub camera_bookmarks: Vec<CameraBookmark>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -191,6 +195,7 @@ impl Default for ProjectProfile {
                 layer("IGNORE_RAYCAST", 1),
             ],
             tags: vec!["Player".into(), "Enemy".into()],
+            camera_bookmarks: Vec::new(),
         }
     }
 }
