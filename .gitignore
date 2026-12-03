@@ -24,3 +24,6 @@ Thumbs.db
 
 # Build / preview output
 /sample-project/build/
+
+# Game project npm dependencies (keep package.json and package-lock.json)
+node_modules/

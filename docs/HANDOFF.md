@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- 4.0/E5 M1 baseline: `application/packages.rs` (PackageManager port, action/status, registry name + exact stable version validation), `infrastructure/packages.rs` (NpmPackages), EditorContext worker/poll, Build Panel collapsible Project packages. Initialize không overwrite; explicit lock/restore/add/update/remove, không auto install; `--ignore-scripts --no-audit --no-fund --workspaces=false --global=false --package-lock=true`. `node_modules/` gitignored. Không đụng engine dependencies/preview. 3 Rust unit tests thêm, chưa chạy. Test npm CLI trực tiếp trong sandbox với temporary manifest và lifecycle canary: npm 10.9.2 lock-only + ci offline PASS, marker không sinh; không phải test Rust adapter.
+
 - Chủ repo yêu cầu mở rộng Engine import thư viện JS/TS không phụ thuộc Node runtime và Editor build game đa nền tảng. Đã chốt roadmap Phase 4.0/E5 và Phase 8/E6, thêm [MODULE_AND_PLATFORM_BUILD_PLAN.md](MODULE_AND_PLATFORM_BUILD_PLAN.md), cập nhật Plan/Architecture/AGENTS. Chỉ tài liệu, chưa code hoặc test mới.
 
 - Phase 3.4/E2: Rust example sinh fixture bằng chính exporter 3.2/3.3, base + variant override, SceneAsset có Canvas/Camera, mixed Euler, UITransform, SpriteFrame, script E2Probe/E2Stats scalar/vec/array/nested/node/Prefab refs, flattened snapshot. Manifest v1 ghi cuối. Engine repo thêm standalone Chromium smoke runner build ESM và native deserialize/Details/instantiate; so sánh graph/value/reference và clone isolation. Không thêm dependency Rust, không đổi format lưu, không sửa engine core.
@@ -43,6 +45,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - Domain không đổi. Logic nằm trong presentation (`scene.rs`: `world_corners`, `nearest_vertex`, `nearest_vertex_pair`, `constrained_delta`).
 
 ## Chưa kiểm chứng
+
+- M1: chưa Cargo build/test/UI (Cargo/Rustc không có, direct GitHub DNS lỗi được kiểm tra lại). UI chỉ direct dependencies, dev list read-only; add/update exact stable x.y.z, registry names; manifest sửa tay cho spec khác. node_modules/lockfile indicator chỉ existence, không chứng nhận lock consistent hoặc installed version. npm ci kiểm tra lock; chưa tree, offline/cache option, cancellation, lock concurrency giữa nhiều editor process, transactional npm rollback, IDE resolution audit, npm compatibility Windows thực tế. Npm output không log để tránh leak private registry credentials; failure chỉ exit status, xem npm logs/terminal. Không claim CommonJS/ESM import runtime. E2 vẫn pending; M1 là task độc lập làm song song do blocker.
 
 - Phase 3.4/E2: sandbox có Node v22.16.0 và Chromium, không Cargo/Rustc, GitHub direct DNS lỗi; chưa chạy fixture generator, Cargo test, ccbuild hay browser smoke thực tế. Engine fork Jest setup thiếu tests/; dùng standalone runner. Deferred asset injection bằng SpriteFrame rỗng + Prefab fixture, chưa import texture/.meta/bundle, chưa init director/game/render/lifecycle. Round-trip chỉ export -> engine object graph assertions, chưa reverse importer. E2 acceptance chưa pass; không chuyển sang Phase 4 trước khi xử lý failure.
 
@@ -67,7 +71,7 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
-0. Thứ tự mới: nghiệm thu E2/3.4 → 4.0/E5 module pipeline → 4/E3 real preview → 5 asset import/meta/bundle → 8/E6 multi-platform build → 6/7. Đọc plan chi tiết; không claim hỗ trợ module/target trước smoke test thực tế. Node/npm chỉ ở host tooling; không nhúng Node vào game. Build game release không phải tag/release Editor.
+0. Nghiệm thu E2/3.4 và M1 (`cargo test --workspace`, UI package actions/Windows npm); khi còn blocker, làm M2 resolver spike và M3 tool selection độc lập. Thứ tự: 4.0/E5 module pipeline → 4/E3 real preview → 5 asset import/meta/bundle → 8/E6 multi-platform build → 6/7. Đọc plan chi tiết; không claim hỗ trợ module/target trước smoke test thực tế. Node/npm chỉ ở host tooling; không nhúng Node vào game. Build game release không phải tag/release Editor.
 
 1. Nghiệm thu 3.2–3.4/E2: `cargo test --test scene_export`, `cargo test --test prefab_export`, `cargo test --workspace`, Build UI, sinh fixture bằng example và chạy engine `npm run test:editor-export -- ../engine-smoke-fixtures` ([engine smoke docs](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/EDITOR_EXPORT_SMOKE.md)); sửa lỗi thực tế trước Phase 4. Nghiệm thu 2.1–2.4 vẫn pending (edge-only snap thiếu).
 2. Không đổi `EDITOR_PROGRAM`.
@@ -86,6 +90,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — M1 npm package manager baseline, 3 Rust tests chưa chạy; direct npm offline lock/ci lifecycle smoke pass. Không tag.
 
 - 2026-12-03 — Roadmap theo yêu cầu chủ repo: JS/TS module compatibility và multi-platform game build; docs-only, chưa triển khai, không tag.
 

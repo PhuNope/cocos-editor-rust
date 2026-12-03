@@ -1,6 +1,6 @@
 # Roadmap — JavaScript modules & multi-platform game build
 
-Status: **planned**, 2026-12-03. Owner requirements: game scripts can import CommonJS/MJS and other JS libraries not dependent on Node.js; Rust Editor can build a game project for multiple platforms. This is the cross-repo roadmap source of truth. Engine plan: [cc-engine-custom](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/DEVELOPMENT_PLAN.md). No feature has been implemented by this document.
+Status: **M1 baseline implemented; remainder planned**, 2026-12-03. Owner requirements: game scripts can import CommonJS/MJS and other JS libraries not dependent on Node.js; Rust Editor can build a game project for multiple platforms. This is the cross-repo roadmap source of truth. Engine plan: [cc-engine-custom](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/DEVELOPMENT_PLAN.md). This document tracks implementation and acceptance separately.
 
 ## 1. Baseline and scope
 
@@ -56,3 +56,11 @@ Ordering is proposed: Web first establishes the common real game pipeline, then 
 5. Each target: clean reproducible build; launch on real target or appropriate emulator; scene renders, JS/TS portable library executes, prefab/script/asset refs work, input/audio/platform paths verified as applicable; Debug/Release, source maps and signing behavior tested. Mark Supported only after acceptance; otherwise Planned/Experimental/Blocked with reason. CI matrix by host and SDK, no release of editor binaries or store publish without owner approval.
 
 Security: package install requires user-selected dependencies; lock versions, opt-in lifecycle scripts, audit licenses and vulnerabilities; keep signing keys in host secret store or user-provided path, redact logs. Do not run untrusted editor extensions as part of game dependency resolution. Editor's own distribution/release is separate from building the user's game in Release mode. No change to Dashboard launch contract; future SDK manager integration can be proposed separately if needed.
+
+## M1 implementation checkpoint — 2026-12-03
+
+Build panel > Project packages (npm): initialize a missing package.json without overwriting, refresh direct dependency/devDependency list, create/update lockfile, restore with npm ci (requires lockfile), add/update exact stable x.y.z registry package or remove direct dependency. Uses existing project directory, not engine checkout, through PackageManager port and NpmPackages background worker. Explicit user clicks only; no automatic install during preview or Build. npm flags disable lifecycle scripts, audit/fund, workspace/global mode and enable lockfile. Restore replaces node_modules. Keep package.json and package-lock.json in project VCS, ignore node_modules. Existing manifests supported; more complex specs authored manually, not shell arguments.
+
+Status/lockfile/node_modules indicators are existence only. npm validates lock consistency on ci; dependency tree, installed version verification, offline UI/cache policy, conflict diagnostics, cancellation, multi-process lock and transactional rollback are still pending. npm failures expose exit status rather than raw log (may contain credentials); use npm logs in a trusted terminal. Exact UI version excludes prerelease/ranges; npm manifest can represent other specs. No changes to game module resolver, bundler or runtime. No new engine dependencies.
+
+Validation: direct npm 10.9.2 offline temporary project lock-only and ci with the same safety flags succeeded; a preinstall marker was not created. This was a host npm command smoke, not a Rust adapter execution. Three Rust unit tests added (name/version validation, flags, init no overwrite and missing lock), not run due missing Cargo/Rustc. E2 still blocked by toolchain and GitHub DNS; M1 baseline implemented independently. Next: acceptance of M1 and M2 resolver/bundler spike, not claim support until real runtime tests.

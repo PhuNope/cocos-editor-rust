@@ -86,7 +86,7 @@ Phụ thuộc phase engine E3 (entry preview) và E5 (module pipeline). Editor R
 
 | # | Việc | Xong khi |
 |---|---|---|
-| 4.0 | Project JS/TS module pipeline (Engine E5) | Resolve local/npm ESM, CommonJS, `.mjs`, `.cjs`, TS và dependency transitively; một pipeline bundle chạy thật cho Preview và Build. Package lock, target diagnostics, không phụ thuộc Node runtime. Xem plan chi tiết. |
+| 4.0 | Project JS/TS module pipeline (Engine E5) | M1 baseline đã code 2026-12-03: npm port/adapter, project manifest, lock/ci, exact add/update/remove, UI background, ignore scripts. npm CLI offline smoke pass, Rust chưa compile. M2 resolver/M3 bundler/runtime parity chưa làm; chưa chạy thư viện trong game. Xem plan chi tiết. |
 | 4.1 | Preview trỏ vào engine đã build | Game panel / Browser mở bản preview có `cc` thật, không chỉ canvas vẽ lại scene. |
 | 4.2 | Pause / Step | Toolbar Game: pause dừng `director.tick`, step một frame. Trạng thái không nằm trong panel khác. |
 | 4.3 | Hot reload khi preview | Đổi script → rebuild nhẹ hoặc reload trang; nếu chưa làm được thì HANDOFF ghi "chưa", không giả vờ xong. |

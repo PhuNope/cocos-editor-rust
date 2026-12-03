@@ -10,6 +10,8 @@ use crate::presentation::theme;
 #[derive(Default)]
 pub struct BuildPanel {
     defines_text: Option<String>,
+    package_name: String,
+    package_version: String,
 }
 
 impl Panel for BuildPanel {
@@ -63,6 +65,46 @@ impl Panel for BuildPanel {
             if ui.button("▶ Preview in Editor").clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
             }
+        });
+        ui.separator();
+        ui.collapsing("Project packages (npm)", |ui| {
+            use crate::application::packages::{PackageAction,valid_name,valid_version};
+            let busy=env.ctx.packages_busy();
+            ui.label("Host tooling only. Game module bundling is not implemented yet.");
+            ui.add_enabled_ui(!busy, |ui| {
+                if ui.button("Refresh package status").clicked(){env.ctx.refresh_packages();}
+                match env.ctx.package_status.clone(){
+                    None=>{ui.label("Package manager unavailable");}
+                    Some(Err(e))=>{ui.colored_label(pal.error,e);}
+                    Some(Ok(s))=>{
+                        if !s.manifest{
+                            if ui.button("Initialize package.json").clicked(){env.ctx.start_package_action(PackageAction::Initialize);}
+                        }else{
+                            ui.label(format!("Lockfile: {} · node_modules: {}",s.lockfile,s.installed_directory));
+                            ui.horizontal_wrapped(|ui|{
+                                if ui.button("Create / update lock").clicked(){env.ctx.start_package_action(PackageAction::Lock);}
+                                if ui.add_enabled(s.lockfile,egui::Button::new("Restore (npm ci)")).clicked(){env.ctx.start_package_action(PackageAction::Restore);}
+                            });
+                            ui.horizontal_wrapped(|ui|{
+                                ui.add(egui::TextEdit::singleline(&mut self.package_name).hint_text("Package name").desired_width(140.0));
+                                ui.add(egui::TextEdit::singleline(&mut self.package_version).hint_text("x.y.z").desired_width(70.0));
+                                if ui.add_enabled(valid_name(&self.package_name)&&valid_version(&self.package_version),egui::Button::new("Add / update exact")).clicked(){
+                                    env.ctx.start_package_action(PackageAction::Add{name:self.package_name.clone(),version:self.package_version.clone()});
+                                }
+                            });
+                            for (name,spec) in s.dependencies{
+                                ui.horizontal_wrapped(|ui|{
+                                    ui.label(format!("{name}: {spec}"));
+                                    if ui.add_enabled(valid_name(&name),egui::Button::new("Remove")).clicked(){env.ctx.start_package_action(PackageAction::Remove{name});}
+                                });
+                            }
+                            for (name,spec) in s.dev_dependencies{ui.label(format!("dev: {name}: {spec}"));}
+                        }
+                    }
+                }
+            });
+            if busy{ui.add(egui::Spinner::new());ui.label("npm operation running…");}
+            ui.label("Explicit operations only; lifecycle scripts disabled. Restore replaces node_modules.");
         });
         ui.add_space(6.0);
         match env.ctx.last_build.clone() {

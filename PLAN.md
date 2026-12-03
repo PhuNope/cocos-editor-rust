@@ -12,7 +12,7 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - Add **ScriptableObject (like Unity)** and bring in **Unity editor features**.
 
 ## Planned scope update — 2026-12-03
-- [ ] Phase 4.0 / Engine E5: project JS/TS module pipeline, ESM/CommonJS/MJS/CJS and browser-safe npm dependencies; no Node runtime requirement.
+- [~] Phase 4.0 / Engine E5: M1 initial npm package management implemented 2026-12-03 (manifest, lock, restore, exact add/update/remove, background worker and Build panel); Rust tests not run. M2 resolver, M3 bundler and runtime parity pending.
 - [ ] Phase 8 / Engine E6: real multi-platform game builds (Web, desktop, mobile, selected mini-game/HarmonyOS targets), target profiles, toolchain checks and packaging.
 - Detailed roadmap: [docs/MODULE_AND_PLATFORM_BUILD_PLAN.md](docs/MODULE_AND_PLATFORM_BUILD_PLAN.md). Execution priority: E2 acceptance, module pipeline, real preview, asset import, platform build, then animation/extensions. This is plan-only; no new implementation or acceptance yet.
 

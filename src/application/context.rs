@@ -125,6 +125,9 @@ pub struct EditorContext {
     /// In-editor preview running (Game panel shows the scene as the player sees it).
     pub playing: bool,
     engine_tools: Option<Box<dyn super::engine::EngineTools>>,
+    package_manager: Option<Box<dyn super::packages::PackageManager>>,
+    pub package_status: Option<Result<super::packages::PackageStatus,String>>,
+    package_job: Option<std::sync::mpsc::Receiver<Result<(),String>>>,
     /// What the editor knows about the engine (refreshed periodically).
     pub engine_info: super::engine::EngineInfo,
     /// A running engine job and its progress events.
@@ -188,6 +191,9 @@ impl EditorContext {
             last_build: None,
             playing: false,
             engine_tools: None,
+            package_manager: None,
+            package_status: None,
+            package_job: None,
             engine_info: Default::default(),
             engine_job: None,
             prefab_edit: None,
@@ -1946,6 +1952,35 @@ impl EditorContext {
     }
 
     // ---- code editor & engine ------------------------------------------------------------------
+
+    pub fn set_package_manager(&mut self, manager: Box<dyn super::packages::PackageManager>) {
+        self.package_manager=Some(manager);
+        self.refresh_packages();
+    }
+    pub fn refresh_packages(&mut self) {
+        self.package_status=self.package_manager.as_ref().map(|m|m.status());
+    }
+    pub fn packages_busy(&self)->bool { self.package_job.is_some() }
+    pub fn start_package_action(&mut self, action:super::packages::PackageAction){
+        if self.packages_busy(){return;}
+        let Some(manager)=&self.package_manager else {return};
+        match manager.start(action){
+            Ok(rx)=>{self.package_job=Some(rx); self.console.info("Project package operation started (lifecycle scripts disabled)");}
+            Err(e)=>self.console.error(e),
+        }
+    }
+    pub fn poll_packages(&mut self)->bool{
+        let Some(rx)=&self.package_job else {return false};
+        let result=match rx.try_recv(){
+            Ok(result)=>result,
+            Err(std::sync::mpsc::TryRecvError::Empty)=>return true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected)=>Err("Package worker disconnected".into()),
+        };
+        self.package_job=None;
+        self.refresh_packages();
+        match result{Ok(())=>self.console.info("Project package operation complete"),Err(e)=>self.console.error(e)}
+        false
+    }
 
     pub fn set_engine_tools(&mut self, t: Box<dyn super::engine::EngineTools>) {
         self.engine_tools = Some(t);

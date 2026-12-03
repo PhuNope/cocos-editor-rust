@@ -65,6 +65,7 @@ impl EditorApp {
             // Keep the IDE files current (tsconfig, 'cc' and 'cc/env' declarations).
             ctx.update_ide_api();
         }
+        ctx.set_package_manager(Box::new(crate::infrastructure::packages::NpmPackages { root: paths.root.clone() }));
         ctx.set_builder(Box::new(crate::infrastructure::build::FsBuilder { paths: paths.clone() }), Box::new(crate::infrastructure::programs::SystemLauncher));
 
         let mut reg = Registries::default();
@@ -301,6 +302,9 @@ impl EditorApp {
         }
         self.router.pump(&mut self.ctx);
         // Engine jobs report into the console; notice engine edits every few seconds.
+        if self.ctx.poll_packages() {
+            ectx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         if self.ctx.poll_engine_job() {
             ectx.request_repaint_after(std::time::Duration::from_millis(100));
         } else if self.screenshot.is_none() && self.engine_checked.elapsed() > std::time::Duration::from_secs(3) {
