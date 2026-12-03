@@ -18,7 +18,7 @@ Người dùng cuối không clone repo này trước. Họ tải Dashboard. Das
 - "Git mới nhất" là clone nhánh `main` của repo này. Binary dev vẫn là `target/release/cocos_editor_rs`. Không thêm installer vào repo editor.
 - Folder custom là đường dẫn user đã có, trỏ tới exe hoặc tới checkout có `target/{release,debug}`.
 
-Phase 1–7 giữ số hiệu; bổ sung 4.0 (module pipeline) và Phase 8 (multi-platform game build). Việc cài editor là việc của Dashboard; build game không phải build/release Editor.
+Phase 1–8 giữ số hiệu; bổ sung Phase 9–17 cho nâng cấp toàn diện 2D/3D, xem [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Việc cài editor là việc của Dashboard; build game không phải build/release Editor.
 
 ## Nguyên tắc (không phá)
 
@@ -37,11 +37,11 @@ Phase 1–7 giữ số hiệu; bổ sung 4.0 (module pipeline) và Phase 8 (mult
 
 Dock layout, Hierarchy, Scene view 2D, Inspector, Assets, Console, History, Build, Extension Manager, undo/redo, prefab + prefab variant, ScriptableObject, import `@ccclass` / `@property`, editor API TypeScript, web build/preview (vẽ scene, chưa chạy script), hot reload script 2 giây, settings/shortcuts, editor-only folders.
 
-Giới hạn đã chốt: Scene view chỉ 2D; preview chưa execute script; scene nội bộ là JSON của editor, native scene/prefab exporter đã có implementation opt-in nhưng chưa nghiệm thu runtime; build game hiện mới có pipeline web legacy. Chưa có GitHub Release nào để Dashboard tải.
+Giới hạn hiện trạng (không còn là giới hạn scope dài hạn): Scene view chỉ 2D; preview chưa execute script; scene nội bộ là JSON của editor, native scene/prefab exporter đã có implementation opt-in nhưng chưa nghiệm thu runtime; build game hiện mới có pipeline web legacy. Chưa có GitHub Release nào để Dashboard tải.
 
 ## Thứ tự làm
 
-Thứ tự ưu tiên mới: nghiệm thu Phase 3/E2 → 4.0/E5 module pipeline → 4/E3 real preview → 5 (asset import/meta/bundle là dependency của build thật) → 8/E6 multi-platform game build → 6 → 7. Giữ số phase cũ để không gãy handoff; có thể làm độc lập khi task bị chặn, ghi rõ trong HANDOFF. Chi tiết chung Editor/Engine: [MODULE_AND_PLATFORM_BUILD_PLAN.md](MODULE_AND_PLATFORM_BUILD_PLAN.md).
+Thứ tự ưu tiên mở rộng: G0 toolchain/CI + nghiệm thu 1–3/E2 → 4.0/E5 module pipeline → 4/E3 real preview → 5/E7 asset import/meta/bundle → 8.1/8.2 Web game + 9/11 essentials → native targets 8.3–8.6 + 6/12/14/15 → 10/13 full 3D authoring, 7/16 extensions, 17 production workflow; task độc lập làm song song theo dependency. Xem gate chi tiết trong [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Giữ số phase cũ để không gãy handoff; có thể làm độc lập khi task bị chặn, ghi rõ trong HANDOFF. Chi tiết chung Editor/Engine: [MODULE_AND_PLATFORM_BUILD_PLAN.md](MODULE_AND_PLATFORM_BUILD_PLAN.md).
 
 ### Phase 1 — Prefab dùng được như Unity
 
@@ -128,9 +128,23 @@ Phụ thuộc phase engine E3 (entry preview) và E5 (module pipeline). Editor R
 | 8.5 | Mini-game / HarmonyOS | Audit wrapper/template và SDK thực tế; WeChat, ByteDance, Alipay, Xiaomi và HarmonyOS theo từng capability; không giả vờ hỗ trợ mọi platform. |
 | 8.6 | Release build quality | Target matrix, deterministic inputs, debug/release, incremental/cache, signing opt-in, diagnostics, package/install/run smoke, docs. Không tự publish store. |
 
-## Ngoài phạm vi cho đến khi chủ repo đổi ý
+## Phase 9–17 — Nâng cấp toàn diện (planned)
 
-- Scene view 3D đầy đủ, terrain, particle editor.
+| Phase | Scope | Engine counterpart |
+|---|---|---|
+| 9 | Workbench, multi-scene, Inspector, prefab/data, recovery | E8 |
+| 10 | Scene View 3D, renderer bridge, 3D gizmos, model authoring | E9 |
+| 11 | Sprite/Tilemap/UI authoring, localization | E10 |
+| 12 | Animation clips/graph, timeline/camera tools | E11 |
+| 13 | Materials, lighting, particle, terrain, graph authoring | E9/E12 |
+| 14 | Physics, input, audio, navigation and gameplay tools | E13/E15 |
+| 15 | Real runtime inspector, Profiler, frame/debug tools | E14 |
+| 16 | Extension SDK, permissions, trusted plugin execution | E8/E15 |
+| 17 | Headless/CI, team workflow, migration, production quality | E6/E8/E14 |
+
+Phase 5 mở rộng 5.4–5.6 (Asset DB, importers, bundles). Tất cả work package, benchmark nguồn chính thức, dependency và tiêu chí nghiệm thu nằm ở [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Full 3D, terrain và particle editor nay thuộc scope, chưa triển khai.
+
+## Ngoài phạm vi cho đến khi chủ repo đổi ý
 - Giải mã hoặc nhái `.ccc` của Cocos Creator.
 - Đưa game logic sang Rust.
 - Tạo tag hoặc phát hành binary Editor/Dashboard/Engine khi chủ repo chưa chốt. Build Debug/Release của **game project** nằm trong phạm vi Phase 8.

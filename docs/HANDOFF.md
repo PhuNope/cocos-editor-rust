@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Owner yêu cầu nghiên cứu Unity Editor/Engine và Cocos Creator/Engine, nâng cấp toàn diện. Đã thêm [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md) với nguồn chính thức, gap matrix, 9–17 + 5.4–5.6, gates G0–G3 và mapping Engine E7–E15. Bỏ giới hạn dài hạn 2D-only, terrain/particle nay planned. Giữ Rust Editor/TS runtime, không port Unity. Docs-only, không có feature mới hoặc test mới ở editor.
+
 - 4.0/E5 M1 baseline: `application/packages.rs` (PackageManager port, action/status, registry name + exact stable version validation), `infrastructure/packages.rs` (NpmPackages), EditorContext worker/poll, Build Panel collapsible Project packages. Initialize không overwrite; explicit lock/restore/add/update/remove, không auto install; `--ignore-scripts --no-audit --no-fund --workspaces=false --global=false --package-lock=true`. `node_modules/` gitignored. Không đụng engine dependencies/preview. 3 Rust unit tests thêm, chưa chạy. Test npm CLI trực tiếp trong sandbox với temporary manifest và lifecycle canary: npm 10.9.2 lock-only + ci offline PASS, marker không sinh; không phải test Rust adapter.
 
 - Chủ repo yêu cầu mở rộng Engine import thư viện JS/TS không phụ thuộc Node runtime và Editor build game đa nền tảng. Đã chốt roadmap Phase 4.0/E5 và Phase 8/E6, thêm [MODULE_AND_PLATFORM_BUILD_PLAN.md](MODULE_AND_PLATFORM_BUILD_PLAN.md), cập nhật Plan/Architecture/AGENTS. Chỉ tài liệu, chưa code hoặc test mới.
@@ -71,6 +73,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- Roadmap mở rộng ưu tiên G0 toolchain/CI và E2 acceptance, tiếp tục M2/M3 khi blocker còn; G1 real 2D game (modules, preview, asset import, Web), sau đó native targets + tooling 2D/animation, G3 3D/advanced. Đọc EDITOR_CAPABILITY_ROADMAP.md. Existing 1–8 giữ số, không nhảy sang feature nặng trước prerequisite.
+
 0. Nghiệm thu E2/3.4 và M1 (`cargo test --workspace`, UI package actions/Windows npm); khi còn blocker, làm M2 resolver spike và M3 tool selection độc lập. Thứ tự: 4.0/E5 module pipeline → 4/E3 real preview → 5 asset import/meta/bundle → 8/E6 multi-platform build → 6/7. Đọc plan chi tiết; không claim hỗ trợ module/target trước smoke test thực tế. Node/npm chỉ ở host tooling; không nhúng Node vào game. Build game release không phải tag/release Editor.
 
 1. Nghiệm thu 3.2–3.4/E2: `cargo test --test scene_export`, `cargo test --test prefab_export`, `cargo test --workspace`, Build UI, sinh fixture bằng example và chạy engine `npm run test:editor-export -- ../engine-smoke-fixtures` ([engine smoke docs](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/EDITOR_EXPORT_SMOKE.md)); sửa lỗi thực tế trước Phase 4. Nghiệm thu 2.1–2.4 vẫn pending (edge-only snap thiếu).
@@ -90,6 +94,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — Nghiên cứu Unity 6/Cocos 3.8 và mở rộng roadmap Editor toàn diện; docs-only, không tag.
 
 - 2026-12-03 — M1 npm package manager baseline, 3 Rust tests chưa chạy; direct npm offline lock/ci lifecycle smoke pass. Không tag.
 

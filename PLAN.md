@@ -181,3 +181,7 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - Scripts are written as transformed TypeScript for the engine's compiler; the editor does not
   compile TS (no tsc dependency). Release builds drop `#if DEBUG` regions.
 - Preview in Browser opens `index.html` (works from file://, scene data embedded).
+
+## Comprehensive roadmap expansion (2026-12-03)
+- [ ] G0: reproducible toolchain/CI and actual Phase 1–3/E2 acceptance.
+- [ ] Phase 9–17: workbench/recovery, 3D authoring, 2D/UI, full animation, materials/lighting/VFX/terrain, gameplay, profiler, SDK, production workflow. Phase 5.4–5.6 asset database/importers/bundles. Detailed task IDs, cross-repo dependencies, acceptance: [docs/EDITOR_CAPABILITY_ROADMAP.md](docs/EDITOR_CAPABILITY_ROADMAP.md). Planned only; full 3D no longer out of scope.

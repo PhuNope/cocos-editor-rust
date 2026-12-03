@@ -90,3 +90,5 @@ synthetic pointer events) — use it to prove an interaction works.
 2. Update `docs/HANDOFF.md` (state, unverified items, next steps) and tick/add the item in
    `PLAN.md` with the date. Update `docs/ARCHITECTURE.md` if you added a module or a trait.
 3. Say plainly what you could not verify (e.g. things only a real mouse or WebStorm can show).
+
+- Comprehensive roadmap: `docs/EDITOR_CAPABILITY_ROADMAP.md`, G0–G3 and Phase 9–17. 3D/terrain/particles now planned; use existing Cocos runtime via a measured bridge rather than duplicate renderer. Do not claim Unity parity or accept a task before real build/runtime/UI evidence. Prioritize M2/E2 and real 2D game gates; keep source IDs/commands/migrations and extension boundaries intact.
