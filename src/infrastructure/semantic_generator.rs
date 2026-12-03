@@ -10,7 +10,7 @@ use std::{
 };
 use crate::application::{
     ports::SemanticMetadataSource,
-    semantic_generation::{GeneratedSemanticSnapshot, SemanticGenerator},
+    semantic_generation::{GeneratedSemanticSnapshot, SemanticGenerator, valid_fingerprint},
 };
 use crate::infrastructure::semantic_metadata::JsonSemanticMetadataSource;
 
@@ -80,8 +80,8 @@ fn diagnostics(path: &Path) -> String {
     message
 }
 
-impl SemanticGenerator for NodeSemanticGenerator {
-    fn generate(&self, project_root: &Path) -> Result<GeneratedSemanticSnapshot, String> {
+impl NodeSemanticGenerator {
+    fn run(&self, project_root: &Path, check_only: bool) -> Result<GeneratedSemanticSnapshot, String> {
         if !self.node.is_absolute() || !self.node.is_file()
             || !self.tool.is_absolute() || !self.tool.is_file()
             || !self.typescript.is_absolute() || !self.typescript.exists() {
@@ -96,12 +96,15 @@ impl SemanticGenerator for NodeSemanticGenerator {
         let stage = RunDirectory::create()?;
         let stderr = stage.0.join("diagnostics.log");
         let log = File::create(&stderr).map_err(|e| e.to_string())?;
-        let mut child = Command::new(&self.node)
+        let mut command = Command::new(&self.node);
+        command
             .arg(&self.tool)
             .arg(&config)
             .arg(settings.join("interface-ids.json"))
             .arg(&stage.0)
-            .arg(&self.typescript)
+            .arg(&self.typescript);
+        if check_only { command.arg("--check"); }
+        let mut child = command
             .current_dir(&root)
             .env_remove("NODE_OPTIONS")
             .env_remove("NODE_PATH")
@@ -133,6 +136,19 @@ impl SemanticGenerator for NodeSemanticGenerator {
         if !bindings_source.starts_with(GENERATED_HEADER) {
             return Err("Invalid generated bindings header".into());
         }
-        Ok(GeneratedSemanticSnapshot { index, bindings_source })
+        let fingerprint_text = bounded_text(&stage.0.join("fingerprint.txt"), 65)?;
+        let fingerprint = fingerprint_text.strip_suffix('\n').ok_or("Invalid semantic fingerprint format")?.to_owned();
+        if !valid_fingerprint(&fingerprint) { return Err("Invalid semantic fingerprint".into()); }
+        Ok(GeneratedSemanticSnapshot { index, bindings_source, fingerprint })
+    }
+}
+
+impl SemanticGenerator for NodeSemanticGenerator {
+    fn generate(&self, project_root: &Path) -> Result<GeneratedSemanticSnapshot, String> {
+        self.run(project_root, false)
+    }
+    fn is_current(&self, project_root: &Path, fingerprint: &str) -> Result<bool, String> {
+        if !valid_fingerprint(fingerprint) { return Err("Invalid semantic fingerprint".into()); }
+        Ok(self.run(project_root, true)?.fingerprint == fingerprint)
     }
 }

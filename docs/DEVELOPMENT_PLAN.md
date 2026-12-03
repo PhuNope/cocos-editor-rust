@@ -191,3 +191,5 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 - G0 Editor baseline verified run 47121983572 (bc15677): Windows/Linux 82 workspace tests per platform, actual producer metadata 1/1 Windows, debug builds and exporter fixture creation, host 33 tests all pass. Pin Rust 1.100.1. Broader G0 still pending Dashboard, real UI/native E2; see CI_AND_TOOLCHAIN.md.
 
 - S1a generation service baseline: Rust port, fresh staging/process timeout/lock, validated in-memory metadata and binding source, explicit invalidation. Actual CI service test added but pending; no source fingerprint, watcher, Build/Preview activation. G0 pinned Editor + Dashboard host CI verified.
+
+- S1a fingerprint/checked snapshot baseline implemented; prior Rust generator service CI all green (47126544124), new tests pending. Host-local semantic digest and read-only reanalysis, not target bundle fingerprint. Opt-in pipeline integration and actual E2 next.

@@ -54,3 +54,6 @@ Actual host-tools job PASS: 13/13 semantic/generator, 20/20 runtime tests, stric
 
 ## Pinned toolchain re-verification
 Editor run [47123641431](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47123641431) at 95bf7c58b892f46b32e943a3ae2311bd52bead11: all three jobs SUCCESS with pinned Rust 1.100.1; Windows/Linux each 82 workspace tests, Windows separate actual producer test and exporter fixture, host 33 tests. Dashboard run [47123389721](https://github.com/PhuNope/cocos-dashboard-rust/actions/runs/47123389721) at 7ea4e7495ecd487457d150565e33b7d31bbac5a6: both jobs SUCCESS, 8 tests each and locked debug builds, including D6.1 update logic. New Rust-to-Node service integration step added to Windows CI; check new revision separately. GUI and native E2 not accepted.
+
+## Generator service acceptance and fingerprint extension
+Run [47126544124](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47126544124) at e431eb5 all three jobs SUCCESS, including actual Rust-to-Node roundtrip. New fingerprint revision extends the same tests; expect 16 semantic/generator and 20 runtime tests and one more Rust regular test. Review actual current CI before accepting fingerprint. No native E2 acceptance.

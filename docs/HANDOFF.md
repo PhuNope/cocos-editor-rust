@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- S1a: previous Rust generator service accepted in CI run 47126544124 (all jobs SUCCESS). New SHA-256 compiler-observation fingerprint v1, snapshot --check read-only IDs, checked_snapshot invalidates on mismatch/error, has_snapshot presence only. 2 JS tests + 1 Rust test and real roundtrip extended, new CI pending.
+
 - G0 pinned Editor run 47123641431 all green; Dashboard run 47123389721 both jobs green 8/8 tests + locked debug builds. S1a SemanticGenerationService/NodeSemanticGenerator staged strict snapshot, explicit absolute tool paths, project lock, timeout, fresh outputs, reject stale state on failure. 1 JS + 3 regular Rust + 1 explicit Rust-to-Node test added; new revision chưa nghiệm thu. No native/UI activation.
 
 - G0 Editor run 47121983572 at bc15677: all jobs SUCCESS, Linux X11 + Windows MSVC each 82 workspace tests PASS, Windows actual producer JSON test 1/1 PASS, debug builds + exporter fixture generation PASS, host 33 tests PASS. Pin Rust 1.100.1 verified on both runners; Cargo.lock unchanged. Dashboard CI added separately 7ea4e74; results pending. Native E2/UI acceptance remains open.
@@ -115,6 +117,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Việc kế
 
+- Inspect new fingerprint CI, then opt-in Build/Preview preflight with checked snapshot and target/module closure; no watcher/cache/native activation. Fingerprint host-local semantic observations only, coordinate source edits/ID writers; native E2 still open.
+
 - Inspect new Editor CI (incl real_generator_roundtrip). Then revision/freshness and target-aware opt-in Build/Preview integration; invalidate on source/config/dependency changes; no automatic native load before E2. Standalone CLI single writer; don't race adapter. G0 GUI/native E2 still pending.
 
 - G0 remaining: Dashboard CI results, actual Engine E2 smoke consuming fresh exporter fixtures, UI screenshots. Semantic Rust baseline accepted on tested fixture; proceed opt-in generation/freshness port and Build/Preview integration without native activation. Review new pinned CI run. No tag.
@@ -168,6 +172,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-03 — S1a fingerprint and checked snapshot implementation, prior service CI green; new CI pending. No tag.
 
 - 2026-12-03 — S1a Rust generator service/staged CLI, tests wired to CI pending; previous Editor and Dashboard pinned CI green. No tag.
 

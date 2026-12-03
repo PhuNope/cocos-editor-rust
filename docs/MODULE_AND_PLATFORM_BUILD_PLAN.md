@@ -82,3 +82,5 @@ S1a strict generator baseline: tools/semantic-index/generate.cjs emits actual co
 S1a Rust metadata consumer baseline: versioned serde domain, validated candidate queries and bounded JSON file port. No Node invocation or Build/Preview activation. Five Rust integration tests added but NOT run (toolchain unavailable); see serialization checkpoint. G0 remains gate.
 
 S1a generation service baseline: application port + blocking worker-oriented Node adapter stages strict index/source, validates successful outputs, persistent IDs and project-scoped snapshot invalidation. No automatic Build/Preview invocation or source/config/target fingerprint yet; CI actual Rust-to-Node test added, new results pending. See serialization checkpoint.
+
+S1a compiler-observation fingerprint v1 and checked snapshot: SHA-256 of observed TypeScript config/source/resolution inputs, selected tooling and generated metadata/source; read-only reanalysis invalidates stale state. Not target/module-bundle closure or cache; M2/M3/M6 pending. New CI results required. Prior Rust generator service run 47126544124 green.

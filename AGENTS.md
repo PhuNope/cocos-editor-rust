@@ -116,3 +116,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - Verified G0 run 47121983572: Rust 1.100.1 Windows MSVC/Linux X11, 82 workspace tests each and producer-generated metadata test on Windows pass. Use pinned CI toolchain; no native E2 pass claim from fixture generation alone. Dashboard CI pin separate.
 
 - Semantic generation service baseline: use absolute trusted host tool paths, run on worker, refresh per request and invalidate on input changes. Staged output only, never consume stale snapshot or publish generated source before typecheck. One writer of persistent IDs; standalone CLIs don't share adapter lock. New CI explicit `real_generator_roundtrip` required before acceptance.
+
+- Semantic fingerprint v1: use `checked_snapshot(project, generator)` for reuse, not `has_snapshot` (presence only). `--check` never writes IDs, reanalyzes with observed compiler inputs. Host-local semantic digest, not target build cache or concurrent filesystem snapshot. Previous generator service CI 47126544124 green; verify new revision. No native activation.

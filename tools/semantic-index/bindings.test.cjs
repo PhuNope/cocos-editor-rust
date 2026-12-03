@@ -95,3 +95,49 @@ test('staged snapshot CLI never publishes source and rejects stale or failed out
     fs.writeFileSync(f.game,f.source.replace('@property power=20','@property({}) power=20'));
     const failed=stage();assert.notEqual(run(failed).status,0);assert.deepEqual(fs.readdirSync(failed),[]);assert.equal(fs.readFileSync(ids,'utf8'),mapping);
 });
+
+test('fingerprint covers compiler source, declaration, config, root lock and resolution changes',t=>{
+    const f=fixture(t), ids=path.join(f.root,'settings/interface-ids.json');
+    fs.mkdirSync(path.dirname(ids),{recursive:true});
+    const stage=()=>fs.mkdtempSync(path.join(path.dirname(f.root),'fingerprint-'));
+    const run=(check=false)=>{
+        const dir=stage(), args=[path.join(__dirname,'snapshot.cjs'),f.config,ids,dir,require.resolve(process.env.TYPESCRIPT_MODULE||'typescript')];
+        if(check)args.push('--check');
+        const r=spawnSync(process.execPath,args,{encoding:'utf8'});
+        assert.equal(r.status,0,r.stderr);
+        const fingerprint=fs.readFileSync(path.join(dir,'fingerprint.txt'),'utf8').trim();
+        assert.match(fingerprint,/^[0-9a-f]{64}$/);
+        return fingerprint;
+    };
+    run();const baseline=run(), mapping=fs.readFileSync(ids,'utf8');
+    assert.equal(run(true),baseline);
+    function changes(file,replacement){
+        const before=fs.existsSync(file)?fs.readFileSync(file):null;
+        fs.writeFileSync(file,replacement);
+        assert.notEqual(run(true),baseline);
+        if(before===null)fs.unlinkSync(file);else fs.writeFileSync(file,before);
+        assert.equal(run(true),baseline);
+    }
+    changes(f.game,f.source+'\n// implementation changed\n');
+    const cc=path.join(f.root,'node_modules/cc/index.d.ts');
+    changes(cc,fs.readFileSync(cc,'utf8')+'\n// declaration changed\n');
+    changes(f.config,fs.readFileSync(f.config,'utf8')+'\n');
+    changes(path.join(f.root,'package-lock.json'),'{"lockfileVersion":3}');
+    changes(path.join(f.root,'assets/new-file.ts'),'export const value=1;');
+    assert.equal(fs.readFileSync(ids,'utf8'),mapping);
+    assert.equal(fs.existsSync(path.join(f.root,output)),false);
+});
+test('input observer rejects a changed read or missing resolution probe before completion',()=>{
+    const {observeInputs}=require('./fingerprint.cjs');
+    let source='a', exists=false;
+    const fake={version:'5.8.3',sys:{readFile:()=>source,fileExists:()=>exists}};
+    const read=observeInputs(fake);
+    read.sys.readFile('source.ts');source='b';
+    assert.throws(()=>read.finish({}),/inputs changed/);
+    const probe=observeInputs(fake);
+    probe.sys.fileExists('new.ts');exists=true;
+    assert.throws(()=>probe.finish({}),/inputs changed/);
+    const repeated=observeInputs(fake);
+    repeated.sys.readFile('source.ts');source='c';repeated.sys.readFile('source.ts');
+    assert.throws(()=>repeated.finish({}),/inputs changed/);
+});

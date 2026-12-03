@@ -8,19 +8,22 @@ const { collectBindingFields } = require('./binding-fields.cjs');
 const VERSION = '5.8.3';
 const sort = (a,b) => a < b ? -1 : a > b ? 1 : 0;
 
-function analyze(ts, config, previous = {}, { bindings = false } = {}) {
+function analyze(ts, config, previous = {}, { bindings = false, system = ts.sys } = {}) {
     if (ts.version !== VERSION) throw Error(`Expected TypeScript ${VERSION}, got ${ts.version}`);
     const root = path.dirname(path.resolve(config));
-    const read = ts.readConfigFile(config, ts.sys.readFile);
+    const read = ts.readConfigFile(config, system.readFile);
     const format = ds => ts.formatDiagnosticsWithColorAndContext(ds, {
         getCanonicalFileName: f=>f, getCurrentDirectory:()=>root, getNewLine:()=> '\n',
     });
     if (read.error) throw Error(format([read.error]));
-    const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, root, {noEmit:true}, config);
+    const parsed = ts.parseJsonConfigFileContent(read.config, system, root, {noEmit:true}, config);
     if (!(parsed.options.strictNullChecks ?? parsed.options.strict)) throw Error("Semantic index requires strictNullChecks to preserve nullable types");
     const generated = path.join(root,'temp/generated/serialization-bindings.ts');
     const rootNames = bindings ? parsed.fileNames.filter(f=>path.resolve(f)!==generated) : parsed.fileNames;
-    const program = ts.createProgram(rootNames, parsed.options);
+    const host = ts.createCompilerHost(parsed.options);
+    for(const method of ['readFile','fileExists','directoryExists','readDirectory','getDirectories','realpath','getEnvironmentVariable'])
+        if(typeof system[method]==='function')host[method]=system[method];
+    const program = ts.createProgram(rootNames, parsed.options, host);
     if (bindings && program.getSourceFile(generated)) throw Error('Generated binding module must be imported by a separate bootstrap after generation');
     const errors = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)].filter(d=>d.category===ts.DiagnosticCategory.Error);
     if (errors.length) throw Error(format(errors));
