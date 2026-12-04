@@ -64,6 +64,6 @@ function resolveEngineSymbols(ts, program, checker) {
         }
         return undefined;
     }
-    return { matchesDecorator, category, serializable, builtinReference, isEngineClass: sym => !!sym && [...exports.values()].includes(sym), isMap: sym => !!sym && sym === exports.get('SerializableMap') };
+    return { matchesDecorator, category, serializable, builtinReference, isQueryOwner: sym => !!sym && (sym === exports.get('Node') || sym === exports.get('Component')), isEngineClass: sym => !!sym && [...exports.values()].includes(sym), isMap: sym => !!sym && sym === exports.get('SerializableMap') };
 }
 module.exports = { resolveEngineSymbols };

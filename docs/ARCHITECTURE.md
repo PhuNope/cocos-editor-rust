@@ -156,3 +156,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M3b.1 `module-typecheck.cjs` owns compiler host and fixed Web profile; checked bundler runs it over captured source before invoking esbuild. No UI or Rust port changes. See module roadmap for scope and caveats.
 
 - M3b.2 `module-preparation.cjs` owns bounded directive grammar, masking and build-local read overlay; `bundlePreparedWeb` composes it with existing checked bundler. No Rust or UI changes. Reserved line syntax, not general AST transform; see module roadmap.
+
+- M3b.3a `component-query.cjs` owns AST lowering using checked Program and exact engine signature owner; reports changed files and persistent ID requirements without side effects. Registry/bootstrap remains separate; no UI/Rust changes.
