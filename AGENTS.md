@@ -148,3 +148,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M3c.2b: use experimental bundleGeneratedWeb only with fresh target-scoped strict metadata. No generated disk writes or authored runtime imports of bootstrap files. Revalidate graph/types after lowering and bundle final captured source. Run generated-pipeline and test:bundle; fixture is not engine acceptance. Automatic metadata/fingerprint, authored source maps and Rust activation pending.
 
 - M3c.2b regression: CI 47266983887 Windows failed (zero lowerings); never claim accepted until rerun. Use same canonical filesystem system for graph/checker/lowering and run Windows alias fixture. No Build activation.
+
+- CI 47288776284 still failed Windows virtual reads (lowering report succeeded); test both canonical and alias path reads and missing generated parents. Preserve canonical insertion checks, run virtual-modules tests on both platforms, require Windows CI acceptance before M3c.3.

@@ -215,3 +215,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04 M3c.2b: virtual generated module overlay and checked pre/post-lowering Web bundler, 3 local graph/checker tests PASS; actual bundle CI pending. Previous bootstrap CI accepted. Target-scoped semantic freshness and entry orchestration next.
 
 - 2026-12-04: M3c.2b Windows acceptance regression fix, CI pending. Prior host/Linux succeeded, Windows failed. M3c.3 pending.
+
+- 2026-12-04 — M3c.2b virtual lookup alias fix, 2 local tests PASS; Windows CI pending. Target-scoped analysis/fingerprint not started.

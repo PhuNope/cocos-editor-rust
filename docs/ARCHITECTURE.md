@@ -166,3 +166,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M3c.2b `virtual-modules.cjs` owns explicit source overlay, `generated-pipeline.cjs` composes checked pre/post-transform graphs, and `module-bundler.cjs` consumes final graph/snapshot. No Rust/UI activation; caller owns fresh strict metadata. See module roadmap.
 
 - M3c.2b path identity: canonicalize project and source IDs consistently across graph, checked Program and query lowering; assert graph membership in compiler Program. Windows alias regression acceptance pending.
+
+- M3c.2b virtual module identity: lexical insertion checks plus direct/canonical-existing-ancestor lookup for all four filesystem methods, including missing generated descendants. No additional disk writes. Windows acceptance pending.
