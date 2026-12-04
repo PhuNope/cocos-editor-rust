@@ -3,7 +3,7 @@
 
 use egui::{RichText, Ui};
 
-use crate::application::build::BuildMode;
+use crate::application::build::{BuildMode, WebModuleBuildOptions};
 use crate::extension::api::{Panel, PanelEnv};
 use crate::presentation::theme;
 
@@ -12,6 +12,22 @@ pub struct BuildPanel {
     defines_text: Option<String>,
     package_name: String,
     package_version: String,
+}
+
+fn edit_roots(ui: &mut Ui, values: &mut Vec<String>, hint: &str, max: usize) {
+    ui.vertical(|ui| {
+        let mut remove = None;
+        for (i, value) in values.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(240.0));
+                if ui.small_button("Remove").clicked() { remove = Some(i); }
+            });
+        }
+        if let Some(i) = remove { values.remove(i); }
+        if ui.add_enabled(values.len() < max, egui::Button::new("Add path")).clicked() {
+            values.push(String::new());
+        }
+    });
 }
 
 impl Panel for BuildPanel {
@@ -33,6 +49,23 @@ impl Panel for BuildPanel {
                 ui.radio_value(&mut o.mode, BuildMode::Release, "Release");
             });
             ui.end_row();
+            ui.label("Compilation");
+            let mut module_mode = o.web_modules.is_some();
+            if ui.checkbox(&mut module_mode, "Semantic module build (experimental)").changed() {
+                o.web_modules = module_mode.then(|| WebModuleBuildOptions {
+                    entries: vec!["assets/main.ts".into()],
+                    declarations: Vec::new(),
+                });
+            }
+            ui.end_row();
+            if let Some(config) = &mut o.web_modules {
+                ui.label("Entry modules");
+                edit_roots(ui, &mut config.entries, "assets/main.ts", 2048);
+                ui.end_row();
+                ui.label("Declaration roots");
+                edit_roots(ui, &mut config.declarations, "types/cc.d.ts", 256);
+                ui.end_row();
+            }
             ui.label("Native scene");
             ui.checkbox(&mut o.native_scene, "Export Cocos 3.8 .scene")
                 .on_hover_text("Strict export for Build only; Preview keeps its existing format. Runtime class/asset IDs: settings/cocos-export.json.");
@@ -55,17 +88,25 @@ impl Panel for BuildPanel {
             ui.label(RichText::new(d.join(", ")).monospace().small());
             ui.end_row();
         });
+        let module_mode = o.web_modules.is_some();
+        let module_error = o.validate_module_mode().err();
+        if module_mode {
+            ui.label(RichText::new("Compiles explicit Web TypeScript roots to build/web-modules. Requires trusted Node/build-stage.cjs host paths and pinned dependencies. No scene, engine loader or runnable preview.").small().color(pal.text_weak));
+            if let Some(error) = &module_error { ui.colored_label(pal.warn, error); }
+        } else {
         ui.label(
             RichText::new("Builds remove `if (EDITOR) {…}` blocks and `// #if EDITOR` regions from scripts, and turn `getComponent<T>()` into calls that work at run time (interfaces included).")
                 .small()
                 .color(pal.text_weak),
         );
+        }
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.add_enabled(!build_busy && !package_busy, egui::Button::new(RichText::new("Build").strong())).clicked() {
+            let label = if module_mode { "Build Modules" } else { "Build" };
+            if ui.add_enabled(!build_busy && !package_busy && module_error.is_none(), egui::Button::new(RichText::new(label).strong())).clicked() {
                 env.ctx.post("build", serde_json::Value::Null);
             }
-            if ui.add_enabled(!build_busy && !package_busy, egui::Button::new("🌐 Preview in Browser")).clicked() {
+            if ui.add_enabled(!build_busy && !package_busy && !module_mode, egui::Button::new("🌐 Preview in Browser")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
             }
             if ui.button("▶ Preview in Editor").clicked() {
@@ -81,13 +122,13 @@ impl Panel for BuildPanel {
                     env.ctx.cancel_build();
                 }
             });
-            ui.label("Building the scene snapshot captured at start; project files are read from disk.");
+            ui.label("Build settings are captured at start; project files are read from disk.");
         }
         ui.separator();
         ui.collapsing("Project packages (npm)", |ui| {
             use crate::application::packages::{PackageAction,valid_name,valid_version};
             let busy=env.ctx.packages_busy();
-            ui.label("Host tooling only. Game module bundling is not implemented yet.");
+            ui.label("Explicit host package operations. Experimental Web module compilation resolves supported installed dependencies.");
             ui.add_enabled_ui(!busy && !build_busy, |ui| {
                 if ui.button("Refresh package status").clicked(){env.ctx.refresh_packages();}
                 match env.ctx.package_status.clone(){
@@ -132,6 +173,14 @@ impl Panel for BuildPanel {
                 ui.colored_label(pal.error, format!("Build failed: {e}"));
             }
             Some(Ok(r)) => {
+                if let Some(module) = &r.web_modules {
+                    ui.label(RichText::new("Semantic module output — runtime not activated").strong());
+                    ui.label(format!("Bundle: {}", module.bundle.display()));
+                    ui.label(format!("Source map: {}", module.source_map.display()));
+                    ui.label(format!("{} classes · {} entry modules · {} ms", module.classes, module.entries.len(), r.millis));
+                    for entry in &module.entries { ui.label(entry); }
+                    ui.label(RichText::new(&module.fingerprint).monospace().small());
+                } else {
                 egui::Grid::new("build-report").num_columns(2).striped(true).show(ui, |ui| {
                     let rows = [
                         ("Output", r.out_dir.display().to_string()),
@@ -160,6 +209,7 @@ impl Panel for BuildPanel {
                 }
                 if !r.native_prefabs.is_empty() {
                     ui.label(format!("Native prefabs: {} (flattened; see native-prefabs/)",r.native_prefabs.len()));
+                }
                 }
                 for w in &r.warnings {
                     ui.colored_label(pal.warn, w);

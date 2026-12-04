@@ -162,3 +162,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M3c.3b.2c: use same .semantic-generation.lock for old/new semantic hosts. Keep PendingWebCompilation alive through publication, explicitly accept IDs only after validation, never roll back reserved identities automatically. Do not claim process-tree kill or atomic ID+output publication. Run actual_web_compiler tests; require CI.
 
 - M4a: use fixed build/web-modules output only, refuse unowned folders, keep project lock through staged publication. Require fresh BuildControl, advance Publishing before accepting IDs, never delete reserved IDs after publication failure. No runtime activation/Build UI yet. Run actual_web_module_publication and workspace tests; CI pending.
+
+- M4b: keep Web module mode opt-in and module-only; explicit roots, trusted COCOS_SEMANTIC_NODE/COCOS_WEB_COMPILER_TOOL, disallow Preview/native/legacy semantic preflight combinations, never auto-open browser. Preserve legacy builds and reject reserved web-modules legacy destination. Run actual_module_build_worker and workspace tests before accepting.

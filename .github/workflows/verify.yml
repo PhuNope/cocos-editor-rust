@@ -87,6 +87,12 @@ jobs:
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::web_compiler::tests::actual_web_compiler -- --ignored
       - name: Publish actual verified Web module output
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::build::web_modules::tests::actual_web_module_publication -- --ignored --exact
+      - name: Run actual module-only build through worker
+        shell: pwsh
+        run: |
+          $env:COCOS_SEMANTIC_NODE = $env:COCOS_NODE_EXECUTABLE
+          $env:COCOS_WEB_COMPILER_TOOL = Join-Path $env:GITHUB_WORKSPACE "tools/semantic-index/build-stage.cjs"
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_build actual_module_build_worker -- --ignored --exact
       - name: Validate generated metadata in Rust
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_metadata producer_generated_metadata -- --ignored --exact
       - name: Run actual Rust-to-Node generator service

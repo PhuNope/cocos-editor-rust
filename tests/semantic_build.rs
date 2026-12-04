@@ -63,11 +63,13 @@ fn legacy_build_does_not_run_generator_and_old_report_deserializes() {
         "platform":"web","mode":"Debug","preview":false,"defines":[]
     })).unwrap();
     assert!(!old_options.semantic_preflight);
+    assert!(old_options.web_modules.is_none());
     let report=project.builder().build_with_generator(&input(&scene),&old_options,Some(&fake)).unwrap();
     assert_eq!(fake.calls.get(),0);
     assert!(report.semantic_preflight.is_none());
     let serialized=serde_json::to_value(&report).unwrap();
     assert!(serialized.get("semantic_preflight").is_none());
+    assert!(serialized.get("web_modules").is_none());
     let old: cocos_editor_rs::application::build::BuildReport=serde_json::from_value(serialized).unwrap();
     assert!(old.semantic_preflight.is_none());
 }
@@ -251,4 +253,62 @@ fn build_job_captures_scene_and_delivers_report() {
     };
     let built: Scene = serde_json::from_slice(&fs::read(report.out_dir.join("scenes/current.scene.json")).unwrap()).unwrap();
     assert_eq!(built.name, "Original");
+}
+
+
+#[test]
+fn module_mode_rejects_legacy_combinations_and_reserved_destination() {
+    use cocos_editor_rs::application::build::WebModuleBuildOptions;
+    let project = Project::new();
+    let scene = Scene::new("Test");
+    let builder = project.builder();
+    let module = WebModuleBuildOptions { entries: vec!["assets/main.ts".into()], declarations: vec![] };
+    for options in [
+        BuildOptions { web_modules: Some(module.clone()), preview:true, ..Default::default() },
+        BuildOptions { web_modules: Some(module.clone()), native_scene:true, ..Default::default() },
+        BuildOptions { web_modules: Some(module.clone()), native_prefabs:true, ..Default::default() },
+        BuildOptions { web_modules: Some(module.clone()), semantic_preflight:true, ..Default::default() },
+        BuildOptions { web_modules: Some(module), platform:"android".into(), ..Default::default() },
+        BuildOptions { web_modules: Some(WebModuleBuildOptions::default()), ..Default::default() },
+        BuildOptions { platform:"WEB-MODULES".into(), ..Default::default() },
+    ] {
+        assert!(builder.build(&input(&scene), &options).is_err());
+        assert!(!project.0.join("build").exists());
+        assert!(!project.0.join("settings").exists());
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Web compiler host configuration"]
+fn actual_module_build_worker() {
+    use cocos_editor_rs::application::build::{BuildJob, BuildSnapshot, WebModuleBuildOptions};
+    use std::{sync::Arc, time::{Duration, Instant}};
+    let project = Project::new();
+    let scene = Scene::new("Test");
+    fs::create_dir(project.0.join("types")).unwrap();
+    fs::write(project.0.join("assets/main.ts"), "import {mark} from 'cc'; mark(); export interface I {}").unwrap();
+    fs::write(project.0.join("types/cc.d.ts"), "declare module 'cc' { export function mark():void; export function registerInterfaces(map:Record<string,string[]>):void; export type ManagedFields=Record<string,unknown>; export interface ManagedClassBinding { classId:string; } export interface ExternalReferenceOptions { scope:string; } export class ManagedGraphCodec { constructor(bindings:readonly ManagedClassBinding[], external?:ExternalReferenceOptions); } }").unwrap();
+    let options=BuildOptions { web_modules: Some(WebModuleBuildOptions {
+        entries:vec!["assets/main.ts".into()],declarations:vec!["types/cc.d.ts".into()],
+    }), ..Default::default() };
+    let job=BuildJob::start(Arc::new(project.builder()), BuildSnapshot::capture(&input(&scene)), options.clone(),true).unwrap();
+    assert!(!job.open_browser);
+    let started=Instant::now();
+    let report=loop {
+        if let Some(result)=job.poll() { break result.unwrap(); }
+        assert!(started.elapsed()<Duration::from_secs(150),"Build worker did not finish");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(report.entry.is_none());
+    assert!(report.semantic_preflight.is_none());
+    assert_eq!(report.scenes,0);
+    assert_eq!(report.out_dir,project.0.join("build/web-modules"));
+    let module=report.web_modules.as_ref().unwrap();
+    assert!(module.bundle.is_file());assert!(module.source_map.is_file());
+    assert_eq!(module.entries,vec!["assets/main.ts".to_owned()]);
+    assert!(report.defines.contains(&"DEBUG".to_owned()));
+    assert!(!project.0.join("build/web").exists());
+    assert!(!project.0.join("build/web-preview").exists());
+    assert!(BuildJob::start(Arc::new(project.builder()),BuildSnapshot::capture(&input(&scene)),
+        BuildOptions{preview:true,..options},true).is_err());
 }

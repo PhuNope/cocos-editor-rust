@@ -229,3 +229,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04 — M3c.3b.2c shared host process adapter and explicit persistent ID reservation implemented; actual Node CI tests pending. Prior Rust verifier CI accepted. M4/M6 output integration next.
 
 - 2026-12-04 — M4a standalone staged Web module publication, ownership guard and output receipt, actual Node fixture CI pending. Previous process adapter CI accepted. M4b opt-in worker configuration/engine loader follow-up.
+
+- 2026-12-04 — M4b opt-in module-only worker and panel, application DTO/report, tests added, CI pending; prior M4a passed. M5 runtime host/engine acceptance next.

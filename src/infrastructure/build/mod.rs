@@ -14,6 +14,7 @@ use std::time::Instant;
 use crate::application::build::{BuildControl, BuildInput, BuildOptions, BuildReport, BuildStage, Builder, semantic_preflight_controlled};
 use crate::application::semantic_generation::SemanticGenerator;
 use crate::infrastructure::semantic_generator::NodeSemanticGenerator;
+use crate::infrastructure::{web_compiler::NodeWebCompiler, web_compilation::WebCompileOptions};
 use crate::infrastructure::fs_repos::ProjectPaths;
 use crate::domain::prefab::PrefabFile;
 use crate::infrastructure::scene_export::{LinkPolicy, SceneExport, export_scene_with_policy,
@@ -33,6 +34,9 @@ impl FsBuilder {
         // Platform is an identifier, never a caller-supplied filesystem path.
         if opts.platform.is_empty() || !opts.platform.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
             return Err("Invalid build platform identifier".into());
+        }
+        if opts.platform.eq_ignore_ascii_case("web-modules") {
+            return Err("web-modules is reserved for the semantic module pipeline".into());
         }
         let name = if opts.preview { format!("{}-preview", opts.platform) } else { opts.platform.clone() };
         Ok(self.paths.root.join("build").join(name))
@@ -176,6 +180,10 @@ impl Builder for FsBuilder {
 
     fn build_controlled(&self, input: &BuildInput, opts: &BuildOptions, control: &BuildControl) -> Result<BuildReport, String> {
         control.checkpoint()?;
+        opts.validate_module_mode()?;
+        if opts.web_modules.is_some() {
+            return self.build_with_control(input, opts, None, control);
+        }
         let generator = if opts.semantic_preflight {
             Some(NodeSemanticGenerator::from_host_environment()
                 .map_err(|e| format!("Semantic preflight: {e}"))?
@@ -199,8 +207,24 @@ impl FsBuilder {
         &self, input: &BuildInput, opts: &BuildOptions,
         generator: Option<&dyn SemanticGenerator>, control: &BuildControl,
     ) -> Result<BuildReport, String> {
-        control.advance(BuildStage::Enumerating)?;
+        control.checkpoint()?;
+        opts.validate_module_mode()?;
         let started = Instant::now();
+        if let Some(config) = &opts.web_modules {
+            let compiler = NodeWebCompiler::from_host_environment()?;
+            let defines: Vec<_> = opts.effective_defines().into_iter().collect();
+            let module = web_modules::publish_web_modules(&self.paths.root, &compiler,
+                config.entries.clone(), WebCompileOptions { declarations: config.declarations.clone(), defines: defines.clone() }, control)?;
+            return Ok(BuildReport {
+                out_dir: module.out_dir.clone(),
+                web_modules: Some(module),
+                defines,
+                millis: started.elapsed().as_millis(),
+                warnings: vec!["Module-only output: no scene, asset packaging, engine loader or runnable preview.".into()],
+                ..Default::default()
+            });
+        }
+        control.advance(BuildStage::Enumerating)?;
         let published = self.out_dir(opts)?;
         let transaction = StagedOutput::begin(&published)?;
         let out = transaction.stage();

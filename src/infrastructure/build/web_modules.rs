@@ -5,7 +5,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use crate::application::build::{BuildControl, BuildStage};
 use crate::infrastructure::{
@@ -18,16 +18,7 @@ const OUTPUT_NAME: &str = "web-modules";
 const OWNER_FILE: &str = ".cocos-module-output";
 const OWNER: &[u8] = b"cocos-web-module-output-v1\n";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WebModuleOutputReport {
-    pub out_dir: PathBuf,
-    pub bundle: PathBuf,
-    pub source_map: PathBuf,
-    pub fingerprint: String,
-    pub classes: usize,
-    pub entries: Vec<String>,
-}
+pub use crate::application::build::WebModuleOutputReport;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -1919,6 +1919,10 @@ impl EditorContext {
         let what = if preview { "Preview build" } else { "Build" };
         match result {
             Ok(r) => {
+                if let Some(module) = &r.web_modules {
+                    self.console.info(format!("Module build done in {} ms: {} classes, {} entries -> {}",
+                        r.millis, module.classes, module.entries.len(), module.out_dir.display()));
+                } else {
                 self.console.info(format!(
                     "{what} done in {} ms: {} scripts ({} editor blocks and {} #if lines removed, {} getComponent<T> rewritten), {} files -> {}",
                     r.millis,
@@ -1929,6 +1933,7 @@ impl EditorContext {
                     r.files_copied,
                     r.out_dir.display()
                 ));
+                }
                 if let Some(semantic) = &r.semantic_preflight {
                     self.console.info(format!("Semantic preflight passed: {} classes, {} managed candidates", semantic.classes, semantic.managed_candidates));
                 }

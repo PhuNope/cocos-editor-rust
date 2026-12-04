@@ -17,6 +17,15 @@ pub enum BuildMode {
     Release,
 }
 
+/// Explicit source roots for the experimental module-only Web build.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebModuleBuildOptions {
+    pub entries: Vec<String>,
+    #[serde(default)]
+    pub declarations: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BuildOptions {
     /// Platform id (`web`).
@@ -35,15 +44,34 @@ pub struct BuildOptions {
     /// Opt-in strict project-source metadata validation (not runtime activation).
     #[serde(default)]
     pub semantic_preflight: bool,
+    /// Opt-in module-only compilation; no scene export or runtime launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_modules: Option<WebModuleBuildOptions>,
 }
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false }
+        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None }
     }
 }
 
 impl BuildOptions {
+    /// Reject unsupported combinations before starting a worker or touching output.
+    pub fn validate_module_mode(&self) -> Result<(), String> {
+        let Some(config) = &self.web_modules else { return Ok(()) };
+        if self.platform != "web" || self.preview {
+            return Err("Semantic module build supports Web Build only, not Browser Preview".into());
+        }
+        if self.native_scene || self.native_prefabs || self.semantic_preflight {
+            return Err("Turn off native exports and legacy semantic preflight for module-only build".into());
+        }
+        if config.entries.is_empty() || config.entries.len() > 2048 || config.entries.iter().any(|s| s.trim().is_empty())
+            || config.declarations.len() > 256 || config.declarations.iter().any(|s| s.trim().is_empty()) {
+            return Err("Provide explicit entry modules and valid declaration roots".into());
+        }
+        Ok(())
+    }
+
     /// Defines that are true for this build. `EDITOR` is never one of them.
     pub fn effective_defines(&self) -> BTreeSet<String> {
         let mut d: BTreeSet<String> =
@@ -106,6 +134,17 @@ pub fn semantic_preflight_controlled(
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebModuleOutputReport {
+    pub out_dir: PathBuf,
+    pub bundle: PathBuf,
+    pub source_map: PathBuf,
+    pub fingerprint: String,
+    pub classes: usize,
+    pub entries: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BuildReport {
     pub out_dir: PathBuf,
@@ -119,6 +158,9 @@ pub struct BuildReport {
     pub native_prefabs: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_preflight: Option<SemanticPreflightReport>,
+    /// Experimental compiled module artifacts, not a runnable game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_modules: Option<WebModuleOutputReport>,
     pub files_copied: usize,
     pub scripts: usize,
     pub scenes: usize,
@@ -237,6 +279,8 @@ pub struct BuildJob {
 
 impl BuildJob {
     pub fn start(builder: Arc<dyn Builder>, snapshot: BuildSnapshot, opts: BuildOptions, open_browser: bool) -> Result<Self, String> {
+        opts.validate_module_mode()?;
+        let open_browser = open_browser && opts.web_modules.is_none();
         let control = BuildControl::default();
         let worker_control = control.clone();
         let preview = opts.preview;
