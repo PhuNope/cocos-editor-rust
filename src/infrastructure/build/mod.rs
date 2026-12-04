@@ -4,6 +4,7 @@
 
 pub mod ts_transform;
 mod output;
+pub mod web_modules;
 
 use std::collections::BTreeMap;
 use std::fs;

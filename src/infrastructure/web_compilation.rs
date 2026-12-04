@@ -53,7 +53,7 @@ struct Artifact {
     sha256: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WebCompileReport {
     pub version: u32,

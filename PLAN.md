@@ -227,3 +227,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04 — M3c.3b.2b Rust manifest verifier, 3 unit tests and actual Node-stage contract test added; CI pending, local Rust unavailable. Prior CLI CI accepted. Process adapter, ID persistence and publication next.
 
 - 2026-12-04 — M3c.3b.2c shared host process adapter and explicit persistent ID reservation implemented; actual Node CI tests pending. Prior Rust verifier CI accepted. M4/M6 output integration next.
+
+- 2026-12-04 — M4a standalone staged Web module publication, ownership guard and output receipt, actual Node fixture CI pending. Previous process adapter CI accepted. M4b opt-in worker configuration/engine loader follow-up.

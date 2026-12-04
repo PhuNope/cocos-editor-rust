@@ -160,3 +160,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M3c.3b.2b: call verify_web_compilation only after trusted successful child exit, pass original request bytes, publish verified in-memory artifacts (never reopen stage paths), keep IDs proposed until host transaction. Run locked Rust tests including actual_node_stage_consumer. Pin sha2, no manual crypto. CI pending.
 
 - M3c.3b.2c: use same .semantic-generation.lock for old/new semantic hosts. Keep PendingWebCompilation alive through publication, explicitly accept IDs only after validation, never roll back reserved identities automatically. Do not claim process-tree kill or atomic ID+output publication. Run actual_web_compiler tests; require CI.
+
+- M4a: use fixed build/web-modules output only, refuse unowned folders, keep project lock through staged publication. Require fresh BuildControl, advance Publishing before accepting IDs, never delete reserved IDs after publication failure. No runtime activation/Build UI yet. Run actual_web_module_publication and workspace tests; CI pending.
