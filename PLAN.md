@@ -217,3 +217,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04: M3c.2b Windows acceptance regression fix, CI pending. Prior host/Linux succeeded, Windows failed. M3c.3 pending.
 
 - 2026-12-04 — M3c.2b virtual lookup alias fix, 2 local tests PASS; Windows CI pending. Target-scoped analysis/fingerprint not started.
+
+- 2026-12-04 M3c.3a: target-scoped analysis and fingerprinted compilation API; prior Windows fix CI accepted, new tests added/CI pending. ID persistence, cache and staged Rust adapter remain pending.

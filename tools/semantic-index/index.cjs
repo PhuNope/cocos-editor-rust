@@ -27,6 +27,17 @@ function analyze(ts, config, previous = {}, { bindings = false, system = ts.sys 
     if (bindings && program.getSourceFile(generated)) throw Error('Generated binding module must be imported by a separate bootstrap after generation');
     const errors = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)].filter(d=>d.category===ts.DiagnosticCategory.Error);
     if (errors.length) throw Error(format(errors));
+    return indexCheckedProgram(ts, program, root, previous, {bindings});
+}
+
+// Reuse an already checked Program. Target builds must not silently create a
+// second Program using a different compiler profile or unprepared source.
+function indexCheckedProgram(ts, program, root, previous = {}, {bindings = false, system, assetsOnly = false} = {}) {
+    if (ts.version !== VERSION) throw Error('Expected TypeScript ' + VERSION);
+    if (!previous || typeof previous !== 'object' || Array.isArray(previous)) throw Error('Invalid ID mapping');
+    if (!(program.getCompilerOptions().strictNullChecks ?? program.getCompilerOptions().strict)) throw Error('Semantic index requires strictNullChecks');
+    const canonical = file => path.resolve(system?.realpath ? system.realpath(path.resolve(file)) : file);
+    root = canonical(root);
     const checker = program.getTypeChecker();
     const ids = new Map(Object.entries(previous));
     const used = new Set();
@@ -34,10 +45,10 @@ function analyze(ts, config, previous = {}, { bindings = false, system = ts.sys 
         if (!key || typeof id!=='string' || !/^if_[0-9a-f-]{36}$/.test(id) || used.has(id)) throw Error('Invalid or duplicate persistent interface ID: '+key);
         used.add(id);
     }
-    const relative = file=>path.relative(root,file).split(path.sep).join('/');
+    const relative = file=>path.relative(root,canonical(file)).split(path.sep).join('/');
     const files = program.getSourceFiles().filter(f=>{
         const rel=relative(f.fileName);
-        return !f.isDeclarationFile && !program.isSourceFileFromExternalLibrary(f) && !rel.startsWith('../') && !path.isAbsolute(rel) && !rel.split('/').includes('node_modules');
+        return (!assetsOnly || rel.startsWith('assets/')) && !f.isDeclarationFile && !program.isSourceFileFromExternalLibrary(f) && !rel.startsWith('../') && !path.isAbsolute(rel) && !rel.split('/').includes('node_modules');
     }).sort((a,b)=>sort(relative(a.fileName),relative(b.fileName)));
     const interfaces = new Map(), classes = [], classIds = new Set(), warnings=[];
     const symbol = n=>{ const s=checker.getSymbolAtLocation(n); return s && s.flags&ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s; };
@@ -137,5 +148,5 @@ function main(){
     }
     console.log(`Indexed ${result.interfaces.length} interfaces and ${result.classes.length} classes`);
 }
-module.exports={analyze};
+module.exports={analyze,indexCheckedProgram};
 if(require.main===module){try{main();}catch(e){console.error(e.message);process.exitCode=1;}}

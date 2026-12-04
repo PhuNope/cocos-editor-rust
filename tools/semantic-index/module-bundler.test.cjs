@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const esbuild = require('esbuild');
-const { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb } = require('./module-bundler.cjs');
+const { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb, bundleAnalyzedWeb } = require('./module-bundler.cjs');
 
 function fixture(t, files) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cocos-bundle-'));
@@ -233,4 +233,34 @@ test('generated Web bundle initializes registry before lowered class and interfa
     assert.deepEqual(events,['register','class','interface','codec']);
     assert.ok(ready.hostSchemas.has('Enemy'));
     assert.ok(ready.createCodec() instanceof cc.ManagedGraphCodec);
+});
+
+test('analyzed bundle generates target metadata, loads explicit entry and detects edits during bundling', async t => {
+    const root=fixture(t,{
+        'assets/main.ts': "import {mark} from 'cc'; mark(); export interface IMarker {}",
+        'types/cc.d.ts': "declare module 'cc' { export function mark():void; export function registerInterfaces(map:Record<string,string[]>):void; export type ManagedFields=Record<string,unknown>; export interface ManagedClassBinding { classId:string; } export interface ExternalReferenceOptions { scope:string; } export class ManagedGraphCodec { constructor(bindings:readonly ManagedClassBinding[], external?:ExternalReferenceOptions); } }",
+    });
+    const options={declarations:['types/cc.d.ts']};
+    const first=await bundleAnalyzedWeb(ts,esbuild,root,['assets/main.ts'],{},options);
+    const second=await bundleAnalyzedWeb(ts,esbuild,root,['assets/main.ts'],first.index.ids,options);
+    assert.deepEqual(first.index,second.index);
+    assert.equal(first.fingerprint,second.fingerprint);
+    assert.match(first.fingerprint,/^[0-9a-f]{64}$/);
+    const context=vm.createContext({}),events=[];
+    const cc={mark(){events.push('entry');},registerInterfaces(){events.push('register');},ManagedGraphCodec:class {constructor(){events.push('codec');}}};
+    const module=new vm.SourceTextModule(second.code,{context});
+    await module.link(spec=>{
+        assert.equal(spec,'cc');
+        return new vm.SyntheticModule(Object.keys(cc),function(){for(const [name,value] of Object.entries(cc))this.setExport(name,value);},{context});
+    });
+    await module.evaluate({timeout:5000});
+    assert.deepEqual(events,[]);
+    await module.namespace.initializeGeneratedRuntime();
+    assert.deepEqual(events,['register','entry','codec']);
+    assert.ok(!fs.existsSync(path.join(root,'temp')));
+    const changing={version:esbuild.version,async build(opts){
+        fs.appendFileSync(path.join(root,'assets/main.ts'),'\n// changed during compilation');
+        return esbuild.build(opts);
+    }};
+    await assert.rejects(bundleAnalyzedWeb(ts,changing,root,['assets/main.ts'],first.index.ids,options),/inputs changed/);
 });

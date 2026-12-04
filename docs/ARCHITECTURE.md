@@ -168,3 +168,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M3c.2b path identity: canonicalize project and source IDs consistently across graph, checked Program and query lowering; assert graph membership in compiler Program. Windows alias regression acceptance pending.
 
 - M3c.2b virtual module identity: lexical insertion checks plus direct/canonical-existing-ancestor lookup for all four filesystem methods, including missing generated descendants. No additional disk writes. Windows acceptance pending.
+
+- M3c.3a `target-analysis.cjs` owns explicit Web target graph/checker/index composition; `indexCheckedProgram` reuses semantic projection, `bundleAnalyzedWeb` observes physical inputs across analysis and bundling. Host owns ID persistence and publication. No cache or Rust port yet.

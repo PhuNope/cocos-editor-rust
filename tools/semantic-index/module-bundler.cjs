@@ -5,6 +5,8 @@ const { checkWebTypes } = require('./module-typecheck.cjs');
 const { createPreparedWebSystem } = require('./module-preparation.cjs');
 const { prepareGeneratedWeb } = require('./generated-pipeline.cjs');
 const { generateBindings } = require('./generate.cjs');
+const { analyzeWebTarget } = require('./target-analysis.cjs');
+const { observeInputs, observeToolInputs } = require('./fingerprint.cjs');
 
 const ESBUILD_VERSION = '0.25.12';
 const NAMESPACE = 'cocos-project';
@@ -136,4 +138,24 @@ async function bundleGeneratedWeb(ts, esbuild, root, index, options = {}, system
     return { ...result, preparation: prepared.preparation, lowering: prepared.lowering };
 }
 
-module.exports = { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb };
+// Generate metadata and bundle from the same observed physical inputs. No
+// persistence: the host owns publication and the returned persistent IDs.
+async function bundleAnalyzedWeb(ts, esbuild, root, entries, previous = {}, options = {}, system = ts.sys) {
+    if (esbuild.version !== ESBUILD_VERSION) throw Error('Expected esbuild ' + ESBUILD_VERSION);
+    const observer = observeInputs(ts, system);
+    root = path.resolve(observer.sys.realpath ? observer.sys.realpath(path.resolve(root)) : root);
+    observeToolInputs(observer, root, require.resolve('typescript'));
+    for (const name of ['target-analysis.cjs','module-bundler.cjs','module-resolver.cjs','module-graph.cjs',
+        'module-capabilities.cjs','module-typecheck.cjs','module-preparation.cjs','component-query.cjs',
+        'interface-registry.cjs','runtime-bootstrap.cjs','virtual-modules.cjs','generated-pipeline.cjs'])
+        observer.observeFile(path.join(__dirname,name));
+    const target = analyzeWebTarget(ts,root,entries,previous,options,observer.sys);
+    const result = await bundleGeneratedWeb(ts,esbuild,target.root,target.index,
+        { ...options, entryModules:target.entries },observer.sys);
+    const fingerprint = observer.finish({profile:'web-generated-v1',esbuild:esbuild.version,
+        entries:target.entries,defines:target.preparation.defines,declarations:options.declarations ?? [],
+        index:target.index});
+    return { ...result, index:target.index, fingerprint, entries:target.entries };
+}
+
+module.exports = { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb, bundleAnalyzedWeb };

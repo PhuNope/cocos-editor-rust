@@ -6,17 +6,17 @@ const methods=['readFile','fileExists','directoryExists','readDirectory','getDir
 
 // Record compiler-visible reads and resolution probes, including missing paths.
 // Results are hashed; file contents and environment values are not published.
-function observeInputs(ts) {
+function observeInputs(ts, system = ts.sys) {
     const entries=new Map(), calls=new Map();
-    const sys={...ts.sys};
+    const sys={...system};
     let unstable=false;
     function digest(value) {
         return sha(JSON.stringify(value===undefined?{missing:true}:{value}));
     }
     for(const method of methods) {
-        if(typeof ts.sys[method]!=='function')continue;
+        if(typeof system[method]!=='function')continue;
         sys[method]=(...args)=>{
-            const result=ts.sys[method](...args);
+            const result=system[method](...args);
             const key=JSON.stringify([method,args]);
             const hash=digest(result);
             const previous=entries.get(key);
@@ -32,7 +32,7 @@ function observeInputs(ts) {
         const sorted=[...entries].sort(([a],[b])=>a<b?-1:a>b?1:0);
         for(const [key,expected] of sorted) {
             const {method,args}=calls.get(key);
-            if(digest(ts.sys[method](...args))!==expected)throw Error('Compiler inputs changed during semantic analysis: '+method+' '+String(args[0]));
+            if(digest(system[method](...args))!==expected)throw Error('Compiler inputs changed during semantic analysis: '+method+' '+String(args[0]));
         }
         return sha(JSON.stringify({version:1,platform:process.platform,arch:process.arch,node:process.version,typescript:ts.version,extra,observations:sorted}));
     }

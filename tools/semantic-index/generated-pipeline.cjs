@@ -23,17 +23,17 @@ function captureGraph(ts, root, system) {
 
 // Caller provides fresh, target-scoped metadata and matching binding source.
 // No publication, engine activation or source-map composition in this API.
-function prepareGeneratedWeb(ts, root, index, bindingsSource, { declarations = [], defines = [] } = {}, system = ts.sys) {
+function prepareGeneratedWeb(ts, root, index, bindingsSource, { declarations = [], defines = [], entryModules = [] } = {}, system = ts.sys) {
     root = path.resolve(system.realpath ? system.realpath(path.resolve(root)) : root);
     if (typeof bindingsSource !== 'string') throw Error('Expected generated bindings source');
     const prepared = createPreparedWebSystem(root, defines, system);
-    const bootstrap = generateRuntimeBootstrap(index);
+    const bootstrap = generateRuntimeBootstrap(index, [], entryModules);
     const generated = [...bootstrap.files, {id: 'temp/generated/serialization-bindings.ts', source: bindingsSource}];
     const initialSystem = createVirtualModuleSystem(root, generated, new Map(), prepared.sys);
     const first = captureGraph(ts, root, initialSystem);
     const checked = createCheckedWebProgram(ts, root, first.graph, first.sources, declarations, initialSystem);
     const lowered = lowerComponentQueries(ts, checked.program, root, index.ids, initialSystem);
-    generateRuntimeBootstrap(index, lowered.requiredInterfaceIds); // validate active IDs
+    generateRuntimeBootstrap(index, lowered.requiredInterfaceIds, entryModules); // validate active IDs
     const overrides = new Map(first.sources);
     for (const file of lowered.files) overrides.set(file.id, file.source);
     const finalSystem = createVirtualModuleSystem(root, generated, overrides, prepared.sys);

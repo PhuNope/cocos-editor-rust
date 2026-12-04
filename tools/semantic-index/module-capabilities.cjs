@@ -74,4 +74,4 @@ function buildPortableModuleGraph(ts, root, target, entries, system = ts.sys, { 
         if (inspectModule) inspectModule(module);
     } });
 }
-module.exports = { validateWebSource, buildPortableModuleGraph };
+module.exports = { validateWebSource, validateAssetPath, buildPortableModuleGraph };

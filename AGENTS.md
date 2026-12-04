@@ -150,3 +150,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M3c.2b regression: CI 47266983887 Windows failed (zero lowerings); never claim accepted until rerun. Use same canonical filesystem system for graph/checker/lowering and run Windows alias fixture. No Build activation.
 
 - CI 47288776284 still failed Windows virtual reads (lowering report succeeded); test both canonical and alias path reads and missing generated parents. Preserve canonical insertion checks, run virtual-modules tests on both platforms, require Windows CI acceptance before M3c.3.
+
+- M3c.3a: use bundleAnalyzedWeb for fresh strict metadata from explicit asset entries; keep previous IDs, recheck observed input reads before returning bundle, never claim a cache or full filesystem transaction. Run target-analysis and bundle execution tests; require CI before acceptance.
