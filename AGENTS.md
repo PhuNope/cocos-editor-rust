@@ -134,3 +134,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M2c: use buildPortableModuleGraph for strict Web candidate diagnostics, keep discovery separate. No implicit polyfills or blanket node_modules scan. Policy syntactic/conservative, not security allowlist. Run module-capabilities tests. Require M3 bundler execution/parity before Build activation.
 
 - M3a: use graph-backed bundleWeb for experimental Web candidates; never silently fall back to esbuild resolver, reread validated sources or execute project modules in production. Pin host esbuild, keep Node host-only. Run npm run test:bundle (VM fixture execution) and check Windows/Linux CI. No typechecking, generated registry or Build activation yet.
+
+- M3b.1: use bundleCheckedWeb for opt-in strict TS validation; provide explicit project declaration roots; type errors must stop esbuild. Unchecked bundleWeb remains experimental. No generic getComponent or editor-only transform yet; run test:bundle and verify CI. Do not claim actual Cocos runtime acceptance.

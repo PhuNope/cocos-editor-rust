@@ -152,3 +152,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M2c `module-capabilities.cjs` applies optional policy via graph's same-source inspection hook; graph identity/edges unchanged. No UI/Rust domain policy or runtime loader. See module roadmap.
 
 - M3a `tools/semantic-index/module-bundler.cjs` consumes strict graph + in-memory source capture and wraps pinned esbuild through an explicit no-fallback plugin. Host-only API returns ESM/source map and graph, no Rust port or game runtime integration. See module roadmap.
+
+- M3b.1 `module-typecheck.cjs` owns compiler host and fixed Web profile; checked bundler runs it over captured source before invoking esbuild. No UI or Rust port changes. See module roadmap for scope and caveats.

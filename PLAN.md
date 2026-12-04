@@ -201,3 +201,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04 M2c: opt-in Web capability checks and dependency chain, 4 local tests PASS; prior M2a/M2b CI accepted. M3 next, full M5/runtime pending.
 
 - 2026-12-04 M3a: pinned graph-backed Web bundler and four execution/negative tests written; local npm DNS blocked, CI pending. Previous M2c CI accepted. Typecheck/transform/bootstrap and runtime acceptance next.
+
+- 2026-12-04 M3b.1: strict checked Web bundle and explicit declaration roots, local TS smoke PASS, full CI pending. Prior M3a CI accepted; conditional preparation/compiler-aware transforms next.

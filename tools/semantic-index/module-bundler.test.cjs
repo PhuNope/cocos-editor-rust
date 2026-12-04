@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const esbuild = require('esbuild');
-const { bundleWeb } = require('./module-bundler.cjs');
+const { bundleWeb, bundleCheckedWeb } = require('./module-bundler.cjs');
 
 function fixture(t, files) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cocos-bundle-'));
@@ -103,4 +103,54 @@ test('bundler uses captured graph sources even if files change before onLoad', a
     } };
     const bundle = await bundleWeb(ts,adapter,root,'assets/main.ts');
     assert.equal((await execute(bundle.code)).n,1);
+});
+
+test('checked bundle typechecks the graph and explicit cc declarations before esbuild', async t => {
+    const root = fixture(t, {
+        'assets/main.ts': 'import { marker } from "cc"; import { n } from "db://assets/value.ts"; import amount from "dual"; export const result: number = marker + n + amount;',
+        'assets/value.ts': 'export const n = 2;',
+        'types/cc.d.ts': 'declare module "cc" { export const marker: number; }',
+        'node_modules/dual/package.json': JSON.stringify({name:'dual', exports:{types:'./index.d.ts',browser:'./web.mjs',default:'./node.js'}}),
+        'node_modules/dual/index.d.ts': 'declare const amount: number; export default amount;',
+        'node_modules/dual/web.mjs': 'export default 5;',
+        'node_modules/dual/node.js': 'require("node:fs");',
+    });
+    const options = { declarations:['types/cc.d.ts'] };
+    const bundle = await bundleCheckedWeb(ts,esbuild,root,'assets/main.ts',options);
+    assert.equal(bundle.typecheck.profile,'web-strict-v1');
+    assert.equal(bundle.typecheck.checkedFiles,2);
+    assert.deepEqual(bundle.externalImports,['cc']);
+    const context = vm.createContext({});
+    const module = new vm.SourceTextModule(bundle.code,{context});
+    await module.link(spec => {
+        assert.equal(spec,'cc');
+        return new vm.SyntheticModule(['marker'],function(){this.setExport('marker',3);},{context});
+    });
+    await module.evaluate({timeout:5000});
+    assert.equal(module.namespace.result,10);
+
+    fs.writeFileSync(path.join(root,'assets/value.ts'),'export const n = "invalid";');
+    const neverBuild = { version: esbuild.version, async build(){ assert.fail('esbuild must not run on type errors'); } };
+    await assert.rejects(bundleCheckedWeb(ts,neverBuild,root,'assets/main.ts',options),/Web typecheck failed:.*TS2322/s);
+    await assert.rejects(bundleCheckedWeb(ts,neverBuild,root,'assets/main.ts',{declarations:['assets/main.ts']}),/Expected declaration file/);
+});
+
+test('checked bundle rejects missing types, does not inject host Node types and preserves unchecked API', async t => {
+    const root = fixture(t, {'assets/main.ts':'import { marker } from "cc"; export const n: number = marker;'});
+    await assert.rejects(bundleCheckedWeb(ts,esbuild,root,'assets/main.ts'),/Web typecheck failed:.*TS2307/s);
+    assert.equal((await bundleWeb(ts,esbuild,root,'assets/main.ts')).typecheck,undefined);
+    fs.writeFileSync(path.join(root,'assets/main.ts'),'export const n: NodeJS.Timeout | null = null;');
+    await assert.rejects(bundleCheckedWeb(ts,esbuild,root,'assets/main.ts'),/Web typecheck failed:.*TS2503/s);
+});
+
+test('typecheck consumes captured sources rather than changed runtime files', async t => {
+    const { checkWebTypes } = require('./module-typecheck.cjs');
+    const { buildPortableModuleGraph } = require('./module-capabilities.cjs');
+    const root = fixture(t, {'assets/main.ts':'export const n: number = 1;'});
+    const sources = new Map();
+    const graph = buildPortableModuleGraph(ts,root,'web',['assets/main.ts'],ts.sys,{
+        inspectModule({id,source}) { sources.set(id,source); },
+    });
+    fs.writeFileSync(path.join(root,'assets/main.ts'),'export const n: number = "changed";');
+    assert.equal(checkWebTypes(ts,root,graph,sources).checkedFiles,1);
 });

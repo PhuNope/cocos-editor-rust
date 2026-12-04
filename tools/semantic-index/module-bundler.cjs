@@ -1,6 +1,7 @@
 'use strict';
 const path = require('node:path');
 const { buildPortableModuleGraph } = require('./module-capabilities.cjs');
+const { checkWebTypes } = require('./module-typecheck.cjs');
 
 const ESBUILD_VERSION = '0.25.12';
 const NAMESPACE = 'cocos-project';
@@ -56,12 +57,13 @@ function graphPlugin(graph, sources) {
 
 // This experimental host API accepts one explicit entry. It does not execute
 // authored code, write files, discover game entry points, or install packages.
-async function bundleWeb(ts, esbuild, root, entry, system = ts.sys) {
+async function bundle(ts, esbuild, root, entry, system, declarations) {
     if (esbuild.version !== ESBUILD_VERSION) throw Error('Expected esbuild ' + ESBUILD_VERSION);
     const sources = new Map();
     const graph = buildPortableModuleGraph(ts, root, 'web', [entry], system, {
         inspectModule({ id, source }) { sources.set(id, source); },
     });
+    const typecheck = declarations === undefined ? undefined : checkWebTypes(ts, root, graph, sources, declarations, system);
     const plugin = graphPlugin(graph, sources);
     const result = await esbuild.build({
         absWorkingDir: path.resolve(root),
@@ -94,9 +96,18 @@ async function bundleWeb(ts, esbuild, root, entry, system = ts.sys) {
     }
     return {
         version: 1, target: 'web', format: 'esm', esbuild: ESBUILD_VERSION, graph,
+        ...(typecheck ? { typecheck } : {}),
         code: output.get('bundle.mjs'), sourceMap: output.get('bundle.mjs.map'),
         externalImports: [...externalImports].sort(),
     };
 }
 
-module.exports = { bundleWeb };
+async function bundleWeb(ts, esbuild, root, entry, system = ts.sys) {
+    return bundle(ts, esbuild, root, entry, system, undefined);
+}
+
+async function bundleCheckedWeb(ts, esbuild, root, entry, { declarations = [] } = {}, system = ts.sys) {
+    return bundle(ts, esbuild, root, entry, system, declarations);
+}
+
+module.exports = { bundleWeb, bundleCheckedWeb };

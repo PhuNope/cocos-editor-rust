@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Prior M3a CI 47254894104 SUCCESS. M3b.1 checked Web bundler: opt-in bundleCheckedWeb calls checkWebTypes on the captured runtime graph sources before esbuild, fixed TS5.8.3 strict Web profile (ES2020/DOM, Bundler/browser, noEmit, isolatedModules, verbatimModuleSyntax, legacy decorators, types:[]). Explicit project-contained .d.ts roots (e.g. cc declarations), db://assets alias in compiler resolution, compare known graph type candidates for matching import/require mode. Return typecheck summary only on success; old bundleWeb remains unchanged. Three CI tests added (typed graph/cc fixture with actual bundle execution and fail-before-esbuild; missing types/no implicit Node types/unchecked API; captured source consistency). Local standalone smoke with actual TS5.8.3 and a minimal fixture resolver confirmed cc declaration, db alias, source snapshot and TS2322; local checked module blob ce82dd892ac7787ab58d15460e67b8cc1ab30384. Full graph+esbuild tests not run locally because esbuild unavailable; verify new CI. See MODULE_AND_PLATFORM_BUILD_PLAN.md.
+
 - Prior M2c CI 47251339945 SUCCESS. M3a experimental Web bundler: host-only esbuild 0.25.12 exact dependency; bundleWeb uses strict M2 graph and captures the inspected source text in memory. A dedicated plugin resolves only validated importer/kind/specifier edges, no fallback, and loads the captured source; rejects CommonJS require(cc), import attributes and unexpected output imports. Single entry ESM ES2020, no splitting, linked source map, preserved legal comments, legacy decorators, no implicit polyfill, no output writes or authored-code execution by production adapter. Four tests added: actual ESM/CJS/TS/JSON/conditional exports/cycle/identity/dynamic import execution in Node VM without Node globals; decorators and cc external; negative policy/unvalidated edge; captured-source consistency. Host CI and Windows invoke actual bundle tests. Local npm registry DNS unavailable, esbuild not installed, tests not run locally; new CI required. See MODULE_AND_PLATFORM_BUILD_PLAN.md.
 
 - Prior M2a/M2b CI 47161762009 SUCCESS. M2c Web portability baseline: opt-in buildPortableModuleGraph uses graph's same-read inspectModule hook. Conservative AST policy rejects direct Node global value references (process, Buffer, global, __dirname/__filename, setImmediate/clearImmediate), explicit global-object members, require aliases/property/optional calls, module references except module.exports, eval/Function and import.meta.resolve. Static require/module.exports remain candidates; graph rejects computed specifiers. Project assets/editor (case-insensitive) and .editor-only directories are rejected. Resolver explicitly diagnoses .node specifiers and tests backslash/NUL validation. Graph resolution/policy errors carry target and first-discovered entry-to-importer chain; JSON matching case-insensitive. Four actual local Node22.16.0/TS5.8.3 tests PASS; host npm test extended. New CI pending; see MODULE_AND_PLATFORM_BUILD_PLAN.md.
@@ -190,6 +192,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-04 — M3b.1 opt-in checked bundle, standalone TS smoke PASS, full CI pending; no Build activation/tag.
 
 - 2026-12-04 — M3a experimental graph-backed esbuild adapter and execution tests; local install blocked, CI pending, no tag.
 
