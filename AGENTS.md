@@ -140,3 +140,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M3b.2: use opt-in bundlePreparedWeb for whole-line conditional directives before graph/checker/bundle. EDITOR false, BUILD/WEB true, explicit DEBUG/PREVIEW. Do not preprocess third-party packages/declarations or mutate authored files. Do not claim runtime if(EDITOR) stripping or generic lowering yet. Run module-preparation and actual test:bundle CI.
 
 - M3b.3a: use symbol-aware lowering only with checked Program and semantic persistent IDs. Do not enable output until generated registration, post-transform checking/graph and source maps are integrated. No text-based interface name matching. Run component-query.test.cjs and verify full CI; fixture is not engine acceptance.
+
+- M3c.1: generate interface registry only from fresh strict metadata and lowering required IDs. Do not auto-register or silently activate until class imports, bootstrap and post-transform graph/check are integrated. Run interface-registry and bindings tests. VM with mocked cc is not native acceptance.

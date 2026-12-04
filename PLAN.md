@@ -207,3 +207,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04 M3b.2: conditional source overlay, strict nested grammar, 4 local tests PASS; new bundle execution CI pending. Prior M3b.1 CI accepted. ComponentQuery lowering and generated bootstrap next.
 
 - 2026-12-04 M3b.3a: standalone compiler-aware query lowering, three local fixture tests PASS; repository CI pending. Prior conditional CI accepted. Registry/bootstrap integration next.
+
+- 2026-12-04 M3c.1: standalone deterministic persistent-ID registry, 3 local tests PASS; analyzer integration CI pending. Prior ComponentQuery CI accepted. Bootstrap next.

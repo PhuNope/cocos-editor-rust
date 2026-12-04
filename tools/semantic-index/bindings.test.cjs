@@ -141,3 +141,22 @@ test('input observer rejects a changed read or missing resolution probe before c
     repeated.sys.readFile('source.ts');source='c';repeated.sys.readFile('source.ts');
     assert.throws(()=>repeated.finish({}),/inputs changed/);
 });
+
+test('strict semantic analyzer feeds persistent component registry with inherited interface identity',t=>{
+    const {generateInterfaceRegistry}=require('./interface-registry.cjs');
+    const f=fixture(t);
+    fs.writeFileSync(f.game,f.source+[
+        '',
+        "@ccclass('CombatBase') export abstract class CombatBase extends Component implements IAttack { abstract attack():void; }",
+        "@ccclass('CombatChild') export class CombatChild extends CombatBase { attack(){} }",
+        'export interface IUnused { unused():void; }',
+        '',
+    ].join('\n'));
+    const index=analyze(ts,f.config,{}, {bindings:true});
+    const attack=index.ids['assets/game.ts#IAttack'], unused=index.ids['assets/game.ts#IUnused'];
+    const result=generateInterfaceRegistry(index,[attack,unused]);
+    assert.deepEqual(result.implementations[attack],['CombatBase','CombatChild']);
+    assert.deepEqual(result.implementations[unused],[]);
+    assert.deepEqual(result.componentModules,['assets/game.ts']);
+    assert.deepEqual(generateInterfaceRegistry(analyze(ts,f.config,index.ids,{bindings:true}),[attack,unused]),result);
+});
