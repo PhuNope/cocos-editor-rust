@@ -154,3 +154,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M3c.3a: use bundleAnalyzedWeb for fresh strict metadata from explicit asset entries; keep previous IDs, recheck observed input reads before returning bundle, never claim a cache or full filesystem transaction. Run target-analysis and bundle execution tests; require CI before acceptance.
 
 - M3c.3b.1: cache only accepted-ID results, replay physical input observations on every hit, invalidate on mismatch/error, never serve stale result after failure. Use fixed compiler adapters per cache instance; run build-cache and actual bundle tests. No ID writes or Rust activation yet.
+
+- M3c.3b.2a: require successful child exit and independently validate fixed manifest artifacts before accepting staging; never publish proposed IDs directly from Node. Keep stage private and outside project; discard failed/partial stage. Run build-stage and child-process bundle tests. Rust consumer/ID persistence still pending.

@@ -148,7 +148,7 @@ async function compileAnalyzedWeb(ts, esbuild, root, entries, previous, options,
     observeToolInputs(observer, root, require.resolve('typescript'));
     for (const name of ['target-analysis.cjs','module-bundler.cjs','module-resolver.cjs','module-graph.cjs',
         'module-capabilities.cjs','module-typecheck.cjs','module-preparation.cjs','component-query.cjs',
-        'interface-registry.cjs','runtime-bootstrap.cjs','virtual-modules.cjs','generated-pipeline.cjs','build-cache.cjs'])
+        'interface-registry.cjs','runtime-bootstrap.cjs','virtual-modules.cjs','generated-pipeline.cjs','build-cache.cjs','build-stage.cjs'])
         observer.observeFile(path.join(__dirname,name));
     const target = analyzeWebTarget(ts,root,entries,previous,options,observer.sys);
     const result = await bundleGeneratedWeb(ts,esbuild,target.root,target.index,
@@ -172,4 +172,4 @@ function createAnalyzedWebCache(ts, esbuild, root, system = ts.sys) {
         compileAnalyzedWeb(ts,esbuild,root,entries,previous,options,system));
 }
 
-module.exports = { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb, bundleAnalyzedWeb, createAnalyzedWebCache };
+module.exports = { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb, bundleAnalyzedWeb, createAnalyzedWebCache, compileAnalyzedWeb };

@@ -293,3 +293,39 @@ test('analyzed Web cache replays real input observations and avoids recompiling 
     assert.equal(calls,4);
     assert.ok(!fs.existsSync(path.join(root,'temp')));
 });
+
+test('staged Web CLI runs in a child process and preserves persistent IDs between builds',t=>{
+    const {spawnSync}=require('node:child_process');
+    const {createHash}=require('node:crypto');
+    const os=require('node:os');
+    const root=fixture(t,{
+        'assets/main.ts': "import {mark} from 'cc'; mark(); export interface IMarker {}",
+        'types/cc.d.ts': "declare module 'cc' { export function mark():void; export function registerInterfaces(map:Record<string,string[]>):void; export type ManagedFields=Record<string,unknown>; export interface ManagedClassBinding { classId:string; } export interface ExternalReferenceOptions { scope:string; } export class ManagedGraphCodec { constructor(bindings:readonly ManagedClassBinding[], external?:ExternalReferenceOptions); } }",
+    });
+    const base=fs.mkdtempSync(path.join(os.tmpdir(),'cocos-cli-stage-'));
+    t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+    const requestFile=path.join(base,'request.json');
+    const request={version:1,target:'web',projectRoot:root,entries:['assets/main.ts'],previousIds:{},options:{declarations:['types/cc.d.ts']}};
+    const run=(name)=>{
+        const stage=path.join(base,name);fs.mkdirSync(stage);
+        fs.writeFileSync(requestFile,JSON.stringify(request));
+        const raw=fs.readFileSync(requestFile);
+        const child=spawnSync(process.execPath,[path.join(__dirname,'build-stage.cjs'),requestFile,stage],{encoding:'utf8',timeout:60000});
+        assert.deepEqual(fs.readFileSync(requestFile),raw);
+        return {child,stage,raw};
+    };
+    const sha=data=>createHash('sha256').update(data).digest('hex');
+    const first=run('first');assert.equal(first.child.status,0,first.child.stderr);
+    const manifest=JSON.parse(fs.readFileSync(path.join(first.stage,'manifest.json'),'utf8'));
+    assert.equal(manifest.requestSha256,sha(first.raw));assert.equal(manifest.artifacts.length,5);
+    for(const item of manifest.artifacts){const bytes=fs.readFileSync(path.join(first.stage,item.name));assert.equal(bytes.length,item.bytes);assert.equal(sha(bytes),item.sha256);}
+    request.previousIds=JSON.parse(fs.readFileSync(path.join(first.stage,'ids.json'),'utf8'));
+    assert.match(request.previousIds['assets/main.ts#IMarker'],/^if_/);
+    const second=run('second');assert.equal(second.child.status,0,second.child.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(second.stage,'ids.json'),'utf8')),request.previousIds);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(second.stage,'manifest.json'),'utf8')).fingerprint,manifest.fingerprint);
+    fs.appendFileSync(path.join(root,'assets/main.ts'),'\nconst invalid: number = "wrong";');
+    const failed=run('failed');assert.notEqual(failed.child.status,0);assert.match(failed.child.stderr,/Web typecheck failed/);
+    assert.deepEqual(fs.readdirSync(failed.stage),[]);
+    assert.ok(!fs.existsSync(path.join(root,'temp')));
+});

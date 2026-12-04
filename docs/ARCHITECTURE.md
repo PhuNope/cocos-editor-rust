@@ -172,3 +172,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M3c.3a `target-analysis.cjs` owns explicit Web target graph/checker/index composition; `indexCheckedProgram` reuses semantic projection, `bundleAnalyzedWeb` observes physical inputs across analysis and bundling. Host owns ID persistence and publication. No cache or Rust port yet.
 
 - M3c.3b.1 `build-cache.cjs` owns standalone single-result cache policy; `createAnalyzedWebCache` supplies observed-input revalidation from compiler adapter. Host owns lifetime, ID persistence and staged publication. No persistent cache or native activation.
+
+- M3c.3b.2a `build-stage.cjs` owns versioned request/staged artifact protocol; manifest written last after revalidation. Rust host owns process lifetime, stage validation, persistent ID transaction and publication. Stage outside project, no direct source or ID writes.
