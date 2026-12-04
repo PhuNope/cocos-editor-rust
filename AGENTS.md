@@ -156,3 +156,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M3c.3b.1: cache only accepted-ID results, replay physical input observations on every hit, invalidate on mismatch/error, never serve stale result after failure. Use fixed compiler adapters per cache instance; run build-cache and actual bundle tests. No ID writes or Rust activation yet.
 
 - M3c.3b.2a: require successful child exit and independently validate fixed manifest artifacts before accepting staging; never publish proposed IDs directly from Node. Keep stage private and outside project; discard failed/partial stage. Run build-stage and child-process bundle tests. Rust consumer/ID persistence still pending.
+
+- M3c.3b.2b: call verify_web_compilation only after trusted successful child exit, pass original request bytes, publish verified in-memory artifacts (never reopen stage paths), keep IDs proposed until host transaction. Run locked Rust tests including actual_node_stage_consumer. Pin sha2, no manual crypto. CI pending.

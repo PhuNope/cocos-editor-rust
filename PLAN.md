@@ -223,3 +223,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04 M3c.3b.1: single-result in-memory Web cache with accepted-ID keys and observed-input replay; 3 local policy tests PASS, real bundle CI pending. Prior analyzed Web CI accepted. Staged host CLI and ID persistence next.
 
 - 2026-12-04 — M3c.3b.2a staged compilation CLI and manifest hashes; 3 local policy tests PASS, actual child-process CI pending. Previous cache CI accepted. Rust manifest consumer/ID persistence next.
+
+- 2026-12-04 — M3c.3b.2b Rust manifest verifier, 3 unit tests and actual Node-stage contract test added; CI pending, local Rust unavailable. Prior CLI CI accepted. Process adapter, ID persistence and publication next.

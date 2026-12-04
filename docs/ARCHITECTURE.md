@@ -174,3 +174,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M3c.3b.1 `build-cache.cjs` owns standalone single-result cache policy; `createAnalyzedWebCache` supplies observed-input revalidation from compiler adapter. Host owns lifetime, ID persistence and staged publication. No persistent cache or native activation.
 
 - M3c.3b.2a `build-stage.cjs` owns versioned request/staged artifact protocol; manifest written last after revalidation. Rust host owns process lifetime, stage validation, persistent ID transaction and publication. Stage outside project, no direct source or ID writes.
+
+- M3c.3b.2b infrastructure/web_compilation.rs owns staged Web wire protocol and independent artifact validation; domain SemanticIndex owns metadata invariants. No worker/UI activation; process and publication ownership remain host-side.
