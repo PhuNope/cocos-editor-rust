@@ -69,3 +69,15 @@ test('rejects authored runtime imports of generated bootstrap and invalid genera
     write('assets/enemy.ts',source);
     assert.throws(()=>prepareGeneratedWeb(ts,root,index,bindings+'\nconst n: number = "wrong";',{declarations:['types/cc.d.ts']}),/Web typecheck failed:.*TS2322/s);
 });
+
+test('canonical project alias still lowers authored class and interface queries',t=>{
+    const {root,index}=fixture(t);
+    const parent=fs.mkdtempSync(path.join(os.tmpdir(),'cocos-alias-'));
+    const alias=path.join(parent,'project');
+    t.after(()=>{if(fs.existsSync(alias)) fs.unlinkSync(alias);fs.rmSync(parent,{recursive:true,force:true});});
+    fs.symlinkSync(root,alias,process.platform==='win32'?'junction':'dir');
+    const result=prepareGeneratedWeb(ts,alias,index,bindings,{declarations:['types/cc.d.ts']});
+    assert.deepEqual(result.lowering,{classQueries:1,interfaceQueries:1,requiredInterfaceIds:[A]});
+    assert.match(result.sources.get('assets/enemy.ts'),/getComponent<Enemy>\(Enemy\)/);
+    assert.ok(result.sources.get('assets/enemy.ts').includes(A));
+});

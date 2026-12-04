@@ -11,14 +11,16 @@ const ID = /^if_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // Standalone lowering over an already checked Program. No registry activation,
 // source writes or bundler integration until generated bootstrap is available.
-function lowerComponentQueries(ts, program, root, interfaceIds = {}) {
+function lowerComponentQueries(ts, program, root, interfaceIds = {}, system = ts.sys) {
     if (!interfaceIds || typeof interfaceIds !== 'object' || Array.isArray(interfaceIds)) throw Error('Invalid interface ID mapping');
     const tokens = Object.values(interfaceIds);
     if (tokens.some(token => typeof token !== 'string' || !ID.test(token)) || new Set(tokens).size !== tokens.length) throw Error('Invalid or duplicate persistent interface ID');
     const checker = program.getTypeChecker();
     const engine = resolveEngineSymbols(ts, program, checker);
     const unalias = s => s && s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s;
-    const relative = f => path.relative(path.resolve(root), path.resolve(f)).split(path.sep).join('/');
+    const canonical = file => path.resolve(system.realpath ? system.realpath(path.resolve(file)) : file);
+    root = canonical(root);
+    const relative = f => path.relative(root, canonical(f)).split(path.sep).join('/');
     const authored = f => {
         const id = relative(f.fileName);
         return !f.isDeclarationFile && id.startsWith('assets/') && !id.split('/').includes('node_modules');

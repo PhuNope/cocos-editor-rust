@@ -61,6 +61,13 @@ function createCheckedWebProgram(ts, root, graph, sources, declarations = [], sy
     });
     const roots = [...new Set([...graph.modules.map(m => path.join(root, m.id)), ...declarationRoots])];
     const program = ts.createProgram(roots, options, host);
+    // Do not silently skip a graph module because the compiler normalized its
+    // path differently (e.g. Windows junction/short path aliases).
+    const programIds = new Set(program.getSourceFiles().map(f => key(f.fileName)));
+    const fold = id => system.useCaseSensitiveFileNames === false ? id.toLowerCase() : id;
+    const normalized = new Set([...programIds].map(fold));
+    for (const module of graph.modules)
+        if (!normalized.has(fold(module.id))) throw Error('Checked Program omitted graph module: ' + module.id);
     const errors = ts.getPreEmitDiagnostics(program).filter(d => d.category === ts.DiagnosticCategory.Error);
     if (errors.length) throw Error('Web typecheck failed:\n' + ts.formatDiagnostics(errors, {
         getCurrentDirectory: () => root, getCanonicalFileName: file => file, getNewLine: () => '\n',

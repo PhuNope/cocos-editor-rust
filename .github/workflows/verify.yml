@@ -56,6 +56,9 @@ jobs:
       - name: Install pinned host compiler
         working-directory: tools/semantic-index
         run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Check generated pipeline and canonical path aliases on Windows
+        working-directory: tools/semantic-index
+        run: node --test component-query.test.cjs generated-pipeline.test.cjs
       - name: Execute experimental Web module bundles
         working-directory: tools/semantic-index
         run: npm run test:bundle

@@ -164,3 +164,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M3c.2a `runtime-bootstrap.cjs` owns pure bootstrap source generation and explicit asynchronous readiness; interface registry and managed bindings stay separate producers. Host owns engine/scene lifetime and supplies external reference resolver. No activation in Rust/UI yet.
 
 - M3c.2b `virtual-modules.cjs` owns explicit source overlay, `generated-pipeline.cjs` composes checked pre/post-transform graphs, and `module-bundler.cjs` consumes final graph/snapshot. No Rust/UI activation; caller owns fresh strict metadata. See module roadmap.
+
+- M3c.2b path identity: canonicalize project and source IDs consistently across graph, checked Program and query lowering; assert graph membership in compiler Program. Windows alias regression acceptance pending.
