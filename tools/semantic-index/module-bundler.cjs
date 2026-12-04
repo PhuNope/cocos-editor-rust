@@ -1,0 +1,102 @@
+'use strict';
+const path = require('node:path');
+const { buildPortableModuleGraph } = require('./module-capabilities.cjs');
+
+const ESBUILD_VERSION = '0.25.12';
+const NAMESPACE = 'cocos-project';
+const OUTPUT_LIMIT = 32 * 1024 * 1024;
+const IMPORT_KINDS = Object.freeze({
+    import: 'import-statement', 're-export': 'import-statement',
+    require: 'require-call', 'dynamic-import': 'dynamic-import',
+});
+const keyFor = (kind, specifier) => JSON.stringify([kind, specifier]);
+
+function loaderFor(id) {
+    const ext = path.extname(id).toLowerCase();
+    if (ext === '.json') return 'json';
+    if (['.ts', '.mts', '.cts'].includes(ext)) return 'ts';
+    if (['.js', '.mjs', '.cjs'].includes(ext)) return 'js';
+    throw Error('Unsupported bundle loader: ' + id);
+}
+
+// No fallback to esbuild's package resolver: every edge must have passed the
+// same candidate graph and policy. Load the inspected source, not a second disk read.
+function graphPlugin(graph, sources) {
+    const modules = new Map();
+    for (const module of graph.modules) {
+        const edges = new Map();
+        for (const edge of module.edges) {
+            if (edge.kind === 'require' && edge.resolution.kind === 'engine-external')
+                throw Error(module.id + ':' + edge.line + ': CommonJS require("cc") is unsupported; use an ESM import');
+            edges.set(keyFor(IMPORT_KINDS[edge.kind], edge.specifier), edge.resolution);
+        }
+        modules.set(module.id, edges);
+    }
+    return {
+        name: 'cocos-validated-graph',
+        setup(build) {
+            build.onResolve({ filter: /.*/ }, args => {
+                if (args.kind === 'entry-point') return { path: graph.entries[0], namespace: NAMESPACE };
+                if (args.namespace !== NAMESPACE || Object.keys(args.with || {}).length)
+                    throw Error('Unsupported bundle resolution context: ' + args.path);
+                const resolution = modules.get(args.importer)?.get(keyFor(args.kind, args.path));
+                if (!resolution)
+                    throw Error('Bundler requested an unvalidated edge: ' + args.importer + ' -> ' + args.path + ' (' + args.kind + ')');
+                if (resolution.kind === 'engine-external')
+                    return { path: resolution.specifier, external: true };
+                return { path: resolution.runtime, namespace: NAMESPACE };
+            });
+            build.onLoad({ filter: /.*/, namespace: NAMESPACE }, args => {
+                if (!sources.has(args.path)) throw Error('Bundler requested an unvalidated source: ' + args.path);
+                return { contents: sources.get(args.path), loader: loaderFor(args.path) };
+            });
+        },
+    };
+}
+
+// This experimental host API accepts one explicit entry. It does not execute
+// authored code, write files, discover game entry points, or install packages.
+async function bundleWeb(ts, esbuild, root, entry, system = ts.sys) {
+    if (esbuild.version !== ESBUILD_VERSION) throw Error('Expected esbuild ' + ESBUILD_VERSION);
+    const sources = new Map();
+    const graph = buildPortableModuleGraph(ts, root, 'web', [entry], system, {
+        inspectModule({ id, source }) { sources.set(id, source); },
+    });
+    const plugin = graphPlugin(graph, sources);
+    const result = await esbuild.build({
+        absWorkingDir: path.resolve(root),
+        entryPoints: [graph.entries[0]],
+        outfile: 'bundle.mjs',
+        bundle: true, write: false, platform: 'browser', format: 'esm',
+        target: 'es2020', splitting: false, treeShaking: false, minify: false,
+        sourcemap: 'linked', sourcesContent: true, metafile: true, legalComments: 'eof',
+        tsconfigRaw: { compilerOptions: { experimentalDecorators: true, useDefineForClassFields: false, verbatimModuleSyntax: true } },
+        logLevel: 'silent', plugins: [plugin],
+    });
+    // Do not ship a bundle with an unsupported/dropped import warning.
+    if (result.warnings.length) throw Error('Bundle warnings: ' + result.warnings.map(w => w.text).join('; '));
+    const output = new Map();
+    let size = 0;
+    for (const file of result.outputFiles) {
+        const name = path.basename(file.path);
+        if (!['bundle.mjs', 'bundle.mjs.map'].includes(name) || output.has(name))
+            throw Error('Unexpected bundle artifact: ' + name);
+        size += file.contents.byteLength;
+        if (size > OUTPUT_LIMIT) throw Error('Bundle output size limit exceeded');
+        output.set(name, file.text);
+    }
+    if (output.size !== 2) throw Error('Expected ESM bundle and source map');
+    const externalImports = new Set();
+    for (const file of Object.values(result.metafile.outputs)) for (const imp of file.imports) {
+        if (!imp.external || imp.path !== 'cc' || imp.kind === 'require-call')
+            throw Error('Unexpected output import: ' + imp.path + ' (' + imp.kind + ')');
+        externalImports.add(imp.path);
+    }
+    return {
+        version: 1, target: 'web', format: 'esm', esbuild: ESBUILD_VERSION, graph,
+        code: output.get('bundle.mjs'), sourceMap: output.get('bundle.mjs.map'),
+        externalImports: [...externalImports].sort(),
+    };
+}
+
+module.exports = { bundleWeb };

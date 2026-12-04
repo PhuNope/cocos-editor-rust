@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Prior M2c CI 47251339945 SUCCESS. M3a experimental Web bundler: host-only esbuild 0.25.12 exact dependency; bundleWeb uses strict M2 graph and captures the inspected source text in memory. A dedicated plugin resolves only validated importer/kind/specifier edges, no fallback, and loads the captured source; rejects CommonJS require(cc), import attributes and unexpected output imports. Single entry ESM ES2020, no splitting, linked source map, preserved legal comments, legacy decorators, no implicit polyfill, no output writes or authored-code execution by production adapter. Four tests added: actual ESM/CJS/TS/JSON/conditional exports/cycle/identity/dynamic import execution in Node VM without Node globals; decorators and cc external; negative policy/unvalidated edge; captured-source consistency. Host CI and Windows invoke actual bundle tests. Local npm registry DNS unavailable, esbuild not installed, tests not run locally; new CI required. See MODULE_AND_PLATFORM_BUILD_PLAN.md.
+
 - Prior M2a/M2b CI 47161762009 SUCCESS. M2c Web portability baseline: opt-in buildPortableModuleGraph uses graph's same-read inspectModule hook. Conservative AST policy rejects direct Node global value references (process, Buffer, global, __dirname/__filename, setImmediate/clearImmediate), explicit global-object members, require aliases/property/optional calls, module references except module.exports, eval/Function and import.meta.resolve. Static require/module.exports remain candidates; graph rejects computed specifiers. Project assets/editor (case-insensitive) and .editor-only directories are rejected. Resolver explicitly diagnoses .node specifiers and tests backslash/NUL validation. Graph resolution/policy errors carry target and first-discovered entry-to-importer chain; JSON matching case-insensitive. Four actual local Node22.16.0/TS5.8.3 tests PASS; host npm test extended. New CI pending; see MODULE_AND_PLATFORM_BUILD_PLAN.md.
 
 - M2b AST graph baseline: explicit runtime entry list, iterative traversal of local and transitive npm files through M2a resolver, source-positioned import/re-export/require/import-equals/literal dynamic import edges; explicit type-only declarations skipped, JSON validated, cc external, canonical module identity, deterministic graph v1 and iterative SCC including self loops. Computed dependencies, malformed syntax/JSON and unresolved reachable candidates fail with diagnostics. Limits 2048 modules, 16384 edges, 32 MiB decoded source text. Four local Node 22.16.0 / TS5.8.3 tests passed; host CI npm test extended. Standalone API, no Build activation. Prior M2a host CI succeeded, full matrix pending at check. See MODULE_AND_PLATFORM_BUILD_PLAN.md.
@@ -188,6 +190,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-04 — M3a experimental graph-backed esbuild adapter and execution tests; local install blocked, CI pending, no tag.
 
 - 2026-12-04 — M2c opt-in Web portability validation, 4 local tests PASS, no Build activation/tag.
 

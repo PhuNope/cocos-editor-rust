@@ -56,6 +56,9 @@ jobs:
       - name: Install pinned host compiler
         working-directory: tools/semantic-index
         run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Execute experimental Web module bundles
+        working-directory: tools/semantic-index
+        run: npm run test:bundle
       - name: Produce strict semantic metadata from authored TS
         shell: pwsh
         run: |

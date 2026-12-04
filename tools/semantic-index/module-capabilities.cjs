@@ -67,10 +67,11 @@ function validateAssetPath({ id, root, system }) {
     }
 }
 
-function buildPortableModuleGraph(ts, root, target, entries, system = ts.sys) {
+function buildPortableModuleGraph(ts, root, target, entries, system = ts.sys, { inspectModule } = {}) {
     return buildModuleGraph(ts, root, target, entries, system, { inspectModule(module) {
         validateAssetPath(module);
         validateWebSource(ts, module.id, module.source);
+        if (inspectModule) inspectModule(module);
     } });
 }
 module.exports = { validateWebSource, buildPortableModuleGraph };

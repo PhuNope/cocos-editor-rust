@@ -150,3 +150,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - `tools/semantic-index/module-graph.cjs` separates AST edge extraction, graph traversal and SCC analysis; uses M2a resolver. Explicit entries only, no source execution. Versioned graph is a candidate host artifact, not an application port or runtime loader.
 
 - M2c `module-capabilities.cjs` applies optional policy via graph's same-source inspection hook; graph identity/edges unchanged. No UI/Rust domain policy or runtime loader. See module roadmap.
+
+- M3a `tools/semantic-index/module-bundler.cjs` consumes strict graph + in-memory source capture and wraps pinned esbuild through an explicit no-fallback plugin. Host-only API returns ESM/source map and graph, no Rust port or game runtime integration. See module roadmap.

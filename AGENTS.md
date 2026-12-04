@@ -132,3 +132,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M2b: use AST graph with explicit entries and pinned resolver; preserve edge locations and canonical identity, distinguish SCC from execution order. Run module-graph tests. Syntactic graph is not a security allowlist or emitted-code proof; no Build activation until capability/transform/bundler parity.
 
 - M2c: use buildPortableModuleGraph for strict Web candidate diagnostics, keep discovery separate. No implicit polyfills or blanket node_modules scan. Policy syntactic/conservative, not security allowlist. Run module-capabilities tests. Require M3 bundler execution/parity before Build activation.
+
+- M3a: use graph-backed bundleWeb for experimental Web candidates; never silently fall back to esbuild resolver, reread validated sources or execute project modules in production. Pin host esbuild, keep Node host-only. Run npm run test:bundle (VM fixture execution) and check Windows/Linux CI. No typechecking, generated registry or Build activation yet.
