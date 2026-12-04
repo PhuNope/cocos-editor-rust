@@ -16,3 +16,6 @@ pub mod semantic_metadata;
 pub mod semantic_generator;
 
 pub mod web_compilation;
+
+mod host_process;
+pub mod web_compiler;

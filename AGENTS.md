@@ -158,3 +158,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M3c.3b.2a: require successful child exit and independently validate fixed manifest artifacts before accepting staging; never publish proposed IDs directly from Node. Keep stage private and outside project; discard failed/partial stage. Run build-stage and child-process bundle tests. Rust consumer/ID persistence still pending.
 
 - M3c.3b.2b: call verify_web_compilation only after trusted successful child exit, pass original request bytes, publish verified in-memory artifacts (never reopen stage paths), keep IDs proposed until host transaction. Run locked Rust tests including actual_node_stage_consumer. Pin sha2, no manual crypto. CI pending.
+
+- M3c.3b.2c: use same .semantic-generation.lock for old/new semantic hosts. Keep PendingWebCompilation alive through publication, explicitly accept IDs only after validation, never roll back reserved identities automatically. Do not claim process-tree kill or atomic ID+output publication. Run actual_web_compiler tests; require CI.

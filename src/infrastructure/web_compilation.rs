@@ -88,7 +88,7 @@ fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8], label: &str) -> Result<T,
     serde_json::from_slice(bytes).map_err(|e| format!("{label}: {e}"))
 }
 
-fn read_plain(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+pub(super) fn read_plain(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !meta.file_type().is_file() || meta.len() > limit {
         return Err(format!("Invalid or oversized artifact: {}", path.display()));
@@ -106,7 +106,7 @@ fn valid_asset_entry(value: &str) -> bool {
         && value.split('/').all(|part| !matches!(part, "" | "." | ".." | "node_modules") && !part.eq_ignore_ascii_case("editor"))
 }
 
-fn validate_request(request: &WebCompileRequest) -> Result<(), String> {
+pub(super) fn validate_request(request: &WebCompileRequest) -> Result<(), String> {
     let valid_list = |values: &[String]| values.len() <= 256 && values.iter().all(|s| !s.is_empty());
     if request.version != 1 || request.target != "web" || !request.project_root.is_absolute()
         || request.entries.is_empty() || request.entries.len() > 2048
