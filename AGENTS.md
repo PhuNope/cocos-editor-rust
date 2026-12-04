@@ -152,3 +152,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - CI 47288776284 still failed Windows virtual reads (lowering report succeeded); test both canonical and alias path reads and missing generated parents. Preserve canonical insertion checks, run virtual-modules tests on both platforms, require Windows CI acceptance before M3c.3.
 
 - M3c.3a: use bundleAnalyzedWeb for fresh strict metadata from explicit asset entries; keep previous IDs, recheck observed input reads before returning bundle, never claim a cache or full filesystem transaction. Run target-analysis and bundle execution tests; require CI before acceptance.
+
+- M3c.3b.1: cache only accepted-ID results, replay physical input observations on every hit, invalidate on mismatch/error, never serve stale result after failure. Use fixed compiler adapters per cache instance; run build-cache and actual bundle tests. No ID writes or Rust activation yet.

@@ -7,6 +7,7 @@ const { prepareGeneratedWeb } = require('./generated-pipeline.cjs');
 const { generateBindings } = require('./generate.cjs');
 const { analyzeWebTarget } = require('./target-analysis.cjs');
 const { observeInputs, observeToolInputs } = require('./fingerprint.cjs');
+const { createBuildCache } = require('./build-cache.cjs');
 
 const ESBUILD_VERSION = '0.25.12';
 const NAMESPACE = 'cocos-project';
@@ -140,22 +141,35 @@ async function bundleGeneratedWeb(ts, esbuild, root, index, options = {}, system
 
 // Generate metadata and bundle from the same observed physical inputs. No
 // persistence: the host owns publication and the returned persistent IDs.
-async function bundleAnalyzedWeb(ts, esbuild, root, entries, previous = {}, options = {}, system = ts.sys) {
+async function compileAnalyzedWeb(ts, esbuild, root, entries, previous, options, system) {
     if (esbuild.version !== ESBUILD_VERSION) throw Error('Expected esbuild ' + ESBUILD_VERSION);
     const observer = observeInputs(ts, system);
     root = path.resolve(observer.sys.realpath ? observer.sys.realpath(path.resolve(root)) : root);
     observeToolInputs(observer, root, require.resolve('typescript'));
     for (const name of ['target-analysis.cjs','module-bundler.cjs','module-resolver.cjs','module-graph.cjs',
         'module-capabilities.cjs','module-typecheck.cjs','module-preparation.cjs','component-query.cjs',
-        'interface-registry.cjs','runtime-bootstrap.cjs','virtual-modules.cjs','generated-pipeline.cjs'])
+        'interface-registry.cjs','runtime-bootstrap.cjs','virtual-modules.cjs','generated-pipeline.cjs','build-cache.cjs'])
         observer.observeFile(path.join(__dirname,name));
     const target = analyzeWebTarget(ts,root,entries,previous,options,observer.sys);
     const result = await bundleGeneratedWeb(ts,esbuild,target.root,target.index,
         { ...options, entryModules:target.entries },observer.sys);
-    const fingerprint = observer.finish({profile:'web-generated-v1',esbuild:esbuild.version,
+    const extra = structuredClone({profile:'web-generated-v1',esbuild:esbuild.version,
         entries:target.entries,defines:target.preparation.defines,declarations:options.declarations ?? [],
         index:target.index});
-    return { ...result, index:target.index, fingerprint, entries:target.entries };
+    const revalidate = () => observer.finish(extra);
+    const fingerprint = revalidate();
+    return { result:{ ...result, index:target.index, fingerprint, entries:target.entries }, revalidate };
 }
 
-module.exports = { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb, bundleAnalyzedWeb };
+async function bundleAnalyzedWeb(ts, esbuild, root, entries, previous = {}, options = {}, system = ts.sys) {
+    return (await compileAnalyzedWeb(ts,esbuild,root,entries,previous,options,system)).result;
+}
+
+// Cache lifetime belongs to a single project and fixed host compiler adapters.
+function createAnalyzedWebCache(ts, esbuild, root, system = ts.sys) {
+    root = path.resolve(root);
+    return createBuildCache((entries,previous,options) =>
+        compileAnalyzedWeb(ts,esbuild,root,entries,previous,options,system));
+}
+
+module.exports = { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb, bundleAnalyzedWeb, createAnalyzedWebCache };

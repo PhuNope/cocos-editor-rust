@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const esbuild = require('esbuild');
-const { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb, bundleAnalyzedWeb } = require('./module-bundler.cjs');
+const { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb, bundleAnalyzedWeb, createAnalyzedWebCache } = require('./module-bundler.cjs');
 
 function fixture(t, files) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cocos-bundle-'));
@@ -263,4 +263,33 @@ test('analyzed bundle generates target metadata, loads explicit entry and detect
         return esbuild.build(opts);
     }};
     await assert.rejects(bundleAnalyzedWeb(ts,changing,root,['assets/main.ts'],first.index.ids,options),/inputs changed/);
+});
+
+test('analyzed Web cache replays real input observations and avoids recompiling unchanged bundles',async t=>{
+    const root=fixture(t,{
+        'assets/main.ts': "import {mark} from 'cc'; mark(); export interface IMarker {}",
+        'types/cc.d.ts': "declare module 'cc' { export function mark():void; export function registerInterfaces(map:Record<string,string[]>):void; export type ManagedFields=Record<string,unknown>; export interface ManagedClassBinding { classId:string; } export interface ExternalReferenceOptions { scope:string; } export class ManagedGraphCodec { constructor(bindings:readonly ManagedClassBinding[], external?:ExternalReferenceOptions); } }",
+    });
+    const entries=['assets/main.ts'],options={declarations:['types/cc.d.ts']};
+    let calls=0;
+    const counted={version:esbuild.version,async build(opts){++calls;return esbuild.build(opts);}};
+    const cache=createAnalyzedWebCache(ts,counted,root);
+    const first=await cache.build(entries,{},options),ids=structuredClone(first.index.ids);
+    assert.equal(first.cache.status,'miss');
+    first.index.ids['bad']='changed by caller';
+    const hit=await cache.build(entries,ids,options);
+    assert.equal(hit.cache.status,'hit');assert.equal(calls,1);assert.equal(hit.code,first.code);
+    assert.deepEqual(hit.index.ids,ids);
+    fs.appendFileSync(path.join(root,'types/cc.d.ts'),'\n// declaration edited');
+    const changed=await cache.build(entries,ids,options);
+    assert.equal(changed.cache.status,'miss');assert.equal(calls,2);assert.notEqual(changed.fingerprint,hit.fingerprint);
+    fs.writeFileSync(path.join(root,'package-lock.json'),'{"lockfileVersion":3}');
+    const lockChanged=await cache.build(entries,ids,options);
+    assert.equal(lockChanged.cache.status,'miss');assert.equal(calls,3);assert.notEqual(lockChanged.fingerprint,changed.fingerprint);
+    const debug=await cache.build(entries,ids,{...options,defines:['DEBUG']});
+    assert.equal(debug.cache.status,'miss');assert.equal(calls,4);assert.notEqual(debug.fingerprint,lockChanged.fingerprint);
+    fs.appendFileSync(path.join(root,'assets/main.ts'),'\nconst invalid: number = "error";');
+    await assert.rejects(cache.build(entries,ids,{...options,defines:['DEBUG']}),/Web typecheck failed/);
+    assert.equal(calls,4);
+    assert.ok(!fs.existsSync(path.join(root,'temp')));
 });
