@@ -82,7 +82,7 @@ function circularComponents(modules) {
     return cycles.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 }
 
-function buildModuleGraph(ts, root, target, entries, system = ts.sys) {
+function buildModuleGraph(ts, root, target, entries, system = ts.sys, { inspectModule } = {}) {
     const resolver = createModuleResolver(ts, root, target, system);
     const canonical = file => path.resolve(system.realpath ? system.realpath(file) : file);
     root = canonical(root);
@@ -97,6 +97,12 @@ function buildModuleGraph(ts, root, target, entries, system = ts.sys) {
     if (!Array.isArray(entries) || !entries.length || entries.length > LIMITS.modules || entries.some(e => typeof e !== 'string' || !e)) throw Error('Explicit runtime entry list required');
     const roots = [...new Set(entries.map(identify))].sort();
     const queue = [...roots], queued = new Set(roots), modules = [];
+    const parents = new Map();
+    function dependencyChain(id) {
+        const chain = [id];
+        while (parents.has(id)) { id = parents.get(id); chain.push(id); }
+        return chain.reverse().join(" -> ");
+    }
     let bytes = 0, edges = 0;
     for (let i = 0; i < queue.length; ++i) {
         const id = queue[i];
@@ -104,8 +110,12 @@ function buildModuleGraph(ts, root, target, entries, system = ts.sys) {
         if (source === undefined) throw Error(`Cannot read module: ${id}`);
         bytes += Buffer.byteLength(source);
         if (bytes > LIMITS.sourceBytes) throw Error('Module graph source byte limit exceeded');
+        if (inspectModule) {
+            try { inspectModule({ id, source, root, system }); }
+            catch (error) { throw Error(`${error.message} [${target}: ${dependencyChain(id)}]`); }
+        }
         let dependencies = [];
-        if (id.endsWith('.json')) {
+        if (/\.json$/i.test(id)) {
             try { JSON.parse(source); } catch { throw Error(`${id}: Invalid JSON module`); }
         } else {
             dependencies = collectEdges(ts, id, source);
@@ -120,10 +130,11 @@ function buildModuleGraph(ts, root, target, entries, system = ts.sys) {
                     edge.resolution.runtime = dep;
                     if (!queued.has(dep)) {
                         if (queue.length >= LIMITS.modules) throw Error('Module graph module limit exceeded');
+                        parents.set(dep, id);
                         queued.add(dep); queue.push(dep);
                     }
                 }
-            } catch (error) { throw Error(`${id}:${edge.line}:${edge.column}: ${error.message}`); }
+            } catch (error) { throw Error(`${id}:${edge.line}:${edge.column}: ${error.message} [${target}: ${dependencyChain(id)}]`); }
         }
         modules.push({ id, edges: dependencies });
     }

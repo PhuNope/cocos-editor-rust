@@ -23,6 +23,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Phiên này đã làm
 
+- Prior M2a/M2b CI 47161762009 SUCCESS. M2c Web portability baseline: opt-in buildPortableModuleGraph uses graph's same-read inspectModule hook. Conservative AST policy rejects direct Node global value references (process, Buffer, global, __dirname/__filename, setImmediate/clearImmediate), explicit global-object members, require aliases/property/optional calls, module references except module.exports, eval/Function and import.meta.resolve. Static require/module.exports remain candidates; graph rejects computed specifiers. Project assets/editor (case-insensitive) and .editor-only directories are rejected. Resolver explicitly diagnoses .node specifiers and tests backslash/NUL validation. Graph resolution/policy errors carry target and first-discovered entry-to-importer chain; JSON matching case-insensitive. Four actual local Node22.16.0/TS5.8.3 tests PASS; host npm test extended. New CI pending; see MODULE_AND_PLATFORM_BUILD_PLAN.md.
+
 - M2b AST graph baseline: explicit runtime entry list, iterative traversal of local and transitive npm files through M2a resolver, source-positioned import/re-export/require/import-equals/literal dynamic import edges; explicit type-only declarations skipped, JSON validated, cc external, canonical module identity, deterministic graph v1 and iterative SCC including self loops. Computed dependencies, malformed syntax/JSON and unresolved reachable candidates fail with diagnostics. Limits 2048 modules, 16384 edges, 32 MiB decoded source text. Four local Node 22.16.0 / TS5.8.3 tests passed; host CI npm test extended. Standalone API, no Build activation. Prior M2a host CI succeeded, full matrix pending at check. See MODULE_AND_PLATFORM_BUILD_PLAN.md.
 
 - Prior direct Node cancellation/shutdown CI 47152720497 SUCCESS at 38e1dd7. M2a Web resolver spike: tools/semantic-index/module-resolver.cjs exports targetOptions and createModuleResolver using pinned TS5.8.3 Bundler resolution, browser custom condition and per-edge import/require mode. Separate declaration and runtime candidates, project-relative canonical paths, local db://assets alias, JSON, exports encapsulation, nested npm resolution, cc external; reject Node builtins, missing/type-only modules, unsupported extensions/targets and out-of-project resolved paths. No module execution or install. Three actual local Node22.16.0 tests PASS using global TS5.8.3; CI npm test includes them. Standalone API only, not yet used by semantic Program or Build. New CI pending. See MODULE_AND_PLATFORM_BUILD_PLAN.md.
@@ -186,6 +188,8 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 - `refresh_nested` chỉ một lượt. Prefab không được chứa chính nó (instantiate đã từ chối).
 
 ## Log
+
+- 2026-12-04 — M2c opt-in Web portability validation, 4 local tests PASS, no Build activation/tag.
 
 - 2026-12-04 — M2b AST graph and SCC, four local tests pass; CI pending, no runtime activation/tag.
 

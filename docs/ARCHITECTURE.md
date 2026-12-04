@@ -148,3 +148,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M2a module resolution is host-only in `tools/semantic-index/module-resolver.cjs`; separate declaration/runtime candidate lookup and explicit target options. No new Rust port yet; do not treat candidates as compiled output. See module roadmap.
 
 - `tools/semantic-index/module-graph.cjs` separates AST edge extraction, graph traversal and SCC analysis; uses M2a resolver. Explicit entries only, no source execution. Versioned graph is a candidate host artifact, not an application port or runtime loader.
+
+- M2c `module-capabilities.cjs` applies optional policy via graph's same-source inspection hook; graph identity/edges unchanged. No UI/Rust domain policy or runtime loader. See module roadmap.

@@ -130,3 +130,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M2a: use pinned compiler resolver, distinguish import/require and declaration/runtime candidate, do not execute packages or enable unsupported targets. Run `module-resolver.test.cjs` via npm test. No Build/semantic integration until graph and bundler parity; see MODULE_AND_PLATFORM_BUILD_PLAN.md.
 
 - M2b: use AST graph with explicit entries and pinned resolver; preserve edge locations and canonical identity, distinguish SCC from execution order. Run module-graph tests. Syntactic graph is not a security allowlist or emitted-code proof; no Build activation until capability/transform/bundler parity.
+
+- M2c: use buildPortableModuleGraph for strict Web candidate diagnostics, keep discovery separate. No implicit polyfills or blanket node_modules scan. Policy syntactic/conservative, not security allowlist. Run module-capabilities tests. Require M3 bundler execution/parity before Build activation.

@@ -29,6 +29,7 @@ function createModuleResolver(ts, root, target, system = ts.sys) {
         const fail = message => { throw Error(`${label}: ${message}`); };
         if (!['import', 'require'].includes(kind)) fail('Unsupported resolution kind');
         if (typeof specifier !== 'string' || !specifier || specifier.includes('\\') || specifier.includes('\0')) fail('Invalid module specifier');
+        if (/\.node$/i.test(specifier)) fail('Native Node addon is not portable');
         if (specifier === 'cc') return { kind: 'engine-external', specifier };
         if (isBuiltin(specifier) || specifier.startsWith('node:')) fail('Node builtin is not portable');
         if (specifier.startsWith('db://assets/')) {

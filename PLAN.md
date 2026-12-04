@@ -197,3 +197,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04 M2a: standalone Web resolver candidate API, 3 local tests PASS. Prior cancellation/shutdown CI success 47152720497. Module graph/bundler/runtime acceptance pending.
 
 - 2026-12-04 M2b: AST graph and deterministic SCC baseline, 4 local tests PASS. Capability validation and M3 bundler next, no Build/runtime activation.
+
+- 2026-12-04 M2c: opt-in Web capability checks and dependency chain, 4 local tests PASS; prior M2a/M2b CI accepted. M3 next, full M5/runtime pending.
