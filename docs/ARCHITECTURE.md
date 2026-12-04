@@ -162,3 +162,5 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M3c.1 `interface-registry.cjs` pure semantic projection; explicit generated registration function targets existing shared/engine ComponentQuery port. No implicit imports or runtime activation; bootstrap owns load order. See module roadmap.
 
 - M3c.2a `runtime-bootstrap.cjs` owns pure bootstrap source generation and explicit asynchronous readiness; interface registry and managed bindings stay separate producers. Host owns engine/scene lifetime and supplies external reference resolver. No activation in Rust/UI yet.
+
+- M3c.2b `virtual-modules.cjs` owns explicit source overlay, `generated-pipeline.cjs` composes checked pre/post-transform graphs, and `module-bundler.cjs` consumes final graph/snapshot. No Rust/UI activation; caller owns fresh strict metadata. See module roadmap.

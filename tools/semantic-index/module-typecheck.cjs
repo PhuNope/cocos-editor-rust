@@ -4,7 +4,7 @@ const { targetOptions } = require('./module-resolver.cjs');
 
 // Fixed experimental compiler profile; do not silently inherit incompatible
 // project tsconfig settings or host @types/node into a Web game.
-function checkWebTypes(ts, root, graph, sources, declarations = [], system = ts.sys) {
+function createCheckedWebProgram(ts, root, graph, sources, declarations = [], system = ts.sys) {
     if (graph.target !== 'web') throw Error('Expected Web module graph');
     const canonical = file => path.resolve(system.realpath ? system.realpath(file) : file);
     root = canonical(root);
@@ -65,6 +65,7 @@ function checkWebTypes(ts, root, graph, sources, declarations = [], system = ts.
     if (errors.length) throw Error('Web typecheck failed:\n' + ts.formatDiagnostics(errors, {
         getCurrentDirectory: () => root, getCanonicalFileName: file => file, getNewLine: () => '\n',
     }));
-    return { typescript: ts.version, profile: 'web-strict-v1', checkedFiles: program.getSourceFiles().filter(f => !f.isDeclarationFile && /\.[cm]?ts$/i.test(f.fileName)).length };
+    return { program, summary: { typescript: ts.version, profile: 'web-strict-v1', checkedFiles: program.getSourceFiles().filter(f => !f.isDeclarationFile && /\.[cm]?ts$/i.test(f.fileName)).length } };
 }
-module.exports = { checkWebTypes };
+function checkWebTypes(...args) { return createCheckedWebProgram(...args).summary; }
+module.exports = { checkWebTypes, createCheckedWebProgram };

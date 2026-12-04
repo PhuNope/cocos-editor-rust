@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const esbuild = require('esbuild');
-const { bundleWeb, bundleCheckedWeb, bundlePreparedWeb } = require('./module-bundler.cjs');
+const { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb } = require('./module-bundler.cjs');
 
 function fixture(t, files) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cocos-bundle-'));
@@ -177,4 +177,60 @@ test('prepared bundle executes selected debug and release branches without edito
     await assert.rejects(bundleCheckedWeb(ts,esbuild,root,'assets/main.ts'),/Node builtin/);
     fs.writeFileSync(path.join(root,'assets/main.ts'),'// #if WEB\nexport const n = 1;');
     await assert.rejects(bundlePreparedWeb(ts,esbuild,root,'assets/main.ts'),/Unclosed #if/);
+});
+
+test('generated Web bundle initializes registry before lowered class and interface queries execute', async t => {
+    const A = 'if_11111111-1111-4111-8111-111111111111';
+    const source = [
+        "import { Component, Node } from 'cc';",
+        '// #if EDITOR', "import 'node:fs';", '// #endif',
+        'export interface IAttack { attack(): void; }',
+        'export class Enemy extends Component implements IAttack { attack(){} }',
+        'const node = new Node();',
+        'node.getComponent<Enemy>();',
+        'node.getComponent<IAttack>();',
+    ].join('\n');
+    const root = fixture(t, {
+        'assets/enemy.ts': source,
+        'types/cc.d.ts': `declare module 'cc' {
+            export class Component { node: Node; }
+            export class Node { getComponent<T>(ctor: new () => T): T | null; getComponent<T>(): T | null; }
+            export function getComponentByInterface<T>(node: Node, id: string): T | null;
+            export function registerInterfaces(map: Record<string,string[]>): void;
+            export interface ManagedClassBinding { classId: string; }
+            export type ManagedFields = Record<string, unknown>;
+            export interface ExternalReferenceOptions { scope: string; }
+            export class ManagedGraphCodec { constructor(bindings: readonly ManagedClassBinding[], external?: ExternalReferenceOptions); }
+        }`,
+    });
+    const index = {version:3,bindingReady:true,warnings:[],ids:{'assets/enemy.ts#IAttack':A},
+        interfaces:[{key:'assets/enemy.ts#IAttack',id:A}],
+        classes:[{classId:'Enemy',name:'Enemy',category:'component',file:'assets/enemy.ts',abstract:false,managedEligible:false,interfaces:[A],baseClassIds:[],fields:[]}]};
+    const result = await bundleGeneratedWeb(ts,esbuild,root,index,{declarations:['types/cc.d.ts']});
+    assert.deepEqual(result.lowering,{classQueries:1,interfaceQueries:1,requiredInterfaceIds:[A]});
+    assert.equal(result.typecheck.checkedFiles,4);
+    assert.deepEqual(result.externalImports,['cc']);
+    assert.ok(!fs.existsSync(path.join(root,'temp')));
+    assert.equal(fs.readFileSync(path.join(root,'assets/enemy.ts'),'utf8'),source);
+    assert.doesNotMatch(result.code,/node:fs/);
+    const events=[], context=vm.createContext({});
+    let registered;
+    const cc = {
+        Component: class Component {},
+        Node: class Node { getComponent(ctor){assert.equal(typeof ctor,'function');assert.equal(ctor.name,'Enemy');events.push('class');return null;} },
+        registerInterfaces(map){registered=map;events.push('register');},
+        getComponentByInterface(node,id){assert.equal(id,A);assert.equal(registered[id][0],'Enemy');events.push('interface');return null;},
+        ManagedGraphCodec: class ManagedGraphCodec {constructor(bindings){assert.equal(bindings.length,0);events.push('codec');}},
+    };
+    const module = new vm.SourceTextModule(result.code,{context});
+    await module.link(spec=>{
+        assert.equal(spec,'cc');
+        return new vm.SyntheticModule(Object.keys(cc),function(){for(const [name,value] of Object.entries(cc))this.setExport(name,value);},{context});
+    });
+    await module.evaluate({timeout:5000});
+    assert.deepEqual(events,[]);
+    const ready=await module.namespace.initializeGeneratedRuntime();
+    assert.deepEqual(events,['register','class','interface','codec']);
+    assert.ok(ready.hostSchemas.has('Enemy'));
+    assert.ok(ready.createCodec() instanceof cc.ManagedGraphCodec);
 });

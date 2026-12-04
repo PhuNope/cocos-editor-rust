@@ -3,6 +3,8 @@ const path = require('node:path');
 const { buildPortableModuleGraph } = require('./module-capabilities.cjs');
 const { checkWebTypes } = require('./module-typecheck.cjs');
 const { createPreparedWebSystem } = require('./module-preparation.cjs');
+const { prepareGeneratedWeb } = require('./generated-pipeline.cjs');
+const { generateBindings } = require('./generate.cjs');
 
 const ESBUILD_VERSION = '0.25.12';
 const NAMESPACE = 'cocos-project';
@@ -65,6 +67,11 @@ async function bundle(ts, esbuild, root, entry, system, declarations) {
         inspectModule({ id, source }) { sources.set(id, source); },
     });
     const typecheck = declarations === undefined ? undefined : checkWebTypes(ts, root, graph, sources, declarations, system);
+    return bundleGraph(esbuild, root, graph, sources, typecheck);
+}
+
+async function bundleGraph(esbuild, root, graph, sources, typecheck) {
+    if (esbuild.version !== ESBUILD_VERSION) throw Error('Expected esbuild ' + ESBUILD_VERSION);
     const plugin = graphPlugin(graph, sources);
     const result = await esbuild.build({
         absWorkingDir: path.resolve(root),
@@ -119,4 +126,14 @@ async function bundlePreparedWeb(ts, esbuild, root, entry, { declarations = [], 
     return { ...result, preparation: prepared.summary() };
 }
 
-module.exports = { bundleWeb, bundleCheckedWeb, bundlePreparedWeb };
+// Opt-in generated bootstrap entry. The supplied strict index must describe
+// this target's prepared inputs; freshness enforcement belongs to the host.
+async function bundleGeneratedWeb(ts, esbuild, root, index, options = {}, system = ts.sys) {
+    if (esbuild.version !== ESBUILD_VERSION) throw Error('Expected esbuild ' + ESBUILD_VERSION);
+    const bindings = generateBindings(index, 'temp/generated/serialization-bindings.ts');
+    const prepared = prepareGeneratedWeb(ts, root, index, bindings, options, system);
+    const result = await bundleGraph(esbuild, root, prepared.graph, prepared.sources, prepared.typecheck);
+    return { ...result, preparation: prepared.preparation, lowering: prepared.lowering };
+}
+
+module.exports = { bundleWeb, bundleCheckedWeb, bundlePreparedWeb, bundleGeneratedWeb };
