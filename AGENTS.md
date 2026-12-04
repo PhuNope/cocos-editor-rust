@@ -142,3 +142,5 @@ synthetic pointer events) — use it to prove an interaction works.
 - M3b.3a: use symbol-aware lowering only with checked Program and semantic persistent IDs. Do not enable output until generated registration, post-transform checking/graph and source maps are integrated. No text-based interface name matching. Run component-query.test.cjs and verify full CI; fixture is not engine acceptance.
 
 - M3c.1: generate interface registry only from fresh strict metadata and lowering required IDs. Do not auto-register or silently activate until class imports, bootstrap and post-transform graph/check are integrated. Run interface-registry and bindings tests. VM with mocked cc is not native acceptance.
+
+- M3c.2a: generate bootstrap and bindings from the same fresh strict metadata. Register IDs before class imports, await readiness before scene load; never statically import game classes before registration. Validate generated virtual sources through post-transform graph and checker before Build activation. Run runtime-bootstrap and bindings tests. Failure is sticky; no runtime rollback or native acceptance.

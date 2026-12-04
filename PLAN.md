@@ -209,3 +209,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04 M3b.3a: standalone compiler-aware query lowering, three local fixture tests PASS; repository CI pending. Prior conditional CI accepted. Registry/bootstrap integration next.
 
 - 2026-12-04 M3c.1: standalone deterministic persistent-ID registry, 3 local tests PASS; analyzer integration CI pending. Prior ComponentQuery CI accepted. Bootstrap next.
+
+- 2026-12-04 M3c.2a: explicit generated runtime bootstrap, 3 local tests PASS; actual shared-codec fixture CI pending. Prior registry CI accepted. Virtual sources, post-transform graph/checker and integration next.

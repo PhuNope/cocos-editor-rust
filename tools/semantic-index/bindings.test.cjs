@@ -23,7 +23,7 @@ function fixture(t){
     const root=path.join(temp,'project'), engine=path.join(temp,'engine');
     const write=(base,name,body)=>{const p=path.join(base,name);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,body);return p;};
     for(const name of ['ManagedGraph.ts','ExternalReference.ts','SerializableMap.ts','SerializationMetadata.ts'])write(engine,name,fs.readFileSync(path.join(runtime,name),'utf8'));
-    write(engine,'index.ts',`export * from './ManagedGraph'; export * from './SerializableMap'; export * from './SerializationMetadata'; export interface ISerializable {} export class Component {} export namespace _decorator { export function ccclass(id:string):ClassDecorator{return ()=>{}} export function property(target:object,key:string|symbol):void; export function property():PropertyDecorator; export function property(options:unknown):PropertyDecorator; export function property(...args:unknown[]):void|PropertyDecorator {if(args.length<2)return ()=>{};} }`);
+    write(engine,'index.ts',`export * from './ManagedGraph'; export * from './ExternalReference'; export const registeredInterfaces: Record<string,string[]> = {}; export function registerInterfaces(map: Record<string,string[]>):void { Object.assign(registeredInterfaces,map); } export * from './SerializableMap'; export * from './SerializationMetadata'; export interface ISerializable {} export class Component {} export namespace _decorator { export function ccclass(id:string):ClassDecorator{return ()=>{}} export function property(target:object,key:string|symbol):void; export function property():PropertyDecorator; export function property(options:unknown):PropertyDecorator; export function property(...args:unknown[]):void|PropertyDecorator {if(args.length<2)return ()=>{};} }`);
     const options={strict:true,experimentalDecorators:true,target:'ES2015',module:'commonjs',moduleResolution:'node',types:[]};
     compile(write(engine,'tsconfig.json',JSON.stringify({compilerOptions:{...options,declaration:true,outDir:path.join(root,'node_modules/cc')},include:['*.ts']})));
     const config=write(root,'tsconfig.json',JSON.stringify({compilerOptions:{...options,rootDir:'.',outDir:'dist'},include:['assets/**/*.ts','temp/generated/*.ts']}));
@@ -159,4 +159,26 @@ test('strict semantic analyzer feeds persistent component registry with inherite
     assert.deepEqual(result.implementations[unused],[]);
     assert.deepEqual(result.componentModules,['assets/game.ts']);
     assert.deepEqual(generateInterfaceRegistry(analyze(ts,f.config,index.ids,{bindings:true}),[attack,unused]),result);
+});
+
+test('generated bootstrap compiles with actual shared codec and initializes before authored class evaluation',async t=>{
+    const {generateRuntimeBootstrap}=require('./runtime-bootstrap.cjs');
+    const f=fixture(t);
+    fs.writeFileSync(f.game, f.source + '\nimport { registeredInterfaces } from "cc";\nif (!Object.keys(registeredInterfaces).length) throw Error("Registry not initialized");\n');
+    const index=analyze(ts,f.config,{}, {bindings:true});
+    f.write(output,generateBindings(index,output));
+    const generated=generateRuntimeBootstrap(index,[index.ids['assets/game.ts#IAttack']]);
+    for(const file of generated.files) f.write(file.id,file.source);
+    compile(f.config);
+    const {initializeGeneratedRuntime}=require(path.join(f.root,'dist/temp/generated/runtime-bootstrap.js'));
+    const first=initializeGeneratedRuntime();
+    assert.equal(first,initializeGeneratedRuntime());
+    const ready=await first;
+    const {Attack,Enemy}=require(path.join(f.root,'dist/assets/game.js'));
+    const host=new Enemy();
+    host.primary=new Attack();host.primary.power=42;host.weights.set(host.primary,7);
+    const schema=ready.hostSchemas.get('Enemy'),codec=ready.createCodec();
+    const clone=codec.decode(JSON.parse(JSON.stringify(codec.encode(host,schema))),()=>new Enemy(),schema);
+    assert.ok(clone.primary instanceof Attack);assert.equal(clone.primary.power,42);
+    assert.equal(clone.weights.get(clone.primary),7);
 });
