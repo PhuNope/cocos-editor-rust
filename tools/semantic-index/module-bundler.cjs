@@ -2,6 +2,7 @@
 const path = require('node:path');
 const { buildPortableModuleGraph } = require('./module-capabilities.cjs');
 const { checkWebTypes } = require('./module-typecheck.cjs');
+const { createPreparedWebSystem } = require('./module-preparation.cjs');
 
 const ESBUILD_VERSION = '0.25.12';
 const NAMESPACE = 'cocos-project';
@@ -110,4 +111,12 @@ async function bundleCheckedWeb(ts, esbuild, root, entry, { declarations = [] } 
     return bundle(ts, esbuild, root, entry, system, declarations);
 }
 
-module.exports = { bundleWeb, bundleCheckedWeb };
+// Opt-in conditional source preparation shares a single read overlay with
+// graph construction and strict checking; bundler loads the captured result.
+async function bundlePreparedWeb(ts, esbuild, root, entry, { declarations = [], defines = [] } = {}, system = ts.sys) {
+    const prepared = createPreparedWebSystem(root, defines, system);
+    const result = await bundleCheckedWeb(ts, esbuild, root, entry, { declarations }, prepared.sys);
+    return { ...result, preparation: prepared.summary() };
+}
+
+module.exports = { bundleWeb, bundleCheckedWeb, bundlePreparedWeb };

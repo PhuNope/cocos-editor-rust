@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "test": "node --test test.cjs bindings.test.cjs module-resolver.test.cjs module-graph.test.cjs module-capabilities.test.cjs && npm run test:bundle",
+    "test": "node --test test.cjs bindings.test.cjs module-resolver.test.cjs module-graph.test.cjs module-capabilities.test.cjs module-preparation.test.cjs && npm run test:bundle",
     "test:bundle": "node --experimental-vm-modules --test module-bundler.test.cjs"
   },
   "dependencies": {

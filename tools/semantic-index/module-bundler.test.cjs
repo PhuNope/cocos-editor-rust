@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const esbuild = require('esbuild');
-const { bundleWeb, bundleCheckedWeb } = require('./module-bundler.cjs');
+const { bundleWeb, bundleCheckedWeb, bundlePreparedWeb } = require('./module-bundler.cjs');
 
 function fixture(t, files) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cocos-bundle-'));
@@ -153,4 +153,28 @@ test('typecheck consumes captured sources rather than changed runtime files', as
     });
     fs.writeFileSync(path.join(root,'assets/main.ts'),'export const n: number = "changed";');
     assert.equal(checkWebTypes(ts,root,graph,sources).checkedFiles,1);
+});
+
+test('prepared bundle executes selected debug and release branches without editor-only imports', async t => {
+    const main = '// #if EDITOR\nimport "node:fs";\nimport "./Editor/tool";\n// #else\nimport { n } from "./value";\n// #endif\nexport const result: number = n;';
+    const root = fixture(t, {
+        'assets/main.ts': main,
+        'assets/value.ts': '// #if DEBUG\nexport const n = 7;\n// #else\nexport const n = 9;\n// #endif',
+        'assets/Editor/tool.ts': 'process.exit(1);',
+    });
+    for (const [defines, expected] of [[['DEBUG','EDITOR'],7],[[],9]]) {
+        const result = await bundlePreparedWeb(ts,esbuild,root,'assets/main.ts',{defines});
+        assert.equal((await execute(result.code)).result,expected);
+        assert.equal(result.typecheck.checkedFiles,2);
+        assert.equal(result.preparation.profile,'web-conditional-v1');
+        assert.equal(result.preparation.preparedFiles,2);
+        assert.ok(!result.preparation.defines.includes('EDITOR'));
+        assert.deepEqual(result.graph.modules.map(m=>m.id),['assets/main.ts','assets/value.ts']);
+        assert.doesNotMatch(result.code,/node:fs|Editor\/tool/);
+        assert.doesNotMatch(result.sourceMap,/node:fs|Editor\/tool/);
+    }
+    assert.equal(fs.readFileSync(path.join(root,'assets/main.ts'),'utf8'),main);
+    await assert.rejects(bundleCheckedWeb(ts,esbuild,root,'assets/main.ts'),/Node builtin/);
+    fs.writeFileSync(path.join(root,'assets/main.ts'),'// #if WEB\nexport const n = 1;');
+    await assert.rejects(bundlePreparedWeb(ts,esbuild,root,'assets/main.ts'),/Unclosed #if/);
 });
