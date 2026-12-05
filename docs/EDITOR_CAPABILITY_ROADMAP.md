@@ -91,3 +91,7 @@ Per task: implementation + automated tests + real runtime/UI smoke when relevant
 
 ## SerializeReference / SerializeRecord (planned)
 See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.2-S (S0–S7). Managed reference identity/polymorphism/cycles, typed Record keys and values, Inspector, prefab override, native export and runtime acceptance. Existing by-value serialization stays compatible. G0/E2/M2 remains priority; contract/schema work can proceed independently. No implementation yet.
+
+
+## Custom shader / programmable UI rendering refinement
+[RENDERING_TOOLS_ROADMAP.md](RENDERING_TOOLS_ROADMAP.md) adds 13.11–13.13, 11.5–11.6, 15.5, 5.7/8.3 paired Engine R12–R20. ScriptableObject pipeline/feature assets, custom Cocos Effect, Shader Graph, UIEffect presets/modifiers, CompositeUIRenderer post-bake effects. Planned only; M5/E3/E7 and R0 real render gate first.

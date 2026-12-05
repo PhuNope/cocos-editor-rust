@@ -231,3 +231,6 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-04 — M4a standalone staged Web module publication, ownership guard and output receipt, actual Node fixture CI pending. Previous process adapter CI accepted. M4b opt-in worker configuration/engine loader follow-up.
 
 - 2026-12-04 — M4b opt-in module-only worker and panel, application DTO/report, tests added, CI pending; prior M4a passed. M5 runtime host/engine acceptance next.
+
+
+- [ ] 2026-12-05: custom shader/renderer SO assets, programmable features, UIEffect + Composite UI and Shader Graph. See [RENDERING_TOOLS_ROADMAP.md](docs/RENDERING_TOOLS_ROADMAP.md) and engine R12–R20. M4b accepted; M5 host/asset/real-render gate before runtime features. Planned only.

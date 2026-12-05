@@ -164,3 +164,6 @@ synthetic pointer events) — use it to prove an interaction works.
 - M4a: use fixed build/web-modules output only, refuse unowned folders, keep project lock through staged publication. Require fresh BuildControl, advance Publishing before accepting IDs, never delete reserved IDs after publication failure. No runtime activation/Build UI yet. Run actual_web_module_publication and workspace tests; CI pending.
 
 - M4b: keep Web module mode opt-in and module-only; explicit roots, trusted COCOS_SEMANTIC_NODE/COCOS_WEB_COMPILER_TOOL, disallow Preview/native/legacy semantic preflight combinations, never auto-open browser. Preserve legacy builds and reject reserved web-modules legacy destination. Run actual_module_build_worker and workspace tests before accepting.
+
+
+- Programmable render plan: R12–R20 in engine rendering roadmap, editor 13.11–13.13/11.5–11.6/15.5. Use Cocos .effect/CRP/Batcher2D, typed ScriptableObject feature registry, distinct per-element modifiers and composite capture/post-bake. No Unity C# or shader import guarantee, no second renderer, no unsafe JSON eval, no render acceptance without actual engine/target tests. M5/E3/E7/R0 first. Preserve MIT notices if later copying code; this session plan only.

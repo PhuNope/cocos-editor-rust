@@ -182,3 +182,7 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 - M4a `build/web_modules.rs` composes process adapter + stage consumer + StagedOutput for isolated module-only output. Node compilation stage never published directly. Ownership guard and Publishing boundary precede ID reservation/output rename. Existing FsBuilder unchanged.
 
 - M4b application BuildOptions carries optional module roots and module-only report; FsBuilder delegates to independent module publisher, BuildJob remains owner of worker/cancellation, BuildPanel renders opt-in controls and typed result. Legacy remains default; runtime not activated.
+
+
+## Planned programmable rendering and UI effects
+Rust authors versioned SO pipeline/renderer/feature and effect presets, typed shader graph IR, reflected material properties and commands; engine CRP/GFX and Batcher2D execute registered TS features and Cocos Effects. Distinct per-element mesh/material modifier chain vs offscreen subtree capture + post-bake pass DAG. No GPU handles serialized or second game renderer. Actual engine preview bridge, shared asset/compiler/profile fingerprint and staged publication; see R12–R20 and editor 13.11–13.13/11.5–11.6/15.5.
