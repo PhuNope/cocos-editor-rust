@@ -4,10 +4,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use crate::application::{build::BuildControl, semantic_generation::valid_fingerprint,
     shader_compilation::{ShaderCompilation, ShaderCompileInput, ShaderCompileSummary, ShaderCompiler, ShaderToolchainIdentity}};
-use super::{host_process::{RunDirectory, diagnostics, wait_controlled},
+use super::{host_process::{RunDirectory, diagnostics, wait_controlled_checked},
     shader_artifacts::{MAX_JSON, expected_request, verify_shader_compilation}, web_compilation::read_plain};
 
 const MAX_RESPONSE: u64 = 256 * 1024;
+const MAX_STDERR: u64 = 256 * 1024;
 
 pub struct NodeShaderCompiler {
     node: PathBuf,
@@ -56,7 +57,15 @@ impl NodeShaderCompiler {
             .current_dir(run).env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
             .stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err))
             .spawn().map_err(|e| format!("Start shader compiler: {e}"))?;
-        let status = wait_controlled(&mut child, Some(control), self.timeout, "Shader compiler")?;
+        let status = wait_controlled_checked(&mut child, Some(control), self.timeout, "Shader compiler", || {
+            for (file, max, label) in [(&stdout, MAX_RESPONSE, "stdout"), (&stderr, MAX_STDERR, "stderr")] {
+                let meta = fs::symlink_metadata(file).map_err(|e| format!("Shader compiler {label}: {e}"))?;
+                if !meta.file_type().is_file() || meta.len() > max {
+                    return Err(format!("Shader compiler {label} limit exceeded"));
+                }
+            }
+            Ok(())
+        })?;
         control.checkpoint()?;
         let raw = read_plain(&stdout, MAX_RESPONSE)?;
         let envelope: Envelope = serde_json::from_slice(&raw)
@@ -100,5 +109,56 @@ impl ShaderCompiler for NodeShaderCompiler {
         let summary: ShaderCompileSummary = self.invoke(&run.0, "compile",
             &[&request, &input.source_store, &stage, &host], control)?;
         verify_shader_compilation(&stage, &expected, summary, control)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mock(run: &Path, script: &str, timeout: Duration) -> NodeShaderCompiler {
+        let node = PathBuf::from(std::env::var_os("COCOS_SHADER_NODE").expect("trusted Node path"));
+        let cli = run.join("mock.cjs");
+        let host = run.join("options.json");
+        fs::write(&cli, script).unwrap();
+        fs::write(&host, b"{}").unwrap();
+        NodeShaderCompiler::new(node, cli, host, timeout)
+    }
+
+    #[test]
+    #[ignore = "requires trusted Node executable"]
+    fn shader_process_protocol_limits_and_cancellation() {
+        let run = RunDirectory::create().unwrap();
+        for (script, expected) in [
+            ("console.log('not json')", "Invalid shader compiler response"),
+            ("console.log(JSON.stringify({version:1,ok:true,command:'compile',result:{}}))", "protocol mismatch"),
+            ("console.log(JSON.stringify({version:1,ok:true,command:'identify',result:{}}));process.exitCode=1", "protocol mismatch"),
+            ("console.log(JSON.stringify({version:1,ok:false,command:'identify',diagnostics:[{severity:'error',code:'TEST_ERROR',message:'failed'}]}));process.exitCode=1", "TEST_ERROR: failed"),
+            ("process.stdout.write('x'.repeat(300000));setInterval(()=>{},1000)", "stdout limit exceeded"),
+            ("process.stderr.write('x'.repeat(300000));setInterval(()=>{},1000)", "stderr limit exceeded"),
+        ] {
+            let compiler = mock(&run.0, script, Duration::from_secs(5));
+            let error = compiler.identify(&BuildControl::default()).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+        let compiler = mock(&run.0, "setInterval(()=>{},1000)", Duration::from_millis(150));
+        assert!(compiler.identify(&BuildControl::default()).unwrap_err().contains("timed out"));
+        // Observe an actual running child before requesting cancellation.
+        let started = run.0.join("started");
+        let script = format!("require('node:fs').writeFileSync({},'ready');setInterval(()=>{{}},1000)",
+            serde_json::to_string(&started.to_string_lossy()).unwrap());
+        let compiler = mock(&run.0, &script, Duration::from_secs(8));
+        let control = BuildControl::default();
+        let worker_control = control.clone();
+        let worker = std::thread::spawn(move || compiler.identify(&worker_control));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !started.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let observed = started.exists();
+        let cancelled = control.cancel();
+        let result = worker.join().unwrap();
+        assert!(observed && cancelled);
+        assert!(result.unwrap_err().contains("cancelled"));
     }
 }

@@ -141,6 +141,18 @@ impl Panel for BuildPanel {
                 env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
             }
         });
+        ui.horizontal(|ui| {
+            if ui.add_enabled(shader_mode && !build_busy && !package_busy, egui::Button::new("Save shader profile")).clicked() {
+                match env.ctx.save_shader_build_profile() {
+                    Ok(()) => env.ctx.console.info("Shader input profile saved to Project Settings"),
+                    Err(e) => env.ctx.console.error(e),
+                }
+            }
+            if ui.add_enabled(env.ctx.profile.project.shader_build.is_some() && !build_busy && !package_busy,
+                egui::Button::new("Load saved shader profile")).clicked() {
+                if let Err(e) = env.ctx.load_shader_build_profile() { env.ctx.console.error(e); }
+            }
+        });
         if let Some(stage) = env.ctx.build_stage() {
             use crate::application::build::BuildStage;
             ui.horizontal_wrapped(|ui| {

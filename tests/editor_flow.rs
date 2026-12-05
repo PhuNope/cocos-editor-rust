@@ -505,3 +505,37 @@ fn failed_camera_bookmark_write_keeps_live_state() {
     assert_eq!(ctx.camera_bookmarks().len(), 1);
     assert_eq!(store.value.borrow().as_ref().unwrap()["camera_bookmarks"][0]["name"], "A");
 }
+
+#[test]
+fn shader_input_profile_persists_explicitly_and_failed_save_keeps_previous_settings() {
+    use cocos_editor_rs::application::build::ShaderArtifactBuildOptions;
+    let store = MemoryProjectSettings::default();
+    let (mut ctx, _, _) = editor(MemScenes::default());
+    ctx.set_settings_store(Box::new(store.clone()));
+    ctx.build_options.shader_artifacts = Some(ShaderArtifactBuildOptions {
+        request:"settings/shaders/particle.json".into(),source_store:"settings/shaders/sources".into(),
+    });
+    ctx.save_shader_build_profile().unwrap();
+    let previous = store.value.borrow().clone();
+    assert_eq!(previous.as_ref().unwrap()["shader_build"]["request"],"settings/shaders/particle.json");
+    assert_eq!(previous.as_ref().unwrap()["shader_build"].as_object().unwrap().len(),2);
+    ctx.build_options.shader_artifacts.as_mut().unwrap().request = "settings/shaders/other.json".into();
+    *store.fail.borrow_mut() = true;
+    assert!(ctx.save_shader_build_profile().is_err());
+    assert_eq!(*store.value.borrow(),previous);
+    assert_eq!(ctx.profile.project.shader_build.as_ref().unwrap().request,"settings/shaders/particle.json");
+    let (mut reopened, _, _) = editor(MemScenes::default());
+    reopened.set_settings_store(Box::new(store.clone())); reopened.load_settings();
+    assert!(reopened.build_options.shader_artifacts.is_none());
+    reopened.build_options.native_scene = true;
+    reopened.load_shader_build_profile().unwrap();
+    assert_eq!(reopened.build_options.platform,"linux-vulkan");
+    assert_eq!(reopened.build_options.shader_artifacts.as_ref().unwrap().request,"settings/shaders/particle.json");
+    assert!(reopened.build_options.native_scene);
+    assert!(reopened.build_options.validate_module_mode().is_err());
+    reopened.profile.project.shader_build.as_mut().unwrap().request = "settings/../bad.json".into();
+    assert!(reopened.load_shader_build_profile().is_err());
+    assert_eq!(reopened.build_options.shader_artifacts.as_ref().unwrap().request,"settings/shaders/particle.json");
+    let (isolated, _, _) = editor(MemScenes::default());
+    assert!(isolated.profile.project.shader_build.is_none());
+}

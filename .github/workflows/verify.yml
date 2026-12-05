@@ -154,5 +154,6 @@ jobs:
           node tools/shader-compilation/fixture.cjs "$GITHUB_WORKSPACE/.shader-engine" "$COCOS_SHADER_FIXTURE"
           cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::build::shader_artifacts::tests::actual_engine_shader_publication -- --ignored --exact
           cargo +1.100.1 test --locked --test semantic_build --features eframe/x11 actual_shader_build_worker -- --ignored --exact
+          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::shader_compiler::tests::shader_process_protocol_limits_and_cancellation -- --ignored --exact
       - name: Debug build with X11
         run: cargo +1.100.1 build --locked --workspace --features eframe/x11

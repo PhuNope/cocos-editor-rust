@@ -66,10 +66,18 @@ fn stop_child(child: &mut std::process::Child, reason: &str) -> String {
 
 /// Poll an owned child and attempt to stop/reap it before returning on error.
 pub(super) fn wait_controlled(child: &mut Child, control: Option<&BuildControl>, timeout: Duration, label: &str) -> Result<ExitStatus, String> {
+    wait_controlled_checked(child, control, timeout, label, || Ok(()))
+}
+
+/// Optional resource checks run on every poll and after normal exit. File
+/// length checks are sampled limits, not a hard disk quota.
+pub(super) fn wait_controlled_checked(child: &mut Child, control: Option<&BuildControl>, timeout: Duration,
+    label: &str, check: impl Fn() -> Result<(), String>) -> Result<ExitStatus, String> {
     let start = Instant::now();
     loop {
+        if let Err(reason) = check() { return Err(stop_child(child, &reason)); }
         match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
+            Ok(Some(status)) => { check()?; return Ok(status); },
             Ok(None) => {
                 let reason = if control.is_some_and(BuildControl::is_cancelled) {
                     Some("Build cancelled".to_owned())

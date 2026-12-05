@@ -117,6 +117,9 @@ pub struct ProjectProfile {
     pub tags: Vec<String>,
     /// Named Scene View cameras shared with this project (not runtime camera nodes).
     pub camera_bookmarks: Vec<CameraBookmark>,
+    /// Last explicitly saved shader artifact input paths; never host executable settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_build: Option<super::build::ShaderArtifactBuildOptions>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -196,6 +199,7 @@ impl Default for ProjectProfile {
             ],
             tags: vec!["Player".into(), "Enemy".into()],
             camera_bookmarks: Vec::new(),
+            shader_build: None,
         }
     }
 }

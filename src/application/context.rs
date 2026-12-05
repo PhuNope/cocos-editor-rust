@@ -2310,6 +2310,35 @@ impl EditorContext {
         Ok(())
     }
 
+    /// Save only the portable shader input selection, not the active game
+    /// build flags or machine-local toolchain. Persist before changing state.
+    pub fn save_shader_build_profile(&mut self) -> Result<(), String> {
+        if self.build_busy() || self.packages_busy() {
+            return Err("Wait for the active build or package operation".into());
+        }
+        let config = self.build_options.shader_artifacts.clone().ok_or("Select the shader artifact profile first")?;
+        config.validate()?;
+        let mut project = self.profile.project.clone();
+        project.shader_build = Some(config);
+        let value = serde_json::to_value(&project).map_err(|e| e.to_string())?;
+        self.settings.as_ref().ok_or("No project settings store")?.save(SettingsScope::Project, &value)?;
+        self.profile.project = project;
+        Ok(())
+    }
+
+    /// Restore explicit inputs on demand. Do not start a build or discard
+    /// existing game flags; normal BuildOptions validation handles conflicts.
+    pub fn load_shader_build_profile(&mut self) -> Result<(), String> {
+        if self.build_busy() || self.packages_busy() {
+            return Err("Wait for the active build or package operation".into());
+        }
+        let config = self.profile.project.shader_build.clone().ok_or("No saved shader build profile")?;
+        config.validate()?;
+        self.build_options.platform = "linux-vulkan".into();
+        self.build_options.shader_artifacts = Some(config);
+        Ok(())
+    }
+
     pub fn set_settings_store(&mut self, s: Box<dyn SettingsStore>) {
         self.settings = Some(s);
     }

@@ -216,3 +216,84 @@ pub(super) fn verify_shader_compilation(stage: &Path, expected: &ExpectedRequest
     control.checkpoint()?;
     Ok(ShaderCompilation { summary, files })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::host_process::RunDirectory;
+    use serde_json::json;
+
+    fn fixture() -> (RunDirectory, ExpectedRequest, Value, ShaderCompileSummary, String) {
+        let run = RunDirectory::create().unwrap();
+        let toolchain = "a".repeat(64);
+        let effect = json!({"package":"dlc","id":"test","sha256":"b".repeat(64)});
+        let request = json!({"version":1,"request":{"toolchainSha256":toolchain,"features":{"target":"linux-vulkan"}},
+            "effectDescriptor":effect,"artifactManifest":{},"sourceManifest":{},
+            "pipelineManifest":{"pipelines":[{"technique":0,"pass":0,"pipeline":{"package":"dlc","id":"compute","kind":"compute"}}]}});
+        let expected = expected_request(&serde_json::to_vec(&request).unwrap()).unwrap();
+        // Synthetic SPIR-V header for integrity tests only; not executable.
+        let mut binary = vec![0u8; 20]; binary[..4].copy_from_slice(&[3,2,35,7]);
+        let id = hash(&binary);
+        fs::write(run.0.join(format!("{id}.spv")), &binary).unwrap();
+        let input = "c".repeat(64); let source = "d".repeat(64); let fingerprint = "e".repeat(64);
+        let manifest = json!({"version":1,"status":"compiled-stages-exported","target":"linux-vulkan",
+            "binaryFormat":"spirv-vulkan1.1","buildQualified":false,"runtimeQualified":false,
+            "effect":effect,"toolchainSha256":toolchain,"pipelineFingerprint":fingerprint,
+            "artifacts":[{"sha256":id,"bytes":20}],
+            "stages":[{"inputKey":input,"compileIdentity":"f".repeat(64),"role":"compute",
+                "sourceEntryPoint":"main","binaryEntryPoint":"main","sourceKey":source,"artifactSha256":id,"bytes":20}],
+            "pipelines":[{"key":"1".repeat(64),"pipelineKey":"2".repeat(64),"reflectionKey":"3".repeat(64),
+                "phase":"boot","descriptor":{"kind":"compute","stages":{"compute":{"sourceKey":source,"entryPoint":"main"}}},
+                "gfx":{"bindings":[]},"stageRefs":[{"role":"compute","inputKey":input,"sourceEntryPoint":"main","sourceKey":source}],
+                "consumers":[{"package":"dlc","id":"compute","technique":0,"pass":0}]}]});
+        let mut summary: ShaderCompileSummary = serde_json::from_value(json!({"manifestSha256":"",
+            "target":"linux-vulkan","binaryFormat":"spirv-vulkan1.1","buildQualified":false,"runtimeQualified":false,
+            "toolchainSha256":toolchain,"pipelineFingerprint":fingerprint,"stageCount":1,"artifactCount":1,"pipelineCount":1,"binaryBytes":20,
+            "metrics":{"cacheHits":0,"cacheMisses":1,"uniqueStages":1,"uniqueBinaries":1,"binaryBytes":20,"stageProcessingMs":1.0}})).unwrap();
+        save(&run.0, &manifest, &mut summary);
+        (run, expected, manifest, summary, id)
+    }
+
+    fn save(root: &Path, manifest: &Value, summary: &mut ShaderCompileSummary) {
+        let bytes = serde_json::to_vec(manifest).unwrap();
+        summary.manifest_sha256 = hash(&bytes);
+        fs::write(root.join("shader-artifacts.json"),bytes).unwrap();
+    }
+
+    #[test]
+    fn rejects_binary_tampering_extra_files_and_cancelled_verification() {
+        let (run, expected, _, summary, id) = fixture();
+        let check = || verify_shader_compilation(&run.0, &expected, summary.clone(), &BuildControl::default());
+        let verified = check().unwrap();
+        let file = run.0.join(format!("{id}.spv"));
+        let good = fs::read(&file).unwrap();
+        let mut bad = good.clone(); bad[19] ^= 1; fs::write(&file,bad).unwrap();
+        assert!(check().unwrap_err().contains("SHA-256"));
+        assert_eq!(verified.files[&format!("{id}.spv")],good);
+        fs::write(&file,&good).unwrap();
+        fs::write(run.0.join("extra"),b"unexpected").unwrap();
+        assert!(check().unwrap_err().contains("Unexpected shader output file"));
+        fs::remove_file(run.0.join("extra")).unwrap();
+        let control = BuildControl::default(); control.cancel();
+        assert!(verify_shader_compilation(&run.0,&expected,summary,&control).unwrap_err().contains("cancelled"));
+    }
+
+    #[test]
+    fn rejects_manifest_and_reference_tampering_even_with_recomputed_manifest_digest() {
+        let (run,expected,original,mut summary,_) = fixture();
+        for (pointer,value,diagnostic) in [
+            ("/pipelines/0/consumers/0/pass",json!(1),"consumer or stage closure"),
+            ("/pipelines/0/stageRefs/0/sourceEntryPoint",json!("different"),"stage reference mismatch"),
+            ("/runtimeQualified",json!(true),"qualification"),
+            ("/stages/0/artifactSha256",json!("0".repeat(64)),"stage identity or reference"),
+        ] {
+            let mut altered = original.clone(); *altered.pointer_mut(pointer).unwrap() = value;
+            save(&run.0,&altered,&mut summary);
+            let error = verify_shader_compilation(&run.0,&expected,summary.clone(),&BuildControl::default()).unwrap_err();
+            assert!(error.contains(diagnostic),"{error}");
+        }
+        save(&run.0,&original,&mut summary);
+        summary.manifest_sha256 = "0".repeat(64);
+        assert!(verify_shader_compilation(&run.0,&expected,summary,&BuildControl::default()).unwrap_err().contains("manifest SHA-256"));
+    }
+}
