@@ -1,5 +1,10 @@
 # Roadmap — JavaScript modules & multi-platform game build
 
+## CURRENT POLICY — 2026-12-05: new runtime only
+
+[UNIFIED_RENDERING_CANVAS_VFX_ROADMAP.md](UNIFIED_RENDERING_CANVAS_VFX_ROADMAP.md) supersedes all earlier legacy-default/opt-in/dual-renderer/legacy-fallback and separate legacy Build/Preview requirements below. V2 only; no Legacy selector or runtime adapter. M4b's module-only build is an internal stage/diagnostic in target architecture, not a parallel user-facing mode. Replace synthetic game preview and old source-copy pipeline with real engine V2 host. N0–N6/P0–P9 engine and Editor 10.4/11.13–11.14/13.16–13.20/15.7/8.5/4.1 cover world SpriteRenderer, three Canvas modes (Overlay no camera), new CPU ParticleSystem and GPU VFX Graph with collision. Old code is reference until replacement tests pass, then remove obsolete paths; optional offline migration/backup, preserve new staged build rollback. WebGL2 CPU simulation explicit, GPU compute targets separately qualified; no silent fallback. Do not delete unrelated working APIs. Planning only, no new runtime/UI acceptance.
+
+
 Status: **M1 baseline implemented; remainder planned**, 2026-12-03. Owner requirements: game scripts can import CommonJS/MJS and other JS libraries not dependent on Node.js; Rust Editor can build a game project for multiple platforms. This is the cross-repo roadmap source of truth. Engine plan: [cc-engine-custom](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/DEVELOPMENT_PLAN.md). This document tracks implementation and acceptance separately.
 
 ## 1. Baseline and scope
@@ -51,7 +56,7 @@ Ordering is proposed: Web first establishes the common real game pipeline, then 
 
 1. Finish actual Phase 3.4/E2 acceptance; fix Rust compile, native deserialize/instantiate, class and asset refs.
 2. 4.0/E5 M1–M6; module pipeline baseline before 4.1; final real runtime parity jointly with 4/E3.
-3. 4/E3 real preview, pause/step/hot reload; legacy fallback explicit until smoke pass.
+3. 4/E3 real preview, pause/step/hot reload; V2-only real runtime path; unsupported features fail explicitly.
 4. 5 asset import/meta/UUID/bundle and actual asset-manager load; then Phase 8/E6 packaging. Animation/extension Phase 6/7 follows multi-platform priority, old numbering retained.
 5. Each target: clean reproducible build; launch on real target or appropriate emulator; scene renders, JS/TS portable library executes, prefab/script/asset refs work, input/audio/platform paths verified as applicable; Debug/Release, source maps and signing behavior tested. Mark Supported only after acceptance; otherwise Planned/Experimental/Blocked with reason. CI matrix by host and SDK, no release of editor binaries or store publish without owner approval.
 

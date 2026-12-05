@@ -1,5 +1,10 @@
 # Guide for AI agents (and new developers)
 
+## CURRENT POLICY — 2026-12-05: new runtime only
+
+[UNIFIED_RENDERING_CANVAS_VFX_ROADMAP.md](UNIFIED_RENDERING_CANVAS_VFX_ROADMAP.md) supersedes all earlier legacy-default/opt-in/dual-renderer/legacy-fallback and separate legacy Build/Preview requirements below. V2 only; no Legacy selector or runtime adapter. M4b's module-only build is an internal stage/diagnostic in target architecture, not a parallel user-facing mode. Replace synthetic game preview and old source-copy pipeline with real engine V2 host. N0–N6/P0–P9 engine and Editor 10.4/11.13–11.14/13.16–13.20/15.7/8.5/4.1 cover world SpriteRenderer, three Canvas modes (Overlay no camera), new CPU ParticleSystem and GPU VFX Graph with collision. Old code is reference until replacement tests pass, then remove obsolete paths; optional offline migration/backup, preserve new staged build rollback. WebGL2 CPU simulation explicit, GPU compute targets separately qualified; no silent fallback. Do not delete unrelated working APIs. Planning only, no new runtime/UI acceptance.
+
+
 Read this, then `docs/HANDOFF.md` (current state), then `docs/ARCHITECTURE.md` (where things
 live). `PLAN.md` is the long feature log. Keep all four current when you change things.
 
@@ -91,7 +96,7 @@ synthetic pointer events) — use it to prove an interaction works.
 
 - Comprehensive roadmap: `docs/EDITOR_CAPABILITY_ROADMAP.md`, G0–G3 and Phase 9–17. 3D/terrain/particles now planned; use existing Cocos runtime via a measured bridge rather than duplicate renderer. Do not claim Unity parity or accept a task before real build/runtime/UI evidence. Prioritize M2/E2 and real 2D game gates; keep source IDs/commands/migrations and extension boundaries intact.
 
-- Rendering roadmap: `docs/RENDERING_TOOLS_ROADMAP.md`, engine `docs/RENDER_PIPELINE_ROADMAP.md`. Reuse CRP; shared versioned profiles, pass descriptors and target capabilities. No duplicated renderer or fake profiler counters. Keep legacy projects readable; do not switch pipeline until real render acceptance.
+- Rendering roadmap: `docs/RENDERING_TOOLS_ROADMAP.md`, engine `docs/RENDER_PIPELINE_ROADMAP.md`. Reuse CRP; shared versioned profiles, pass descriptors and target capabilities. No duplicated renderer or fake profiler counters. V2 only; offline conversion of old data where needed. Require actual render acceptance.
 
 - Serialization roadmap: `docs/SERIALIZATION_ROADMAP.md`. SerializeReference uses host-local stable IDs and two-pass graph hydration; SerializeRecord uses typed keys/values with collision/prototype safety. Preserve old inline values and unknown type payloads; commands own graph mutation and typed prefab overrides; actual engine clone/load required. Decorator API planned, not implemented.
 
@@ -163,10 +168,10 @@ synthetic pointer events) — use it to prove an interaction works.
 
 - M4a: use fixed build/web-modules output only, refuse unowned folders, keep project lock through staged publication. Require fresh BuildControl, advance Publishing before accepting IDs, never delete reserved IDs after publication failure. No runtime activation/Build UI yet. Run actual_web_module_publication and workspace tests; CI pending.
 
-- M4b: keep Web module mode opt-in and module-only; explicit roots, trusted COCOS_SEMANTIC_NODE/COCOS_WEB_COMPILER_TOOL, disallow Preview/native/legacy semantic preflight combinations, never auto-open browser. Preserve legacy builds and reject reserved web-modules legacy destination. Run actual_module_build_worker and workspace tests before accepting.
+- M4b: keep Web module mode opt-in and module-only; explicit roots, trusted COCOS_SEMANTIC_NODE/COCOS_WEB_COMPILER_TOOL, disallow Preview/native/legacy semantic preflight combinations, never auto-open browser. Historical M4b behavior; superseded by V2-only Build/Preview replacement plan. Run actual_module_build_worker and workspace tests before accepting.
 
 
 - Programmable render plan: R12–R20 in engine rendering roadmap, editor 13.11–13.13/11.5–11.6/15.5. Use Cocos .effect/CRP/Batcher2D, typed ScriptableObject feature registry, distinct per-element modifiers and composite capture/post-bake. No Unity C# or shader import guarantee, no second renderer, no unsafe JSON eval, no render acceptance without actual engine/target tests. M5/E3/E7/R0 first. Preserve MIT notices if later copying code; this session plan only.
 
 
-- Rendering V2: read docs/LIGHT_2D_AND_RENDERING_V2_ROADMAP.md and engine docs/RENDERING_V2_AND_LIGHT_2D.md. Owner authorizes high-level renderer rewrite; V0 ADR selects scope after actual baseline. Preserve GFX if viable, one active renderer/camera, no second Rust game renderer. Legacy fallback/migration, real target acceptance, Light2D and custom shader contracts before activation.
+- Rendering V2: read docs/LIGHT_2D_AND_RENDERING_V2_ROADMAP.md and engine docs/RENDERING_V2_AND_LIGHT_2D.md. Owner authorizes high-level renderer rewrite; V0 ADR selects scope after actual baseline. Preserve GFX if viable, one active renderer/camera, no second Rust game renderer. V2 only, offline migration, real target acceptance, Light2D and custom shader contracts before activation.
