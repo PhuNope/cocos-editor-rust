@@ -167,3 +167,6 @@ synthetic pointer events) — use it to prove an interaction works.
 
 
 - Programmable render plan: R12–R20 in engine rendering roadmap, editor 13.11–13.13/11.5–11.6/15.5. Use Cocos .effect/CRP/Batcher2D, typed ScriptableObject feature registry, distinct per-element modifiers and composite capture/post-bake. No Unity C# or shader import guarantee, no second renderer, no unsafe JSON eval, no render acceptance without actual engine/target tests. M5/E3/E7/R0 first. Preserve MIT notices if later copying code; this session plan only.
+
+
+- Rendering V2: read docs/LIGHT_2D_AND_RENDERING_V2_ROADMAP.md and engine docs/RENDERING_V2_AND_LIGHT_2D.md. Owner authorizes high-level renderer rewrite; V0 ADR selects scope after actual baseline. Preserve GFX if viable, one active renderer/camera, no second Rust game renderer. Legacy fallback/migration, real target acceptance, Light2D and custom shader contracts before activation.

@@ -186,3 +186,7 @@ See [EDITOR_CAPABILITY_ROADMAP.md](EDITOR_CAPABILITY_ROADMAP.md). Keep 2D/3D vie
 
 ## Planned programmable rendering and UI effects
 Rust authors versioned SO pipeline/renderer/feature and effect presets, typed shader graph IR, reflected material properties and commands; engine CRP/GFX and Batcher2D execute registered TS features and Cocos Effects. Distinct per-element mesh/material modifier chain vs offscreen subtree capture + post-bake pass DAG. No GPU handles serialized or second game renderer. Actual engine preview bridge, shared asset/compiler/profile fingerprint and staged publication; see R12–R20 and editor 13.11–13.13/11.5–11.6/15.5.
+
+
+## Rendering V2 and Light 2D (2026-12-05)
+[LIGHT_2D_AND_RENDERING_V2_ROADMAP.md](LIGHT_2D_AND_RENDERING_V2_ROADMAP.md) controls new Editor 13.14–13.15, 11.7–11.12, 5.8, 15.6, 8.4 paired engine V0–V5/L0–L10 (R7/E10.1 refinement). Owner permits high-level engine renderer rebuild after ADR/real baseline; no duplicate Rust game renderer. Keep legacy projects and explicit migration/rollback. ScriptableObject Renderer2D settings, Light2D/ShadowCaster2D inspector and gizmos, normal/mask/emission import, tilemaps, pixel-perfect, Shader Graph and real lighting debugger. M5/E3/E7/R0 first; V1/R12a/R13a then L0/L1 + 13.14/11.7 vertical slice. No implementation or GPU/UI acceptance in this planning session.
