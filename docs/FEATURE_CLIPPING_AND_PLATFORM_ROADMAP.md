@@ -36,3 +36,7 @@ All targets planned, no shipping claims. Candidate backend != actual implementat
 | 8.13-FC | Content update compatibility + clipping-aware group analysis, installed feature manifest, remote package required root preservation, new-app-required diagnostic. | FC5/CP4–CP10; external package with unavailable feature rejected; same-engine ABI code/data update and preserved root tested. |
 
 Sequence: M5/E3/E7 real engine host remains critical; FC0a pure contract done in Engine, next FC0b evidence and real module mapping, FC1 semantic/asset roots in parallel, FC2 consumer/Build Profile, FC3 actual selected engine Web bundle, FC4 physical/native pruning, FC5 CP patch compatibility, FC6–FC8 measured platform gates. Current Rust/editor code unchanged in this commit. All later tasks Planned. Do not implement another legacy renderer or build mode. No tag/release.
+
+
+## Shader pre-compilation and cross-bundle warmup — 2026-12-05
+[SHADER_PRECOMPILATION_ROADMAP.md](SHADER_PRECOMPILATION_ROADMAP.md) pairs SP0–SP8 with Editor 13.22/13.23-SP, 8.14/8.15-SP, 5.12-SP and 15.10-SP. Engine b7ce6e3 implements planning-only SP0a package closure, boot/on-demand shader variant dedup, feature/target rejection, stable hashes (5/5 local tests, exact blobs verified). Actual offline compilation, GPU PSO warmup, late-load remote bundle activation, signed manifests, feature clipping and hot-update integration remain planned. No legacy fallback, no code/release/deploy in Editor. M5/E3/E7 critical; SP0b actual descriptor/evidence next.
