@@ -312,3 +312,76 @@ fn actual_module_build_worker() {
     assert!(BuildJob::start(Arc::new(project.builder()),BuildSnapshot::capture(&input(&scene)),
         BuildOptions{preview:true,..options},true).is_err());
 }
+
+#[test]
+fn shader_profile_rejects_conflicts_and_unsafe_paths_before_output() {
+    use cocos_editor_rs::application::build::{ShaderArtifactBuildOptions, WebModuleBuildOptions};
+    let project = Project::new();
+    let scene = Scene::new("Test");
+    let opts = BuildOptions { platform: "linux-vulkan".into(), shader_artifacts: Some(ShaderArtifactBuildOptions::default()), ..Default::default() };
+    assert!(opts.validate_module_mode().is_ok());
+    let serialized = serde_json::to_vec(&opts).unwrap();
+    let restored: BuildOptions = serde_json::from_slice(&serialized).unwrap();
+    assert_eq!(restored.shader_artifacts.unwrap().request, "settings/shaders/request.json");
+    for bad in [
+        BuildOptions { preview:true, ..opts.clone() },
+        BuildOptions { native_scene:true, ..opts.clone() },
+        BuildOptions { semantic_preflight:true, ..opts.clone() },
+        BuildOptions { web_modules:Some(WebModuleBuildOptions::default()), ..opts.clone() },
+        BuildOptions { defines:vec!["EXTRA".into()], ..opts.clone() },
+        BuildOptions { platform:"web".into(), ..opts.clone() },
+        BuildOptions { shader_artifacts:Some(ShaderArtifactBuildOptions { request:"settings/../escape.json".into(), ..Default::default() }), ..opts.clone() },
+        BuildOptions { shader_artifacts:Some(ShaderArtifactBuildOptions { source_store:"/tmp/sources".into(), ..Default::default() }), ..opts.clone() },
+        BuildOptions { shader_artifacts:None, ..opts.clone() },
+        BuildOptions { platform:"SHADER-ARTIFACTS".into(), ..Default::default() }
+    ] {
+        assert!(project.builder().build(&input(&scene), &bad).is_err());
+        assert!(!project.0.join("build").exists());
+    }
+    assert!(project.builder().build(&input(&scene), &opts).is_err()); // missing request
+    assert!(!project.0.join("build").exists());
+}
+
+#[test]
+#[ignore = "requires pinned Engine CLI and Vulkan compiler fixture"]
+fn actual_shader_build_worker() {
+    use cocos_editor_rs::application::build::{BuildJob, BuildSnapshot, ShaderArtifactBuildOptions};
+    use std::{sync::Arc, time::{Duration, Instant}};
+    let project = Project::new();
+    let scene = Scene::new("Test");
+    let fixture = std::path::PathBuf::from(std::env::var_os("COCOS_SHADER_FIXTURE").unwrap());
+    let settings = project.0.join("settings/shaders");
+    fs::create_dir_all(settings.join("sources")).unwrap();
+    fs::copy(fixture.join("request.json"), settings.join("request.json")).unwrap();
+    for entry in fs::read_dir(fixture.join("sources")).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), settings.join("sources").join(entry.file_name())).unwrap();
+    }
+    let options = BuildOptions { platform:"linux-vulkan".into(), shader_artifacts:Some(ShaderArtifactBuildOptions::default()), ..Default::default() };
+    let execute = || {
+        let job = BuildJob::start(Arc::new(project.builder()), BuildSnapshot::capture(&input(&scene)), options.clone(), true).unwrap();
+        assert!(!job.open_browser);
+        let started = Instant::now();
+        loop {
+            if let Some(result) = job.poll() { break result; }
+            assert!(started.elapsed() < Duration::from_secs(150), "Shader worker timed out");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let report = execute().unwrap();
+    assert!(report.entry.is_none());
+    assert!(report.web_modules.is_none());
+    assert_eq!(report.scenes,0);
+    let shader = report.shader_artifacts.unwrap();
+    assert_eq!(shader.out_dir,project.0.join("build/shader-artifacts"));
+    assert!(!shader.summary.runtime_qualified);
+    let previous = fs::read(&shader.manifest).unwrap();
+    let second = execute().unwrap().shader_artifacts.unwrap();
+    assert_eq!(second.summary.metrics.cache_hits,1);
+    assert_eq!(second.summary.manifest_sha256,shader.summary.manifest_sha256);
+    fs::write(settings.join("request.json"),b"{}").unwrap();
+    assert!(execute().is_err());
+    assert_eq!(fs::read(&shader.manifest).unwrap(),previous);
+    assert!(!project.0.join("build/web").exists());
+    assert!(!project.0.join("build/.shader-artifacts.publish").exists());
+}

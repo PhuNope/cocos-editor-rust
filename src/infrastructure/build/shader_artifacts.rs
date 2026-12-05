@@ -1,6 +1,6 @@
 //! Opt-in artifact-only shader publication. Never changes existing game/preview output.
 use std::{fs::{self, OpenOptions}, io::{ErrorKind, Write}, path::Path};
-use crate::application::{build::{BuildControl, BuildStage}, semantic_generation::valid_fingerprint,
+use crate::application::{build::{BuildControl, BuildStage, ShaderArtifactBuildOptions}, semantic_generation::valid_fingerprint,
     shader_compilation::{ShaderArtifactReport, ShaderCompileInput, ShaderCompiler}};
 use crate::infrastructure::web_compilation::read_plain;
 use super::output::StagedOutput;
@@ -24,6 +24,35 @@ fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         .and_then(|mut f| f.write_all(bytes)).map_err(|e| format!("Write shader artifact {name}: {e}"))
 }
 
+/// Resolve only explicit project-relative settings paths, checking each
+/// component for symlinks. The project and local host are trusted; this is
+/// not a sandbox against concurrent malicious filesystem mutation.
+pub(super) fn load_profile_input(project_root: &Path, config: &ShaderArtifactBuildOptions,
+    control: &BuildControl) -> Result<ShaderCompileInput, String> {
+    control.checkpoint()?;
+    config.validate()?;
+    let root = fs::canonicalize(project_root).map_err(|e| format!("Project root: {e}"))?;
+    fn resolve(root: &Path, relative: &str, directory: bool) -> Result<std::path::PathBuf, String> {
+        let mut path = root.to_path_buf();
+        let mut parts = relative.split('/').peekable();
+        while let Some(part) = parts.next() {
+            path.push(part);
+            let kind = fs::symlink_metadata(&path).map_err(|e| format!("Shader input {}: {e}", path.display()))?.file_type();
+            let must_be_directory = parts.peek().is_some() || directory;
+            if (must_be_directory && !kind.is_dir()) || (!must_be_directory && !kind.is_file()) {
+                return Err(format!("Expected plain shader input: {}", path.display()));
+            }
+        }
+        Ok(path)
+    }
+    let request = resolve(&root, &config.request, false)?;
+    let source_store = resolve(&root, &config.source_store, true)?;
+    let request_json = read_plain(&request, crate::infrastructure::shader_artifacts::MAX_JSON)?;
+    if request_json.is_empty() { return Err("Empty shader compile request".into()); }
+    control.checkpoint()?;
+    Ok(ShaderCompileInput { request_json, source_store })
+}
+
 /// Compiler is a trusted application port. Production uses NodeShaderCompiler,
 /// which verifies and snapshots every artifact before returning it.
 pub fn publish_shader_artifacts(project_root: &Path, compiler: &dyn ShaderCompiler,
@@ -36,7 +65,7 @@ pub fn publish_shader_artifacts(project_root: &Path, compiler: &dyn ShaderCompil
     let destination = root.join("build/shader-artifacts");
     let transaction = StagedOutput::begin(&destination)?;
     require_owned(&destination)?;
-    control.advance(BuildStage::SemanticPreflight)?;
+    control.advance(BuildStage::ShaderCompilation)?;
     let compilation = compiler.compile(input, control)?;
     control.advance(BuildStage::WritingArtifacts)?;
     if compilation.summary.build_qualified || compilation.summary.runtime_qualified

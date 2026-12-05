@@ -3,7 +3,7 @@
 
 use egui::{RichText, Ui};
 
-use crate::application::build::{BuildMode, WebModuleBuildOptions};
+use crate::application::build::{BuildMode, ShaderArtifactBuildOptions, WebModuleBuildOptions};
 use crate::extension::api::{Panel, PanelEnv};
 use crate::presentation::theme;
 
@@ -37,12 +37,35 @@ impl Panel for BuildPanel {
         let package_busy = env.ctx.packages_busy();
         let o = &mut env.ctx.build_options;
         let defines_text = self.defines_text.get_or_insert_with(|| o.defines.join(", "));
+        ui.add_enabled_ui(!build_busy && !package_busy, |ui| {
         egui::Grid::new("build-opts").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
             ui.label("Platform");
-            egui::ComboBox::from_id_salt("platform").selected_text("Web").show_ui(ui, |ui| {
-                ui.selectable_value(&mut o.platform, "web".to_owned(), "Web");
-            });
+            let mut shader_mode = o.shader_artifacts.is_some();
+            if ui.checkbox(&mut shader_mode, "Shader artifacts (Linux Vulkan)").changed() {
+                o.shader_artifacts = shader_mode.then(ShaderArtifactBuildOptions::default);
+                o.platform = if shader_mode { "linux-vulkan".into() } else { "web".into() };
+            }
             ui.end_row();
+            if let Some(config) = &mut o.shader_artifacts {
+                ui.label("Shader request");
+                ui.add(egui::TextEdit::singleline(&mut config.request).desired_width(240.0));
+                ui.end_row();
+                ui.label("Source store");
+                ui.add(egui::TextEdit::singleline(&mut config.source_store).desired_width(240.0));
+                ui.end_row();
+                ui.label("Target");
+                ui.label("Linux Vulkan · SPIR-V 1.1");
+                ui.end_row();
+                ui.label("Shader variants");
+                ui.label("Explicit request; no scene scan or automatic discovery");
+                ui.end_row();
+            } else {
+                ui.label("Target");
+                ui.label("Web");
+                ui.end_row();
+            }
+            // Existing flags remain editable so the user can resolve conflicts
+            // explicitly, rather than silently losing saved build options.
             ui.label("Mode");
             ui.horizontal(|ui| {
                 ui.radio_value(&mut o.mode, BuildMode::Debug, "Debug");
@@ -88,9 +111,14 @@ impl Panel for BuildPanel {
             ui.label(RichText::new(d.join(", ")).monospace().small());
             ui.end_row();
         });
+        });
+        let shader_mode = o.shader_artifacts.is_some();
         let module_mode = o.web_modules.is_some();
         let module_error = o.validate_module_mode().err();
-        if module_mode {
+        if shader_mode {
+            ui.label(RichText::new("Compiles one explicit Effect request to build/shader-artifacts. Set COCOS_SHADER_NODE, COCOS_SHADER_CLI and COCOS_SHADER_HOST_OPTIONS on the trusted host. Artifact-only; no scene, runtime or browser launch. Debug/Release does not alter explicit shader variants.").small().color(pal.text_weak));
+            if let Some(error) = &module_error { ui.colored_label(pal.warn, error); }
+        } else if module_mode {
             ui.label(RichText::new("Compiles explicit Web TypeScript roots to build/web-modules. Requires trusted Node/build-stage.cjs host paths and pinned dependencies. No scene, engine loader or runnable preview.").small().color(pal.text_weak));
             if let Some(error) = &module_error { ui.colored_label(pal.warn, error); }
         } else {
@@ -102,11 +130,11 @@ impl Panel for BuildPanel {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            let label = if module_mode { "Build Modules" } else { "Build" };
+            let label = if shader_mode { "Compile Shaders" } else if module_mode { "Build Modules" } else { "Build" };
             if ui.add_enabled(!build_busy && !package_busy && module_error.is_none(), egui::Button::new(RichText::new(label).strong())).clicked() {
                 env.ctx.post("build", serde_json::Value::Null);
             }
-            if ui.add_enabled(!build_busy && !package_busy && !module_mode, egui::Button::new("🌐 Preview in Browser")).clicked() {
+            if ui.add_enabled(!build_busy && !package_busy && !module_mode && !shader_mode, egui::Button::new("🌐 Preview in Browser")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
             }
             if ui.button("▶ Preview in Editor").clicked() {
@@ -173,7 +201,19 @@ impl Panel for BuildPanel {
                 ui.colored_label(pal.error, format!("Build failed: {e}"));
             }
             Some(Ok(r)) => {
-                if let Some(module) = &r.web_modules {
+                if let Some(shader) = &r.shader_artifacts {
+                    let s = &shader.summary;
+                    let m = &s.metrics;
+                    ui.label(RichText::new("Shader artifacts — GPU runtime not qualified").strong());
+                    ui.label(format!("Manifest: {}", shader.manifest.display()));
+                    ui.label(format!("{} stages · {} binaries · {} PSOs", s.stage_count, s.artifact_count, s.pipeline_count));
+                    ui.label(format!("{:.2} KiB · {} ms wall time · {:.1} ms stage processing",
+                        s.binary_bytes as f64 / 1024.0, r.millis, m.stage_processing_ms));
+                    let ratio = if m.unique_stages == 0 { 0.0 } else { m.cache_hits as f32 / m.unique_stages as f32 };
+                    ui.add(egui::ProgressBar::new(ratio.clamp(0.0, 1.0))
+                        .text(format!("Cache: {} hit / {} miss ({:.0}%)", m.cache_hits, m.cache_misses, ratio * 100.0)));
+                    ui.label(RichText::new(&s.manifest_sha256).monospace().small());
+                } else if let Some(module) = &r.web_modules {
                     ui.label(RichText::new("Semantic module output — runtime not activated").strong());
                     ui.label(format!("Bundle: {}", module.bundle.display()));
                     ui.label(format!("Source map: {}", module.source_map.display()));

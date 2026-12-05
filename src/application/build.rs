@@ -26,6 +26,33 @@ pub struct WebModuleBuildOptions {
     pub declarations: Vec<String>,
 }
 
+/// Explicit, project-local inputs for the artifact-only Vulkan profile.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShaderArtifactBuildOptions {
+    pub request: String,
+    pub source_store: String,
+}
+impl Default for ShaderArtifactBuildOptions {
+    fn default() -> Self {
+        Self { request: "settings/shaders/request.json".into(), source_store: "settings/shaders/sources".into() }
+    }
+}
+impl ShaderArtifactBuildOptions {
+    pub fn validate(&self) -> Result<(), String> {
+        fn local_settings_path(s: &str) -> bool {
+            s.len() <= 512 && s.starts_with("settings/") && s.split('/').all(|part|
+                !part.is_empty() && part != "." && part != ".." && !part.ends_with('.')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')))
+        }
+        if !local_settings_path(&self.request) || !self.request.ends_with(".json")
+            || !local_settings_path(&self.source_store) || self.request == self.source_store {
+            return Err("Use project-relative settings/ paths for shader request JSON and source store".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BuildOptions {
     /// Platform id (`web`).
@@ -47,17 +74,30 @@ pub struct BuildOptions {
     /// Opt-in module-only compilation; no scene export or runtime launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_modules: Option<WebModuleBuildOptions>,
+    /// Opt-in artifact-only compiler profile, never a runnable game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_artifacts: Option<ShaderArtifactBuildOptions>,
 }
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None }
+        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None, shader_artifacts: None }
     }
 }
 
 impl BuildOptions {
     /// Reject unsupported combinations before starting a worker or touching output.
     pub fn validate_module_mode(&self) -> Result<(), String> {
+        if let Some(config) = &self.shader_artifacts {
+            if self.platform != "linux-vulkan" || self.preview || self.web_modules.is_some()
+                || self.native_scene || self.native_prefabs || self.semantic_preflight || !self.defines.is_empty() {
+                return Err("Shader artifacts require Linux Vulkan, no Preview, module/native/semantic exports or extra defines; variants come from the request".into());
+            }
+            return config.validate();
+        }
+        if self.platform.eq_ignore_ascii_case("shader-artifacts") || self.platform.eq_ignore_ascii_case("linux-vulkan") {
+            return Err("Linux Vulkan is reserved for the shader artifact profile, not a playable game build".into());
+        }
         let Some(config) = &self.web_modules else { return Ok(()) };
         if self.platform != "web" || self.preview {
             return Err("Semantic module build supports Web Build only, not Browser Preview".into());
@@ -161,6 +201,8 @@ pub struct BuildReport {
     /// Experimental compiled module artifacts, not a runnable game.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_modules: Option<WebModuleOutputReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_artifacts: Option<super::shader_compilation::ShaderArtifactReport>,
     pub files_copied: usize,
     pub scripts: usize,
     pub scenes: usize,
@@ -201,7 +243,7 @@ impl BuildSnapshot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum BuildStage {
-    Queued, Enumerating, NativePreflight, SemanticPreflight, WritingArtifacts, Publishing, Cancelling,
+    Queued, Enumerating, NativePreflight, SemanticPreflight, ShaderCompilation, WritingArtifacts, Publishing, Cancelling,
 }
 
 impl BuildStage {
@@ -211,6 +253,7 @@ impl BuildStage {
             Self::Enumerating => "Enumerating assets",
             Self::NativePreflight => "Native preflight",
             Self::SemanticPreflight => "Semantic preflight",
+            Self::ShaderCompilation => "Compiling and verifying shaders",
             Self::WritingArtifacts => "Writing staged artifacts",
             Self::Publishing => "Publishing output",
             Self::Cancelling => "Cancellation requested",
@@ -231,8 +274,8 @@ impl BuildControl {
     pub fn stage(&self) -> BuildStage {
         match self.0.load(Ordering::Acquire) {
             0 => BuildStage::Queued, 1 => BuildStage::Enumerating, 2 => BuildStage::NativePreflight,
-            3 => BuildStage::SemanticPreflight, 4 => BuildStage::WritingArtifacts,
-            5 => BuildStage::Publishing, _ => BuildStage::Cancelling,
+            3 => BuildStage::SemanticPreflight, 4 => BuildStage::ShaderCompilation,
+            5 => BuildStage::WritingArtifacts, 6 => BuildStage::Publishing, _ => BuildStage::Cancelling,
         }
     }
     pub fn is_cancelled(&self) -> bool { self.stage() == BuildStage::Cancelling }
@@ -280,7 +323,7 @@ pub struct BuildJob {
 impl BuildJob {
     pub fn start(builder: Arc<dyn Builder>, snapshot: BuildSnapshot, opts: BuildOptions, open_browser: bool) -> Result<Self, String> {
         opts.validate_module_mode()?;
-        let open_browser = open_browser && opts.web_modules.is_none();
+        let open_browser = open_browser && opts.web_modules.is_none() && opts.shader_artifacts.is_none();
         let control = BuildControl::default();
         let worker_control = control.clone();
         let preview = opts.preview;

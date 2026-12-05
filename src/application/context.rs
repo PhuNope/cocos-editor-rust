@@ -1919,7 +1919,12 @@ impl EditorContext {
         let what = if preview { "Preview build" } else { "Build" };
         match result {
             Ok(r) => {
-                if let Some(module) = &r.web_modules {
+                if let Some(shader) = &r.shader_artifacts {
+                    let s = &shader.summary;
+                    self.console.info(format!("Shader artifacts ready in {} ms: {} stages, {} pipelines, {} bytes, cache {}/{} hit -> {} (runtime not qualified)",
+                        r.millis, s.stage_count, s.pipeline_count, s.binary_bytes, s.metrics.cache_hits,
+                        s.metrics.unique_stages, shader.out_dir.display()));
+                } else if let Some(module) = &r.web_modules {
                     self.console.info(format!("Module build done in {} ms: {} classes, {} entries -> {}",
                         r.millis, module.classes, module.entries.len(), module.out_dir.display()));
                 } else {
