@@ -1,5 +1,8 @@
 # Editor — Unified Rendering V2, Canvas and Visual Effect Graph
 
+## Runtime systems and content delivery refinement — 2026-12-05
+[RUNTIME_SYSTEMS_AND_CONTENT_DELIVERY_ROADMAP.md](RUNTIME_SYSTEMS_AND_CONTENT_DELIVERY_ROADMAP.md) adds PS/TX/IN/CP paired work: Unity-style Particle modules and UI particle output, TextMeshPro replacing game Label/RichText, Input Actions/PlayerInput/UI, Content Groups/address/labels/external packages and signed content + permitted gameplay patch pipeline. CP5 replaces single ESM artifact limitation with package/chunk graph and registry/ABI contracts; restart activation default, live module swap opt-in later. Explicit target policy, no legacy runtime, no auto deploy/release. Planned; real M5/E3/E7/N2 gates before acceptance. Engine plan commit f720a9fdb99e26ea92dda38782f0715508023f6e.
+
 Status: Planned — 2026-12-05. Owner chooses new runtime only. Companion engine plan [UNIFIED_RENDERING_CANVAS_VFX_ROADMAP.md](https://github.com/PhuNope/cc-engine-custom/blob/main/docs/UNIFIED_RENDERING_CANVAS_VFX_ROADMAP.md), commit e35065a69ab06f6f18e02e5e361a53cf0eeecce9. Supersedes earlier legacy-default/opt-in/dual-renderer/fallback/keep-legacy-build requirements in Editor plans and AGENTS. Historical delivery records remain historical. No code/UI implementation in this planning session.
 
 ## Decisions and source baseline
