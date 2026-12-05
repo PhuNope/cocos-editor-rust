@@ -5,6 +5,7 @@
 pub mod ts_transform;
 mod output;
 pub mod web_modules;
+pub mod shader_artifacts;
 
 use std::collections::BTreeMap;
 use std::fs;

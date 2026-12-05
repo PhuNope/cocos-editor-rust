@@ -132,5 +132,26 @@ jobs:
           cargo +1.100.1 --version
       - name: Probe explicit X11 backend (locked)
         run: cargo +1.100.1 test --locked --workspace --features eframe/x11
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: PhuNope/cc-engine-custom
+          ref: 8d87311034eeb0d69db159ea1cdd5cce3ffb74d1
+          path: .shader-engine
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Install Vulkan shader host tools
+        run: |
+          sudo apt-get install -y --no-install-recommends glslang-tools spirv-cross
+          npm ci --prefix .shader-engine/scripts/shader-precompile --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+      - name: Real Engine shader CLI through Rust staged publication
+        run: |
+          export COCOS_SHADER_NODE="$(node -p 'process.execPath')"
+          export COCOS_SHADER_CLI="$GITHUB_WORKSPACE/.shader-engine/scripts/shader-precompile/shader-compiler-cli.cjs"
+          export COCOS_SHADER_FIXTURE="$RUNNER_TEMP/cocos-shader-fixture"
+          export COCOS_SHADER_HOST_OPTIONS="$COCOS_SHADER_FIXTURE/host.json"
+          node tools/shader-compilation/fixture.cjs "$GITHUB_WORKSPACE/.shader-engine" "$COCOS_SHADER_FIXTURE"
+          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::build::shader_artifacts::tests::actual_engine_shader_publication -- --ignored --exact
       - name: Debug build with X11
         run: cargo +1.100.1 build --locked --workspace --features eframe/x11

@@ -23,3 +23,5 @@ pub use context::{EditorContext, Message, UiRequest};
 pub use selection::Selection;
 
 pub mod semantic_generation;
+
+pub mod shader_compilation;

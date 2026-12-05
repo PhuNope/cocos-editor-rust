@@ -1,0 +1,27 @@
+'use strict';
+// Generates a real request using the pinned Engine planner, not a duplicate planner.
+const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');
+const [engine,root]=process.argv.slice(2);
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const tools=path.join(engine,'scripts/shader-precompile');
+const {createVulkanReflectionAdapter}=require(path.join(tools,'vulkan-reflection.cjs'));
+const {extractEffectSource}=require(path.join(tools,'effect-source.cjs'));
+const {planShaders}=require(path.join(tools,'shader-plan.cjs'));
+const options={glslangValidator:'/usr/bin/glslangValidator',spirvCross:'/usr/bin/spirv-cross',cacheDirectory:path.join(root,'cache')};
+const {cacheDirectory,...identity}=options,adapter=createVulkanReflectionAdapter(identity);
+const effect=Buffer.from('CCEffect %{\n  techniques:\n  - passes:\n    - compute: kernel\n}%\nCCProgram kernel %{\n#version 450\nlayout(local_size_x=8,local_size_y=4,local_size_z=1) in;\nlayout(set=0,binding=1,std430) buffer Result { uint value[32]; } data;\nvoid main() { data.value[gl_LocalInvocationIndex]=gl_LocalInvocationIndex; }\n}%\n');
+const program=extractEffectSource(effect).programs[0],bytes=Buffer.from(program.source),id=hash(bytes),effectHash=hash(effect);
+const request={version:1,features:{version:1,target:'linux-vulkan',enable:['ui']},toolchainSha256:adapter.sha256,boot:[],onDemand:['dlc'],
+    packages:[{id:'dlc',dependencies:[],variants:[{program:program.id,artifactSha256:id,kind:'compute',defines:{},requires:['ui']}]}]};
+const planKey=planShaders(request).jobs[0].key;
+const input={version:1,request,effectDescriptor:{package:'dlc',id:'fixture',sha256:effectHash,externals:[]},
+    artifactManifest:{version:1,artifacts:[{sha256:id,bytes:bytes.length,dependencies:[]}]},
+    sourceManifest:{version:1,sources:[{sha256:id,package:'dlc',id:program.id,kind:'program',includes:[]}]},
+    pipelineManifest:{version:1,pipelines:[{technique:0,pass:0,pipeline:{package:'dlc',id:'compute',kind:'compute',
+        stages:{compute:{planKey,entryPoint:'main'}},bindings:[{group:0,binding:1,kind:'storage-buffer',minBytes:128,visibility:['compute'],
+            bufferLayout:[{name:'value',type:'u32',offset:0,arrayCount:32,arrayStride:4,matrixStride:null,rowMajor:false}]}]}}]}};
+fs.mkdirSync(root);fs.mkdirSync(path.join(root,'sources'));
+fs.writeFileSync(path.join(root,'sources',id),bytes);
+fs.writeFileSync(path.join(root,'sources',effectHash),effect);
+fs.writeFileSync(path.join(root,'request.json'),JSON.stringify(input));
+fs.writeFileSync(path.join(root,'host.json'),JSON.stringify({version:1,...options}));
