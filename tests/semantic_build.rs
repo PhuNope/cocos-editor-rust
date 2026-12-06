@@ -385,3 +385,72 @@ fn actual_shader_build_worker() {
     assert!(!project.0.join("build/web").exists());
     assert!(!project.0.join("build/.shader-artifacts.publish").exists());
 }
+
+
+#[test]
+#[ignore = "requires pinned Engine CLI and Vulkan compiler fixture"]
+fn actual_shader_batch_build_worker(){
+    use cocos_editor_rs::application::{build::{BuildJob,BuildSnapshot},shader_batch::ShaderBatchBuildOptions};
+    use std::{sync::Arc,time::{Duration,Instant}};
+    let project=Project::new();
+    let fixture=std::path::PathBuf::from(std::env::var_os("COCOS_SHADER_FIXTURE").unwrap());
+    let catalog:serde_json::Value=serde_json::from_slice(&fs::read(fixture.join("catalog.json")).unwrap()).unwrap();
+    let e=&catalog["catalog"]["effects"][0];
+    let uuid=e["uuid"].as_str().unwrap();
+    let assets=project.0.join("assets");
+    fs::copy(fixture.join("sources").join(e["descriptor"]["sha256"].as_str().unwrap()),assets.join("kernel.effect")).unwrap();
+    fs::write(assets.join("kernel.effect.meta"),serde_json::to_vec(&serde_json::json!({"importer":"effect","uuid":uuid})).unwrap()).unwrap();
+    fs::write(assets.join("kernel.mtl"),serde_json::to_vec(&serde_json::json!({"__type__":"cc.Material","_effectAsset":{"__uuid__":uuid},
+        "_techIdx":0,"_defines":[{}]})).unwrap()).unwrap();
+    let mut effects=serde_json::Map::new();
+    effects.insert(uuid.into(),serde_json::json!({"requires":["ui"],"defaults":{}}));
+    let mut recipe=serde_json::json!({"version":1,"features":catalog["request"]["features"],"boot":["base"],"onDemand":[],
+        "packages":[{"id":"base","assetRoot":"","dependencies":[],"chunkRoot":null}],"effects":effects,
+        "policies":[{"effectUuid":uuid,"technique":0,"pass":0,"preparation":{"mode":"reflected","policy":{"id":"worker-compute"}}}]});
+    let settings=project.0.join("settings/shaders");fs::create_dir_all(&settings).unwrap();
+    let path=settings.join("build.json");fs::write(&path,serde_json::to_vec(&recipe).unwrap()).unwrap();
+    let options=BuildOptions{platform:"linux-vulkan".into(),shader_batches:Some(ShaderBatchBuildOptions::default()),..Default::default()};
+    let scene=Scene::new("Test");
+    let execute=||{
+        let job=BuildJob::start(Arc::new(project.builder()),BuildSnapshot::capture(&input(&scene)),options.clone(),true).unwrap();
+        assert!(!job.open_browser);
+        let started=Instant::now();
+        loop{
+            if let Some(result)=job.poll(){
+                if result.is_ok(){assert_eq!(job.control.shader_group_progress(),Some((1,1)));}
+                break result;
+            }
+            assert!(started.elapsed()<Duration::from_secs(150));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let report=execute().unwrap();
+    assert!(report.entry.is_none()&&report.shader_artifacts.is_none()&&report.web_modules.is_none());
+    let batch=report.shader_batches.unwrap();
+    assert_eq!(batch.index.batches.len(),1);
+    assert!(!batch.index.runtime_qualified);
+    let index=batch.out_dir.join("shader-batches.json");
+    let previous=fs::read(&index).unwrap();
+    recipe["policies"][0]["pass"]=serde_json::json!(1);
+    fs::write(&path,serde_json::to_vec(&recipe).unwrap()).unwrap();
+    assert!(execute().unwrap_err().contains("Missing shader pass policy"));
+    assert_eq!(fs::read(index).unwrap(),previous);
+    assert!(!project.0.join("build/web").exists());
+}
+
+#[test]
+fn shader_batch_options_reject_conflicts_and_unsafe_recipe_paths(){
+    use cocos_editor_rs::application::{build::ShaderArtifactBuildOptions,shader_batch::ShaderBatchBuildOptions};
+    let valid=BuildOptions{platform:"linux-vulkan".into(),shader_batches:Some(ShaderBatchBuildOptions::default()),..Default::default()};
+    assert!(valid.validate_module_mode().is_ok());
+    for bad in [
+        BuildOptions{preview:true,..valid.clone()},
+        BuildOptions{shader_artifacts:Some(ShaderArtifactBuildOptions::default()),..valid.clone()},
+        BuildOptions{shader_batches:Some(ShaderBatchBuildOptions{recipe:"settings/../bad.json".into()}),..valid.clone()},
+        BuildOptions{platform:"web".into(),..valid.clone()},
+        BuildOptions{platform:"shader-batches".into(),..Default::default()},
+        BuildOptions{platform:"prepared-shaders".into(),..Default::default()}
+    ]{assert!(bad.validate_module_mode().is_err());}
+    let restored:BuildOptions=serde_json::from_slice(&serde_json::to_vec(&valid).unwrap()).unwrap();
+    assert_eq!(restored.shader_batches.unwrap().recipe,"settings/shaders/build.json");
+}

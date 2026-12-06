@@ -122,6 +122,8 @@ pub fn publish_shader_batches(project_root:&Path,snapshot:&ShaderCatalogSnapshot
         let mut pool=BinaryPool::default();
         let mut entries=Vec::with_capacity(selections.len());
         let (mut hits,mut misses)=(0usize,0usize);
+        let total=selections.len();
+        control.set_shader_group_progress(0,total);
         control.advance(BuildStage::ShaderCompilation)?;
         for (key,mode) in selections{
             control.checkpoint()?;
@@ -150,6 +152,7 @@ pub fn publish_shader_batches(project_root:&Path,snapshot:&ShaderCatalogSnapshot
                 request_sha256:verified.summary.request_sha256,preparation_sha256:verified.summary.preparation_sha256,
                 manifest_sha256:c.manifest_sha256.clone(),stage_count:c.stage_count,pipeline_count:c.pipeline_count,
                 artifact_count:c.artifact_count,binary_bytes:c.binary_bytes});
+            control.set_shader_group_progress(entries.len(),total);
         }
         control.advance(BuildStage::WritingArtifacts)?;
         let index=ShaderBatchIndex{version:1,status:"shader-batches-published".into(),target:summary.target.clone(),

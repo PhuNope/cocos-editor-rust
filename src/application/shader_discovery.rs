@@ -35,8 +35,8 @@ pub struct ShaderDiscovery {
     pub report_json: Vec<u8>,
 }
 /// Engine-owned renderer policy, never executable host configuration.
-#[derive(Clone, Debug, Serialize)]
-#[serde(tag="mode", rename_all="kebab-case")]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag="mode", rename_all="kebab-case", deny_unknown_fields)]
 pub enum ShaderPreparationMode {
     Reflected { policy: Value },
     Material { context: Value },

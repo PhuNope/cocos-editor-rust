@@ -1,0 +1,54 @@
+# Shader batch build (experimental)
+In Build Window enable Compile shader batches (Linux Vulkan), set recipe to settings/shaders/build.json, then Compile Shader Batches. Save/load batch profile stores only the recipe path. Existing single request mode remains available. Set COCOS_SHADER_NODE, COCOS_SHADER_CLI and COCOS_SHADER_HOST_OPTIONS in the trusted host environment; optional COCOS_SHADER_ENGINE_ROOT for curated built-ins. Toolchain SHA is identified at build. No browser or runnable output.
+
+Example for a project compute Effect with matching .effect.meta UUID and Material:
+
+```json
+{
+  "version": 1,
+  "features": {
+    "version": 1,
+    "target": "linux-vulkan",
+    "enable": [
+      "ui"
+    ]
+  },
+  "boot": [
+    "base"
+  ],
+  "onDemand": [],
+  "packages": [
+    {
+      "id": "base",
+      "assetRoot": "",
+      "dependencies": [],
+      "chunkRoot": null
+    }
+  ],
+  "effects": {
+    "60f7195c-ec2a-45eb-ba94-8955f60e81d0": {
+      "requires": [
+        "ui"
+      ],
+      "defaults": {}
+    }
+  },
+  "retained": [],
+  "enginePackages": {},
+  "policies": [
+    {
+      "effectUuid": "60f7195c-ec2a-45eb-ba94-8955f60e81d0",
+      "technique": 0,
+      "pass": 0,
+      "preparation": {
+        "mode": "reflected",
+        "policy": {
+          "id": "kernel"
+        }
+      }
+    }
+  ]
+}
+```
+
+For graphics use explicit material context (vertexBuffers, colorFormats, depthFormat, sampleCount) or a reflected graphics policy. Each discovered pass must match exactly one policy; variants of a pass use that policy. Engine package roots and chunk roots are relative to trusted editor/assets; enginePackages maps package IDs to curated Effect/Material paths. Project assets roots are relative to assets. Recipe has no executable or absolute Engine paths. Output build/shader-batches is replaced only after all groups verify; index digest is in BuildReport. Cache hit counts reflect stage compilation, PSO count is a sum across groups, unique bytes are content identity not disk allocation. No GPU qualification.

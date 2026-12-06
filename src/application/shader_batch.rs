@@ -42,7 +42,8 @@ pub struct ShaderBatchIndex{
     pub unique_binary_bytes:u64,
     pub logical_binary_bytes:u64,
 }
-#[derive(Debug)]
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct ShaderBatchReport{
     pub out_dir:PathBuf,
     pub index_sha256:String,
@@ -52,4 +53,76 @@ pub struct ShaderBatchReport{
     pub cache_misses:usize,
     pub hard_linked_files:usize,
     pub copied_duplicate_files:usize,
+}
+
+
+/// Portable selection of a project-local shader build recipe.
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShaderBatchBuildOptions {
+    pub recipe:String,
+}
+impl Default for ShaderBatchBuildOptions{
+    fn default()->Self{Self{recipe:"settings/shaders/build.json".into()}}
+}
+impl ShaderBatchBuildOptions{
+    pub fn validate(&self)->Result<(),String>{
+        let s=&self.recipe;
+        if s.len()>512||!s.starts_with("settings/")||!s.ends_with(".json")||s.split('/').any(|p|
+            p.is_empty()||p.starts_with('.')||p.ends_with('.')||
+            !p.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'))){
+            return Err("Use a project-relative settings/ JSON shader build recipe".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ShaderPassPolicy {
+    pub effect_uuid:String,
+    pub technique:usize,
+    pub pass:usize,
+    pub preparation:ShaderPreparationMode,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ShaderBatchRecipe{
+    pub version:u32,
+    pub features:Value,
+    pub boot:Vec<String>,
+    pub on_demand:Vec<String>,
+    pub packages:Vec<super::shader_catalog::ShaderAssetPackage>,
+    pub effects:std::collections::BTreeMap<String,super::shader_catalog::ShaderEffectPolicy>,
+    #[serde(default)]
+    pub retained:Vec<Value>,
+    /// Curated relative paths, never a host checkout path.
+    #[serde(default)]
+    pub engine_packages:std::collections::BTreeMap<String,Vec<String>>,
+    pub policies:Vec<ShaderPassPolicy>,
+}
+impl ShaderBatchRecipe{
+    pub fn resolver(&self)->Result<PassPolicyResolver,String>{
+        if self.version!=1||self.features["version"].as_u64()!=Some(1)
+            ||self.features["target"].as_str()!=Some("linux-vulkan")||self.policies.is_empty()||self.policies.len()>1024{
+            return Err("Invalid Linux Vulkan shader build recipe".into());
+        }
+        let mut rules=std::collections::BTreeMap::new();
+        for rule in &self.policies{
+            if !self.effects.contains_key(&rule.effect_uuid)||rule.technique>255||rule.pass>1023
+                ||rules.insert((rule.effect_uuid.clone(),rule.technique,rule.pass),rule.preparation.clone()).is_some(){
+                return Err("Invalid or duplicate shader pass policy".into());
+            }
+        }
+        Ok(PassPolicyResolver(rules))
+    }
+}
+pub struct PassPolicyResolver(std::collections::BTreeMap<(String,usize,usize),ShaderPreparationMode>);
+impl ShaderGroupPolicy for PassPolicyResolver{
+    fn resolve(&self,group:&Value)->Result<ShaderPreparationMode,String>{
+        let uuid=group["effectUuid"].as_str().ok_or("Missing discovered Effect UUID")?;
+        let technique=group["technique"].as_u64().filter(|n|*n<=255).ok_or("Invalid discovered technique")? as usize;
+        let pass=group["pass"].as_u64().filter(|n|*n<=1023).ok_or("Invalid discovered pass")? as usize;
+        self.0.get(&(uuid.to_owned(),technique,pass)).cloned()
+            .ok_or_else(||format!("Missing shader pass policy: {uuid}, technique {technique}, pass {pass}"))
+    }
 }

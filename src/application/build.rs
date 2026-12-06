@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, atomic::{AtomicU8, Ordering}, mpsc};
+use std::sync::{Arc, atomic::{AtomicU8, AtomicU64, Ordering}, mpsc};
 
 use serde::{Deserialize, Serialize};
 
@@ -77,17 +77,27 @@ pub struct BuildOptions {
     /// Opt-in artifact-only compiler profile, never a runnable game.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader_artifacts: Option<ShaderArtifactBuildOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_batches: Option<super::shader_batch::ShaderBatchBuildOptions>,
 }
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None, shader_artifacts: None }
+        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None, shader_artifacts: None, shader_batches: None }
     }
 }
 
 impl BuildOptions {
     /// Reject unsupported combinations before starting a worker or touching output.
     pub fn validate_module_mode(&self) -> Result<(), String> {
+        if let Some(config) = &self.shader_batches {
+            if self.platform != "linux-vulkan" || self.preview || self.web_modules.is_some()
+                || self.shader_artifacts.is_some() || self.native_scene || self.native_prefabs
+                || self.semantic_preflight || !self.defines.is_empty() {
+                return Err("Shader batch build requires Linux Vulkan and no preview, other build modes or extra defines".into());
+            }
+            return config.validate();
+        }
         if let Some(config) = &self.shader_artifacts {
             if self.platform != "linux-vulkan" || self.preview || self.web_modules.is_some()
                 || self.native_scene || self.native_prefabs || self.semantic_preflight || !self.defines.is_empty() {
@@ -95,7 +105,7 @@ impl BuildOptions {
             }
             return config.validate();
         }
-        if self.platform.eq_ignore_ascii_case("shader-artifacts") || self.platform.eq_ignore_ascii_case("linux-vulkan") {
+        if self.platform.eq_ignore_ascii_case("shader-batches") || self.platform.eq_ignore_ascii_case("prepared-shaders") || self.platform.eq_ignore_ascii_case("shader-artifacts") || self.platform.eq_ignore_ascii_case("linux-vulkan") {
             return Err("Linux Vulkan is reserved for the shader artifact profile, not a playable game build".into());
         }
         let Some(config) = &self.web_modules else { return Ok(()) };
@@ -203,6 +213,8 @@ pub struct BuildReport {
     pub web_modules: Option<WebModuleOutputReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader_artifacts: Option<super::shader_compilation::ShaderArtifactReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_batches: Option<super::shader_batch::ShaderBatchReport>,
     pub files_copied: usize,
     pub scripts: usize,
     pub scenes: usize,
@@ -264,10 +276,10 @@ impl BuildStage {
 /// A single atomic state linearizes cancellation against the publication boundary.
 /// Cancellation is cooperative; adapters may interrupt owned processes, while blocking file I/O must return first.
 #[derive(Clone)]
-pub struct BuildControl(Arc<AtomicU8>);
+pub struct BuildControl(Arc<AtomicU8>, Arc<AtomicU64>);
 
 impl Default for BuildControl {
-    fn default() -> Self { Self(Arc::new(AtomicU8::new(BuildStage::Queued as u8))) }
+    fn default() -> Self { Self(Arc::new(AtomicU8::new(BuildStage::Queued as u8)), Arc::new(AtomicU64::new(0))) }
 }
 
 impl BuildControl {
@@ -277,6 +289,16 @@ impl BuildControl {
             3 => BuildStage::SemanticPreflight, 4 => BuildStage::ShaderCompilation,
             5 => BuildStage::WritingArtifacts, 6 => BuildStage::Publishing, _ => BuildStage::Cancelling,
         }
+    }
+    /// A single packed atomic gives readers a consistent completed/total pair.
+    pub fn shader_group_progress(&self) -> Option<(usize,usize)> {
+        let value=self.1.load(Ordering::Acquire);
+        let total=(value>>32) as usize;
+        (total!=0).then_some(((value&0xffff_ffff) as usize,total))
+    }
+    pub(crate) fn set_shader_group_progress(&self,completed:usize,total:usize) {
+        debug_assert!(completed<=total && total<=u32::MAX as usize);
+        self.1.store(((total as u64)<<32)|completed as u64,Ordering::Release);
     }
     pub fn is_cancelled(&self) -> bool { self.stage() == BuildStage::Cancelling }
     pub fn checkpoint(&self) -> Result<(), String> {
@@ -323,7 +345,7 @@ pub struct BuildJob {
 impl BuildJob {
     pub fn start(builder: Arc<dyn Builder>, snapshot: BuildSnapshot, opts: BuildOptions, open_browser: bool) -> Result<Self, String> {
         opts.validate_module_mode()?;
-        let open_browser = open_browser && opts.web_modules.is_none() && opts.shader_artifacts.is_none();
+        let open_browser = open_browser && opts.web_modules.is_none() && opts.shader_artifacts.is_none() && opts.shader_batches.is_none();
         let control = BuildControl::default();
         let worker_control = control.clone();
         let preview = opts.preview;

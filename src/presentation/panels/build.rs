@@ -4,6 +4,7 @@
 use egui::{RichText, Ui};
 
 use crate::application::build::{BuildMode, ShaderArtifactBuildOptions, WebModuleBuildOptions};
+use crate::application::shader_batch::ShaderBatchBuildOptions;
 use crate::extension::api::{Panel, PanelEnv};
 use crate::presentation::theme;
 
@@ -43,10 +44,26 @@ impl Panel for BuildPanel {
             let mut shader_mode = o.shader_artifacts.is_some();
             if ui.checkbox(&mut shader_mode, "Shader artifacts (Linux Vulkan)").changed() {
                 o.shader_artifacts = shader_mode.then(ShaderArtifactBuildOptions::default);
+                if shader_mode { o.shader_batches=None; }
                 o.platform = if shader_mode { "linux-vulkan".into() } else { "web".into() };
             }
             ui.end_row();
-            if let Some(config) = &mut o.shader_artifacts {
+            ui.label("Shader pre-compilation");
+            let mut batch_mode=o.shader_batches.is_some();
+            if ui.checkbox(&mut batch_mode,"Compile shader batches (Linux Vulkan)").changed(){
+                o.shader_batches=batch_mode.then(ShaderBatchBuildOptions::default);
+                if batch_mode {o.shader_artifacts=None;o.platform="linux-vulkan".into();}
+                else {o.platform="web".into();}
+            }
+            ui.end_row();
+            if let Some(config)=&mut o.shader_batches{
+                ui.label("Build recipe");
+                ui.add(egui::TextEdit::singleline(&mut config.recipe).desired_width(240.0));
+                ui.end_row();
+                ui.label("Target");
+                ui.label("Linux Vulkan · automatic asset catalog");
+                ui.end_row();
+            } else if let Some(config) = &mut o.shader_artifacts {
                 ui.label("Shader request");
                 ui.add(egui::TextEdit::singleline(&mut config.request).desired_width(240.0));
                 ui.end_row();
@@ -112,10 +129,14 @@ impl Panel for BuildPanel {
             ui.end_row();
         });
         });
-        let shader_mode = o.shader_artifacts.is_some();
+        let batch_mode=o.shader_batches.is_some();
+        let shader_mode = o.shader_artifacts.is_some() || batch_mode;
         let module_mode = o.web_modules.is_some();
         let module_error = o.validate_module_mode().err();
-        if shader_mode {
+        if batch_mode {
+            ui.label(RichText::new("Scan project assets, discover variants and compile all groups using the recipe. Output: build/shader-batches. Trusted host compiler required. Artifact-only; no playable game.").small().color(pal.text_weak));
+            if let Some(error)=&module_error{ui.colored_label(pal.warn,error);}
+        } else if shader_mode {
             ui.label(RichText::new("Compiles one explicit Effect request to build/shader-artifacts. Set COCOS_SHADER_NODE, COCOS_SHADER_CLI and COCOS_SHADER_HOST_OPTIONS on the trusted host. Artifact-only; no scene, runtime or browser launch. Debug/Release does not alter explicit shader variants.").small().color(pal.text_weak));
             if let Some(error) = &module_error { ui.colored_label(pal.warn, error); }
         } else if module_mode {
@@ -130,19 +151,19 @@ impl Panel for BuildPanel {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            let label = if shader_mode { "Compile Shaders" } else if module_mode { "Build Modules" } else { "Build" };
+            let label = if batch_mode { "Compile Shader Batches" } else if shader_mode { "Compile Shaders" } else if module_mode { "Build Modules" } else { "Build" };
             if ui.add_enabled(!build_busy && !package_busy && module_error.is_none(), egui::Button::new(RichText::new(label).strong())).clicked() {
                 env.ctx.post("build", serde_json::Value::Null);
             }
             if ui.add_enabled(!build_busy && !package_busy && !module_mode && !shader_mode, egui::Button::new("🌐 Preview in Browser")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
             }
-            if ui.button("▶ Preview in Editor").clicked() {
+            if ui.add_enabled(!shader_mode,egui::Button::new("▶ Preview in Editor")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
             }
         });
         ui.horizontal(|ui| {
-            if ui.add_enabled(shader_mode && !build_busy && !package_busy, egui::Button::new("Save shader profile")).clicked() {
+            if ui.add_enabled(shader_mode && !batch_mode && !build_busy && !package_busy, egui::Button::new("Save shader profile")).clicked() {
                 match env.ctx.save_shader_build_profile() {
                     Ok(()) => env.ctx.console.info("Shader input profile saved to Project Settings"),
                     Err(e) => env.ctx.console.error(e),
@@ -151,6 +172,14 @@ impl Panel for BuildPanel {
             if ui.add_enabled(env.ctx.profile.project.shader_build.is_some() && !build_busy && !package_busy,
                 egui::Button::new("Load saved shader profile")).clicked() {
                 if let Err(e) = env.ctx.load_shader_build_profile() { env.ctx.console.error(e); }
+            }
+        });
+        ui.horizontal(|ui|{
+            if ui.add_enabled(batch_mode&&!build_busy&&!package_busy,egui::Button::new("Save batch profile")).clicked(){
+                if let Err(e)=env.ctx.save_shader_batch_build_profile(){env.ctx.console.error(e);}
+            }
+            if ui.add_enabled(env.ctx.profile.project.shader_batch_build.is_some()&&!build_busy&&!package_busy,egui::Button::new("Load batch profile")).clicked(){
+                if let Err(e)=env.ctx.load_shader_batch_build_profile(){env.ctx.console.error(e);}
             }
         });
         if let Some(stage) = env.ctx.build_stage() {
@@ -162,6 +191,9 @@ impl Panel for BuildPanel {
                     env.ctx.cancel_build();
                 }
             });
+            if let Some((done,total))=env.ctx.shader_group_progress(){
+                ui.add(egui::ProgressBar::new(done as f32/total as f32).text(format!("Verified groups: {done}/{total}")));
+            }
             ui.label("Build settings are captured at start; project files are read from disk.");
         }
         ui.separator();
@@ -213,7 +245,19 @@ impl Panel for BuildPanel {
                 ui.colored_label(pal.error, format!("Build failed: {e}"));
             }
             Some(Ok(r)) => {
-                if let Some(shader) = &r.shader_artifacts {
+                if let Some(shader)=&r.shader_batches{
+                    let index=&shader.index;
+                    ui.label(RichText::new("Shader batches — GPU runtime not qualified").strong());
+                    ui.label(format!("{} groups · {} PSOs (sum) · {} unique binaries",index.batches.len(),
+                        index.batches.iter().map(|b|b.pipeline_count).sum::<usize>(),index.unique_binary_count));
+                    ui.label(format!("{:.2} KiB unique / {:.2} KiB logical · {} ms",index.unique_binary_bytes as f64/1024.0,
+                        index.logical_binary_bytes as f64/1024.0,r.millis));
+                    let total=shader.cache_hits+shader.cache_misses;
+                    let ratio=if total==0{0.0}else{shader.cache_hits as f32/total as f32};
+                    ui.add(egui::ProgressBar::new(ratio).text(format!("Cache: {} hit / {} miss",shader.cache_hits,shader.cache_misses)));
+                    ui.label(format!("{} hard links · {} duplicate copies",shader.hard_linked_files,shader.copied_duplicate_files));
+                    ui.label(RichText::new(&shader.index_sha256).monospace().small());
+                } else if let Some(shader) = &r.shader_artifacts {
                     let s = &shader.summary;
                     let m = &s.metrics;
                     ui.label(RichText::new("Shader artifacts — GPU runtime not qualified").strong());

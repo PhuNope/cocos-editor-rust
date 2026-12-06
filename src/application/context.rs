@@ -1919,7 +1919,10 @@ impl EditorContext {
         let what = if preview { "Preview build" } else { "Build" };
         match result {
             Ok(r) => {
-                if let Some(shader) = &r.shader_artifacts {
+                if let Some(shader) = &r.shader_batches {
+                    self.console.info(format!("Shader batches ready in {} ms: {} groups, {} unique bytes, cache {} hit / {} miss -> {} (runtime not qualified)",
+                        r.millis,shader.index.batches.len(),shader.index.unique_binary_bytes,shader.cache_hits,shader.cache_misses,shader.out_dir.display()));
+                } else if let Some(shader) = &r.shader_artifacts {
                     let s = &shader.summary;
                     self.console.info(format!("Shader artifacts ready in {} ms: {} stages, {} pipelines, {} bytes, cache {}/{} hit -> {} (runtime not qualified)",
                         r.millis, s.stage_count, s.pipeline_count, s.binary_bytes, s.metrics.cache_hits,
@@ -1960,6 +1963,10 @@ impl EditorContext {
 
     pub fn build_stage(&self) -> Option<super::build::BuildStage> {
         self.build_job.as_ref().map(|job| job.control.stage())
+    }
+
+    pub fn shader_group_progress(&self) -> Option<(usize,usize)> {
+        self.build_job.as_ref().and_then(|job|job.control.shader_group_progress())
     }
 
     pub fn cancel_build(&mut self) {
@@ -2336,6 +2343,28 @@ impl EditorContext {
         config.validate()?;
         self.build_options.platform = "linux-vulkan".into();
         self.build_options.shader_artifacts = Some(config);
+        self.build_options.shader_batches = None;
+        Ok(())
+    }
+
+    pub fn save_shader_batch_build_profile(&mut self)->Result<(),String>{
+        if self.build_busy()||self.packages_busy(){return Err("Wait for the active build or package operation".into());}
+        let config=self.build_options.shader_batches.clone().ok_or("Select shader batch build first")?;
+        config.validate()?;
+        let mut project=self.profile.project.clone();
+        project.shader_batch_build=Some(config);
+        let value=serde_json::to_value(&project).map_err(|e|e.to_string())?;
+        self.settings.as_ref().ok_or("No project settings store")?.save(SettingsScope::Project,&value)?;
+        self.profile.project=project;
+        Ok(())
+    }
+    pub fn load_shader_batch_build_profile(&mut self)->Result<(),String>{
+        if self.build_busy()||self.packages_busy(){return Err("Wait for the active build or package operation".into());}
+        let config=self.profile.project.shader_batch_build.clone().ok_or("No saved shader batch profile")?;
+        config.validate()?;
+        self.build_options.platform="linux-vulkan".into();
+        self.build_options.shader_artifacts=None;
+        self.build_options.shader_batches=Some(config);
         Ok(())
     }
 

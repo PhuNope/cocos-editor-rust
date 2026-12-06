@@ -120,6 +120,8 @@ pub struct ProjectProfile {
     /// Last explicitly saved shader artifact input paths; never host executable settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader_build: Option<super::build::ShaderArtifactBuildOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_batch_build: Option<super::shader_batch::ShaderBatchBuildOptions>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -200,6 +202,7 @@ impl Default for ProjectProfile {
             tags: vec!["Player".into(), "Enemy".into()],
             camera_bookmarks: Vec::new(),
             shader_build: None,
+            shader_batch_build: None,
         }
     }
 }

@@ -182,7 +182,7 @@ impl Builder for FsBuilder {
     fn build_controlled(&self, input: &BuildInput, opts: &BuildOptions, control: &BuildControl) -> Result<BuildReport, String> {
         control.checkpoint()?;
         opts.validate_module_mode()?;
-        if opts.web_modules.is_some() || opts.shader_artifacts.is_some() {
+        if opts.web_modules.is_some() || opts.shader_artifacts.is_some() || opts.shader_batches.is_some() {
             return self.build_with_control(input, opts, None, control);
         }
         let generator = if opts.semantic_preflight {
@@ -211,6 +211,14 @@ impl FsBuilder {
         control.checkpoint()?;
         opts.validate_module_mode()?;
         let started = Instant::now();
+        if let Some(config) = &opts.shader_batches {
+            let shader=shader_batch_profile::build_from_recipe(&self.paths,config,control)?;
+            return Ok(BuildReport{
+                out_dir:shader.out_dir.clone(),shader_batches:Some(shader),millis:started.elapsed().as_millis(),
+                warnings:vec!["Shader batch artifact-only output: not a playable build, GPU runtime not qualified.".into()],
+                ..Default::default()
+            });
+        }
         if let Some(config) = &opts.shader_artifacts {
             let shader_input = shader_artifacts::load_profile_input(&self.paths.root, config, control)?;
             let compiler = crate::infrastructure::shader_compiler::NodeShaderCompiler::from_host_environment()?;
@@ -366,3 +374,5 @@ pub mod prepared_shaders;
 pub mod shader_batches;
 
 pub mod shader_batch_verifier;
+
+mod shader_batch_profile;
