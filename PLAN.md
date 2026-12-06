@@ -262,3 +262,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-06 — SP1b.3d.2c visual material renderer context with typed layout/attachment checks, three unit regressions, CI/GUI pending. Incremental batch reuse and cross-bundle delivery remain open.
 
 - 2026-12-06 — SP1b.3d.3a receipt-pinned exact incremental shader batch reuse, worker/UI and mixed/tamper integration regressions; CI pending. Cross-catalog content-local reuse and delivery remain open.
+
+- 2026-12-06 — SP1b.3d.3b cross-catalog byte-identical request reuse, fresh provenance and Engine verification; CI pending. Persistent trust/cache, cross-bundle packaging and runtime remain open.

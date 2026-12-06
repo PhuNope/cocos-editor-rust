@@ -86,6 +86,13 @@ pub struct PreparedShaderCompilation {
 }
 
 pub trait PreparedShaderCompiler: Send + Sync {
+    /// Cross-provenance reuse requires an Engine verifier. Other adapters
+    /// retain the existing exact-reuse/full-compile behavior.
+    fn supports_provenance_rebind(&self) -> bool { false }
+    fn verify_rebound_bundle(&self, _directory: &std::path::Path,
+        _entry: &super::shader_batch::ShaderBatchEntry, _control: &BuildControl) -> Result<(), String> {
+        Err("Prepared provenance rebinding is unsupported".into())
+    }
     fn compile_prepared(&self, input: &super::shader_discovery::PreparedShaderBatch,
         control: &BuildControl) -> Result<PreparedShaderCompilation, String>;
 }

@@ -183,7 +183,7 @@ impl Panel for BuildPanel {
                     &&env.ctx.has_shader_batch_receipt(),egui::Button::new("Incremental Shader Build")).clicked(){
                     env.ctx.start_incremental_shader_build();
                 }
-                ui.label("Reuse exact verified batches from this session; full compile remains available.");
+                ui.label("Reuse verified compiled requests from this session; full compile remains available.");
             });
         }
         ui.horizontal(|ui| {
@@ -279,7 +279,8 @@ impl Panel for BuildPanel {
                         index.batches.iter().map(|b|b.pipeline_count).sum::<usize>(),index.unique_binary_count));
                     ui.label(format!("{:.2} KiB unique / {:.2} KiB logical · {} ms",index.unique_binary_bytes as f64/1024.0,
                         index.logical_binary_bytes as f64/1024.0,r.millis));
-                    ui.label(format!("{} reused groups · {} compiled groups",shader.reused_groups,index.batches.len().saturating_sub(shader.reused_groups)));
+                    ui.label(format!("{} reused groups ({} provenance rebound) · {} compiled groups",
+                        shader.reused_groups,shader.rebound_groups,index.batches.len().saturating_sub(shader.reused_groups)));
                     let total=shader.cache_hits+shader.cache_misses;
                     if total==0 { ui.label("Stage cache: no compile calls measured"); }
                     else {

@@ -72,3 +72,7 @@ Material, UI mask and their dynamic modes expose Renderer context. For an empty 
 ## Incremental Shader Build
 
 After a successful shader batch build in the same Editor session, click Incremental Shader Build. The Editor retains the trusted index digest in memory (not project settings). Prior output must pass full verification, then discovery/preparation run again. Only exact matching prepared batches are copied into new staging; changed policy groups compile normally. A catalog/discovery change conservatively disables reuse for all groups. A rejected receipt stops the build; use Compile Shader Batches to explicitly rebuild. Reused groups are separate from compiler stage cache statistics. No previous-output hard links or GPU qualification. Preparation still performs its normal host work.
+
+## Cross-catalog incremental reuse
+
+Supersedes the earlier conservative catalog-wide invalidation rule: a same-group exact prepared request and identical source fingerprint may reuse the compiled payload across catalog/discovery changes. New preparation provenance is generated from fresh discovery, bound to the unchanged compiled manifest, and independently checked by Engine verify-prepared and Rust aggregate verification. A changed request is compiled normally. Rebound groups are a subset of reused groups, not stage cache hits. Session receipt, full build recovery and cancellation behavior remain unchanged.

@@ -137,6 +137,23 @@ impl ShaderPreparationService for NodeShaderCompiler {
     }
 }
 impl PreparedShaderCompiler for NodeShaderCompiler {
+    fn supports_provenance_rebind(&self)->bool{true}
+    fn verify_rebound_bundle(&self,dir:&Path,entry:&crate::application::shader_batch::ShaderBatchEntry,
+        control:&BuildControl)->Result<(),String>{
+        let run=RunDirectory::create()?;
+        let verified:Value=self.invoke(&run.0,"verify-prepared",&[dir,Path::new(&entry.bundle_sha256)],control)?;
+        if verified["bundleSha256"]!=entry.bundle_sha256||verified["requestSha256"]!=entry.request_sha256
+            ||verified["preparationSha256"]!=entry.preparation_sha256||verified["manifestSha256"]!=entry.manifest_sha256
+            ||verified["target"]!="linux-vulkan"||verified["binaryFormat"]!="spirv-vulkan1.1"
+            ||verified["buildQualified"].as_bool()!=Some(false)||verified["runtimeQualified"].as_bool()!=Some(false)
+            ||verified["stageCount"].as_u64()!=Some(entry.stage_count as u64)
+            ||verified["pipelineCount"].as_u64()!=Some(entry.pipeline_count as u64)
+            ||verified["artifactCount"].as_u64()!=Some(entry.artifact_count as u64)
+            ||verified["binaryBytes"].as_u64()!=Some(entry.binary_bytes){
+            return Err("Engine rebound bundle verification mismatch".into());
+        }
+        Ok(())
+    }
     fn compile_prepared(&self,input:&PreparedShaderBatch,control:&BuildControl)->Result<PreparedShaderCompilation,String>{
         validate_input(input,control)?;
         let run=RunDirectory::create()?;
@@ -529,6 +546,55 @@ mod tests {
         assert_ne!(mixed.index_sha256,warm.index_sha256);
         let restored=build(&BuildControl::default()).unwrap();
         assert_eq!(restored.index_sha256,warm.index_sha256);
+
+        // Changing a retained consumer's identity changes discovery/provenance
+        // but not the compiled request, which only contains pipeline consumers.
+        let mut renamed=catalog.clone();
+        renamed["catalog"]["retained"][0]["id"]=serde_json::json!("renamed-consumer");
+        let bytes=serde_json::to_vec(&renamed).unwrap();
+        let changed=ShaderCatalogSnapshot{catalog_sha256:digest(&bytes),catalog_json:bytes,
+            assets:vec![],sources:snapshot.sources.clone()};
+        struct VerifyOnly<'a>(&'a NodeShaderCompiler);
+        impl PreparedShaderCompiler for VerifyOnly<'_>{
+            fn supports_provenance_rebind(&self)->bool{true}
+            fn verify_rebound_bundle(&self,dir:&Path,entry:&crate::application::shader_batch::ShaderBatchEntry,
+                control:&BuildControl)->Result<(),String>{
+                self.0.verify_rebound_bundle(dir,entry,control)
+            }
+            fn compile_prepared(&self,_:&PreparedShaderBatch,_:&BuildControl)->Result<PreparedShaderCompilation,String>{
+                Err("Unexpected compile during provenance rebind".into())
+            }
+        }
+        let rebound=publish_shader_batches_incremental(&run.0,&changed,&compiler,&compiler,&VerifyOnly(&compiler),&policy,
+            Some(&warm.index_sha256),&BuildControl::default()).unwrap();
+        assert_eq!(rebound.reused_groups,2);
+        assert_eq!(rebound.rebound_groups,2);
+        assert_eq!(rebound.cache_hits+rebound.cache_misses,0);
+        assert_ne!(rebound.index.discovery_fingerprint,warm.index.discovery_fingerprint);
+        assert_ne!(rebound.index_sha256,warm.index_sha256);
+        for (new,prior) in rebound.index.batches.iter().zip(&warm.index.batches){
+            assert_eq!(new.group_key,prior.group_key);
+            assert_eq!(new.manifest_sha256,prior.manifest_sha256);
+            assert_eq!(new.request_sha256,prior.request_sha256);
+            assert_ne!(new.preparation_sha256,prior.preparation_sha256);
+        }
+        // Deterministic publication must equal a fresh compile of the new catalog.
+        let fresh=publish_shader_batches(&run.0,&changed,&compiler,&compiler,&compiler,&policy,&BuildControl::default()).unwrap();
+        assert_eq!(fresh.index_sha256,rebound.index_sha256);
+        // An Engine verifier failure must not replace a known-good output.
+        struct RejectRebind;
+        impl PreparedShaderCompiler for RejectRebind{
+            fn supports_provenance_rebind(&self)->bool{true}
+            fn verify_rebound_bundle(&self,_:&Path,_:&crate::application::shader_batch::ShaderBatchEntry,
+                _:&BuildControl)->Result<(),String>{Err("injected rebind verification failure".into())}
+            fn compile_prepared(&self,_:&PreparedShaderBatch,_:&BuildControl)->Result<PreparedShaderCompilation,String>{
+                Err("Unexpected compile".into())
+            }
+        }
+        assert!(publish_shader_batches_incremental(&run.0,&snapshot,&compiler,&compiler,&RejectRebind,&policy,
+            Some(&fresh.index_sha256),&BuildControl::default()).unwrap_err().contains("injected rebind verification failure"));
+        assert!(verify_shader_batches(&fresh.out_dir,&fresh.index_sha256,&BuildControl::default()).is_ok());
+        assert_eq!(build(&BuildControl::default()).unwrap().index_sha256,warm.index_sha256);
         // Fail the second actual compile, not just policy resolution,
         // after the first batch is already written into staging.
         struct FailSecond<'a>{inner:&'a NodeShaderCompiler,calls:std::sync::atomic::AtomicUsize}

@@ -216,3 +216,6 @@ Application shader_renderer_context owns typed detached context and bounded stru
 
 ### Incremental shader batch reuse (SP1b.3d.3a)
 EditorContext owns an in-memory last successful shader batch receipt per builder. BuildJob routes the explicit incremental request through Builder capability; FsBuilder verifies the pinned prior aggregate under StagedOutput lock. Fresh prepared identity plus byte equality determines reuse. Reused snapshots enter the same BinaryPool and final independent aggregate verification as compiled groups. Stage metrics are execution-only; reused_groups is not an index field. Never derive trust from the prior directory's own hash.
+
+### Cross-catalog reuse (SP1b.3d.3b)
+The existing incremental service reads the old discovery with its pinned digest. Same-group exact request and source identity permit wrapper-only provenance rebinding via prepared_shader_bundle; NodeShaderCompiler exposes a capability for Engine verify-prepared on the new stage, and final aggregate verification remains mandatory. Other compiler adapters keep exact reuse/full compile. Rebound metrics are not part of deterministic index identity.

@@ -1,7 +1,7 @@
 //! Integrity boundary for prepared shader bundles. Engine verifies semantic
 //! mapping and PSO hashes; Rust independently pins bytes, closure and identities.
 use std::{collections::{BTreeMap,BTreeSet}, fs, path::Path};
-use serde::Deserialize;
+use serde::{Deserialize,Serialize};
 use serde_json::Value;
 use crate::application::{build::BuildControl, semantic_generation::valid_fingerprint,
     shader_discovery::PreparedShaderBatch, shader_compilation::{PreparedShaderCompilation,PreparedShaderCompileSummary,ShaderCompileSummary}};
@@ -82,7 +82,7 @@ pub(super) fn validate_input(input:&PreparedShaderBatch,control:&BuildControl)->
     if total!=s.source_bytes {return Err("Prepared source byte count mismatch".into());}
     Ok(())
 }
-#[derive(Deserialize)]
+#[derive(Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 struct Index {
     version:u32,status:String,target:String,build_qualified:bool,runtime_qualified:bool,
@@ -217,6 +217,38 @@ pub(super) fn read_published_bundle(dir:&Path,entry:&crate::application::shader_
     }
     control.checkpoint()?;
     Ok(result)
+}
+/// Rebind only the wrapper metadata; the compiled manifest and binaries
+/// are immutable. Call only with snapshots from read_published_bundle and
+/// a fresh prepared input. Engine verify-prepared must accept the staged
+/// result before publication.
+pub(super) fn rebind_provenance(files:&mut BTreeMap<String,Vec<u8>>,
+    old:&crate::application::shader_batch::ShaderBatchEntry,input:&PreparedShaderBatch,control:&BuildControl)
+    ->Result<Option<crate::application::shader_batch::ShaderBatchEntry>,String>{
+    validate_input(input,control)?;
+    if old.request_sha256!=input.summary.request_sha256 {return Ok(None);}
+    if files.get("request.json")!=Some(&input.request_json){
+        return Err("Reused request digest matched but bytes differ".into());
+    }
+    let previous=value(files.get("preparation.json").ok_or("Missing prior provenance")?)?;
+    if previous["sourceFingerprint"].as_str()!=Some(input.summary.source_fingerprint.as_str()){
+        return Ok(None);
+    }
+    let raw=files.get("prepared-bundle.json").ok_or("Missing prior bundle index")?;
+    if digest(raw)!=old.bundle_sha256{return Err("Prior bundle index mismatch".into());}
+    let mut index:Index=serde_json::from_slice(raw).map_err(|e|e.to_string())?;
+    if index.request_sha256!=old.request_sha256||index.preparation_sha256!=old.preparation_sha256
+        ||index.manifest_sha256!=old.manifest_sha256{return Err("Prior bundle receipt mismatch".into());}
+    index.preparation_sha256=input.summary.preparation_sha256.clone();
+    let bytes=serde_json::to_vec(&index).map_err(|e|e.to_string())?;
+    let mut entry=old.clone();
+    entry.group_key=input.summary.group_key.clone();
+    entry.preparation_sha256=index.preparation_sha256;
+    entry.bundle_sha256=digest(&bytes);
+    files.insert("preparation.json".into(),input.preparation_json.clone());
+    files.insert("prepared-bundle.json".into(),bytes);
+    control.checkpoint()?;
+    Ok(Some(entry))
 }
 fn consumer_identity(v:&Value)->Result<(String,String,String),String>{
     let token=|k:&str|v[k].as_str().filter(|s|!s.is_empty()&&s.len()<=256).map(str::to_owned)
