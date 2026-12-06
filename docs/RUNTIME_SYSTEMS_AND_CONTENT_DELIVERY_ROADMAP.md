@@ -46,3 +46,5 @@ Clean architecture: domain typed assets/graph/commands, stable IDs, schema valid
 - 2026-12-06 SP3c: Build Window shader packaging and archived delivery comparison with dependency/byte reports, cancellable worker; no CP runtime activation, scoped transfer or signatures yet.
 
 - 2026-12-06 SP3d: Boot/package scoped shader transfer planner and read-only partial object cache verification; CLI and Build Window worker. Complete source required, no signed manifest, network loader or activation yet.
+
+- 2026-12-06 SP3e.1: host-only detached Ed25519 signature and pinned publisher/channel/minimum-sequence policy; full artifact verification remains Rust. Runtime trust provisioning, persistent anti-rollback, remote fetch and activation pending.

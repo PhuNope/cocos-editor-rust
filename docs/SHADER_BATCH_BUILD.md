@@ -116,3 +116,15 @@ cocos_editor_rs --plan-shader-transfer /project/build/shader-delivery <trusted-s
 ````
 
 In Build Window > Shader Delivery / Delta, enter trusted current digest, select scope and optional absolute cache object directory, then Plan Scoped Transfer. Results are a snapshot, not runtime activation proof.
+
+## SP3e.1 — Detached delivery signing (host only)
+
+Use a trusted Editor checkout and Node 22.16.0. Generate/manage Ed25519 keys outside the project (for example, OpenSSL genpkey -algorithm ED25519 and pkey -pubout). Never commit private keys; use restricted permissions and secure custody. First verify the complete delivery using its independently pinned digest. Then run:
+
+```sh
+node tools/shader-compilation/delivery-signing.cjs key-id /secure/public.pem
+node tools/shader-compilation/delivery-signing.cjs sign /delivery/shader-delivery.json <trusted-sha256> /secure/private.pem studio stable 7 > /separate/signature.json
+node tools/shader-compilation/delivery-signing.cjs verify /delivery/shader-delivery.json /separate/signature.json /trusted/policy.json
+```
+
+Policy JSON v1: publisher (e.g. studio), channel (stable), minimumSequence (positive safe integer), keys array containing keyId (SHA-256 SPKI DER, from key-id) and publicKeyPem (SPKI PEM string). Provision independently of the download; never accept a key from the bundle. The envelope binds exact bytes, publisher/channel/sequence and signing key. The verification report returns authenticated manifestSha256; pass that to cocos_editor_rs --verify-shader-delivery to verify full artifact integrity. Store the signature outside the strict delivery directory; it is detached. Sequence floor must be managed by trusted deployment configuration; this is not persistent anti-rollback. No unsigned fallback, loader or GPU qualification. The signing command accepts an unencrypted private key PEM; do not put it in project settings or pass contents on command line.

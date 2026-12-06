@@ -42,6 +42,8 @@ jobs:
         run: node --test tools/serialization-runtime/runtime.test.cjs
       - name: Static scene-format contract
         run: node tools/check-scene-format.mjs
+      - name: Shader delivery detached signature and trust policy
+        run: node --test tools/shader-compilation/delivery-signing.test.cjs
 
   windows:
     runs-on: windows-2025
@@ -75,6 +77,8 @@ jobs:
           "COCOS_SEMANTIC_FIXTURE=$env:COCOS_SEMANTIC_FIXTURE" >> $env:GITHUB_ENV
           "COCOS_SEMANTIC_PROJECT=$env:COCOS_SEMANTIC_PROJECT" >> $env:GITHUB_ENV
           "COCOS_NODE_EXECUTABLE=$env:COCOS_NODE_EXECUTABLE" >> $env:GITHUB_ENV
+      - name: Shader delivery signature interoperability on Windows
+        run: node --test tools/shader-compilation/delivery-signing.test.cjs
       - name: Install Windows MSVC toolchain
         run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
       - name: Record toolchain

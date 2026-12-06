@@ -234,3 +234,6 @@ ShaderDeliveryAction is a one-shot application command behind Builder, using sha
 
 ### Scoped shader transfer SP3d
 Pure application shader_transfer derives scope closure and partitions required objects using a cache probe; infrastructure verifies source and reads only requested cache objects, returns detached plan. Builder action uses existing worker, UI does not touch cache files. No eviction, transport or runtime activation; hash pin is a local trust input, not signature.
+
+### Delivery signature SP3e.1
+Trusted host tool uses Node crypto for Ed25519 over domain-separated fixed tuple, detached from exact v2 manifest. Public key pin is canonical SPKI digest, provisioned in independent policy with publisher/channel/sequence floor. Authenticated root digest feeds existing Rust integrity verification. Private keys are external and never persisted by Editor. Authentication, artifact integrity and runtime qualification remain separate gates.

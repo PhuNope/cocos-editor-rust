@@ -274,3 +274,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-06 — SP3c Shader Delivery Build Window and worker integration, package/delta report, CI pending. Next scoped transfer planner, signed manifests and runtime loader.
 
 - 2026-12-06 — SP3d scoped shader transfer and partial verified cache planner, CLI/UI, CI pending. Next signed delivery manifest and runtime loader/activation.
+
+- 2026-12-06 — SP3e.1 fix SP3d on-demand fixture test, host detached Ed25519 signing and strict external key policy; CI pending. Next signed manifest-only runtime loader and durable anti-rollback.

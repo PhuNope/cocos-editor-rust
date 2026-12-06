@@ -656,7 +656,13 @@ mod tests {
         assert_eq!(wait(&job).shader_delivery_delta.unwrap(),delta);
         use crate::application::shader_transfer::TransferScope;
         use crate::infrastructure::build::shader_transfer::plan_shader_transfer;
-        let scope=TransferScope::Boot;
+        // The pinned fixture is on-demand-only (boot: [], onDemand: ["dlc"]).
+        // Empty boot is a valid result, not a reason to promote DLC shaders.
+        let boot=plan_shader_transfer(&next_delivery.out_dir,&next_delivery.manifest_sha256,
+            &TransferScope::Boot,None,&BuildControl::default()).unwrap();
+        assert!(boot.packages.is_empty()&&boot.groups.is_empty()&&boot.download_objects.is_empty());
+        assert_eq!(boot.download_bytes,0);
+        let scope=TransferScope::Package{id:"dlc".into()};
         let cold=plan_shader_transfer(&next_delivery.out_dir,&next_delivery.manifest_sha256,&scope,None,&BuildControl::default()).unwrap();
         assert!(!cold.download_objects.is_empty());
         let cache=RunDirectory::create().unwrap();
