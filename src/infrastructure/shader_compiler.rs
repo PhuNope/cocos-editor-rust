@@ -644,15 +644,30 @@ mod tests {
             let bridge=PathBuf::from(bridge);
             assert!(bridge.is_absolute()&&bridge.is_file());
             let signer=Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/shader-compilation/delivery-signing.cjs");
-            let result=Command::new(&compiler.node).arg(&bridge)
-                .arg(&next_delivery.out_dir).arg(&next_delivery.manifest_sha256).arg(&signer)
-                .output().expect("run Engine signed delivery bridge");
+            let native_probe=std::env::var_os("COCOS_VULKAN_COMPUTE_PROBE").map(PathBuf::from);
+            let mut command=Command::new(&compiler.node);
+            command.arg(&bridge).arg(&next_delivery.out_dir).arg(&next_delivery.manifest_sha256).arg(&signer);
+            if let Some(probe)=&native_probe{
+                assert!(probe.is_absolute()&&probe.is_file());
+                command.arg(probe);
+            }
+            let result=command.output().expect("run Engine signed delivery bridge");
             assert!(result.status.success(),"Engine signed delivery bridge failed: {}",String::from_utf8_lossy(&result.stderr));
             let report:Value=serde_json::from_slice(&result.stdout).expect("Engine bridge JSON");
             assert_eq!(report["status"],"editor-delivery-runtime-verified");
             assert_eq!(report["manifestSha256"],next_delivery.manifest_sha256);
             assert_eq!(report["packages"].as_u64(),Some(next_delivery.package_count as u64));
             assert_eq!(report["runtimeQualified"],false);
+            if native_probe.is_some(){
+                let native=&report["nativeCompute"];
+                assert_eq!(native["backend"],"vulkan-lavapipe-ci-probe");
+                assert_eq!(native["groups"].as_u64(),Some(2));
+                assert_eq!(native["dispatches"].as_u64(),Some(2));
+                assert_eq!(native["uniqueBinaries"].as_u64(),Some(1));
+                assert_eq!(native["verifiedValues"].as_u64(),Some(64));
+                assert_eq!(native["created"].as_u64(),Some(2));
+                assert_eq!(native["retired"].as_u64(),Some(2));
+            }
         }
         let delta=compare_shader_delivery(&archived,&delivery.manifest_sha256,&next_delivery.out_dir,
             &next_delivery.manifest_sha256,&BuildControl::default()).unwrap();
