@@ -139,7 +139,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: PhuNope/cc-engine-custom
-          ref: 5dc5751949ec5c970c16460b64937e1810ba59c9
+          ref: 240bd5c4e01bf62ab9cd8c2805565b68dc9ddc00
           path: .shader-engine
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -156,6 +156,8 @@ jobs:
           export COCOS_SHADER_ENGINE_ROOT="$GITHUB_WORKSPACE/.shader-engine"
           export COCOS_SHADER_FIXTURE="$RUNNER_TEMP/cocos-shader-fixture"
           export COCOS_SHADER_HOST_OPTIONS="$COCOS_SHADER_FIXTURE/host.json"
+          export COCOS_SHADER_DELIVERY_BRIDGE="$COCOS_SHADER_ENGINE_ROOT/scripts/shader-precompile/verify-editor-delivery.cjs"
+          test -f "$COCOS_SHADER_DELIVERY_BRIDGE"
           node tools/shader-compilation/fixture.cjs "$GITHUB_WORKSPACE/.shader-engine" "$COCOS_SHADER_FIXTURE"
           cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::build::shader_artifacts::tests::actual_engine_shader_publication -- --ignored --exact
           cargo +1.100.1 test --locked --test semantic_build --features eframe/x11 actual_shader_build_worker -- --ignored --exact

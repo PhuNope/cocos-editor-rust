@@ -637,6 +637,23 @@ mod tests {
             assert_ne!(new.preparation_sha256,prior.preparation_sha256);
         }
         let next_delivery=publish_shader_delivery(&run.0,&rebound.index_sha256,&BuildControl::default()).unwrap();
+        // CI pins the Engine checkout and explicitly opts into the trusted
+        // runtime test bridge. Exercise real signed delivery, not a synthetic
+        // TypeScript manifest. No production signing key or network involved.
+        if let Some(bridge)=std::env::var_os("COCOS_SHADER_DELIVERY_BRIDGE"){
+            let bridge=PathBuf::from(bridge);
+            assert!(bridge.is_absolute()&&bridge.is_file());
+            let signer=Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/shader-compilation/delivery-signing.cjs");
+            let result=Command::new(&compiler.node).arg(&bridge)
+                .arg(&next_delivery.out_dir).arg(&next_delivery.manifest_sha256).arg(&signer)
+                .output().expect("run Engine signed delivery bridge");
+            assert!(result.status.success(),"Engine signed delivery bridge failed: {}",String::from_utf8_lossy(&result.stderr));
+            let report:Value=serde_json::from_slice(&result.stdout).expect("Engine bridge JSON");
+            assert_eq!(report["status"],"editor-delivery-runtime-verified");
+            assert_eq!(report["manifestSha256"],next_delivery.manifest_sha256);
+            assert_eq!(report["packages"].as_u64(),Some(next_delivery.package_count as u64));
+            assert_eq!(report["runtimeQualified"],false);
+        }
         let delta=compare_shader_delivery(&archived,&delivery.manifest_sha256,&next_delivery.out_dir,
             &next_delivery.manifest_sha256,&BuildControl::default()).unwrap();
         assert!(delta.download_bytes>0);
