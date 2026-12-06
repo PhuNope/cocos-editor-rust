@@ -307,7 +307,7 @@ mod tests {
         let options=ShaderCatalogOptions{features:catalog["request"]["features"].clone(),
             toolchain_sha256:compiler.identify(&control).unwrap().toolchain_sha256,boot:vec!["base".into()],on_demand:vec![],
             packages:vec![ShaderAssetPackage{id:"base".into(),asset_root:"".into(),dependencies:vec![],chunk_root:None}],
-            effects:BTreeMap::from([(uuid.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new()})]),retained:vec![]};
+            effects:BTreeMap::from([(uuid.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new(),externals:vec![]})]),retained:vec![]};
         let snapshot=FsShaderCatalogCollector{paths:ProjectPaths{root:root.0.clone()}}.collect(&options,&control).unwrap();
         let prepared=with_shader_catalog_input(&snapshot,&control,|input|{
             let discovery=compiler.discover(input,&control)?;
@@ -323,6 +323,37 @@ mod tests {
         assert_eq!(compiled.summary.compilation.pipeline_count,1);
         assert!(compiled.files.contains_key("preparation.json"));
         assert_eq!(snapshot.assets.len(),2);
+    }
+
+    #[test]
+    #[ignore = "requires pinned Engine CLI"]
+    fn actual_builtin_shader_catalog(){
+        use crate::application::shader_catalog::{ShaderAssetPackage,ShaderCatalogOptions,ShaderEffectPolicy};
+        use crate::infrastructure::{fs_repos::ProjectPaths,shader_catalog::{FsShaderCatalogCollector,EngineShaderAssets,with_shader_catalog_input}};
+        use std::collections::BTreeMap;
+        let engine=PathBuf::from(std::env::var_os("COCOS_SHADER_ENGINE_ROOT").unwrap());
+        let compiler=NodeShaderCompiler::from_host_environment().unwrap();
+        let run=RunDirectory::create().unwrap();
+        let assets=run.0.join("assets");fs::create_dir(&assets).unwrap();
+        let material=engine.join("editor/assets/default_materials/ui-sprite-material.mtl");
+        fs::copy(&material,assets.join("sprite.mtl")).unwrap();
+        let uuid="60f7195c-ec2a-45eb-ba94-8955f60e81d0";
+        let control=BuildControl::default();
+        let options=ShaderCatalogOptions{features:serde_json::json!({"version":1,"target":"linux-vulkan","enable":["ui"]}),
+            toolchain_sha256:compiler.identify(&control).unwrap().toolchain_sha256,boot:vec!["game".into()],on_demand:vec![],
+            packages:vec![ShaderAssetPackage{id:"game".into(),asset_root:"".into(),dependencies:vec!["builtin".into()],chunk_root:None},
+                ShaderAssetPackage{id:"builtin".into(),asset_root:"".into(),dependencies:vec![],chunk_root:Some("chunks".into())}],
+            effects:BTreeMap::from([(uuid.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new(),externals:vec![]})]),retained:vec![]};
+        let mount=EngineShaderAssets{engine_root:engine,packages:BTreeMap::from([("builtin".into(),vec![
+            "effects/for2d/builtin-sprite.effect".into(),"default_materials/ui-sprite-material.mtl".into(),
+            "chunks/builtin/uniforms/cc-global.chunk".into()])])};
+        let collector=FsShaderCatalogCollector{paths:ProjectPaths{root:run.0.clone()}};
+        let snapshot=collector.collect_with_engine(&options,&mount,&control).unwrap();
+        assert_eq!(snapshot.assets.len(),4);
+        let discovery=with_shader_catalog_input(&snapshot,&control,|input|compiler.discover(input,&control)).unwrap();
+        assert_eq!(discovery.summary.counts.unique_pass_variants,1);
+        assert_eq!(discovery.summary.counts.consumers,2);
+        assert_eq!(discovery.summary.counts.unique_shader_variants,2);
     }
 
     #[test]

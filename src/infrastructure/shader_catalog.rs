@@ -13,6 +13,43 @@ const MAX_VISITS:usize=32768;
 const MAX_DEPTH:usize=64;
 const MAX_META:u64=256*1024;
 pub struct FsShaderCatalogCollector {pub paths:ProjectPaths}
+/// Host-selected engine checkout and curated builtin assets. Never deserialize
+/// an absolute Engine path from a project catalog. Lists are relative to each
+/// package's root under the fixed editor/assets directory.
+pub struct EngineShaderAssets {
+    pub engine_root:PathBuf,
+    pub packages:BTreeMap<String,Vec<String>>,
+}
+struct AssetRoot {
+    base:PathBuf,
+    dir:PathBuf,
+    chunk_root:Option<PathBuf>,
+    engine:bool,
+}
+impl AssetRoot {
+    fn url(&self,path:&Path)->Result<String,String>{
+        let rel=path.strip_prefix(&self.base).map_err(|_|"Shader asset outside source root")?;
+        let rel=rel.to_str().ok_or("Non-UTF-8 shader path")?.replace('\\',"/");
+        Ok(format!("db://{}/{}",if self.engine{"engine"}else{"assets"},rel))
+    }
+}
+fn program_name(s:&str)->bool {
+    !s.is_empty()&&s.len()<=128&&s.split('/').enumerate().all(|(i,p)|{
+        let mut bytes=p.bytes();
+        bytes.next().is_some_and(|b|b.is_ascii_alphabetic()||b==b'_')&&
+            bytes.all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-')||(i>0&&b==b'.'))
+    })
+}
+fn resolve_file(root:&Path,relative_path:&str)->Result<PathBuf,String>{
+    let rel=relative(relative_path,false)?;
+    let parent=rel.parent().ok_or("Missing shader file parent")?;
+    let dir=resolve_dir(root,parent)?;
+    let file=dir.join(rel.file_name().ok_or("Missing shader filename")?);
+    if !fs::symlink_metadata(&file).map_err(|e|format!("{}: {e}",file.display()))?.file_type().is_file(){
+        return Err("Expected plain shader file".into());
+    }
+    Ok(file)
+}
 fn token(s:&str)->bool {
     !s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'|b':'|b'/'))
 }
@@ -59,14 +96,14 @@ fn package_closure<'a>(packages:&BTreeMap<&'a str,&'a ShaderAssetPackage>,root:&
     for dep in &p.dependencies{package_closure(packages,dep,active,done)?;}
     active.remove(root);done.insert(root);Ok(())
 }
-fn options_graph(options:&ShaderCatalogOptions)->Result<(BTreeMap<&str,&ShaderAssetPackage>,BTreeSet<&str>),String>{
+fn options_graph<'a>(options:&'a ShaderCatalogOptions,engine:Option<&EngineShaderAssets>)->Result<(BTreeMap<&'a str,&'a ShaderAssetPackage>,BTreeSet<&'a str>),String>{
     if options.features["version"].as_u64()!=Some(1)||options.features["target"].as_str().is_none()
         ||!valid_fingerprint(&options.toolchain_sha256)||options.packages.is_empty()||options.packages.len()>512
         ||options.boot.len()>512||options.on_demand.len()>512||options.effects.len()>512||options.retained.len()>4096{
         return Err("Invalid shader catalog options".into());
     }
     let mut packages=BTreeMap::new();
-    let mut roots:Vec<PathBuf>=Vec::new();
+    let mut roots:Vec<(bool,PathBuf)>=Vec::new();
     for p in &options.packages{
         if !token(&p.id)||p.dependencies.len()>128||packages.insert(p.id.as_str(),p).is_some(){
             return Err("Invalid or duplicate shader package".into());
@@ -75,12 +112,32 @@ fn options_graph(options:&ShaderCatalogOptions)->Result<(BTreeMap<&str,&ShaderAs
         // Disjoint roots only in v1. Compare ASCII case-insensitively so
         // the same configuration cannot alias on Windows.
         let folded=PathBuf::from(p.asset_root.to_ascii_lowercase());
-        if roots.iter().any(|r|r.as_os_str().is_empty()||folded.as_os_str().is_empty()||r.starts_with(&folded)||folded.starts_with(r)){
+        let builtin=engine.is_some_and(|e|e.packages.contains_key(&p.id));
+        if roots.iter().any(|(is_engine,r)|*is_engine==builtin&&(r.as_os_str().is_empty()||folded.as_os_str().is_empty()||r.starts_with(&folded)||folded.starts_with(r))){
             return Err("Overlapping shader package asset roots".into());
         }
-        roots.push(folded);
+        roots.push((builtin,folded));
         if let Some(chunk)=&p.chunk_root{relative(chunk,true)?;}
         let _=root;
+    }
+    if let Some(engine)=engine{
+        if !engine.engine_root.is_absolute()||engine.packages.is_empty()||engine.packages.len()>512{
+            return Err("Invalid trusted Engine shader mount".into());
+        }
+        let mut count=0usize;
+        for (id,files) in &engine.packages{
+            if !packages.contains_key(id.as_str())||files.is_empty(){return Err("Unknown or empty Engine shader package".into());}
+            count=count.checked_add(files.len()).ok_or("Engine asset count overflow")?;
+            if count>8192{return Err("Engine asset list limit exceeded".into());}
+            let mut seen=BTreeSet::new();
+            for file in files{
+                relative(file,false)?;
+                if !seen.insert(file.to_ascii_lowercase()){return Err("Duplicate Engine shader asset path".into());}
+                if !matches!(Path::new(file).extension().and_then(|e|e.to_str()),Some("effect"|"mtl"|"chunk")){
+                    return Err("Invalid Engine shader asset extension".into());
+                }
+            }
+        }
     }
     let mut validated=BTreeSet::new();
     for id in packages.keys(){package_closure(&packages,id,&mut BTreeSet::new(),&mut validated)?;}
@@ -89,7 +146,17 @@ fn options_graph(options:&ShaderCatalogOptions)->Result<(BTreeMap<&str,&ShaderAs
     if selected.is_empty(){return Err("No selected shader packages".into());}
     for (id,policy) in &options.effects{
         if !uuid(id)||policy.requires.is_empty()||policy.requires.len()>64||policy.requires.iter().any(|s|!token(s))
-            ||policy.defaults.len()>64{return Err("Invalid Effect feature policy".into());}
+            ||policy.defaults.len()>64||policy.externals.len()>256{return Err("Invalid Effect feature policy".into());}
+        let mut names=BTreeSet::new();
+        for external in &policy.externals{
+            if !program_name(&external.name)||!names.insert(&external.name)||!packages.contains_key(external.package.as_str()){
+                return Err("Invalid or duplicate external shader program".into());
+            }
+            relative(&external.path,false)?;
+            if !matches!(Path::new(&external.path).extension().and_then(|e|e.to_str()),Some("glsl"|"vert"|"frag"|"comp")){
+                return Err("External shader program must be raw GLSL".into());
+            }
+        }
     }
     Ok((packages,selected))
 }
@@ -111,7 +178,7 @@ fn effect_uuid(path:&Path)->Result<String,String>{
     meta["uuid"].as_str().filter(|id|uuid(id)).map(str::to_owned).ok_or_else(||"Expected canonical Effect .meta UUID".into())
 }
 struct Scan<'a>{
-    paths:&'a ProjectPaths,options:&'a ShaderCatalogOptions,control:&'a BuildControl,
+    options:&'a ShaderCatalogOptions,control:&'a BuildControl,
     effects:BTreeMap<String,Value>,materials:BTreeMap<(String,String),Value>,chunks:BTreeMap<(String,String),Value>,
     references:Vec<(String,String,String)>,assets:Vec<ShaderCatalogAsset>,
     sources:BTreeMap<String,Vec<u8>>,total:u64,visits:usize,
@@ -129,10 +196,10 @@ impl Scan<'_>{
         }
         Ok((id,bytes))
     }
-    fn file(&mut self,path:&Path,package:&ShaderAssetPackage,chunk_root:Option<&Path>)->Result<(),String>{
+    fn file(&mut self,path:&Path,package:&ShaderAssetPackage,root:&AssetRoot)->Result<(),String>{
         let ext=path.extension().and_then(|e|e.to_str()).unwrap_or("").to_ascii_lowercase();
         if !matches!(ext.as_str(),"effect"|"mtl"|"chunk"){return Ok(());}
-        let url=self.paths.to_url(path);
+        let url=root.url(path)?;
         let (sha,bytes)=self.source(path)?;
         let (kind,id)=match ext.as_str(){
             "effect"=>{
@@ -140,7 +207,7 @@ impl Scan<'_>{
                 let uuid=effect_uuid(path)?;
                 let policy=self.options.effects.get(&uuid).ok_or_else(||format!("Missing Effect feature policy: {url} ({uuid})"))?;
                 let requires:BTreeSet<_>=policy.requires.iter().collect();
-                let entry=json!({"uuid":uuid,"descriptor":{"package":package.id,"id":uuid,"sha256":sha,"externals":[]},
+                let entry=json!({"uuid":uuid,"descriptor":{"package":package.id,"id":format!("effect-{uuid}"),"sha256":sha,"externals":[]},
                     "requires":requires,"defaults":policy.defaults});
                 if self.effects.insert(uuid.clone(),entry).is_some(){return Err(format!("Duplicate Effect UUID: {uuid}"));}
                 ("effect",uuid)
@@ -160,7 +227,7 @@ impl Scan<'_>{
             },
             _=>{
                 if self.chunks.len()>=4096{return Err("Chunk catalog limit exceeded".into());}
-                let id=chunk_id(path,chunk_root.ok_or("Missing package chunk root")?)?;
+                let id=chunk_id(path,root.chunk_root.as_deref().ok_or("Missing package chunk root")?)?;
                 if self.chunks.insert((package.id.clone(),id.clone()),json!({"package":package.id,"id":id,"sha256":sha})).is_some(){
                     return Err("Duplicate shader chunk ID".into());
                 }
@@ -170,7 +237,7 @@ impl Scan<'_>{
         self.assets.push(ShaderCatalogAsset{package:package.id.clone(),id,url,kind:kind.to_owned(),sha256:sha});
         Ok(())
     }
-    fn walk(&mut self,dir:&Path,package:&ShaderAssetPackage,chunk_root:Option<&Path>,depth:usize)->Result<(),String>{
+    fn walk(&mut self,dir:&Path,package:&ShaderAssetPackage,root:&AssetRoot,depth:usize)->Result<(),String>{
         if depth>MAX_DEPTH{return Err("Shader scan depth limit exceeded".into());}
         self.control.checkpoint()?;
         plain_dir(dir)?;
@@ -193,8 +260,8 @@ impl Scan<'_>{
             let path=entry.path();
             if kind.is_symlink(){return Err(format!("Symbolic link in shader asset root: {}",path.display()));}
             if kind.is_dir(){
-                if !is_editor_folder_name(&name){self.walk(&path,package,chunk_root,depth+1)?;}
-            }else if kind.is_file(){self.file(&path,package,chunk_root)?;}
+                if !is_editor_folder_name(&name){self.walk(&path,package,root,depth+1)?;}
+            }else if kind.is_file(){self.file(&path,package,root)?;}
             else{return Err("Unsupported shader asset file type".into());}
         }
         Ok(())
@@ -202,20 +269,77 @@ impl Scan<'_>{
 }
 impl ShaderCatalogCollector for FsShaderCatalogCollector{
     fn collect(&self,options:&ShaderCatalogOptions,control:&BuildControl)->Result<ShaderCatalogSnapshot,String>{
+        self.collect_inner(options,None,control)
+    }
+}
+impl FsShaderCatalogCollector{
+    pub fn collect_with_engine(&self,options:&ShaderCatalogOptions,engine:&EngineShaderAssets,control:&BuildControl)->Result<ShaderCatalogSnapshot,String>{
+        self.collect_inner(options,Some(engine),control)
+    }
+    fn collect_inner(&self,options:&ShaderCatalogOptions,engine:Option<&EngineShaderAssets>,control:&BuildControl)->Result<ShaderCatalogSnapshot,String>{
         control.checkpoint()?;
-        let (packages,selected)=options_graph(options)?;
+        let (packages,selected)=options_graph(options,engine)?;
         let root=fs::canonicalize(&self.paths.root).map_err(|e|e.to_string())?;
         let paths=ProjectPaths{root};
         let assets=paths.assets_dir();
         plain_dir(&assets)?;
-        let mut scan=Scan{paths:&paths,options,control,effects:BTreeMap::new(),materials:BTreeMap::new(),chunks:BTreeMap::new(),
+        let engine_assets=engine.filter(|e|selected.iter().any(|id|e.packages.contains_key(*id))).map(|e|{
+            plain_dir(&e.engine_root)?;
+            let root=fs::canonicalize(&e.engine_root).map_err(|e|e.to_string())?;
+            // 'editor' here is a fixed trusted Engine layout, not an
+            // authored editor-only project subfolder.
+            let editor=root.join("editor");plain_dir(&editor)?;
+            let builtin=editor.join("assets");plain_dir(&builtin)?;
+            if builtin.starts_with(&assets)||assets.starts_with(&builtin){return Err("Engine and project shader roots overlap".into());}
+            Ok::<_,String>(builtin)
+        }).transpose()?;
+        let mut scan=Scan{options,control,effects:BTreeMap::new(),materials:BTreeMap::new(),chunks:BTreeMap::new(),
             references:Vec::new(),assets:Vec::new(),sources:BTreeMap::new(),total:0,visits:0};
+        let mut roots=BTreeMap::new();
         for id in selected{
             let p=packages[id];
-            let dir=resolve_dir(&assets,&relative(&p.asset_root,true)?)?;
+            let files=engine.and_then(|e|e.packages.get(id));
+            let base=if files.is_some(){engine_assets.as_ref().ok_or("Missing Engine shader root")?}else{&assets};
+            let dir=resolve_dir(base,&relative(&p.asset_root,true)?)?;
             let chunks=p.chunk_root.as_deref().map(|r|resolve_dir(&dir,&relative(r,true)?)).transpose()?;
-            scan.walk(&dir,p,chunks.as_deref(),0)?;
+            let root=AssetRoot{base:base.clone(),dir,chunk_root:chunks,engine:files.is_some()};
+            if let Some(files)=files{
+                let mut files=files.clone();files.sort();
+                for file in files{
+                    control.checkpoint()?;
+                    let path=resolve_file(&root.dir,&file)?;
+                    scan.file(&path,p,&root)?;
+                }
+            }else{scan.walk(&root.dir,p,&root,0)?;}
+            roots.insert(id,root);
         }
+        // Resolve explicit external bindings after scanning all selected
+        // roots. Program names and ownership are not inferred from GLSL.
+        let effects:Vec<_>=scan.effects.keys().cloned().collect();
+        let mut external_assets=BTreeMap::<(String,String),ShaderCatalogAsset>::new();
+        for uuid in effects{
+            control.checkpoint()?;
+            let owner=scan.effects[&uuid]["descriptor"]["package"].as_str().ok_or("Missing Effect owner")?.to_owned();
+            let policy=&options.effects[&uuid];
+            let mut closure=BTreeSet::new();package_closure(&packages,&owner,&mut BTreeSet::new(),&mut closure)?;
+            let mut externals=Vec::new();
+            let mut bindings=policy.externals.clone();bindings.sort_by(|a,b|a.name.cmp(&b.name));
+            for binding in bindings{
+                if !closure.contains(binding.package.as_str()){return Err("Undeclared external shader package dependency".into());}
+                let root=roots.get(binding.package.as_str()).ok_or("Missing selected external shader package")?;
+                let path=resolve_file(&root.dir,&binding.path)?;
+                let url=root.url(&path)?;
+                let (sha,_)=scan.source(&path)?;
+                let asset=ShaderCatalogAsset{package:binding.package.clone(),id:binding.name.clone(),url,kind:"program".into(),sha256:sha.clone()};
+                let key=(binding.package.clone(),binding.name.clone());
+                if let Some(previous)=external_assets.get(&key){
+                    if previous!=&asset{return Err("Conflicting external shader identity".into());}
+                }else{external_assets.insert(key,asset);}
+                externals.push(json!({"name":binding.name,"package":binding.package,"sha256":sha}));
+            }
+            scan.effects.get_mut(&uuid).ok_or("Missing collected Effect")?["descriptor"]["externals"]=json!(externals);
+        }
+        scan.assets.extend(external_assets.into_values());
         let mut access=BTreeMap::new();
         for (package,effect,url) in &scan.references{
             let owner=scan.effects.get(effect).and_then(|e|e["descriptor"]["package"].as_str())
@@ -287,7 +411,7 @@ mod tests{
         let options=ShaderCatalogOptions{features:json!({"version":1,"target":"linux-vulkan","enable":["ui"]}),
             toolchain_sha256:"a".repeat(64),boot:vec![],on_demand:vec!["dlc".into()],
             packages:vec![p("dlc",vec!["base".into()],None),p("base",vec![],Some("chunks".into())),p("unused",vec![],None)],
-            effects:BTreeMap::from([(UUID.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new()})]),retained:vec![]};
+            effects:BTreeMap::from([(UUID.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new(),externals:vec![]})]),retained:vec![]};
         let collector=FsShaderCatalogCollector{paths:ProjectPaths{root:run.0.clone()}};
         (run,collector,options)
     }
@@ -299,6 +423,7 @@ mod tests{
         assert_eq!(first.assets.len(),3);assert_eq!(first.sources.len(),3);
         let c:Value=serde_json::from_slice(&first.catalog_json).unwrap();
         assert_eq!(c["catalog"]["effects"][0]["uuid"],UUID);
+        assert_eq!(c["catalog"]["effects"][0]["descriptor"]["id"],format!("effect-{UUID}"));
         assert_eq!(c["catalog"]["materials"][0]["id"],uuid_for_url("db://assets/dlc/m.mtl"));
         assert_eq!(c["chunkCatalog"]["chunks"][0]["id"],"shared/a");
         options.packages.reverse();
@@ -313,13 +438,41 @@ mod tests{
         assert!(with_shader_catalog_input(&bad,&control,|_|Ok(())).is_err());
     }
     #[test]
+    fn trusted_builtin_mount_and_explicit_external_programs(){
+        use crate::application::shader_catalog::ShaderExternalProgram;
+        let (run,collector,mut options)=fixture();
+        let control=BuildControl::default();
+        let engine=run.0.join("engine");
+        let builtin=engine.join("editor/assets");
+        fs::create_dir_all(builtin.join("chunks/shared")).unwrap();
+        fs::rename(run.0.join("assets/base/fx.effect"),builtin.join("fx.effect")).unwrap();
+        fs::rename(run.0.join("assets/base/fx.effect.meta"),builtin.join("fx.effect.meta")).unwrap();
+        fs::rename(run.0.join("assets/base/chunks/shared/a.chunk"),builtin.join("chunks/shared/a.chunk")).unwrap();
+        fs::write(builtin.join("unselected.mtl"),b"invalid").unwrap();
+        fs::write(builtin.join("kernel.glsl"),b"#version 450\nvoid main() {}\n").unwrap();
+        options.packages[1].asset_root="".into();
+        options.effects.get_mut(UUID).unwrap().externals.push(ShaderExternalProgram{name:"shared/kernel".into(),package:"base".into(),path:"kernel.glsl".into()});
+        let mount=EngineShaderAssets{engine_root:engine,packages:BTreeMap::from([("base".into(),vec!["fx.effect".into(),"chunks/shared/a.chunk".into()])])};
+        let snapshot=collector.collect_with_engine(&options,&mount,&control).unwrap();
+        assert_eq!(snapshot.assets.len(),4);
+        assert!(snapshot.assets.iter().any(|a|a.url=="db://engine/fx.effect"));
+        let c:Value=serde_json::from_slice(&snapshot.catalog_json).unwrap();
+        assert_eq!(c["catalog"]["effects"][0]["descriptor"]["externals"][0]["name"],"shared/kernel");
+        assert_eq!(c["catalog"]["effects"][0]["descriptor"]["externals"][0]["sha256"],digest(&fs::read(builtin.join("kernel.glsl")).unwrap()));
+        options.effects.get_mut(UUID).unwrap().externals[0].package="dlc".into();
+        assert!(collector.collect_with_engine(&options,&mount,&control).unwrap_err().contains("Undeclared external"));
+        options.effects.get_mut(UUID).unwrap().externals[0].package="base".into();
+        options.effects.get_mut(UUID).unwrap().externals[0].path="../kernel.glsl".into();
+        assert!(collector.collect_with_engine(&options,&mount,&control).is_err());
+    }
+    #[test]
     fn rejects_missing_policy_dependency_and_overlapping_roots(){
         let (run,collector,mut options)=fixture();let control=BuildControl::default();
         options.packages[0].dependencies.clear();options.boot=vec!["base".into()];
         assert!(collector.collect(&options,&control).unwrap_err().contains("Undeclared"));
         options.packages[0].dependencies.push("base".into());options.effects.clear();
         assert!(collector.collect(&options,&control).unwrap_err().contains("Missing Effect feature policy"));
-        options.effects.insert(UUID.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new()});
+        options.effects.insert(UUID.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new(),externals:vec![]});
         options.packages[2].asset_root="BASE/chunks".into();
         assert!(collector.collect(&options,&control).unwrap_err().contains("Overlapping"));
         options.packages[2].asset_root="unused".into();

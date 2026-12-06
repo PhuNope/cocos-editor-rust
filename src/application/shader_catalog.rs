@@ -20,6 +20,16 @@ pub struct ShaderAssetPackage {
 pub struct ShaderEffectPolicy {
     pub requires:Vec<String>,
     pub defaults:BTreeMap<String,Value>,
+    #[serde(default)]
+    pub externals:Vec<ShaderExternalProgram>,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ShaderExternalProgram {
+    pub name:String,
+    pub package:String,
+    /// Raw GLSL program relative to the declared owner package asset root.
+    pub path:String,
 }
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]

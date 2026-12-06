@@ -149,6 +149,7 @@ jobs:
         run: |
           export COCOS_SHADER_NODE="$(node -p 'process.execPath')"
           export COCOS_SHADER_CLI="$GITHUB_WORKSPACE/.shader-engine/scripts/shader-precompile/shader-compiler-cli.cjs"
+          export COCOS_SHADER_ENGINE_ROOT="$GITHUB_WORKSPACE/.shader-engine"
           export COCOS_SHADER_FIXTURE="$RUNNER_TEMP/cocos-shader-fixture"
           export COCOS_SHADER_HOST_OPTIONS="$COCOS_SHADER_FIXTURE/host.json"
           node tools/shader-compilation/fixture.cjs "$GITHUB_WORKSPACE/.shader-engine" "$COCOS_SHADER_FIXTURE"
@@ -158,5 +159,6 @@ jobs:
           cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::shader_compiler::tests::actual_discovery_and_preparation -- --ignored --exact
           cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::shader_compiler::tests::actual_prepared_bundle_publication -- --ignored --exact
           cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::shader_compiler::tests::actual_asset_catalog_roundtrip -- --ignored --exact
+          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::shader_compiler::tests::actual_builtin_shader_catalog -- --ignored --exact
       - name: Debug build with X11
         run: cargo +1.100.1 build --locked --workspace --features eframe/x11
