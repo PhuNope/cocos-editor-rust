@@ -57,6 +57,97 @@ impl RetainedShaderVariant {
         Ok(())
     }
 }
+/// Stable values from Engine dynamic-raster-state.cjs, not UI indices.
+pub const DYNAMIC_STATE_FLAGS: [(u32, &str); 3] = [
+    (2, "Depth bias"),
+    (16, "Stencil write mask"),
+    (32, "Stencil reference / compare mask"),
+];
+pub const UI_MASK_STAGES: [&str; 5] = [
+    "clear", "clear-inverted", "enter", "enter-inverted", "enabled",
+];
+pub const PREPARATION_MODES: [&str; 5] = [
+    "reflected", "material", "ui-mask", "dynamic-material", "dynamic-ui-mask",
+];
+
+/// An explicitly selected authoring template, not an inferred renderer policy.
+/// Empty policy/context objects must be completed by the author.
+pub fn preparation_template(name: &str) -> Option<ShaderPreparationMode> {
+    use ShaderPreparationMode::*;
+    let empty = || serde_json::json!({});
+    Some(match name {
+        "reflected" => Reflected { policy: empty() },
+        "material" => Material { context: empty() },
+        "ui-mask" => UiMask { context: empty(), stages: serde_json::json!([{"stage":"disabled","depth":0}]) },
+        "dynamic-material" => DynamicMaterial { context: empty(), flags: 2 },
+        "dynamic-ui-mask" => DynamicUiMask {
+            context: empty(), stages: serde_json::json!([{"stage":"enabled","depth":1}]), flags: 32,
+        },
+        _ => return None,
+    })
+}
+
+pub fn dynamic_flags(mode: &ShaderPreparationMode) -> Option<u32> {
+    match mode {
+        ShaderPreparationMode::DynamicMaterial { flags, .. }
+        | ShaderPreparationMode::DynamicUiMask { flags, .. } => Some(*flags),
+        _ => None,
+    }
+}
+
+/// Mutate only a valid detached mode; never drop its renderer context.
+pub fn set_dynamic_flag(mode: &mut ShaderPreparationMode, bit: u32, enabled: bool) -> Result<(), String> {
+    validate_preparation_shape(mode)?;
+    if !DYNAMIC_STATE_FLAGS.iter().any(|(value, _)| *value == bit) {
+        return Err("Unknown dynamic state flag".into());
+    }
+    let flags = match mode {
+        ShaderPreparationMode::DynamicMaterial { flags, .. }
+        | ShaderPreparationMode::DynamicUiMask { flags, .. } => flags,
+        _ => return Err("Preparation mode has no dynamic flags".into()),
+    };
+    let next = if enabled { *flags | bit } else { *flags & !bit };
+    if next == 0 {
+        return Err("Keep at least one dynamic state or choose a fixed preparation mode".into());
+    }
+    *flags = next;
+    Ok(())
+}
+
+pub fn mask_stages(mode: &ShaderPreparationMode) -> Option<&[Value]> {
+    match mode {
+        ShaderPreparationMode::UiMask { stages, .. }
+        | ShaderPreparationMode::DynamicUiMask { stages, .. } => stages.as_array().map(Vec::as_slice),
+        _ => None,
+    }
+}
+
+/// Preserve authored order of existing stages; append a new stage only
+/// when explicitly selected. The last stage cannot be removed.
+pub fn set_mask_stage(mode: &mut ShaderPreparationMode, stage: &str, depth: u64, enabled: bool) -> Result<(), String> {
+    validate_preparation_shape(mode)?;
+    if !(stage == "disabled" && depth == 0
+        || UI_MASK_STAGES.contains(&stage) && (1..=8).contains(&depth)) {
+        return Err("Invalid UI mask stage or depth".into());
+    }
+    let stages = match mode {
+        ShaderPreparationMode::UiMask { stages, .. }
+        | ShaderPreparationMode::DynamicUiMask { stages, .. } => stages,
+        _ => return Err("Preparation mode has no UI mask stages".into()),
+    };
+    let values = stages.as_array_mut().ok_or("Invalid UI mask stages")?;
+    let existing = values.iter().position(|v| v["stage"].as_str() == Some(stage) && v["depth"].as_u64() == Some(depth));
+    match (existing, enabled) {
+        (None, true) => values.push(serde_json::json!({"stage":stage,"depth":depth})),
+        (Some(index), false) => {
+            if values.len() == 1 { return Err("Keep at least one UI mask stage".into()); }
+            values.remove(index);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub fn validate_preparation_shape(mode:&ShaderPreparationMode)->Result<(),String>{
     let (object,stages,flags)=match mode{
         ShaderPreparationMode::Reflected{policy}=>(policy,None,None),
@@ -101,6 +192,46 @@ pub fn validate_recipe_variants(recipe:&ShaderBatchRecipe)->Result<(),String>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn preparation_templates_are_structural_only_and_roundtrip() {
+        for name in PREPARATION_MODES {
+            let mode = preparation_template(name).unwrap();
+            assert_eq!(mode.mode_name(), name);
+            assert!(validate_preparation_shape(&mode).is_ok());
+            let encoded = serde_json::to_value(mode).unwrap();
+            let decoded: ShaderPreparationMode = serde_json::from_value(encoded.clone()).unwrap();
+            assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
+        }
+        assert!(preparation_template("unsupported").is_none());
+    }
+
+    #[test]
+    fn visual_policy_edits_preserve_context_and_reject_invalid_changes() {
+        let context = serde_json::json!({"vertexBuffers":[{"stride":12}],"colorFormats":["rgba8unorm"],"depthFormat":"depth24plus-stencil8","sampleCount":1});
+        let mut mode = ShaderPreparationMode::DynamicUiMask {
+            context: context.clone(), flags: 32,
+            stages: serde_json::json!([{"stage":"enabled","depth":1}]),
+        };
+        let original = serde_json::to_value(&mode).unwrap();
+        assert!(set_dynamic_flag(&mut mode, 32, false).is_err());
+        assert!(set_dynamic_flag(&mut mode, 4, true).is_err());
+        assert!(set_mask_stage(&mut mode, "enabled", 1, false).is_err());
+        assert!(set_mask_stage(&mut mode, "disabled", 1, true).is_err());
+        assert!(set_mask_stage(&mut mode, "exit", 1, true).is_err());
+        assert_eq!(serde_json::to_value(&mode).unwrap(), original);
+        set_dynamic_flag(&mut mode, 16, true).unwrap();
+        set_dynamic_flag(&mut mode, 32, false).unwrap();
+        assert_eq!(dynamic_flags(&mode), Some(16));
+        set_mask_stage(&mut mode, "enter-inverted", 8, true).unwrap();
+        set_mask_stage(&mut mode, "enter-inverted", 8, true).unwrap();
+        assert_eq!(mask_stages(&mode).unwrap().len(), 2);
+        assert_eq!(mask_stages(&mode).unwrap()[0]["stage"], "enabled");
+        set_mask_stage(&mut mode, "enabled", 1, false).unwrap();
+        assert_eq!(mask_stages(&mode).unwrap()[0]["depth"], 8);
+        assert_eq!(serde_json::to_value(&mode).unwrap()["context"], context);
+        assert!(validate_preparation_shape(&mode).is_ok());
+    }
+
     #[test]
     fn retained_macros_match_engine_scalar_contract(){
         let mut v=RetainedShaderVariant{package:"base".into(),id:"runtime".into(),

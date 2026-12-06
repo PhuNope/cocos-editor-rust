@@ -184,3 +184,5 @@ synthetic pointer events) — use it to prove an interaction works.
 
 
 - Rendering V2: read docs/LIGHT_2D_AND_RENDERING_V2_ROADMAP.md and engine docs/RENDERING_V2_AND_LIGHT_2D.md. Owner authorizes high-level renderer rewrite; V0 ADR selects scope after actual baseline. Preserve GFX if viable, one active renderer/camera, no second Rust game renderer. V2 only, offline migration, real target acceptance, Light2D and custom shader contracts before activation.
+
+- SP1b.3d.2b: keep visual preparation controls on the detached recipe row; use application helpers for flags/stages, never infer renderer context or silently replace invalid JSON. Explicit template replacement resets payload. Test preparation_templates_are_structural_only_and_roundtrip and visual_policy_edits_preserve_context_and_reject_invalid_changes; verify CI and real screenshot before acceptance.

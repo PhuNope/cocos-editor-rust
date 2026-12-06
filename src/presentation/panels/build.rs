@@ -448,7 +448,7 @@ struct RecipeRow{
 impl RecipeRow{
     fn new(kind:RecipeRowKind)->Self{
         Self{kind,index:None,package:String::new(),id:String::new(),effect:String::new(),technique:0,pass:0,
-            payload:if kind==RecipeRowKind::Retained{"[{}]".into()}else{"{}".into()}}
+            payload:if kind==RecipeRowKind::Retained{"[{}]".into()}else{r#"{"mode":"reflected","policy":{}}"#.into()}}
     }
     fn retained(value:&serde_json::Value,index:usize)->Result<Self,String>{
         let value:crate::application::shader_recipe_edit::RetainedShaderVariant=serde_json::from_value(value.clone()).map_err(|e|e.to_string())?;
@@ -561,11 +561,13 @@ impl RecipeEditor{
                             ui.label("Technique");ui.add(egui::DragValue::new(&mut row.technique).range(0..=255));
                             if row.kind==RecipeRowKind::Policy{ui.label("Pass");ui.add(egui::DragValue::new(&mut row.pass).range(0..=1023));}
                         });
-                        ui.label(if row.kind==RecipeRowKind::Retained{"Per-pass macro maps (JSON array)"}else{"Preparation (JSON object with mode and policy/context)"});
-                        ui.add(egui::TextEdit::multiline(&mut row.payload).code_editor().desired_rows(8).desired_width(f32::INFINITY).char_limit(1024*1024));
                         if row.kind==RecipeRowKind::Policy{
-                            ui.label("Modes: reflected, material, ui-mask, dynamic-material, dynamic-ui-mask");
+                            if let Err(error)=show_preparation_controls(ui,&mut row.payload){
+                                ui.colored_label(theme::palette(ui).warn,error);
+                            }
                         }
+                        ui.label(if row.kind==RecipeRowKind::Retained{"Per-pass macro maps (JSON array)"}else{"Preparation JSON (complete the renderer policy/context here)"});
+                        ui.add(egui::TextEdit::multiline(&mut row.payload).code_editor().desired_rows(8).desired_width(f32::INFINITY).char_limit(1024*1024));
                         ui.horizontal(|ui|{apply=ui.button("Apply to draft").clicked();cancel=ui.button("Cancel row edit").clicked();});
                         if apply{
                             match row.apply(&mut document.recipe){
@@ -580,4 +582,74 @@ impl RecipeEditor{
             if let Some(error)=&self.error{ui.colored_label(theme::palette(ui).error,error);}
         });
     }
+}
+
+// The JSON payload remains the source of truth for a row. A frame with no
+// interaction never serializes it or discards invalid/unfinished raw edits.
+fn show_preparation_controls(ui: &mut Ui, payload: &mut String) -> Result<(), String> {
+    use crate::application::shader_discovery::ShaderPreparationMode;
+    use crate::application::shader_recipe_edit::{
+        dynamic_flags, mask_stages, preparation_template, set_dynamic_flag, set_mask_stage,
+        validate_preparation_shape, DYNAMIC_STATE_FLAGS, PREPARATION_MODES, UI_MASK_STAGES,
+    };
+    let mut replacement = None;
+    ui.menu_button("Replace payload with mode template", |ui| {
+        ui.label("Replaces the entire row payload; existing policy/context is not retained.");
+        for name in PREPARATION_MODES {
+            if ui.button(name).clicked() {
+                replacement = preparation_template(name);
+            }
+        }
+    });
+    let mut changed = replacement.is_some();
+    let mut mode: ShaderPreparationMode = if let Some(mode) = replacement {
+        mode
+    } else {
+        if payload.len() > 1024 * 1024 { return Err("Preparation payload exceeds 1 MiB".into()); }
+        serde_json::from_str(payload).map_err(|e| format!("Complete valid preparation JSON to enable visual controls: {e}"))?
+    };
+    validate_preparation_shape(&mode)?;
+    ui.label(format!("Preparation mode: {}", mode.mode_name()));
+    ui.label("Structural editing only. Complete the policy/context JSON; Engine validates the actual renderer.");
+    if dynamic_flags(&mode).is_some() {
+        ui.strong("Dynamic states");
+        for (bit, label) in DYNAMIC_STATE_FLAGS {
+            let flags = dynamic_flags(&mode).unwrap_or_default();
+            let mut enabled = flags & bit != 0;
+            // Dynamic modes always require at least one supported flag.
+            if ui.add_enabled(!(enabled && flags == bit), egui::Checkbox::new(&mut enabled, label)).changed() {
+                set_dynamic_flag(&mut mode, bit, enabled)?;
+                changed = true;
+            }
+        }
+    }
+    if mask_stages(&mode).is_some() {
+        let mut mask_error = None;
+        ui.collapsing("UI mask stages and nesting depths", |ui| {
+            ui.label("Select the stages actually used by the renderer. Keep at least one.");
+            for (stage, depths) in std::iter::once(("disabled", 0..=0))
+                .chain(UI_MASK_STAGES.into_iter().map(|stage| (stage, 1..=8))) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(stage);
+                    for depth in depths {
+                        let stages = mask_stages(&mode).unwrap_or_default();
+                        let mut enabled = stages.iter().any(|v| v["stage"].as_str() == Some(stage) && v["depth"].as_u64() == Some(depth));
+                        let can_edit = !(enabled && stages.len() == 1);
+                        if ui.add_enabled(can_edit, egui::Checkbox::new(&mut enabled, depth.to_string())).changed() {
+                            match set_mask_stage(&mut mode, stage, depth, enabled) {
+                                Ok(()) => changed = true,
+                                Err(error) => mask_error = Some(error),
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(error) = mask_error { return Err(error); }
+    }
+    if changed {
+        validate_preparation_shape(&mode)?;
+        *payload = serde_json::to_string_pretty(&mode).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
