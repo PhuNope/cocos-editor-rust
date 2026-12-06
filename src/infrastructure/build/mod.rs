@@ -362,3 +362,5 @@ impl FsBuilder {
 }
 
 pub mod prepared_shaders;
+
+pub mod shader_batches;

@@ -432,6 +432,64 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires pinned Engine CLI and Vulkan host tools"]
+    fn actual_multi_shader_batches(){
+        use crate::application::{shader_catalog::ShaderCatalogSnapshot,shader_discovery::ShaderPreparationMode};
+        use crate::infrastructure::build::shader_batches::publish_shader_batches;
+        use std::collections::BTreeMap;
+        let fixture=PathBuf::from(std::env::var_os("COCOS_SHADER_FIXTURE").unwrap());
+        let compiler=NodeShaderCompiler::from_host_environment().unwrap();
+        let run=RunDirectory::create().unwrap();
+        let mut catalog:Value=serde_json::from_slice(&fs::read(fixture.join("catalog.json")).unwrap()).unwrap();
+        let mut second=catalog["catalog"]["retained"][0].clone();
+        second["id"]=serde_json::json!("other");
+        // Unused macro makes a distinct discovered group, but not a
+        // different compute program binary.
+        second["defines"]=serde_json::json!([{"UNUSED_VARIANT":1}]);
+        catalog["catalog"]["retained"].as_array_mut().unwrap().push(second);
+        let id=catalog["catalog"]["effects"][0]["descriptor"]["sha256"].as_str().unwrap().to_owned();
+        let bytes=serde_json::to_vec(&catalog).unwrap();
+        let snapshot=ShaderCatalogSnapshot{catalog_sha256:digest(&bytes),catalog_json:bytes,assets:vec![],
+            sources:BTreeMap::from([(id.clone(),fs::read(fixture.join("sources").join(id)).unwrap())])};
+        let policy=|_:&Value|Ok(ShaderPreparationMode::Reflected{policy:serde_json::json!({"id":"batch-compute"})});
+        let build=|control:&BuildControl|publish_shader_batches(&run.0,&snapshot,&compiler,&compiler,&compiler,&policy,control);
+        let first=build(&BuildControl::default()).unwrap();
+        assert_eq!(first.index.batches.len(),2);
+        assert_eq!(first.index.unique_binary_count,1);
+        assert_eq!(first.index.logical_binary_bytes,2*first.index.unique_binary_bytes);
+        assert_eq!(first.hard_linked_files+first.copied_duplicate_files,1);
+        for entry in &first.index.batches{
+            let dir=first.out_dir.join("batches").join(&entry.group_key);
+            let work=RunDirectory::create().unwrap();
+            let verified:Value=compiler.invoke(&work.0,"verify-prepared",&[&dir,Path::new(&entry.bundle_sha256)],&BuildControl::default()).unwrap();
+            assert_eq!(verified["bundleSha256"],entry.bundle_sha256);
+        }
+        let warm=build(&BuildControl::default()).unwrap();
+        assert_eq!(warm.index_sha256,first.index_sha256);
+        assert_eq!(warm.cache_hits,2);
+        let index=warm.out_dir.join("shader-batches.json");
+        let old=fs::read(&index).unwrap();
+        // Fail the second actual compile, not just policy resolution,
+        // after the first batch is already written into staging.
+        struct FailSecond<'a>{inner:&'a NodeShaderCompiler,calls:std::sync::atomic::AtomicUsize}
+        impl PreparedShaderCompiler for FailSecond<'_>{
+            fn compile_prepared(&self,input:&PreparedShaderBatch,control:&BuildControl)->Result<PreparedShaderCompilation,String>{
+                if self.calls.fetch_add(1,std::sync::atomic::Ordering::SeqCst)==1{return Err("injected second batch failure".into());}
+                self.inner.compile_prepared(input,control)
+            }
+        }
+        let fail=FailSecond{inner:&compiler,calls:std::sync::atomic::AtomicUsize::new(0)};
+        assert!(publish_shader_batches(&run.0,&snapshot,&compiler,&compiler,&fail,&policy,&BuildControl::default())
+            .unwrap_err().contains("injected second batch failure"));
+        assert_eq!(fail.calls.load(std::sync::atomic::Ordering::SeqCst),2);
+        assert_eq!(fs::read(&index).unwrap(),old);
+        assert!(!run.0.join("build/.shader-batches.publish").exists());
+        let cancelled=BuildControl::default();assert!(cancelled.cancel());
+        assert!(build(&cancelled).is_err());
+        assert_eq!(fs::read(&index).unwrap(),old);
+    }
+
+    #[test]
     #[ignore = "requires trusted Node executable"]
     fn shader_process_protocol_limits_and_cancellation() {
         let run = RunDirectory::create().unwrap();
