@@ -272,7 +272,7 @@ impl Panel for BuildPanel {
         // Delivery reports can be large (delta object maps). Render borrowed
         // projections in the subpanel, without cloning them every frame.
         let delivery_report=env.ctx.last_build.as_ref().and_then(|r|r.as_ref().ok())
-            .is_some_and(|r|r.shader_delivery.is_some()||r.shader_delivery_delta.is_some());
+            .is_some_and(|r|r.shader_delivery.is_some()||r.shader_delivery_delta.is_some()||r.shader_transfer.is_some());
         if delivery_report { return; }
         match env.ctx.last_build.clone() {
             None => {

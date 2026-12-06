@@ -1,7 +1,8 @@
 //! Build Window delivery operations. All disk verification runs on BuildJob.
 use egui::{RichText, Ui};
 use crate::application::{EditorContext, semantic_generation::valid_fingerprint,
-    shader_delivery::{ShaderDeliveryReport, ShaderDeliveryDelta}};
+    shader_delivery::{ShaderDeliveryReport, ShaderDeliveryDelta, ShaderDeliveryAction},
+    shader_transfer::{ShaderTransferPlan, TransferScope}};
 
 #[derive(Default)]
 pub(super) struct DeliveryPanel {
@@ -10,6 +11,8 @@ pub(super) struct DeliveryPanel {
     target_sha: String,
     filter: String,
     page: usize,
+    transfer_scope: TransferScope,
+    cache_dir: String,
 }
 
 impl DeliveryPanel {
@@ -42,6 +45,29 @@ impl DeliveryPanel {
                     ctx.start_shader_delivery_compare(path,self.base_sha.clone(),self.target_sha.clone());
                 }
             });
+            ui.separator();
+            ui.strong("Scoped shader transfer");
+            ui.add_enabled_ui(enabled, |ui| {
+                ui.label("Uses trusted current manifest SHA-256 above. Only required package objects are counted.");
+                let mut boot=matches!(self.transfer_scope,TransferScope::Boot);
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut boot,true,"Boot");
+                    ui.radio_value(&mut boot,false,"Package");
+                });
+                if boot { self.transfer_scope=TransferScope::Boot; }
+                else if matches!(self.transfer_scope,TransferScope::Boot) { self.transfer_scope=TransferScope::Package{id:String::new()}; }
+                if let TransferScope::Package{id}=&mut self.transfer_scope {
+                    ui.add(egui::TextEdit::singleline(id).hint_text("Exact package ID").char_limit(128));
+                }
+                ui.label("Cache objects directory (absolute; blank = cold cache)");
+                ui.add(egui::TextEdit::singleline(&mut self.cache_dir).desired_width(f32::INFINITY).char_limit(4096));
+                let cache_dir=(!self.cache_dir.trim().is_empty()).then(||std::path::PathBuf::from(self.cache_dir.trim()));
+                let action=ShaderDeliveryAction::Transfer { target_sha256:self.target_sha.clone(),
+                    scope:self.transfer_scope.clone(),cache_dir };
+                if ui.add_enabled(action.validate().is_ok(),egui::Button::new("Plan Scoped Transfer")).clicked() {
+                    ctx.start_shader_delivery_action(action);
+                }
+            });
             let mut open=None;
             if let Some(Ok(report))=&ctx.last_build {
                 if let Some(delivery)=&report.shader_delivery {
@@ -49,8 +75,10 @@ impl DeliveryPanel {
                     if ui.button("Open delivery folder").clicked() { open=Some(delivery.out_dir.clone()); }
                 } else if let Some(delta)=&report.shader_delivery_delta {
                     show_delta(ui,delta);
+                } else if let Some(plan)=&report.shader_transfer {
+                    show_transfer(ui,plan);
                 }
-                if report.shader_delivery.is_some()||report.shader_delivery_delta.is_some() {
+                if report.shader_delivery.is_some()||report.shader_delivery_delta.is_some()||report.shader_transfer.is_some() {
                     for warning in &report.warnings {
                         ui.colored_label(crate::presentation::theme::palette(ui).warn,warning);
                     }
@@ -105,4 +133,21 @@ fn show_delta(ui:&mut Ui,delta:&ShaderDeliveryDelta) {
         });
     }
     ui.label("No download, deletion or runtime activation is performed.");
+}
+
+fn show_transfer(ui:&mut Ui,plan:&ShaderTransferPlan) {
+    ui.separator();
+    ui.strong("Scoped transfer plan (verified cache snapshot)");
+    ui.label(RichText::new(&plan.manifest_sha256).monospace().small());
+    ui.label(format!("{} packages · {} groups",plan.packages.len(),plan.groups.len()));
+    ui.label(format!("Download: {} objects · {}",plan.download_objects.len(),bytes(plan.download_bytes)));
+    ui.label(format!("Reuse: {} objects · {}",plan.reused_objects.len(),bytes(plan.reused_bytes)));
+    ui.label(format!("Global manifest transfer (conservative): {}",bytes(plan.global_manifest_bytes)));
+    ui.label(format!("Invalid cache objects (included in download): {}",plan.invalid_cache_objects.len()));
+    let total=plan.download_bytes.saturating_add(plan.reused_bytes);
+    if total>0 {
+        ui.add(egui::ProgressBar::new(plan.reused_bytes as f32/total as f32).text("Verified reusable object bytes"));
+    }
+    ui.collapsing("Required packages (with dependencies)",|ui|{for id in &plan.packages{ui.label(id);}});
+    ui.label("No audit objects, network compression, downloads, deletion or runtime activation modeled.");
 }

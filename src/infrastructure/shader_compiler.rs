@@ -654,6 +654,23 @@ mod tests {
         }).unwrap();
         assert!(!job.open_browser);
         assert_eq!(wait(&job).shader_delivery_delta.unwrap(),delta);
+        use crate::application::shader_transfer::TransferScope;
+        use crate::infrastructure::build::shader_transfer::plan_shader_transfer;
+        let scope=TransferScope::Boot;
+        let cold=plan_shader_transfer(&next_delivery.out_dir,&next_delivery.manifest_sha256,&scope,None,&BuildControl::default()).unwrap();
+        assert!(!cold.download_objects.is_empty());
+        let cache=RunDirectory::create().unwrap();
+        let binary_id=spv(&delivered.groups[0]);
+        assert!(cold.download_objects.contains_key(&binary_id));
+        fs::copy(next_delivery.out_dir.join("objects").join(&binary_id),cache.0.join(&binary_id)).unwrap();
+        let partial=plan_shader_transfer(&next_delivery.out_dir,&next_delivery.manifest_sha256,&scope,Some(&cache.0),&BuildControl::default()).unwrap();
+        assert_eq!(partial.reused_objects.len(),1);
+        assert_eq!(partial.download_bytes+partial.reused_bytes,cold.download_bytes);
+        fs::write(cache.0.join(&binary_id),vec![0;partial.reused_bytes as usize]).unwrap();
+        let invalid=plan_shader_transfer(&next_delivery.out_dir,&next_delivery.manifest_sha256,&scope,Some(&cache.0),&BuildControl::default()).unwrap();
+        assert_eq!(invalid.download_bytes,cold.download_bytes);
+        assert_eq!(invalid.invalid_cache_objects,vec![binary_id]);
+        assert!(plan_shader_transfer(&next_delivery.out_dir,&"0".repeat(64),&scope,None,&BuildControl::default()).is_err());
         // Deterministic publication must equal a fresh compile of the new catalog.
         let fresh=publish_shader_batches(&run.0,&changed,&compiler,&compiler,&compiler,&policy,&BuildControl::default()).unwrap();
         assert_eq!(fresh.index_sha256,rebound.index_sha256);

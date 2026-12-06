@@ -227,6 +227,8 @@ pub struct BuildReport {
     pub shader_delivery: Option<super::shader_delivery::ShaderDeliveryReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader_delivery_delta: Option<super::shader_delivery::ShaderDeliveryDelta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_transfer: Option<super::shader_transfer::ShaderTransferPlan>,
     pub files_copied: usize,
     pub scripts: usize,
     pub scenes: usize,

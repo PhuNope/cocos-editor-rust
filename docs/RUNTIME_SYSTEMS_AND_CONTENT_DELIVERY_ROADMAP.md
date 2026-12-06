@@ -44,3 +44,5 @@ Clean architecture: domain typed assets/graph/commands, stable IDs, schema valid
 - 2026-12-06 SP3b: per-package shader payload inventories and independently verified whole-store delta plan; v2 global manifest, legacy v1 reader retained. CP runtime loader, signed manifest, scoped transfer, activation and rollback remain planned.
 
 - 2026-12-06 SP3c: Build Window shader packaging and archived delivery comparison with dependency/byte reports, cancellable worker; no CP runtime activation, scoped transfer or signatures yet.
+
+- 2026-12-06 SP3d: Boot/package scoped shader transfer planner and read-only partial object cache verification; CLI and Build Window worker. Complete source required, no signed manifest, network loader or activation yet.

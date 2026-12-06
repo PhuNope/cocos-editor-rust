@@ -37,3 +37,5 @@ pub mod shader_recipe_edit;
 pub mod shader_renderer_context;
 
 pub mod shader_delivery;
+
+pub mod shader_transfer;

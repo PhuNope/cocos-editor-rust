@@ -1940,6 +1940,9 @@ impl EditorContext {
                 if let Some(delivery)=&r.shader_delivery {
                     self.console.info(format!("Shader delivery published: {} packages, {} objects, {} bytes -> {}",
                         delivery.package_count,delivery.unique_object_count,delivery.unique_bytes,delivery.out_dir.display()));
+                } else if let Some(plan)=&r.shader_transfer {
+                    self.console.info(format!("Scoped shader transfer: {} packages, {} missing bytes, {} reused bytes (read-only)",
+                        plan.packages.len(),plan.download_bytes,plan.reused_bytes));
                 } else if let Some(delta)=&r.shader_delivery_delta {
                     self.console.info(format!("Shader delivery delta: {} missing bytes, {} reused bytes; no files modified",
                         delta.download_bytes,delta.reused_bytes));
@@ -2033,7 +2036,7 @@ impl EditorContext {
         });
     }
 
-    fn start_shader_delivery_action(&mut self, action:super::shader_delivery::ShaderDeliveryAction) {
+    pub fn start_shader_delivery_action(&mut self, action:super::shader_delivery::ShaderDeliveryAction) {
         if self.build_busy() || self.packages_busy() {
             self.console.warn("Wait for the active build or package operation to finish");
             return;

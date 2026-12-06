@@ -231,3 +231,6 @@ Application shader_delivery derives immutable package projections and a pure obj
 
 ### Shader delivery UI SP3c
 ShaderDeliveryAction is a one-shot application command behind Builder, using shared BuildJob cancellation. FsBuilder produces compact package report projection and verified delta. Presentation subpanel uses typed reports, explicit trusted digest inputs, no IO or BuildOptions mutations. BuildContext does not change shader receipt on delivery operations.
+
+### Scoped shader transfer SP3d
+Pure application shader_transfer derives scope closure and partitions required objects using a cache probe; infrastructure verifies source and reads only requested cache objects, returns detached plan. Builder action uses existing worker, UI does not touch cache files. No eviction, transport or runtime activation; hash pin is a local trust input, not signature.

@@ -87,6 +87,7 @@ pub struct PackageDeliverySummary {
 pub enum ShaderDeliveryAction {
     Package { receipt: String },
     Compare { base_dir: std::path::PathBuf, base_sha256: String, target_sha256: String },
+    Transfer { target_sha256: String, scope: super::shader_transfer::TransferScope, cache_dir: Option<std::path::PathBuf> },
 }
 
 impl ShaderDeliveryAction {
@@ -95,6 +96,9 @@ impl ShaderDeliveryAction {
             Self::Package { receipt } => valid_fingerprint(receipt),
             Self::Compare { base_dir, base_sha256, target_sha256 } =>
                 base_dir.is_absolute() && valid_fingerprint(base_sha256) && valid_fingerprint(target_sha256),
+            Self::Transfer { target_sha256, scope, cache_dir } =>
+                valid_fingerprint(target_sha256) && scope.validate().is_ok()
+                    && cache_dir.as_ref().is_none_or(|p|p.is_absolute()),
         };
         if !valid { return Err("Shader delivery requires an absolute archive path and trusted SHA-256 digests (as applicable)".into()); }
         Ok(())

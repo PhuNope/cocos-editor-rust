@@ -10,6 +10,27 @@ use cocos_editor_rs::presentation::app::{EditorApp, GateApp, LaunchOptions};
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--plan-shader-transfer") {
+        use cocos_editor_rs::{application::{build::BuildControl, shader_transfer::TransferScope},
+            infrastructure::build::shader_transfer::plan_shader_transfer};
+        let result=(|| -> Result<String,String>{
+            if !(5..=6).contains(&args.len()) {
+                return Err("Usage: --plan-shader-transfer <delivery-dir> <trusted-sha256> <boot|package:ID> [cache-object-dir]".into());
+            }
+            let source=std::path::absolute(&args[2]).map_err(|e|e.to_string())?;
+            let scope=if args[4]=="boot"{TransferScope::Boot}
+                else if let Some(id)=args[4].strip_prefix("package:"){TransferScope::Package{id:id.into()}}
+                else{return Err("Invalid transfer scope".into());};
+            let cache=args.get(5).map(std::path::absolute).transpose().map_err(|e|e.to_string())?;
+            let plan=plan_shader_transfer(&source,&args[3],&scope,cache.as_deref(),&BuildControl::default())?;
+            serde_json::to_string(&plan).map_err(|e|e.to_string())
+        })();
+        match result {
+            Ok(json)=>println!("{json}"),
+            Err(error)=>{eprintln!("{error}");std::process::exit(1);}
+        }
+        return Ok(());
+    }
     if args.get(1).is_some_and(|a| a == "--diff-shader-delivery") {
         use cocos_editor_rs::{application::build::BuildControl, infrastructure::build::shader_delivery};
         let result = if args.len() != 6 {

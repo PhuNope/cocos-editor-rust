@@ -105,3 +105,14 @@ Both stores must be complete and verified. Same target/toolchain required. Outpu
 ## SP3c — Delivery in Build Window
 
 Open Shader Delivery / Delta. Package Verified Shaders uses the trusted receipt from the last successful shader publication (restored across sessions), not unsaved recipe changes. Archive the prior delivery directory and independently record its digest before packaging again. The report shows package payload sizes including dependencies; they overlap, so use global unique bytes for total storage. For Compare Verified Deliveries enter an absolute archive directory and trusted archive/current manifest digests; Use latest published delivery digest copies the current report digest into the target field. Comparison is read-only and assumes complete stores. All IO runs on the existing cancellable BuildJob; neither command alters the active build profile or launches a preview.
+
+## SP3d — Scoped transfer planning
+
+Use a complete verified v2 delivery source and an independently recorded global manifest digest. Choose Boot or a package ID; the dependency closure includes required package manifest objects and group files, not unrelated DLC or global audit index/discovery. A cache directory is the flat object directory (files named by SHA-256), not a full delivery directory; omit it for cold cache. Required cache entries are verified by size and hash, invalid entries count as downloads, unrelated files ignored. Global manifest bytes are charged separately even if already cached. No mutation or network transfer.
+
+```sh
+cocos_editor_rs --plan-shader-transfer /project/build/shader-delivery <trusted-sha256> boot /device-cache/objects
+cocos_editor_rs --plan-shader-transfer /project/build/shader-delivery <trusted-sha256> package:dlc
+````
+
+In Build Window > Shader Delivery / Delta, enter trusted current digest, select scope and optional absolute cache object directory, then Plan Scoped Transfer. Results are a snapshot, not runtime activation proof.
