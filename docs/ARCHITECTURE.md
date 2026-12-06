@@ -219,3 +219,6 @@ EditorContext owns an in-memory last successful shader batch receipt per builder
 
 ### Cross-catalog reuse (SP1b.3d.3b)
 The existing incremental service reads the old discovery with its pinned digest. Same-group exact request and source identity permit wrapper-only provenance rebinding via prepared_shader_bundle; NodeShaderCompiler exposes a capability for Engine verify-prepared on the new stage, and final aggregate verification remains mandatory. Other compiler adapters keep exact reuse/full compile. Rebound metrics are not part of deterministic index identity.
+
+### Persistent shader receipt (SP1b.3d.3c)
+FsBuilder writes the returned aggregate digest only after successful publication through infrastructure shader_receipt_store; user config storage is separate from portable project settings and output. EditorContext obtains the receipt via the optional Builder load port and retains it in memory. The receipt is a local trust anchor, not a signed manifest; exact aggregate verification under StagedOutput remains required. Receipt write errors become warnings, not publication rollback. Concurrent/crash-stale receipts fail closed.

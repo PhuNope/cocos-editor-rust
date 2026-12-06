@@ -123,7 +123,7 @@ pub struct EditorContext {
     /// Options the Build window edits.
     pub build_options: super::build::BuildOptions,
     pub last_build: Option<Result<super::build::BuildReport, String>>,
-    /// Last successful shader batch publication for this builder/session.
+    /// Last successful shader batch publication for this builder, including a restored machine-local receipt.
     shader_batch_receipt: Option<String>,
     /// In-editor preview running (Game panel shows the scene as the player sees it).
     pub playing: bool,
@@ -1871,7 +1871,21 @@ impl EditorContext {
         b: Box<dyn super::build::Builder>,
         l: Box<dyn super::build::Launcher>,
     ) {
-        self.shader_batch_receipt = None;
+        self.shader_batch_receipt = match b.load_shader_batch_receipt() {
+            Ok(Some(sha)) if super::semantic_generation::valid_fingerprint(&sha) => {
+                self.console.info("Restored machine-local shader batch receipt; incremental build will verify previous output");
+                Some(sha)
+            }
+            Ok(None) => None,
+            Ok(Some(_)) => {
+                self.console.warn("Invalid machine-local shader batch receipt; use full compile");
+                None
+            }
+            Err(e) => {
+                self.console.warn(format!("Shader batch receipt unavailable; use full compile: {e}"));
+                None
+            }
+        };
         self.builder = Some(std::sync::Arc::from(b));
         self.launcher = Some(l);
     }
@@ -2001,7 +2015,7 @@ impl EditorContext {
 
     pub fn start_incremental_shader_build(&mut self) {
         let Some(receipt)=self.shader_batch_receipt.clone() else {
-            self.console.error("Compile shader batches first to obtain a session receipt");
+            self.console.error("Compile shader batches first to obtain a trusted receipt");
             return;
         };
         self.start_build_with_receipt(self.build_options.clone(),false,Some(receipt));

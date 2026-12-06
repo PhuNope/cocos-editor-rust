@@ -334,8 +334,10 @@ impl BuildControl {
 }
 
 pub trait Builder: Send + Sync {
-    /// Optional explicit incremental build capability. A receipt is session
-    /// data, not a project profile field or a filesystem-supplied digest.
+    /// Optional machine-local receipt store. Never load from project data.
+    fn load_shader_batch_receipt(&self) -> Result<Option<String>, String> { Ok(None) }
+    /// Optional explicit incremental build capability. Receipt comes from
+    /// a trusted publication or machine-local receipt store, not output.
     fn build_shader_batches_incremental(&self, _opts: &BuildOptions, _receipt: &str,
         _control: &BuildControl) -> Result<BuildReport, String> {
         Err("Incremental shader builds are unsupported by this builder".into())

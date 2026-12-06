@@ -183,7 +183,12 @@ impl Panel for BuildPanel {
                     &&env.ctx.has_shader_batch_receipt(),egui::Button::new("Incremental Shader Build")).clicked(){
                     env.ctx.start_incremental_shader_build();
                 }
-                ui.label("Reuse verified compiled requests from this session; full compile remains available.");
+                if env.ctx.has_shader_batch_receipt() {
+                    ui.label("Trusted receipt available; previous output is verified before reuse.");
+                } else {
+                    ui.label("Full compile required to establish a trusted receipt.");
+                }
+                ui.label("Receipts are saved per project in machine-local user configuration, not project assets.");
             });
         }
         ui.horizontal(|ui| {

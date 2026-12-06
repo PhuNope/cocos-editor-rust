@@ -496,6 +496,18 @@ mod tests {
         assert_eq!(reused.reused_groups,2);
         assert_eq!(reused.cache_hits+reused.cache_misses,0);
         assert_eq!(reused.index_sha256,warm.index_sha256);
+        // Reopen the receipt store as a fresh process would, using a separate
+        // temporary user directory. No trust is derived from the output.
+        let user=RunDirectory::create().unwrap();
+        let receipt_store=super::super::shader_receipt_store::ReceiptStore::new(&run.0,&user.0,&[]).unwrap();
+        receipt_store.save(&reused.index_sha256).unwrap();
+        drop(receipt_store);
+        let reopened=super::super::shader_receipt_store::ReceiptStore::new(&run.0,&user.0,&[]).unwrap();
+        let receipt=reopened.load().unwrap().unwrap();
+        let restarted=publish_shader_batches_incremental(&run.0,&snapshot,&compiler,&compiler,&NoCompile,&policy,
+            Some(&receipt),&BuildControl::default()).unwrap();
+        assert_eq!(restarted.reused_groups,2);
+        assert_eq!(restarted.index_sha256,warm.index_sha256);
         let index=warm.out_dir.join("shader-batches.json");
         let old=fs::read(&index).unwrap();
         use crate::infrastructure::build::shader_batch_verifier::verify_shader_batches;

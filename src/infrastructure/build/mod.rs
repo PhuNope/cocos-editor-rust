@@ -185,15 +185,16 @@ impl crate::application::shader_recipe_edit::ShaderRecipeStore for FsBuilder {
     }
 }
 impl Builder for FsBuilder {
+    fn load_shader_batch_receipt(&self)->Result<Option<String>,String>{
+        super::shader_receipt_store::ReceiptStore::machine(&self.paths.root)?.load()
+    }
     fn build_shader_batches_incremental(&self,opts:&BuildOptions,receipt:&str,control:&BuildControl)->Result<BuildReport,String>{
         opts.validate_module_mode()?;
         let config=opts.shader_batches.as_ref().filter(|_|!opts.shader_discovery_only)
             .ok_or("Incremental build requires shader batch compilation")?;
         let started=Instant::now();
         let shader=shader_batch_profile::build_from_recipe_incremental(&self.paths,config,Some(receipt),control)?;
-        Ok(BuildReport{out_dir:shader.out_dir.clone(),shader_batches:Some(shader),millis:started.elapsed().as_millis(),
-            warnings:vec!["Shader batch artifact-only output: not a playable build, GPU runtime not qualified.".into()],
-            ..Default::default()})
+        Ok(self.shader_batch_report(shader,started))
     }
     fn shader_recipe_store(&self)->Option<&dyn crate::application::shader_recipe_edit::ShaderRecipeStore>{Some(self)}
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String> {
@@ -216,6 +217,18 @@ impl Builder for FsBuilder {
 }
 
 impl FsBuilder {
+    /// Persist only the successful publication receipt, after StagedOutput
+    /// has committed. A receipt write failure cannot undo a valid build.
+    fn shader_batch_report(&self,shader:crate::application::shader_batch::ShaderBatchReport,started:Instant)->BuildReport{
+        let mut warnings=vec!["Shader batch artifact-only output: not a playable build, GPU runtime not qualified.".into()];
+        if let Err(e)=super::shader_receipt_store::ReceiptStore::machine(&self.paths.root)
+            .and_then(|store|store.save(&shader.index_sha256)){
+            warnings.push(format!("Shader output published, but machine-local receipt could not be saved: {e}. Session reuse remains available."));
+        }
+        BuildReport{out_dir:shader.out_dir.clone(),shader_batches:Some(shader),millis:started.elapsed().as_millis(),
+            warnings,..Default::default()}
+    }
+
     /// Dependency-injection entry point; production uses the trusted host adapter.
     /// When disabled the generator is never called.
     pub fn build_with_generator(
@@ -242,11 +255,7 @@ impl FsBuilder {
                 });
             }
             let shader=shader_batch_profile::build_from_recipe(&self.paths,config,control)?;
-            return Ok(BuildReport{
-                out_dir:shader.out_dir.clone(),shader_batches:Some(shader),millis:started.elapsed().as_millis(),
-                warnings:vec!["Shader batch artifact-only output: not a playable build, GPU runtime not qualified.".into()],
-                ..Default::default()
-            });
+            return Ok(self.shader_batch_report(shader,started));
         }
         if let Some(config) = &opts.shader_artifacts {
             let shader_input = shader_artifacts::load_profile_input(&self.paths.root, config, control)?;
