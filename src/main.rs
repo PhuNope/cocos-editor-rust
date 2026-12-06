@@ -10,6 +10,24 @@ use cocos_editor_rs::presentation::app::{EditorApp, GateApp, LaunchOptions};
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--diff-shader-delivery") {
+        use cocos_editor_rs::{application::build::BuildControl, infrastructure::build::shader_delivery};
+        let result = if args.len() != 6 {
+            Err("Usage: --diff-shader-delivery <base-directory> <trusted-base-sha256> <target-directory> <trusted-target-sha256>".into())
+        } else {
+            (|| -> Result<String, String> {
+                let base = std::path::absolute(&args[2]).map_err(|e| e.to_string())?;
+                let target = std::path::absolute(&args[4]).map_err(|e| e.to_string())?;
+                let delta = shader_delivery::compare_shader_delivery(&base, &args[3], &target, &args[5], &BuildControl::default())?;
+                serde_json::to_string(&delta).map_err(|e| e.to_string())
+            })()
+        };
+        match result {
+            Ok(json) => println!("{json}"),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return Ok(());
+    }
     if args.get(1).is_some_and(|a| a == "--package-shaders" || a == "--verify-shader-delivery") {
         use cocos_editor_rs::{application::build::BuildControl, infrastructure::build::shader_delivery};
         let result = if args.len() != 4 {

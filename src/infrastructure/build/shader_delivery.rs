@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::application::{
     build::{BuildControl, BuildStage},
     semantic_generation::valid_fingerprint,
-    shader_delivery::{plan_delivery, DeliveryGroup, ShaderDeliveryManifest, ShaderDeliveryReport},
+    shader_delivery::{plan_delivery, package_manifest, plan_delta, DeliveryGroup, ShaderDeliveryManifest, ShaderDeliveryReport, ShaderDeliveryDelta},
 };
 use crate::infrastructure::{prepared_shader_bundle::read_published_bundle, shader_artifacts::MAX_JSON,
     shader_discovery::digest, web_compilation::read_plain};
@@ -13,7 +13,7 @@ use super::{output::StagedOutput, shader_batch_verifier::verify_shader_batches};
 
 const MARKER: &str = ".cocos-shader-delivery";
 const OWNER: &[u8] = b"cocos-shader-delivery-v1\n";
-const MAX_OBJECTS: usize = 8192 + 256 * 4 + 2;
+const MAX_OBJECTS: usize = 8192 + 256 * 4 + 2 + 512;
 const MAX_BYTES: u64 = 528 * 1024 * 1024;
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -103,12 +103,29 @@ pub fn publish_shader_delivery(project: &Path, receipt: &str, control: &BuildCon
         }
         delivered.push(DeliveryGroup { group_key: entry.group_key.clone(), files: refs });
     }
-    let manifest = ShaderDeliveryManifest {
-        version: 1, status: "shader-delivery-published".into(), target: index.target,
+    let mut manifest = ShaderDeliveryManifest {
+        version: 2, status: "shader-delivery-published".into(), target: index.target,
         toolchain_sha256: index.toolchain_sha256, source_index_sha256: receipt.into(),
         discovery_sha256: index.discovery_sha256, build_qualified: false, runtime_qualified: false,
-        plan, groups: delivered, objects: objects.sizes, unique_bytes: objects.bytes,
+        plan, groups: delivered, package_manifests: BTreeMap::new(),
+        objects: BTreeMap::new(), unique_bytes: objects.bytes,
     };
+    // Keep one canonical inventory in memory at a time. Its payload includes
+    // group files, not a reference back to the global manifest (no hash cycle).
+    std::mem::swap(&mut manifest.objects, &mut objects.sizes);
+    for package in &manifest.plan.packages {
+        control.checkpoint()?;
+        let inventory = package_manifest(&manifest, package)?;
+        let bytes = serde_json::to_vec(&inventory).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_JSON { return Err("Package manifest budget exceeded".into()); }
+        // The payload inventory never includes other package manifest objects.
+        // Temporarily lend the inventory map to the content store.
+        std::mem::swap(&mut manifest.objects, &mut objects.sizes);
+        let id = objects.put(&store, &bytes, control)?;
+        std::mem::swap(&mut manifest.objects, &mut objects.sizes);
+        manifest.package_manifests.insert(package.id.clone(), id);
+    }
+    manifest.unique_bytes = objects.bytes;
     let bytes = serde_json::to_vec(&manifest).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_JSON { return Err("Delivery manifest budget exceeded".into()); }
     let sha = digest(&bytes);
@@ -120,7 +137,7 @@ pub fn publish_shader_delivery(project: &Path, receipt: &str, control: &BuildCon
     Ok(ShaderDeliveryReport { out_dir: destination, manifest_sha256: sha,
         package_count: manifest.plan.packages.len(), boot_group_count: manifest.plan.boot_groups.len(),
         group_count: manifest.groups.len(), unique_object_count: manifest.objects.len(),
-        unique_bytes: manifest.unique_bytes })
+        unique_bytes: manifest.unique_bytes, package_manifest_count: manifest.package_manifests.len() })
 }
 
 fn exact(dir: &Path, files: &BTreeSet<String>, dirs: &BTreeSet<String>) -> Result<(), String> {
@@ -155,9 +172,11 @@ pub fn verify_shader_delivery(dir: &Path, sha: &str, control: &BuildControl)
     if read_plain(&dir.join(MARKER), OWNER.len() as u64)? != OWNER { return Err("Invalid delivery marker".into()); }
     let manifest: ShaderDeliveryManifest = serde_json::from_slice(&pinned(&dir.join("shader-delivery.json"), sha)?)
         .map_err(|e| e.to_string())?;
-    if manifest.version != 1 || manifest.status != "shader-delivery-published" || manifest.target != "linux-vulkan"
+    if ![1, 2].contains(&manifest.version) || manifest.status != "shader-delivery-published" || manifest.target != "linux-vulkan"
         || manifest.build_qualified || manifest.runtime_qualified || manifest.groups.is_empty()
         || manifest.groups.len() > 256 || manifest.objects.len() > MAX_OBJECTS || manifest.unique_bytes > MAX_BYTES
+        || (manifest.version == 1 && !manifest.package_manifests.is_empty())
+        || (manifest.version == 2 && (manifest.package_manifests.is_empty() || manifest.package_manifests.len() > 512))
         || [&manifest.toolchain_sha256, &manifest.source_index_sha256, &manifest.discovery_sha256].iter()
             .any(|id| !valid_fingerprint(id)) { return Err("Invalid shader delivery manifest identity".into()); }
     let store = dir.join("objects");
@@ -180,10 +199,19 @@ pub fn verify_shader_delivery(dir: &Path, sha: &str, control: &BuildControl)
         &pinned(&store.join(&manifest.source_index_sha256), &manifest.source_index_sha256)?).map_err(|e| e.to_string())?;
     let raw: Value = serde_json::from_slice(&pinned(&store.join(&manifest.discovery_sha256), &manifest.discovery_sha256)?)
         .map_err(|e| e.to_string())?;
-    if index.target != manifest.target || index.toolchain_sha256 != manifest.toolchain_sha256
+    if index.version != 1 || index.status != "shader-batches-published"
+        || raw["version"].as_u64() != Some(1) || raw["catalogSha256"] != index.catalog_sha256
+        || raw["discovery"]["fingerprint"] != index.discovery_fingerprint
+        || raw["discovery"]["request"]["toolchainSha256"] != index.toolchain_sha256
+        || raw["discovery"]["request"]["features"]["target"] != index.target
+        || index.target != manifest.target || index.toolchain_sha256 != manifest.toolchain_sha256
         || index.discovery_sha256 != manifest.discovery_sha256 || index.build_qualified || index.runtime_qualified
         || index.batches.len() != manifest.groups.len() || plan_delivery(&raw["discovery"])? != manifest.plan {
         return Err("Delivery source index or package plan mismatch".into());
+    }
+    let demanded: BTreeSet<_> = manifest.plan.packages.iter().flat_map(|p| p.direct_groups.iter().cloned()).collect();
+    if demanded != manifest.groups.iter().map(|g| g.group_key.clone()).collect() {
+        return Err("Delivery package/group closure mismatch".into());
     }
     let mut used = BTreeSet::from([manifest.source_index_sha256.clone(), manifest.discovery_sha256.clone()]);
     let mut prior = "";
@@ -223,7 +251,34 @@ pub fn verify_shader_delivery(dir: &Path, sha: &str, control: &BuildControl)
             used.insert(id.clone());
         }
     }
+    if manifest.version == 2 {
+        if manifest.package_manifests.len() != manifest.plan.packages.len() {
+            return Err("Delivery package manifest count mismatch".into());
+        }
+        for package in &manifest.plan.packages {
+            control.checkpoint()?;
+            let id = manifest.package_manifests.get(&package.id).filter(|id| valid_fingerprint(id))
+                .ok_or("Missing package manifest digest")?;
+            if !manifest.objects.contains_key(id) { return Err("Missing package manifest object".into()); }
+            let expected = serde_json::to_vec(&package_manifest(&manifest, package)?).map_err(|e| e.to_string())?;
+            if expected.len() as u64 > MAX_JSON || pinned(&store.join(id), id)? != expected {
+                return Err("Package manifest projection mismatch".into());
+            }
+            used.insert(id.clone());
+        }
+    }
     if used != manifest.objects.keys().cloned().collect() { return Err("Unreferenced delivery objects".into()); }
     control.checkpoint()?;
     Ok(manifest)
+}
+
+ /// Compare complete independently verified stores. The result is a detached
+/// transport plan; no files are moved, deleted, downloaded or activated.
+pub fn compare_shader_delivery(base: &Path, base_sha: &str, target: &Path, target_sha: &str,
+    control: &BuildControl) -> Result<ShaderDeliveryDelta, String> {
+    let base = verify_shader_delivery(base, base_sha, control)?;
+    let next = verify_shader_delivery(target, target_sha, control)?;
+    let manifest_bytes = pinned(&target.join("shader-delivery.json"), target_sha)?.len() as u64;
+    control.checkpoint()?;
+    plan_delta(&base, base_sha, &next, target_sha, manifest_bytes)
 }

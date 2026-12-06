@@ -479,6 +479,15 @@ mod tests {
         let delivery=publish_shader_delivery(&run.0,&first.index_sha256,&BuildControl::default()).unwrap();
         let delivered=verify_shader_delivery(&delivery.out_dir,&delivery.manifest_sha256,&BuildControl::default()).unwrap();
         assert_eq!(delivered.groups.len(),2);
+        assert_eq!(delivered.version,2);
+        assert_eq!(delivered.package_manifests.len(),delivered.plan.packages.len());
+        for package in &delivered.plan.packages {
+            let sha=&delivered.package_manifests[&package.id];
+            let bytes=fs::read(delivery.out_dir.join("objects").join(sha)).unwrap();
+            assert_eq!(digest(&bytes),*sha);
+            let inventory:crate::application::shader_delivery::ShaderPackageManifest=serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(inventory,crate::application::shader_delivery::package_manifest(&delivered,package).unwrap());
+        }
         let spv=|g:&crate::application::shader_delivery::DeliveryGroup|
             g.files.iter().find(|(name,_)|name.ends_with(".spv")).unwrap().1.clone();
         assert_eq!(spv(&delivered.groups[0]),spv(&delivered.groups[1]));
@@ -492,6 +501,9 @@ mod tests {
         assert_eq!(repaired.manifest_sha256,delivery.manifest_sha256);
         assert!(publish_shader_delivery(&run.0,&"0".repeat(64),&BuildControl::default()).is_err());
         assert!(verify_shader_delivery(&delivery.out_dir,&delivery.manifest_sha256,&BuildControl::default()).is_ok());
+        use crate::infrastructure::build::shader_delivery::compare_shader_delivery;
+        let archived=run.0.join("archived-delivery");
+        fs::rename(&delivery.out_dir,&archived).unwrap();
         for entry in &first.index.batches{
             let dir=first.out_dir.join("batches").join(&entry.group_key);
             let work=RunDirectory::create().unwrap();
@@ -607,6 +619,18 @@ mod tests {
             assert_eq!(new.request_sha256,prior.request_sha256);
             assert_ne!(new.preparation_sha256,prior.preparation_sha256);
         }
+        let next_delivery=publish_shader_delivery(&run.0,&rebound.index_sha256,&BuildControl::default()).unwrap();
+        let delta=compare_shader_delivery(&archived,&delivery.manifest_sha256,&next_delivery.out_dir,
+            &next_delivery.manifest_sha256,&BuildControl::default()).unwrap();
+        assert!(delta.download_bytes>0);
+        assert!(delta.reused_objects.contains_key(&spv(&delivered.groups[0])));
+        assert!(!delta.download_objects.contains_key(&spv(&delivered.groups[0])));
+        assert!(!delta.changed_packages.is_empty());
+        assert!(compare_shader_delivery(&archived,&"0".repeat(64),&next_delivery.out_dir,
+            &next_delivery.manifest_sha256,&BuildControl::default()).is_err());
+        let same=compare_shader_delivery(&next_delivery.out_dir,&next_delivery.manifest_sha256,&next_delivery.out_dir,
+            &next_delivery.manifest_sha256,&BuildControl::default()).unwrap();
+        assert_eq!(same.download_bytes+same.target_manifest_bytes,0);
         // Deterministic publication must equal a fresh compile of the new catalog.
         let fresh=publish_shader_batches(&run.0,&changed,&compiler,&compiler,&compiler,&policy,&BuildControl::default()).unwrap();
         assert_eq!(fresh.index_sha256,rebound.index_sha256);

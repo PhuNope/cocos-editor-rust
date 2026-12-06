@@ -225,3 +225,6 @@ FsBuilder writes the returned aggregate digest only after successful publication
 
 ### Shader delivery SP3a
 Application shader_delivery computes actual consumer demand over a validated package graph. Infrastructure build/shader_delivery consumes an independently pinned verified aggregate, copies detached bytes into a separate staged content-addressed store, then verifies the manifest/object closure before publication. Headless CLI invokes the service; no UI, Engine or runtime dependency added. Original output and receipt are not mutated.
+
+### Shader delivery SP3b
+Application shader_delivery derives immutable package projections and a pure object-set delta; infrastructure publishes projections in the shared object store and verifies byte-exact canonical reconstruction under the global manifest digest. Global v2 adds refs while legacy v1 remains readable. Delta service verifies both archived stores before planning, does not mutate either, and excludes deletion/activation from its responsibilities.

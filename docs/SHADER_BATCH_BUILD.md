@@ -91,3 +91,13 @@ cocos_editor_rs --verify-shader-delivery /absolute/project/build/shader-delivery
 ```
 
 The first command returns JSON containing manifestSha256 and counts. The second takes that independently recorded digest and verifies the complete object store. Output is separate from build/shader-batches; the global manifest lists each selected package's directGroups, requiredGroups and dependencies, bootGroups, per-group bundle filenames mapped to content hashes, and unique object sizes. Each object is stored once; consumer package demand, not Effect owner phase, drives boot selection. No runtime loader, signed manifest or per-package archive yet. Keep the trusted digest separately, not a hash recomputed from an untrusted directory.
+
+## SP3b — Package manifests and delta plans
+
+New exports use global manifest v2. The packageManifests map pins one package inventory object per selected package, with transitive group file mappings and a deduplicated payload object list. Package names are opaque IDs, not directories. Legacy global v1 remains verifiable. Archive the old delivery directory and independently record its manifest digest before repackaging, then run:
+
+```sh
+cocos_editor_rs --diff-shader-delivery /archive/old <trusted-old-sha256> /project/build/shader-delivery <trusted-new-sha256>
+```
+
+Both stores must be complete and verified. Same target/toolchain required. Output JSON lists downloadObjects, reusedObjects, obsoleteObjects and byte counts, plus targetManifestBytes (zero if unchanged), added/changed/removed packages. Obsolete objects are not safe deletion commands; other versions may reference them. Download byte counts assume the complete verified base store is available; network compression, signatures and partial device cache are not modeled. No network access, actual patch files, runtime activation or cache deletion occurs.

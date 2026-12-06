@@ -43,6 +43,10 @@ pub struct ShaderDeliveryManifest {
     pub runtime_qualified: bool,
     pub plan: DeliveryPlan,
     pub groups: Vec<DeliveryGroup>,
+    /// V2: opaque package ID -> independently addressable package manifest.
+    /// V1 readers did not have this field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub package_manifests: BTreeMap<String, String>,
     /// Includes the original aggregate index/discovery metadata.
     pub objects: BTreeMap<String, u64>,
     pub unique_bytes: u64,
@@ -58,6 +62,135 @@ pub struct ShaderDeliveryReport {
     pub group_count: usize,
     pub unique_object_count: usize,
     pub unique_bytes: u64,
+    #[serde(default)]
+    pub package_manifest_count: usize,
+}
+
+/// Standalone package payload inventory; its hash is pinned by the global
+/// manifest. Includes transitive group mappings, but not the global audit
+/// index/discovery or other packages' manifest objects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShaderPackageManifest {
+    pub version: u32,
+    pub status: String,
+    pub target: String,
+    pub toolchain_sha256: String,
+    pub package: PackageDelivery,
+    pub groups: Vec<DeliveryGroup>,
+    pub objects: BTreeMap<String, u64>,
+    pub unique_bytes: u64,
+    pub runtime_qualified: bool,
+}
+
+/// Derive canonical package bytes from already verified group/file mappings.
+/// Package IDs are opaque keys; only object digests are filesystem names.
+pub fn package_manifest(manifest: &ShaderDeliveryManifest, package: &PackageDelivery)
+    -> Result<ShaderPackageManifest, String> {
+    let groups_by_key: BTreeMap<_, _> = manifest.groups.iter().map(|g| (g.group_key.as_str(), g)).collect();
+    if groups_by_key.len() != manifest.groups.len() {
+        return Err("Duplicate delivery group".into());
+    }
+    let mut groups = Vec::with_capacity(package.required_groups.len());
+    let mut objects = BTreeMap::new();
+    let mut unique_bytes = 0u64;
+    let mut previous = "";
+    for key in &package.required_groups {
+        if key.as_str() <= previous { return Err("Invalid package group order".into()); }
+        previous = key;
+        let group = groups_by_key.get(key.as_str()).ok_or("Missing required package group")?;
+        for id in group.files.values() {
+            let len = *manifest.objects.get(id).ok_or("Missing package object")?;
+            if objects.insert(id.clone(), len).is_none() {
+                unique_bytes = unique_bytes.checked_add(len).ok_or("Package byte count overflow")?;
+            }
+        }
+        groups.push((**group).clone());
+    }
+    Ok(ShaderPackageManifest { version: 1, status: "shader-package-published".into(),
+        target: manifest.target.clone(), toolchain_sha256: manifest.toolchain_sha256.clone(),
+        package: package.clone(), groups, objects, unique_bytes, runtime_qualified: false })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShaderDeliveryDelta {
+    pub version: u32,
+    pub status: String,
+    pub base_manifest_sha256: String,
+    pub target_manifest_sha256: String,
+    pub target: String,
+    pub toolchain_sha256: String,
+    /// Missing objects assuming a complete verified base store.
+    pub download_objects: BTreeMap<String, u64>,
+    pub reused_objects: BTreeMap<String, u64>,
+    /// Advisory only; other versions/packages can still reference these.
+    pub obsolete_objects: BTreeMap<String, u64>,
+    pub download_bytes: u64,
+    pub reused_bytes: u64,
+    pub target_manifest_bytes: u64,
+    pub added_packages: Vec<String>,
+    pub changed_packages: Vec<String>,
+    pub removed_packages: Vec<String>,
+    pub runtime_qualified: bool,
+}
+
+/// Compare verified manifests only. This never performs network IO,
+/// cache eviction or runtime activation.
+pub fn plan_delta(base: &ShaderDeliveryManifest, base_sha: &str,
+    target: &ShaderDeliveryManifest, target_sha: &str, target_manifest_bytes: u64)
+    -> Result<ShaderDeliveryDelta, String> {
+    if !valid_fingerprint(base_sha) || !valid_fingerprint(target_sha)
+        || base.target != target.target || base.toolchain_sha256 != target.toolchain_sha256 {
+        return Err("Delta requires matching target and toolchain and pinned manifest digests".into());
+    }
+    let mut download_objects = BTreeMap::new();
+    let mut reused_objects = BTreeMap::new();
+    let mut obsolete_objects = BTreeMap::new();
+    let (mut download_bytes, mut reused_bytes) = (0u64, 0u64);
+    for (id, len) in &target.objects {
+        match base.objects.get(id) {
+            Some(old) if old == len => {
+                reused_objects.insert(id.clone(), *len);
+                reused_bytes = reused_bytes.checked_add(*len).ok_or("Delta reused bytes overflow")?;
+            }
+            Some(_) => return Err("Conflicting content-addressed object sizes".into()),
+            None => {
+                download_objects.insert(id.clone(), *len);
+                download_bytes = download_bytes.checked_add(*len).ok_or("Delta download bytes overflow")?;
+            }
+        }
+    }
+    for (id, len) in &base.objects {
+        if !target.objects.contains_key(id) { obsolete_objects.insert(id.clone(), *len); }
+    }
+    if download_bytes.checked_add(reused_bytes) != Some(target.unique_bytes) {
+        return Err("Delta object byte accounting mismatch".into());
+    }
+    let old_ids: BTreeSet<_> = base.plan.packages.iter().map(|p| p.id.clone()).collect();
+    let new_ids: BTreeSet<_> = target.plan.packages.iter().map(|p| p.id.clone()).collect();
+    let added_packages = new_ids.difference(&old_ids).cloned().collect();
+    let removed_packages = old_ids.difference(&new_ids).cloned().collect();
+    // Legacy v1 has no package digest; compare the canonical projection
+    // rather than incorrectly claiming an unchanged package is identical.
+    let mut changed_packages = Vec::new();
+    for id in old_ids.intersection(&new_ids) {
+        let changed = match (base.package_manifests.get(id), target.package_manifests.get(id)) {
+            (Some(a), Some(b)) => a != b,
+            _ => {
+                let a = base.plan.packages.iter().find(|p| &p.id == id).ok_or("Missing base package")?;
+                let b = target.plan.packages.iter().find(|p| &p.id == id).ok_or("Missing target package")?;
+                package_manifest(base, a)? != package_manifest(target, b)?
+            }
+        };
+        if changed { changed_packages.push(id.clone()); }
+    }
+    Ok(ShaderDeliveryDelta { version: 1, status: "shader-delta-planned".into(),
+        base_manifest_sha256: base_sha.into(), target_manifest_sha256: target_sha.into(),
+        target: target.target.clone(), toolchain_sha256: target.toolchain_sha256.clone(),
+        download_objects, reused_objects, obsolete_objects, download_bytes, reused_bytes,
+        target_manifest_bytes: if base_sha == target_sha { 0 } else { target_manifest_bytes },
+        added_packages, changed_packages, removed_packages, runtime_qualified: false })
 }
 
 fn token(v: &Value) -> Result<String, String> {
@@ -182,6 +315,54 @@ mod tests {
         reordered["request"]["packages"].as_array_mut().unwrap().reverse();
         reordered["groups"].as_array_mut().unwrap().reverse();
         assert_eq!(plan_delivery(&reordered).unwrap(), plan);
+    }
+    fn inventory() -> ShaderDeliveryManifest {
+        let plan = plan_delivery(&fixture()).unwrap();
+        let groups = ["a","b","c"].into_iter().map(|key| DeliveryGroup {
+            group_key: key.repeat(64),
+            files: BTreeMap::from([("compiled/shared.spv".into(), "d".repeat(64)),
+                ("preparation.json".into(), match key { "a" => "1", "b" => "2", _ => "3" }.repeat(64))]),
+        }).collect();
+        ShaderDeliveryManifest { version: 1, status: "shader-delivery-published".into(),
+            target: "linux-vulkan".into(), toolchain_sha256: "e".repeat(64),
+            source_index_sha256: "f".repeat(64), discovery_sha256: "0".repeat(64),
+            build_qualified: false, runtime_qualified: false, plan, groups,
+            package_manifests: BTreeMap::new(),
+            objects: BTreeMap::from([("d".repeat(64), 20), ("1".repeat(64), 10),
+                ("2".repeat(64), 10), ("3".repeat(64), 10)]), unique_bytes: 50 }
+    }
+    #[test]
+    fn package_inventory_deduplicates_dependency_objects() {
+        let manifest = inventory();
+        let core = package_manifest(&manifest, &manifest.plan.packages[0]).unwrap();
+        assert_eq!(core.package.id, "core");
+        assert_eq!(core.groups.len(), 2);
+        assert_eq!(core.objects.len(), 3);
+        assert_eq!(core.unique_bytes, 40);
+        assert!(!core.objects.contains_key(&"2".repeat(64)));
+        let dlc = package_manifest(&manifest, &manifest.plan.packages[1]).unwrap();
+        assert_eq!(dlc.groups.len(), 3);
+        assert_eq!(dlc.unique_bytes, 50);
+    }
+    #[test]
+    fn delta_counts_only_missing_content_and_never_requests_deletion() {
+        let base = inventory();
+        let mut next = base.clone();
+        next.groups[1].files.insert("preparation.json".into(), "4".repeat(64));
+        next.objects.remove(&"2".repeat(64));
+        next.objects.insert("4".repeat(64), 12);
+        next.unique_bytes = 52;
+        let delta = plan_delta(&base, &"a".repeat(64), &next, &"b".repeat(64), 100).unwrap();
+        assert_eq!(delta.download_objects, BTreeMap::from([("4".repeat(64), 12)]));
+        assert_eq!(delta.obsolete_objects, BTreeMap::from([("2".repeat(64), 10)]));
+        assert_eq!(delta.reused_bytes, 40);
+        assert_eq!(delta.target_manifest_bytes, 100);
+        assert_eq!(delta.changed_packages, vec!["dlc".to_owned()]);
+        let same = plan_delta(&base, &"a".repeat(64), &base, &"a".repeat(64), 100).unwrap();
+        assert_eq!(same.download_bytes + same.target_manifest_bytes, 0);
+        assert!(same.changed_packages.is_empty());
+        next.toolchain_sha256 = "f".repeat(64);
+        assert!(plan_delta(&base, &"a".repeat(64), &next, &"b".repeat(64), 100).is_err());
     }
     #[test]
     fn rejects_invalid_graph_and_consumer_reachability() {

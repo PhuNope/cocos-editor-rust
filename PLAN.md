@@ -268,3 +268,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-06 — SP1b.3d.3c persistent per-project machine-local trusted receipt, restore on Editor start, atomic receipt replacement and tests; CI pending. Cross-bundle manifest/delivery and historical content cache remain open.
 
 - 2026-12-06 — SP3a shader delivery manifest, package closure and deduplicated object exporter/verify CLI; CI pending. Next per-package object closure, delta manifests, Editor UI and runtime loading.
+
+- 2026-12-06 — SP3b per-package content-addressed shader inventories and verified whole-store delta CLI; CI pending. Next Editor delivery UI, scoped transfer/signed manifests and runtime loader.
