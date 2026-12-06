@@ -40,3 +40,15 @@ fs.writeFileSync(path.join(root,'sources',maskHash),maskEffect);
 fs.writeFileSync(path.join(root,'mask-catalog.json'),JSON.stringify({...catalog,
     catalog:{...catalog.catalog,effects:[{uuid,descriptor:{package:'dlc',id:'mask',sha256:maskHash,externals:[]},
         requires:['ui'],defaults:{}}]}}));
+
+
+// Explicit host-side vertex interface policy for the pinned builtin Sprite.
+// Use the Engine's own effect extractor so the policy keys match source hashes.
+const sprite=extractEffectSource(fs.readFileSync(path.join(engine,'editor/assets/effects/for2d/builtin-sprite.effect')));
+const stage=name=>sprite.programs.find(p=>p.id===name).sha256;
+const loc=(direction,name,location)=>({direction,name,location});
+fs.writeFileSync(path.join(root,'sprite-host.json'),JSON.stringify({version:1,...options,cocosLayouts:[
+    {root:stage('sprite-vs'),role:'vertex',locations:[loc('in','a_position',0),loc('in','a_texCoord',1),
+        loc('in','a_color',2),loc('out','color',0),loc('out','uv0',1)]},
+    {root:stage('sprite-fs'),role:'fragment',locations:[loc('in','color',0),loc('in','uv0',1)]}
+]}));

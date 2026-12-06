@@ -237,7 +237,7 @@ impl Scan<'_>{
         self.assets.push(ShaderCatalogAsset{package:package.id.clone(),id,url,kind:kind.to_owned(),sha256:sha});
         Ok(())
     }
-    fn walk(&mut self,dir:&Path,package:&ShaderAssetPackage,root:&AssetRoot,depth:usize)->Result<(),String>{
+    fn walk(&mut self,dir:&Path,package:&ShaderAssetPackage,root:&AssetRoot,depth:usize,chunks_only:bool)->Result<(),String>{
         if depth>MAX_DEPTH{return Err("Shader scan depth limit exceeded".into());}
         self.control.checkpoint()?;
         plain_dir(dir)?;
@@ -260,8 +260,12 @@ impl Scan<'_>{
             let path=entry.path();
             if kind.is_symlink(){return Err(format!("Symbolic link in shader asset root: {}",path.display()));}
             if kind.is_dir(){
-                if !is_editor_folder_name(&name){self.walk(&path,package,root,depth+1)?;}
-            }else if kind.is_file(){self.file(&path,package,root)?;}
+                if !is_editor_folder_name(&name){self.walk(&path,package,root,depth+1,chunks_only)?;}
+            }else if kind.is_file(){
+                if !chunks_only||path.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("chunk")){
+                    self.file(&path,package,root)?;
+                }
+            }
             else{return Err("Unsupported shader asset file type".into());}
         }
         Ok(())
@@ -269,14 +273,21 @@ impl Scan<'_>{
 }
 impl ShaderCatalogCollector for FsShaderCatalogCollector{
     fn collect(&self,options:&ShaderCatalogOptions,control:&BuildControl)->Result<ShaderCatalogSnapshot,String>{
-        self.collect_inner(options,None,control)
+        self.collect_inner(options,None,false,control)
     }
 }
 impl FsShaderCatalogCollector{
     pub fn collect_with_engine(&self,options:&ShaderCatalogOptions,engine:&EngineShaderAssets,control:&BuildControl)->Result<ShaderCatalogSnapshot,String>{
-        self.collect_inner(options,Some(engine),control)
+        self.collect_inner(options,Some(engine),false,control)
     }
-    fn collect_inner(&self,options:&ShaderCatalogOptions,engine:Option<&EngineShaderAssets>,control:&BuildControl)->Result<ShaderCatalogSnapshot,String>{
+    /// Enumerate the declared Engine chunk roots, but keep the builtin
+    /// Effect/Material allowlist explicit. Engine prepare computes the exact
+    /// transitive include closure from these bounded candidates.
+    pub fn collect_with_engine_chunks(&self,options:&ShaderCatalogOptions,engine:&EngineShaderAssets,
+        control:&BuildControl)->Result<ShaderCatalogSnapshot,String>{
+        self.collect_inner(options,Some(engine),true,control)
+    }
+    fn collect_inner(&self,options:&ShaderCatalogOptions,engine:Option<&EngineShaderAssets>,auto_chunks:bool,control:&BuildControl)->Result<ShaderCatalogSnapshot,String>{
         control.checkpoint()?;
         let (packages,selected)=options_graph(options,engine)?;
         let root=fs::canonicalize(&self.paths.root).map_err(|e|e.to_string())?;
@@ -308,9 +319,18 @@ impl FsShaderCatalogCollector{
                 for file in files{
                     control.checkpoint()?;
                     let path=resolve_file(&root.dir,&file)?;
-                    scan.file(&path,p,&root)?;
+                    // In auto mode a listed chunk must still be within the
+                    // declared namespace, but is collected only once by walk.
+                    if auto_chunks&&path.extension().and_then(|e|e.to_str())==Some("chunk"){
+                        chunk_id(&path,root.chunk_root.as_deref().ok_or("Missing package chunk root")?)?;
+                    }else{scan.file(&path,p,&root)?;}
                 }
-            }else{scan.walk(&root.dir,p,&root,0)?;}
+                if auto_chunks{
+                    if let Some(chunk_root)=&root.chunk_root{
+                        scan.walk(chunk_root,p,&root,0,true)?;
+                    }
+                }
+            }else{scan.walk(&root.dir,p,&root,0,false)?;}
             roots.insert(id,root);
         }
         // Resolve explicit external bindings after scanning all selected
@@ -455,6 +475,14 @@ mod tests{
         let mount=EngineShaderAssets{engine_root:engine,packages:BTreeMap::from([("base".into(),vec!["fx.effect".into(),"chunks/shared/a.chunk".into()])])};
         let snapshot=collector.collect_with_engine(&options,&mount,&control).unwrap();
         assert_eq!(snapshot.assets.len(),4);
+        fs::write(builtin.join("chunks/shared/b.chunk"),b"another chunk").unwrap();
+        fs::write(builtin.join("chunks/ignored.mtl"),b"invalid material").unwrap();
+        let auto=collector.collect_with_engine_chunks(&options,&mount,&control).unwrap();
+        assert_eq!(auto.assets.len(),5);
+        assert!(auto.assets.iter().any(|a|a.id=="shared/b"&&a.kind=="chunk"));
+        assert_eq!(auto.assets.iter().filter(|a|a.id=="shared/a").count(),1);
+        assert_ne!(auto.catalog_sha256,snapshot.catalog_sha256);
+        assert!(!auto.assets.iter().any(|a|a.url.ends_with("ignored.mtl")||a.url.ends_with("unselected.mtl")));
         assert!(snapshot.assets.iter().any(|a|a.url=="db://engine/fx.effect"));
         let c:Value=serde_json::from_slice(&snapshot.catalog_json).unwrap();
         assert_eq!(c["catalog"]["effects"][0]["descriptor"]["externals"][0]["name"],"shared/kernel");

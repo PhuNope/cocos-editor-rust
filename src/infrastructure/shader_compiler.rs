@@ -326,13 +326,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires pinned Engine CLI"]
+    #[ignore = "requires pinned Engine CLI and Vulkan host tools"]
     fn actual_builtin_shader_catalog(){
-        use crate::application::shader_catalog::{ShaderAssetPackage,ShaderCatalogOptions,ShaderEffectPolicy};
+        use crate::application::{shader_catalog::{ShaderAssetPackage,ShaderCatalogOptions,ShaderEffectPolicy},shader_discovery::ShaderPreparationMode};
         use crate::infrastructure::{fs_repos::ProjectPaths,shader_catalog::{FsShaderCatalogCollector,EngineShaderAssets,with_shader_catalog_input}};
         use std::collections::BTreeMap;
         let engine=PathBuf::from(std::env::var_os("COCOS_SHADER_ENGINE_ROOT").unwrap());
-        let compiler=NodeShaderCompiler::from_host_environment().unwrap();
+        let mut compiler=NodeShaderCompiler::from_host_environment().unwrap();
+        compiler.host_options=PathBuf::from(std::env::var_os("COCOS_SHADER_FIXTURE").unwrap()).join("sprite-host.json");
         let run=RunDirectory::create().unwrap();
         let assets=run.0.join("assets");fs::create_dir(&assets).unwrap();
         let material=engine.join("editor/assets/default_materials/ui-sprite-material.mtl");
@@ -343,17 +344,91 @@ mod tests {
             toolchain_sha256:compiler.identify(&control).unwrap().toolchain_sha256,boot:vec!["game".into()],on_demand:vec![],
             packages:vec![ShaderAssetPackage{id:"game".into(),asset_root:"".into(),dependencies:vec!["builtin".into()],chunk_root:None},
                 ShaderAssetPackage{id:"builtin".into(),asset_root:"".into(),dependencies:vec![],chunk_root:Some("chunks".into())}],
-            effects:BTreeMap::from([(uuid.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new(),externals:vec![]})]),retained:vec![]};
+            effects:BTreeMap::from([(uuid.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::from_iter(["USE_LOCAL","SAMPLE_FROM_RT","USE_PIXEL_ALIGNMENT","USE_ALPHA_TEST"].map(|key|(key.to_owned(),Value::Bool(false)))),externals:vec![]})]),retained:vec![]};
         let mount=EngineShaderAssets{engine_root:engine,packages:BTreeMap::from([("builtin".into(),vec![
-            "effects/for2d/builtin-sprite.effect".into(),"default_materials/ui-sprite-material.mtl".into(),
-            "chunks/builtin/uniforms/cc-global.chunk".into()])])};
+            "effects/for2d/builtin-sprite.effect".into(),"default_materials/ui-sprite-material.mtl".into()])])};
         let collector=FsShaderCatalogCollector{paths:ProjectPaths{root:run.0.clone()}};
-        let snapshot=collector.collect_with_engine(&options,&mount,&control).unwrap();
-        assert_eq!(snapshot.assets.len(),4);
-        let discovery=with_shader_catalog_input(&snapshot,&control,|input|compiler.discover(input,&control)).unwrap();
-        assert_eq!(discovery.summary.counts.unique_pass_variants,1);
-        assert_eq!(discovery.summary.counts.consumers,2);
-        assert_eq!(discovery.summary.counts.unique_shader_variants,2);
+        let snapshot=collector.collect_with_engine_chunks(&options,&mount,&control).unwrap();
+        let chunk_count=snapshot.assets.iter().filter(|a|a.kind=="chunk").count();
+        assert!(chunk_count>5);
+        let prepared=with_shader_catalog_input(&snapshot,&control,|input|{
+            let discovery=compiler.discover(input,&control)?;
+            assert_eq!(discovery.summary.counts.unique_pass_variants,1);
+            assert_eq!(discovery.summary.counts.consumers,2);
+            assert_eq!(discovery.summary.counts.unique_shader_variants,2);
+            let report:Value=serde_json::from_slice(&discovery.report_json).map_err(|e|e.to_string())?;
+            let selection=ShaderPreparationSelection{version:1,catalog_sha256:discovery.summary.catalog_sha256,
+                discovery_fingerprint:discovery.summary.discovery_fingerprint,
+                group_key:report["discovery"]["groups"][0]["key"].as_str().ok_or("Missing Sprite group")?.into(),
+                mode:ShaderPreparationMode::Material{context:serde_json::json!({
+                    "vertexBuffers":[{"slot":0,"stride":36,"stepMode":"vertex","attributes":[
+                        {"location":0,"offset":0,"format":"float32x3"},
+                        {"location":1,"offset":12,"format":"float32x2"},
+                        {"location":2,"offset":20,"format":"float32x4"}]}],
+                    "colorFormats":["rgba8unorm"],"depthFormat":null,"sampleCount":1})}};
+            compiler.prepare(input,&selection,&control)
+        }).unwrap();
+        let request:Value=serde_json::from_slice(&prepared.request_json).unwrap();
+        let sources=request["sourceManifest"]["sources"].as_array().unwrap();
+        let used_chunks=sources.iter().filter(|s|s["kind"]=="chunk").count();
+        assert!(used_chunks>0&&used_chunks<chunk_count);
+        assert!(sources.iter().any(|s|s["id"]=="builtin/uniforms/cc-global"&&s["package"]=="builtin"));
+        let compiled=compiler.compile_prepared(&prepared,&control).unwrap();
+        assert_eq!(compiled.summary.compilation.stage_count,2);
+        assert_eq!(compiled.summary.compilation.pipeline_count,1);
+        let pipeline=&request["pipelineManifest"]["pipelines"][0]["pipeline"];
+        assert!(pipeline["bindings"].as_array().unwrap().iter().any(|b|b["group"]==2&&b["binding"]==12&&b["kind"]=="combined-texture-2d-float"));
+        assert!(!compiled.summary.compilation.runtime_qualified);
+    }
+
+    #[test]
+    #[ignore = "requires pinned Engine CLI and Vulkan host tools"]
+    fn actual_external_shader_catalog(){
+        use crate::application::{shader_catalog::{ShaderAssetPackage,ShaderCatalogOptions,ShaderEffectPolicy,ShaderExternalProgram,ShaderCatalogCollector},
+            shader_discovery::ShaderPreparationMode};
+        use crate::infrastructure::{fs_repos::ProjectPaths,shader_catalog::{FsShaderCatalogCollector,with_shader_catalog_input}};
+        use std::collections::BTreeMap;
+        let compiler=NodeShaderCompiler::from_host_environment().unwrap();
+        let run=RunDirectory::create().unwrap();
+        let assets=run.0.join("assets");
+        fs::create_dir_all(assets.join("game")).unwrap();
+        fs::create_dir_all(assets.join("shared/chunks/shared")).unwrap();
+        let uuid="60f7195c-ec2a-45eb-ba94-8955f60e81d0";
+        fs::write(assets.join("game/external.effect"),b"CCEffect %{\n  techniques:\n  - passes:\n    - compute: shared/kernel\n}%\n").unwrap();
+        fs::write(assets.join("game/external.effect.meta"),serde_json::to_vec(&serde_json::json!({"importer":"effect","uuid":uuid})).unwrap()).unwrap();
+        fs::write(assets.join("game/external.mtl"),serde_json::to_vec(&serde_json::json!({"__type__":"cc.Material",
+            "_effectAsset":{"__uuid__":uuid},"_techIdx":0,"_defines":[{}]})).unwrap()).unwrap();
+        fs::write(assets.join("shared/kernel.comp"),b"#version 450\n#include <shared/value>\nlayout(local_size_x=8,local_size_y=4,local_size_z=1) in;\nlayout(set=0,binding=1,std430) buffer Result { uint value[32]; } data;\nvoid main() { data.value[gl_LocalInvocationIndex]=VALUE; }\n").unwrap();
+        fs::write(assets.join("shared/chunks/shared/value.chunk"),b"#define VALUE 7u\n").unwrap();
+        fs::write(assets.join("shared/chunks/unused.chunk"),b"#define UNUSED 1u\n").unwrap();
+        let control=BuildControl::default();
+        let options=ShaderCatalogOptions{features:serde_json::json!({"version":1,"target":"linux-vulkan","enable":["ui"]}),
+            toolchain_sha256:compiler.identify(&control).unwrap().toolchain_sha256,boot:vec!["game".into()],on_demand:vec![],
+            packages:vec![ShaderAssetPackage{id:"game".into(),asset_root:"game".into(),dependencies:vec!["shared".into()],chunk_root:None},
+                ShaderAssetPackage{id:"shared".into(),asset_root:"shared".into(),dependencies:vec![],chunk_root:Some("chunks".into())}],
+            effects:BTreeMap::from([(uuid.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new(),
+                externals:vec![ShaderExternalProgram{name:"shared/kernel".into(),package:"shared".into(),path:"kernel.comp".into()}]})]),retained:vec![]};
+        let snapshot=FsShaderCatalogCollector{paths:ProjectPaths{root:run.0.clone()}}.collect(&options,&control).unwrap();
+        assert_eq!(snapshot.assets.len(),5);
+        let prepared=with_shader_catalog_input(&snapshot,&control,|input|{
+            let discovery=compiler.discover(input,&control)?;
+            let report:Value=serde_json::from_slice(&discovery.report_json).map_err(|e|e.to_string())?;
+            let selection=ShaderPreparationSelection{version:1,catalog_sha256:discovery.summary.catalog_sha256,
+                discovery_fingerprint:discovery.summary.discovery_fingerprint,
+                group_key:report["discovery"]["groups"][0]["key"].as_str().ok_or("Missing external group")?.into(),
+                mode:ShaderPreparationMode::Reflected{policy:serde_json::json!({"id":"external-compute"})}};
+            compiler.prepare(input,&selection,&control)
+        }).unwrap();
+        let request:Value=serde_json::from_slice(&prepared.request_json).unwrap();
+        let sources=request["sourceManifest"]["sources"].as_array().unwrap();
+        assert_eq!(sources.len(),2);
+        assert!(sources.iter().any(|s|s["id"]=="shared/kernel"&&s["package"]=="shared"));
+        assert!(sources.iter().any(|s|s["id"]=="shared/value"&&s["package"]=="shared"));
+        assert!(!sources.iter().any(|s|s["id"]=="unused"));
+        let compiled=compiler.compile_prepared(&prepared,&control).unwrap();
+        assert_eq!(compiled.summary.compilation.stage_count,1);
+        assert_eq!(compiled.summary.compilation.pipeline_count,1);
+        assert_eq!(request["pipelineManifest"]["pipelines"][0]["pipeline"]["bindings"][0]["minBytes"],128);
     }
 
     #[test]
