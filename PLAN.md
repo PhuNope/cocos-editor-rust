@@ -276,3 +276,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-06 — SP3d scoped shader transfer and partial verified cache planner, CLI/UI, CI pending. Next signed delivery manifest and runtime loader/activation.
 
 - 2026-12-06 — SP3e.1 fix SP3d on-demand fixture test, host detached Ed25519 signing and strict external key policy; CI pending. Next signed manifest-only runtime loader and durable anti-rollback.
+
+- 2026-12-06 SP3e.1 Windows follow-up: CI 47657117797 signing CLI failed at lstat/fstat identity comparison. Compare stable path snapshots plus opened handle type/size on Windows; retain POSIX handle identity checks. Trusted local input paths required; this is not a hostile filesystem race-proof sandbox. New CI pending; no release.

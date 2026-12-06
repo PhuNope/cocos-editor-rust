@@ -33,8 +33,16 @@ function boundedFile(path, max) {
     const fd = fs.openSync(path, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     try {
         const stat = fs.fstatSync(fd);
+        // Windows Node/libuv can report different identities for lstat and
+        // fstat. Compare handle identity on POSIX and path snapshots on all
+        // hosts. Signing paths are trusted local inputs, not sandbox paths.
+        const after = fs.lstatSync(path);
         requireValue(stat.isFile() && stat.size > 0 && stat.size <= max &&
-            stat.dev === before.dev && stat.ino === before.ino, 'Input file changed');
+            after.isFile() && before.size === stat.size && after.size === stat.size &&
+            before.dev === after.dev && before.ino === after.ino &&
+            before.mtimeMs === after.mtimeMs &&
+            (process.platform === 'win32' || (stat.dev === before.dev && stat.ino === before.ino)),
+            'Input file changed');
         const data = Buffer.alloc(stat.size + 1);
         let count = 0;
         while (count < data.length) {
