@@ -469,6 +469,37 @@ mod tests {
         assert_eq!(warm.cache_hits,2);
         let index=warm.out_dir.join("shader-batches.json");
         let old=fs::read(&index).unwrap();
+        use crate::infrastructure::build::shader_batch_verifier::verify_shader_batches;
+        let check=||verify_shader_batches(&warm.out_dir,&warm.index_sha256,&BuildControl::default());
+        assert_eq!(check().unwrap().unique_binary_count,1);
+        assert!(verify_shader_batches(&warm.out_dir,&"0".repeat(64),&BuildControl::default()).is_err());
+        fs::write(warm.out_dir.join("extra"),b"unexpected").unwrap();
+        assert!(check().unwrap_err().contains("Unexpected"));
+        fs::remove_file(warm.out_dir.join("extra")).unwrap();
+        let group=warm.out_dir.join("batches").join(&warm.index.batches[0].group_key);
+        let provenance=group.join("preparation.json");
+        let original=fs::read(&provenance).unwrap();
+        fs::write(&provenance,b"{}").unwrap();
+        assert!(check().unwrap_err().contains("metadata SHA-256"));
+        fs::write(&provenance,original).unwrap();
+        let binary=fs::read_dir(group.join("compiled")).unwrap().map(|e|e.unwrap().path())
+            .find(|p|p.extension().is_some_and(|ext|ext=="spv")).unwrap();
+        let original=fs::read(&binary).unwrap();
+        let mut corrupt=original.clone();corrupt[19]^=1;
+        fs::write(&binary,corrupt).unwrap();
+        assert!(check().unwrap_err().contains("SHA-256"));
+        fs::write(&binary,original).unwrap();
+        // A correctly rehashed but incorrect aggregate accounting record
+        // must still fail the independent closure check.
+        let mut bad=warm.index.clone();bad.unique_binary_bytes+=1;
+        let bytes=serde_json::to_vec(&bad).unwrap();
+        fs::write(&index,&bytes).unwrap();
+        assert!(verify_shader_batches(&warm.out_dir,&digest(&bytes),&BuildControl::default())
+            .unwrap_err().contains("accounting"));
+        fs::write(&index,&old).unwrap();
+        let cancelled=BuildControl::default();assert!(cancelled.cancel());
+        assert!(verify_shader_batches(&warm.out_dir,&warm.index_sha256,&cancelled).is_err());
+        assert!(check().is_ok());
         // Fail the second actual compile, not just policy resolution,
         // after the first batch is already written into staging.
         struct FailSecond<'a>{inner:&'a NodeShaderCompiler,calls:std::sync::atomic::AtomicUsize}

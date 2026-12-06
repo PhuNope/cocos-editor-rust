@@ -364,3 +364,5 @@ impl FsBuilder {
 pub mod prepared_shaders;
 
 pub mod shader_batches;
+
+pub mod shader_batch_verifier;

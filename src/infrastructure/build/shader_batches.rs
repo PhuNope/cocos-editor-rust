@@ -13,12 +13,12 @@ use crate::application::{
 use crate::infrastructure::{shader_catalog::with_shader_catalog_input,shader_discovery::digest,
     shader_artifacts::MAX_JSON,prepared_shader_bundle::verify_bundle,web_compilation::read_plain};
 use super::output::StagedOutput;
-const OWNER:&[u8]=b"cocos-shader-batches-v1\n";
-const MARKER:&str=".cocos-shader-batches";
-const MAX_GROUPS:usize=256;
-const MAX_LOGICAL:u64=512*1024*1024;
-const MAX_UNIQUE:u64=256*1024*1024;
-const MAX_BINARIES:usize=8192;
+pub(super) const OWNER:&[u8]=b"cocos-shader-batches-v1\n";
+pub(super) const MARKER:&str=".cocos-shader-batches";
+pub(super) const MAX_GROUPS:usize=256;
+pub(super) const MAX_LOGICAL:u64=512*1024*1024;
+pub(super) const MAX_UNIQUE:u64=256*1024*1024;
+pub(super) const MAX_BINARIES:usize=8192;
 
 fn write_new(path:&Path,bytes:&[u8])->Result<(),String>{
     OpenOptions::new().write(true).create_new(true).open(path)
@@ -161,6 +161,7 @@ pub fn publish_shader_batches(project_root:&Path,snapshot:&ShaderCatalogSnapshot
         if bytes.len() as u64>MAX_JSON{return Err("Shader batch index budget exceeded".into());}
         write_new(&stage.join(MARKER),OWNER)?;
         write_new(&stage.join("shader-batches.json"),&bytes)?;
+        super::shader_batch_verifier::verify_shader_batches(stage,&digest(&bytes),control)?;
         control.checkpoint()?;
         Ok(ShaderBatchReport{out_dir:destination.clone(),index_sha256:digest(&bytes),index,
             cache_hits:hits,cache_misses:misses,hard_linked_files:pool.links,copied_duplicate_files:pool.copies})

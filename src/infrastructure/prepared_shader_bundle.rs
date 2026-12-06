@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use crate::application::{build::BuildControl, semantic_generation::valid_fingerprint,
     shader_discovery::PreparedShaderBatch, shader_compilation::{PreparedShaderCompilation,PreparedShaderCompileSummary,ShaderCompileSummary}};
-use super::{shader_artifacts::{MAX_JSON,expected_request,verify_shader_compilation},
+use super::{shader_artifacts::{MAX_JSON,expected_request,verify_shader_compilation,verify_published_artifacts},
     shader_discovery::digest,web_compilation::read_plain};
 const MAX_TOTAL:u64=64*1024*1024;
 
@@ -128,9 +128,18 @@ pub(super) fn verify_bundle(dir:&Path,input:&PreparedShaderBatch,summary:Prepare
     }
     let expected=expected_request(&request)?;
     let compiled=verify_shader_compilation(&dir.join("compiled"),&expected,summary.compilation.clone(),control)?;
+    verify_dynamic_mapping(&request,&compiled.files)?;
+    let mut files=BTreeMap::from([("request.json".to_owned(),request),("preparation.json".to_owned(),provenance),
+        ("prepared-bundle.json".to_owned(),index_bytes)]);
+    for (name,bytes) in compiled.files {files.insert(format!("compiled/{name}"),bytes);}
+    control.checkpoint()?;
+    Ok(PreparedShaderCompilation{summary,files})
+}
+
+fn verify_dynamic_mapping(request:&[u8],files:&BTreeMap<String,Vec<u8>>)->Result<(),String>{
     // Independently match each request pipeline to the compiled dynamic
     // flags; Engine verify-prepared checks the full draw recipe mapping.
-    let request_value=value(&request)?;
+    let request_value=value(request)?;
     let entries=request_value["pipelineManifest"]["pipelines"].as_array().ok_or("Missing request pipelines")?;
     let flags=|p:&Value|->Result<u64,String>{
         match p.get("dynamicStates"){None=>Ok(0),Some(v)=>v.as_u64().filter(|n|*n<=50&&(*n&!50)==0)
@@ -142,7 +151,7 @@ pub(super) fn verify_bundle(dir:&Path,input:&PreparedShaderBatch,summary:Prepare
         let id=p["id"].as_str().ok_or("Missing request pipeline id")?;
         requested.insert(id,flags(p)?);
     }
-    let manifest=value(compiled.files.get("shader-artifacts.json").ok_or("Missing compiled manifest")?)?;
+    let manifest=value(files.get("shader-artifacts.json").ok_or("Missing compiled manifest")?)?;
     for pipeline in manifest["pipelines"].as_array().ok_or("Missing compiled pipelines")? {
         let actual=flags(&pipeline["descriptor"])?;
         for consumer in pipeline["consumers"].as_array().ok_or("Missing compiled consumers")? {
@@ -151,9 +160,104 @@ pub(super) fn verify_bundle(dir:&Path,input:&PreparedShaderBatch,summary:Prepare
         }
     }
     if !requested.is_empty(){return Err("Incomplete prepared dynamic mapping".into());}
-    let mut files=BTreeMap::from([("request.json".to_owned(),request),("preparation.json".to_owned(),provenance),
-        ("prepared-bundle.json".to_owned(),index_bytes)]);
-    for (name,bytes) in compiled.files {files.insert(format!("compiled/{name}"),bytes);}
+    Ok(())
+}
+
+/// Reopen exact pinned bytes without source snapshots or compiler process.
+pub(super) fn verify_published_bundle(dir:&Path,entry:&crate::application::shader_batch::ShaderBatchEntry,
+    aggregate:&crate::application::shader_batch::ShaderBatchIndex,group:&Value,control:&BuildControl)
+    ->Result<BTreeMap<String,u64>,String>{
     control.checkpoint()?;
-    Ok(PreparedShaderCompilation{summary,files})
+    exact_bundle_entries(dir)?;
+    let index_bytes=read_plain(&dir.join("prepared-bundle.json"),MAX_JSON)?;
+    if digest(&index_bytes)!=entry.bundle_sha256{return Err("Published bundle index SHA-256 mismatch".into());}
+    let index:Index=serde_json::from_slice(&index_bytes).map_err(|e|e.to_string())?;
+    if index.version!=1||index.status!="prepared-shaders-published"||index.target!=aggregate.target
+        ||index.build_qualified||index.runtime_qualified||index.request_sha256!=entry.request_sha256
+        ||index.preparation_sha256!=entry.preparation_sha256||index.manifest_sha256!=entry.manifest_sha256{
+        return Err("Published bundle index identity mismatch".into());
+    }
+    let request=read_plain(&dir.join("request.json"),MAX_JSON)?;
+    let provenance=read_plain(&dir.join("preparation.json"),MAX_JSON)?;
+    if digest(&request)!=entry.request_sha256||digest(&provenance)!=entry.preparation_sha256{
+        return Err("Published bundle metadata SHA-256 mismatch".into());
+    }
+    let expected=expected_request(&request)?;
+    let req=value(&request)?;
+    let prov=value(&provenance)?;
+    if expected.toolchain!=aggregate.toolchain_sha256||prov["version"].as_u64()!=Some(1)
+        ||prov["requestSha256"]!=entry.request_sha256||prov["catalogSha256"]!=aggregate.catalog_sha256
+        ||prov["discoveryFingerprint"]!=aggregate.discovery_fingerprint||prov["groupKey"]!=entry.group_key
+        ||!valid_fingerprint(prov["sourceFingerprint"].as_str().unwrap_or(""))
+        ||req["effectDescriptor"]["package"]!=group["owner"]{
+        return Err("Published batch provenance identity mismatch".into());
+    }
+    verify_group_mapping(&req,&prov,group)?;
+    let files=verify_published_artifacts(&dir.join("compiled"),&expected,entry,control)?;
+    verify_dynamic_mapping(&request,&files)?;
+    let mut result=BTreeMap::new();
+    for (name,bytes) in files{
+        if name=="shader-artifacts.json"{continue;}
+        let id=name.strip_suffix(".spv").ok_or("Invalid published binary name")?;
+        result.insert(id.to_owned(),bytes.len() as u64);
+    }
+    control.checkpoint()?;
+    Ok(result)
+}
+fn consumer_identity(v:&Value)->Result<(String,String,String),String>{
+    let token=|k:&str|v[k].as_str().filter(|s|!s.is_empty()&&s.len()<=256).map(str::to_owned)
+        .ok_or("Invalid published consumer identity".to_owned());
+    let kind=token("kind")?;
+    if !matches!(kind.as_str(),"material"|"retained"){return Err("Invalid published consumer kind".into());}
+    Ok((kind,token("package")?,token("id")?))
+}
+fn verify_group_mapping(req:&Value,prov:&Value,group:&Value)->Result<(),String>{
+    let mode=prov["mode"].as_str().ok_or("Missing preparation mode")?;
+    if !matches!(mode,"reflected"|"material"|"ui-mask"|"dynamic-material"|"dynamic-ui-mask"){
+        return Err("Invalid published preparation mode".into());
+    }
+    let masked=matches!(mode,"ui-mask"|"dynamic-ui-mask");
+    let dynamic=matches!(mode,"dynamic-material"|"dynamic-ui-mask");
+    let pipelines=req["pipelineManifest"]["pipelines"].as_array().ok_or("Missing published pipelines")?;
+    let mut ids=BTreeSet::new();
+    for p in pipelines{
+        if p["technique"]!=group["technique"]||p["pass"]!=group["pass"]{
+            return Err("Published batch pass mismatch".into());
+        }
+        ids.insert(p["pipeline"]["id"].as_str().ok_or("Missing pipeline identity")?);
+    }
+    let expected=group["consumers"].as_array().ok_or("Missing discovered consumers")?
+        .iter().map(consumer_identity).collect::<Result<BTreeSet<_>,_>>()?;
+    let variants=prov["variants"].as_array().ok_or("Missing published variants")?;
+    let mut seen=BTreeSet::new();
+    let mut used=BTreeSet::new();
+    let mut mapped=BTreeSet::new();
+    for v in variants{
+        let id=v["pipelineId"].as_str().ok_or("Missing published pipeline ID")?;
+        if !ids.contains(id)||!mapped.insert(id){return Err("Invalid published variant mapping".into());}
+        let consumers=v["consumers"].as_array().filter(|c|!c.is_empty()).ok_or("Missing published consumers")?;
+        for c in consumers{
+            let identity=consumer_identity(c)?;
+            let obj=c.as_object().ok_or("Invalid published consumer")?;
+            if obj.len()!=3+usize::from(masked)+usize::from(dynamic)||obj.contains_key("drawState")!=dynamic
+                ||obj.contains_key("mask")!=masked||dynamic&&!c["drawState"].is_object(){
+                return Err("Invalid published consumer fields".into());
+            }
+            let (stage,depth)=if masked{
+                let stage=c["mask"]["stage"].as_str().ok_or("Missing mask stage")?;
+                let depth=c["mask"]["depth"].as_u64().ok_or("Missing mask depth")?;
+                if !matches!(stage,"disabled"|"clear"|"clear-inverted"|"enter"|"enter-inverted"|"enabled")
+                    ||if stage=="disabled"{depth!=0}else{!(1..=8).contains(&depth)}{
+                    return Err("Invalid published mask stage".into());
+                }
+                (stage.to_owned(),depth)
+            }else{(String::new(),0)};
+            if !expected.contains(&identity)||used.len()>=16384||!used.insert((identity.clone(),stage,depth)){
+                return Err("Invalid or duplicate published consumer use".into());
+            }
+            seen.insert(identity);
+        }
+    }
+    if mapped!=ids||seen!=expected||seen.is_empty(){return Err("Incomplete published consumer coverage".into());}
+    Ok(())
 }

@@ -109,22 +109,49 @@ fn entry_point(s: &str) -> bool {
 
 pub(super) fn verify_shader_compilation(stage: &Path, expected: &ExpectedRequest, summary: ShaderCompileSummary,
     control: &BuildControl) -> Result<ShaderCompilation, String> {
+    let (m,total,files)=verify_artifact_files(stage,expected,&summary.manifest_sha256,control)?;
+    if m.pipeline_fingerprint != summary.pipeline_fingerprint || summary.target != m.target
+        || summary.binary_format != m.binary_format || summary.toolchain_sha256 != m.toolchain_sha256
+        || summary.build_qualified || summary.runtime_qualified || m.stages.len() != summary.stage_count
+        || m.artifacts.len() != summary.artifact_count || m.pipelines.len() != summary.pipeline_count {
+        return Err("Shader compilation summary mismatch".into());
+    }
+    let metrics = &summary.metrics;
+    if summary.binary_bytes != total || metrics.binary_bytes != total || metrics.unique_stages != m.stages.len()
+        || metrics.unique_binaries != m.artifacts.len()
+        || metrics.cache_hits.checked_add(metrics.cache_misses) != Some(m.stages.len())
+        || !metrics.stage_processing_ms.is_finite() || metrics.stage_processing_ms < 0.0 {
+        return Err("Shader compilation metrics mismatch".into());
+    }
+    Ok(ShaderCompilation { summary, files })
+}
+
+/// No execution metrics are fabricated when reopening published artifacts.
+pub(super) fn verify_published_artifacts(stage:&Path,expected:&ExpectedRequest,
+    entry:&crate::application::shader_batch::ShaderBatchEntry,control:&BuildControl)
+    ->Result<BTreeMap<String,Vec<u8>>,String>{
+    let (m,total,files)=verify_artifact_files(stage,expected,&entry.manifest_sha256,control)?;
+    if total!=entry.binary_bytes||m.stages.len()!=entry.stage_count||m.artifacts.len()!=entry.artifact_count
+        ||m.pipelines.len()!=entry.pipeline_count{return Err("Published shader batch count mismatch".into());}
+    Ok(files)
+}
+
+fn verify_artifact_files(stage:&Path,expected:&ExpectedRequest,manifest_sha256:&str,control:&BuildControl)
+    ->Result<(Manifest,u64,BTreeMap<String,Vec<u8>>),String>{
     control.checkpoint()?;
     if !fs::symlink_metadata(stage).map_err(|e| e.to_string())?.file_type().is_dir() {
         return Err("Expected plain shader output directory".into());
     }
     let bytes = read_plain(&stage.join("shader-artifacts.json"), MAX_JSON)?;
-    if hash(&bytes) != summary.manifest_sha256 { return Err("Shader manifest SHA-256 mismatch".into()); }
+    if hash(&bytes) != manifest_sha256 { return Err("Shader manifest SHA-256 mismatch".into()); }
     let m: Manifest = parse(&bytes, "Shader manifest")?;
     if m.version != 1 || m.status != "compiled-stages-exported" || m.target != "linux-vulkan"
         || m.binary_format != "spirv-vulkan1.1" || m.build_qualified || m.runtime_qualified
         || m.effect != expected.effect || m.toolchain_sha256 != expected.toolchain
-        || !valid_fingerprint(&m.pipeline_fingerprint) || m.pipeline_fingerprint != summary.pipeline_fingerprint
-        || summary.target != m.target || summary.binary_format != m.binary_format || summary.toolchain_sha256 != m.toolchain_sha256
-        || summary.build_qualified || summary.runtime_qualified
-        || m.stages.is_empty() || m.stages.len() > 2048 || m.stages.len() != summary.stage_count
-        || m.artifacts.is_empty() || m.artifacts.len() > 2048 || m.artifacts.len() != summary.artifact_count
-        || m.pipelines.is_empty() || m.pipelines.len() > 1024 || m.pipelines.len() != summary.pipeline_count {
+        || !valid_fingerprint(&m.pipeline_fingerprint)
+        || m.stages.is_empty() || m.stages.len() > 2048
+        || m.artifacts.is_empty() || m.artifacts.len() > 2048
+        || m.pipelines.is_empty() || m.pipelines.len() > 1024 {
         return Err("Shader manifest identity, qualification or count mismatch".into());
     }
     let mut sizes = BTreeMap::new();
@@ -136,13 +163,6 @@ pub(super) fn verify_shader_compilation(stage: &Path, expected: &ExpectedRequest
         }
         total = total.checked_add(a.bytes).ok_or("Shader artifact size overflow")?;
         if total > MAX_TOTAL { return Err("Shader binary budget exceeded".into()); }
-    }
-    let metrics = &summary.metrics;
-    if summary.binary_bytes != total || metrics.binary_bytes != total || metrics.unique_stages != m.stages.len()
-        || metrics.unique_binaries != m.artifacts.len()
-        || metrics.cache_hits.checked_add(metrics.cache_misses) != Some(m.stages.len())
-        || !metrics.stage_processing_ms.is_finite() || metrics.stage_processing_ms < 0.0 {
-        return Err("Shader compilation metrics mismatch".into());
     }
     let mut stages = BTreeMap::new();
     let mut used_artifacts = BTreeSet::new();
@@ -214,7 +234,7 @@ pub(super) fn verify_shader_compilation(stage: &Path, expected: &ExpectedRequest
     }
     if actual.len() != files.len() { return Err("Missing shader output file".into()); }
     control.checkpoint()?;
-    Ok(ShaderCompilation { summary, files })
+    Ok((m,total,files))
 }
 
 #[cfg(test)]
