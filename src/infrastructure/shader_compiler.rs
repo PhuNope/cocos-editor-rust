@@ -286,6 +286,46 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires pinned Engine CLI and Vulkan host tools"]
+    fn actual_asset_catalog_roundtrip() {
+        use crate::application::{shader_catalog::{ShaderAssetPackage,ShaderEffectPolicy,ShaderCatalogOptions,ShaderCatalogCollector},
+            shader_discovery::ShaderPreparationMode};
+        use crate::infrastructure::{fs_repos::ProjectPaths,shader_catalog::{FsShaderCatalogCollector,with_shader_catalog_input}};
+        use std::collections::BTreeMap;
+        let fixture=PathBuf::from(std::env::var_os("COCOS_SHADER_FIXTURE").unwrap());
+        let compiler=NodeShaderCompiler::from_host_environment().unwrap();
+        let control=BuildControl::default();
+        let root=RunDirectory::create().unwrap();
+        let asset_dir=root.0.join("assets");fs::create_dir(&asset_dir).unwrap();
+        let catalog:Value=serde_json::from_slice(&fs::read(fixture.join("catalog.json")).unwrap()).unwrap();
+        let e=&catalog["catalog"]["effects"][0];
+        let uuid=e["uuid"].as_str().unwrap();
+        fs::copy(fixture.join("sources").join(e["descriptor"]["sha256"].as_str().unwrap()),asset_dir.join("kernel.effect")).unwrap();
+        fs::write(asset_dir.join("kernel.effect.meta"),serde_json::to_vec(&serde_json::json!({"importer":"effect","uuid":uuid})).unwrap()).unwrap();
+        fs::write(asset_dir.join("kernel.mtl"),serde_json::to_vec(&serde_json::json!({"__type__":"cc.Material",
+            "_effectAsset":{"__uuid__":uuid},"_techIdx":0,"_defines":[{}]})).unwrap()).unwrap();
+        let options=ShaderCatalogOptions{features:catalog["request"]["features"].clone(),
+            toolchain_sha256:compiler.identify(&control).unwrap().toolchain_sha256,boot:vec!["base".into()],on_demand:vec![],
+            packages:vec![ShaderAssetPackage{id:"base".into(),asset_root:"".into(),dependencies:vec![],chunk_root:None}],
+            effects:BTreeMap::from([(uuid.into(),ShaderEffectPolicy{requires:vec!["ui".into()],defaults:BTreeMap::new()})]),retained:vec![]};
+        let snapshot=FsShaderCatalogCollector{paths:ProjectPaths{root:root.0.clone()}}.collect(&options,&control).unwrap();
+        let prepared=with_shader_catalog_input(&snapshot,&control,|input|{
+            let discovery=compiler.discover(input,&control)?;
+            let report:Value=serde_json::from_slice(&discovery.report_json).map_err(|e|e.to_string())?;
+            let selection=ShaderPreparationSelection{version:1,catalog_sha256:discovery.summary.catalog_sha256,
+                discovery_fingerprint:discovery.summary.discovery_fingerprint,
+                group_key:report["discovery"]["groups"][0]["key"].as_str().ok_or("Missing group")?.into(),
+                mode:ShaderPreparationMode::Reflected{policy:serde_json::json!({"id":"auto-catalog"})}};
+            compiler.prepare(input,&selection,&control)
+        }).unwrap();
+        let compiled=compiler.compile_prepared(&prepared,&control).unwrap();
+        assert_eq!(compiled.summary.compilation.stage_count,1);
+        assert_eq!(compiled.summary.compilation.pipeline_count,1);
+        assert!(compiled.files.contains_key("preparation.json"));
+        assert_eq!(snapshot.assets.len(),2);
+    }
+
+    #[test]
     #[ignore = "requires trusted Node executable"]
     fn shader_process_protocol_limits_and_cancellation() {
         let run = RunDirectory::create().unwrap();

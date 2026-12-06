@@ -27,3 +27,5 @@ pub mod semantic_generation;
 pub mod shader_compilation;
 
 pub mod shader_discovery;
+
+pub mod shader_catalog;
