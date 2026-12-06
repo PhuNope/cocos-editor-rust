@@ -64,6 +64,41 @@ pub struct ShaderDeliveryReport {
     pub unique_bytes: u64,
     #[serde(default)]
     pub package_manifest_count: usize,
+    #[serde(default)]
+    pub packages: Vec<PackageDeliverySummary>,
+}
+
+/// Compact worker-produced UI projection; never read object files per frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageDeliverySummary {
+    pub id: String,
+    pub phase: String,
+    pub dependencies: Vec<String>,
+    pub direct_group_count: usize,
+    pub required_group_count: usize,
+    pub object_count: usize,
+    pub unique_bytes: u64,
+    pub manifest_sha256: String,
+}
+
+/// One-shot commands, intentionally not persisted in BuildOptions or profiles.
+#[derive(Clone, Debug)]
+pub enum ShaderDeliveryAction {
+    Package { receipt: String },
+    Compare { base_dir: std::path::PathBuf, base_sha256: String, target_sha256: String },
+}
+
+impl ShaderDeliveryAction {
+    pub fn validate(&self) -> Result<(), String> {
+        let valid = match self {
+            Self::Package { receipt } => valid_fingerprint(receipt),
+            Self::Compare { base_dir, base_sha256, target_sha256 } =>
+                base_dir.is_absolute() && valid_fingerprint(base_sha256) && valid_fingerprint(target_sha256),
+        };
+        if !valid { return Err("Shader delivery requires an absolute archive path and trusted SHA-256 digests (as applicable)".into()); }
+        Ok(())
+    }
 }
 
 /// Standalone package payload inventory; its hash is pinned by the global

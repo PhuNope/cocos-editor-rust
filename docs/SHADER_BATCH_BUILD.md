@@ -101,3 +101,7 @@ cocos_editor_rs --diff-shader-delivery /archive/old <trusted-old-sha256> /projec
 ```
 
 Both stores must be complete and verified. Same target/toolchain required. Output JSON lists downloadObjects, reusedObjects, obsoleteObjects and byte counts, plus targetManifestBytes (zero if unchanged), added/changed/removed packages. Obsolete objects are not safe deletion commands; other versions may reference them. Download byte counts assume the complete verified base store is available; network compression, signatures and partial device cache are not modeled. No network access, actual patch files, runtime activation or cache deletion occurs.
+
+## SP3c — Delivery in Build Window
+
+Open Shader Delivery / Delta. Package Verified Shaders uses the trusted receipt from the last successful shader publication (restored across sessions), not unsaved recipe changes. Archive the prior delivery directory and independently record its digest before packaging again. The report shows package payload sizes including dependencies; they overlap, so use global unique bytes for total storage. For Compare Verified Deliveries enter an absolute archive directory and trusted archive/current manifest digests; Use latest published delivery digest copies the current report digest into the target field. Comparison is read-only and assumes complete stores. All IO runs on the existing cancellable BuildJob; neither command alters the active build profile or launches a preview.

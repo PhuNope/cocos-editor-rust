@@ -228,3 +228,6 @@ Application shader_delivery computes actual consumer demand over a validated pac
 
 ### Shader delivery SP3b
 Application shader_delivery derives immutable package projections and a pure object-set delta; infrastructure publishes projections in the shared object store and verifies byte-exact canonical reconstruction under the global manifest digest. Global v2 adds refs while legacy v1 remains readable. Delta service verifies both archived stores before planning, does not mutate either, and excludes deletion/activation from its responsibilities.
+
+### Shader delivery UI SP3c
+ShaderDeliveryAction is a one-shot application command behind Builder, using shared BuildJob cancellation. FsBuilder produces compact package report projection and verified delta. Presentation subpanel uses typed reports, explicit trusted digest inputs, no IO or BuildOptions mutations. BuildContext does not change shader receipt on delivery operations.

@@ -223,6 +223,10 @@ pub struct BuildReport {
     pub shader_batches: Option<super::shader_batch::ShaderBatchReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader_inspection: Option<super::shader_batch::ShaderVariantInspection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_delivery: Option<super::shader_delivery::ShaderDeliveryReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_delivery_delta: Option<super::shader_delivery::ShaderDeliveryDelta>,
     pub files_copied: usize,
     pub scripts: usize,
     pub scenes: usize,
@@ -342,6 +346,11 @@ pub trait Builder: Send + Sync {
         _control: &BuildControl) -> Result<BuildReport, String> {
         Err("Incremental shader builds are unsupported by this builder".into())
     }
+    /// Separate artifact-only operations; no scene snapshot or build flags.
+    fn run_shader_delivery(&self, _action: &super::shader_delivery::ShaderDeliveryAction,
+        _control: &BuildControl) -> Result<BuildReport, String> {
+        Err("Shader delivery is unsupported by this builder".into())
+    }
     fn shader_recipe_store(&self) -> Option<&dyn super::shader_recipe_edit::ShaderRecipeStore> { None }
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String>;
     /// Legacy adapters are non-cancellable once execution starts. Staged adapters
@@ -372,16 +381,25 @@ impl BuildJob {
             }
         }
         let open_browser = open_browser && opts.web_modules.is_none() && opts.shader_artifacts.is_none() && opts.shader_batches.is_none();
+        Self::spawn(opts.preview, open_browser, move |control| match receipt {
+            Some(sha)=>builder.build_shader_batches_incremental(&opts,&sha,control),
+            None=>builder.build_controlled(&snapshot.input(), &opts, control),
+        })
+    }
+
+    pub fn start_shader_delivery(builder: Arc<dyn Builder>, action: super::shader_delivery::ShaderDeliveryAction)
+        -> Result<Self, String> {
+        action.validate()?;
+        Self::spawn(false, false, move |control| builder.run_shader_delivery(&action,control))
+    }
+
+    fn spawn(preview: bool, open_browser: bool,
+        run: impl FnOnce(&BuildControl) -> Result<BuildReport, String> + Send + 'static) -> Result<Self, String> {
         let control = BuildControl::default();
         let worker_control = control.clone();
-        let preview = opts.preview;
         let (tx, result) = mpsc::channel();
         std::thread::Builder::new().name("cocos-build".into()).spawn(move || {
-            let outcome = match receipt {
-                Some(sha)=>builder.build_shader_batches_incremental(&opts,&sha,&worker_control),
-                None=>builder.build_controlled(&snapshot.input(), &opts, &worker_control),
-            };
-            let _ = tx.send(outcome);
+            let _ = tx.send(run(&worker_control));
         }).map_err(|e| format!("Cannot start build worker: {e}"))?;
         Ok(Self { preview, open_browser, control, result })
     }

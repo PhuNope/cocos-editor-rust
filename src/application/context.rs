@@ -1937,7 +1937,13 @@ impl EditorContext {
         let what = if preview { "Preview build" } else { "Build" };
         match result {
             Ok(r) => {
-                if let Some(inspection)=&r.shader_inspection {
+                if let Some(delivery)=&r.shader_delivery {
+                    self.console.info(format!("Shader delivery published: {} packages, {} objects, {} bytes -> {}",
+                        delivery.package_count,delivery.unique_object_count,delivery.unique_bytes,delivery.out_dir.display()));
+                } else if let Some(delta)=&r.shader_delivery_delta {
+                    self.console.info(format!("Shader delivery delta: {} missing bytes, {} reused bytes; no files modified",
+                        delta.download_bytes,delta.reused_bytes));
+                } else if let Some(inspection)=&r.shader_inspection {
                     self.console.info(format!("Shader discovery completed: {} groups, {} missing policies, {} skipped passes (no compilation or publication)",
                         inspection.groups.len(),inspection.missing_policy_count,inspection.skipped.len()));
                 } else if let Some(shader) = &r.shader_batches {
@@ -2012,6 +2018,35 @@ impl EditorContext {
     }
 
     pub fn has_shader_batch_receipt(&self)->bool { self.shader_batch_receipt.is_some() }
+
+    pub fn start_shader_delivery_package(&mut self) {
+        let Some(receipt)=self.shader_batch_receipt.clone() else {
+            self.console.error("Compile shader batches first to obtain a trusted receipt");
+            return;
+        };
+        self.start_shader_delivery_action(super::shader_delivery::ShaderDeliveryAction::Package { receipt });
+    }
+
+    pub fn start_shader_delivery_compare(&mut self, base_dir:std::path::PathBuf, base_sha256:String, target_sha256:String) {
+        self.start_shader_delivery_action(super::shader_delivery::ShaderDeliveryAction::Compare {
+            base_dir,base_sha256,target_sha256,
+        });
+    }
+
+    fn start_shader_delivery_action(&mut self, action:super::shader_delivery::ShaderDeliveryAction) {
+        if self.build_busy() || self.packages_busy() {
+            self.console.warn("Wait for the active build or package operation to finish");
+            return;
+        }
+        let Some(builder)=self.builder.clone() else {
+            self.console.error("No build pipeline configured");
+            return;
+        };
+        match super::build::BuildJob::start_shader_delivery(builder,action) {
+            Ok(job)=>{self.console.info("Shader delivery operation started");self.build_job=Some(job);}
+            Err(e)=>{self.console.error(e.clone());self.last_build=Some(Err(e));}
+        }
+    }
 
     pub fn start_incremental_shader_build(&mut self) {
         let Some(receipt)=self.shader_batch_receipt.clone() else {

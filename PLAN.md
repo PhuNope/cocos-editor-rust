@@ -270,3 +270,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-06 — SP3a shader delivery manifest, package closure and deduplicated object exporter/verify CLI; CI pending. Next per-package object closure, delta manifests, Editor UI and runtime loading.
 
 - 2026-12-06 — SP3b per-package content-addressed shader inventories and verified whole-store delta CLI; CI pending. Next Editor delivery UI, scoped transfer/signed manifests and runtime loader.
+
+- 2026-12-06 — SP3c Shader Delivery Build Window and worker integration, package/delta report, CI pending. Next scoped transfer planner, signed manifests and runtime loader.

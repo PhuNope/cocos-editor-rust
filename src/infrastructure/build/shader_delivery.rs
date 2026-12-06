@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::application::{
     build::{BuildControl, BuildStage},
     semantic_generation::valid_fingerprint,
-    shader_delivery::{plan_delivery, package_manifest, plan_delta, DeliveryGroup, ShaderDeliveryManifest, ShaderDeliveryReport, ShaderDeliveryDelta},
+    shader_delivery::{plan_delivery, package_manifest, plan_delta, DeliveryGroup, ShaderDeliveryManifest, ShaderDeliveryReport, ShaderDeliveryDelta, PackageDeliverySummary},
 };
 use crate::infrastructure::{prepared_shader_bundle::read_published_bundle, shader_artifacts::MAX_JSON,
     shader_discovery::digest, web_compilation::read_plain};
@@ -113,6 +113,7 @@ pub fn publish_shader_delivery(project: &Path, receipt: &str, control: &BuildCon
     // Keep one canonical inventory in memory at a time. Its payload includes
     // group files, not a reference back to the global manifest (no hash cycle).
     std::mem::swap(&mut manifest.objects, &mut objects.sizes);
+    let mut packages = Vec::with_capacity(manifest.plan.packages.len());
     for package in &manifest.plan.packages {
         control.checkpoint()?;
         let inventory = package_manifest(&manifest, package)?;
@@ -123,6 +124,11 @@ pub fn publish_shader_delivery(project: &Path, receipt: &str, control: &BuildCon
         std::mem::swap(&mut manifest.objects, &mut objects.sizes);
         let id = objects.put(&store, &bytes, control)?;
         std::mem::swap(&mut manifest.objects, &mut objects.sizes);
+        packages.push(PackageDeliverySummary {
+            id: package.id.clone(), phase: package.phase.clone(), dependencies: package.dependencies.clone(),
+            direct_group_count: package.direct_groups.len(), required_group_count: package.required_groups.len(),
+            object_count: inventory.objects.len(), unique_bytes: inventory.unique_bytes, manifest_sha256: id.clone(),
+        });
         manifest.package_manifests.insert(package.id.clone(), id);
     }
     manifest.unique_bytes = objects.bytes;
@@ -137,7 +143,7 @@ pub fn publish_shader_delivery(project: &Path, receipt: &str, control: &BuildCon
     Ok(ShaderDeliveryReport { out_dir: destination, manifest_sha256: sha,
         package_count: manifest.plan.packages.len(), boot_group_count: manifest.plan.boot_groups.len(),
         group_count: manifest.groups.len(), unique_object_count: manifest.objects.len(),
-        unique_bytes: manifest.unique_bytes, package_manifest_count: manifest.package_manifests.len() })
+        unique_bytes: manifest.unique_bytes, package_manifest_count: manifest.package_manifests.len(), packages })
 }
 
 fn exact(dir: &Path, files: &BTreeSet<String>, dirs: &BTreeSet<String>) -> Result<(), String> {

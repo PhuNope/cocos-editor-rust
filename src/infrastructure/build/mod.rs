@@ -185,6 +185,28 @@ impl crate::application::shader_recipe_edit::ShaderRecipeStore for FsBuilder {
     }
 }
 impl Builder for FsBuilder {
+    fn run_shader_delivery(&self, action: &crate::application::shader_delivery::ShaderDeliveryAction,
+        control: &BuildControl) -> Result<BuildReport,String> {
+        use crate::application::shader_delivery::ShaderDeliveryAction;
+        action.validate()?;
+        let started=Instant::now();
+        match action {
+            ShaderDeliveryAction::Package { receipt } => {
+                let report=shader_delivery::publish_shader_delivery(&self.paths.root,receipt,control)?;
+                Ok(BuildReport { out_dir:report.out_dir.clone(), shader_delivery:Some(report),
+                    millis:started.elapsed().as_millis(),
+                    warnings:vec!["Shader delivery artifacts only; runtime not qualified.".into()], ..Default::default() })
+            }
+            ShaderDeliveryAction::Compare { base_dir, base_sha256, target_sha256 } => {
+                control.advance(BuildStage::Enumerating)?;
+                let target=std::path::absolute(self.paths.root.join("build/shader-delivery")).map_err(|e|e.to_string())?;
+                let delta=shader_delivery::compare_shader_delivery(base_dir,base_sha256,&target,target_sha256,control)?;
+                control.checkpoint()?;
+                Ok(BuildReport { shader_delivery_delta:Some(delta), millis:started.elapsed().as_millis(),
+                    warnings:vec!["Delta plan only; assumes a complete verified base store. No files downloaded or deleted.".into()], ..Default::default() })
+            }
+        }
+    }
     fn load_shader_batch_receipt(&self)->Result<Option<String>,String>{
         super::shader_receipt_store::ReceiptStore::machine(&self.paths.root)?.load()
     }

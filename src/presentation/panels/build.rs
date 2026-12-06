@@ -4,6 +4,7 @@
 use egui::{RichText, Ui};
 
 mod shader_context;
+mod shader_delivery;
 
 use crate::application::build::{BuildMode, ShaderArtifactBuildOptions, WebModuleBuildOptions};
 use crate::application::shader_batch::ShaderBatchBuildOptions;
@@ -20,6 +21,7 @@ pub struct BuildPanel {
     variant_page:usize,
     skipped_page:usize,
     recipe_editor:RecipeEditor,
+    delivery_panel:shader_delivery::DeliveryPanel,
 }
 
 fn edit_roots(ui: &mut Ui, values: &mut Vec<String>, hint: &str, max: usize) {
@@ -211,6 +213,7 @@ impl Panel for BuildPanel {
                 if let Err(e)=env.ctx.load_shader_batch_build_profile(){env.ctx.console.error(e);}
             }
         });
+        self.delivery_panel.show(ui,env.ctx,!build_busy&&!package_busy&&!recipe_pending);
         if let Some(stage) = env.ctx.build_stage() {
             use crate::application::build::BuildStage;
             ui.horizontal_wrapped(|ui| {
@@ -266,6 +269,11 @@ impl Panel for BuildPanel {
             ui.label("Explicit operations only; lifecycle scripts disabled. Restore replaces node_modules.");
         });
         ui.add_space(6.0);
+        // Delivery reports can be large (delta object maps). Render borrowed
+        // projections in the subpanel, without cloning them every frame.
+        let delivery_report=env.ctx.last_build.as_ref().and_then(|r|r.as_ref().ok())
+            .is_some_and(|r|r.shader_delivery.is_some()||r.shader_delivery_delta.is_some());
+        if delivery_report { return; }
         match env.ctx.last_build.clone() {
             None => {
                 ui.label(RichText::new("Not built yet").color(pal.text_weak));

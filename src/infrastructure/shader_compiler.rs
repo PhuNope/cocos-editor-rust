@@ -476,7 +476,24 @@ mod tests {
         assert_eq!(first.index.logical_binary_bytes,2*first.index.unique_binary_bytes);
         assert_eq!(first.hard_linked_files+first.copied_duplicate_files,1);
         use crate::infrastructure::build::shader_delivery::{publish_shader_delivery,verify_shader_delivery};
-        let delivery=publish_shader_delivery(&run.0,&first.index_sha256,&BuildControl::default()).unwrap();
+        use crate::application::{build::BuildJob, shader_delivery::ShaderDeliveryAction};
+        let builder=std::sync::Arc::new(crate::infrastructure::build::FsBuilder {
+            paths:crate::infrastructure::fs_repos::ProjectPaths{root:run.0.clone()},
+        });
+        let job=BuildJob::start_shader_delivery(builder.clone(),ShaderDeliveryAction::Package {
+            receipt:first.index_sha256.clone(),
+        }).unwrap();
+        assert!(!job.preview&&!job.open_browser);
+        let wait=|job:&BuildJob| {
+            let start=std::time::Instant::now();
+            loop {
+                if let Some(result)=job.poll(){break result.unwrap();}
+                assert!(start.elapsed()<std::time::Duration::from_secs(60),"delivery worker timeout");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        let delivery=wait(&job).shader_delivery.unwrap();
+        assert_eq!(delivery.packages.len(),delivery.package_count);
         let delivered=verify_shader_delivery(&delivery.out_dir,&delivery.manifest_sha256,&BuildControl::default()).unwrap();
         assert_eq!(delivered.groups.len(),2);
         assert_eq!(delivered.version,2);
@@ -631,6 +648,12 @@ mod tests {
         let same=compare_shader_delivery(&next_delivery.out_dir,&next_delivery.manifest_sha256,&next_delivery.out_dir,
             &next_delivery.manifest_sha256,&BuildControl::default()).unwrap();
         assert_eq!(same.download_bytes+same.target_manifest_bytes,0);
+        let job=BuildJob::start_shader_delivery(builder,ShaderDeliveryAction::Compare {
+            base_dir:archived.clone(),base_sha256:delivery.manifest_sha256.clone(),
+            target_sha256:next_delivery.manifest_sha256.clone(),
+        }).unwrap();
+        assert!(!job.open_browser);
+        assert_eq!(wait(&job).shader_delivery_delta.unwrap(),delta);
         // Deterministic publication must equal a fresh compile of the new catalog.
         let fresh=publish_shader_batches(&run.0,&changed,&compiler,&compiler,&compiler,&policy,&BuildControl::default()).unwrap();
         assert_eq!(fresh.index_sha256,rebound.index_sha256);

@@ -42,3 +42,5 @@ Clean architecture: domain typed assets/graph/commands, stable IDs, schema valid
 - 2026-12-06 SP3a: shader-only deterministic consumer/dependency delivery plan and content-addressed exporter in Editor; explicit headless commands, global manifest, staged publication and integrity verification. Not yet CP runtime delivery or Addressables activation; per-package manifests, delta, signature and loader pending. See SHADER_BATCH_BUILD.md.
 
 - 2026-12-06 SP3b: per-package shader payload inventories and independently verified whole-store delta plan; v2 global manifest, legacy v1 reader retained. CP runtime loader, signed manifest, scoped transfer, activation and rollback remain planned.
+
+- 2026-12-06 SP3c: Build Window shader packaging and archived delivery comparison with dependency/byte reports, cancellable worker; no CP runtime activation, scoped transfer or signatures yet.
