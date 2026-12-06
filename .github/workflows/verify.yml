@@ -139,7 +139,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: PhuNope/cc-engine-custom
-          ref: 194c01db45378a9ca16e7cd6885cbbfc405e275c
+          ref: e10eec03e39ff6a774b8069fda86f11ec3554cf0
           path: .shader-engine
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
