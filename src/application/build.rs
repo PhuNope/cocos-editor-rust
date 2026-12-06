@@ -334,6 +334,7 @@ impl BuildControl {
 }
 
 pub trait Builder: Send + Sync {
+    fn shader_recipe_store(&self) -> Option<&dyn super::shader_recipe_edit::ShaderRecipeStore> { None }
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String>;
     /// Legacy adapters are non-cancellable once execution starts. Staged adapters
     /// override this and advance to Publishing immediately before publication.

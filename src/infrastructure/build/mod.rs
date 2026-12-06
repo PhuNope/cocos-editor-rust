@@ -174,7 +174,18 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
     Ok(artifacts)
 }
 
+impl crate::application::shader_recipe_edit::ShaderRecipeStore for FsBuilder {
+    fn load(&self,config:&crate::application::shader_batch::ShaderBatchBuildOptions)
+        ->Result<crate::application::shader_recipe_edit::ShaderRecipeDocument,String>{
+        shader_recipe_store::read_document(&self.paths.root,config)
+    }
+    fn save(&self,document:&crate::application::shader_recipe_edit::ShaderRecipeDocument)
+        ->Result<crate::application::shader_recipe_edit::ShaderRecipeDocument,String>{
+        shader_recipe_store::save_document(&self.paths.root,document)
+    }
+}
 impl Builder for FsBuilder {
+    fn shader_recipe_store(&self)->Option<&dyn crate::application::shader_recipe_edit::ShaderRecipeStore>{Some(self)}
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String> {
         self.build_controlled(input, opts, &BuildControl::default())
     }
@@ -384,3 +395,5 @@ pub mod shader_batches;
 pub mod shader_batch_verifier;
 
 mod shader_batch_profile;
+
+mod shader_recipe_store;

@@ -2350,6 +2350,23 @@ impl EditorContext {
         Ok(())
     }
 
+    pub fn load_shader_recipe(&self)->Result<super::shader_recipe_edit::ShaderRecipeDocument,String>{
+        if self.build_busy()||self.packages_busy(){return Err("Wait for the active build or package operation".into());}
+        let config=self.build_options.shader_batches.as_ref().ok_or("Select shader batch build first")?;
+        self.builder.as_ref().and_then(|b|b.shader_recipe_store()).ok_or("Shader recipe store unavailable")?.load(config)
+    }
+    pub fn save_shader_recipe(&mut self,document:&super::shader_recipe_edit::ShaderRecipeDocument)
+        ->Result<super::shader_recipe_edit::ShaderRecipeDocument,String>{
+        if self.build_busy()||self.packages_busy(){return Err("Wait for the active build or package operation".into());}
+        if self.build_options.shader_batches.as_ref().is_none_or(|c|c.recipe!=document.config.recipe){
+            return Err("Active shader recipe changed; select the draft's recipe before saving".into());
+        }
+        let saved=self.builder.as_ref().and_then(|b|b.shader_recipe_store()).ok_or("Shader recipe store unavailable")?.save(document)?;
+        if self.last_build.as_ref().and_then(|r|r.as_ref().ok()).is_some_and(|r|r.shader_inspection.is_some()){
+            self.last_build=None;
+        }
+        Ok(saved)
+    }
     pub fn save_shader_batch_build_profile(&mut self)->Result<(),String>{
         if self.build_busy()||self.packages_busy(){return Err("Wait for the active build or package operation".into());}
         let config=self.build_options.shader_batches.clone().ok_or("Select shader batch build first")?;

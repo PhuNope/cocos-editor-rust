@@ -112,6 +112,7 @@ impl ShaderBatchRecipe{
             ||self.features["target"].as_str()!=Some("linux-vulkan")||self.policies.len()>1024{
             return Err("Invalid Linux Vulkan shader build recipe".into());
         }
+        super::shader_recipe_edit::validate_recipe_variants(self)?;
         let mut rules=std::collections::BTreeMap::new();
         for rule in &self.policies{
             if !self.effects.contains_key(&rule.effect_uuid)||rule.technique>255||rule.pass>1023
@@ -140,7 +141,8 @@ impl ShaderGroupPolicy for PassPolicyResolver{
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct ShaderVariantStage {
     pub plan_key:String,
-    pub entry_point:String,
+    /// Engine discovery leaves an omitted source entry point null; prepare defaults to main.
+    pub entry_point:Option<String>,
 }
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]

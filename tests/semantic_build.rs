@@ -434,7 +434,7 @@ fn actual_shader_batch_build_worker(){
     assert_eq!(inspection.groups[0].group.effect_uuid,uuid);
     assert_eq!(inspection.groups[0].effect_url.as_deref(),Some("db://assets/kernel.effect"));
     assert_eq!(inspection.groups[0].policy_mode.as_deref(),Some("reflected"));
-    assert!(inspection.groups[0].group.stages.contains_key("compute"));
+    assert_eq!(inspection.groups[0].group.stages["compute"].entry_point.as_deref().unwrap_or("main"),"main");
     assert!(!project.0.join("build").exists());
     let report=execute(options.clone()).unwrap();
     assert!(report.entry.is_none()&&report.shader_artifacts.is_none()&&report.web_modules.is_none());

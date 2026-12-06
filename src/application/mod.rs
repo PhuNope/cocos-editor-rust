@@ -31,3 +31,5 @@ pub mod shader_discovery;
 pub mod shader_catalog;
 
 pub mod shader_batch;
+
+pub mod shader_recipe_edit;

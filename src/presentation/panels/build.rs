@@ -17,6 +17,7 @@ pub struct BuildPanel {
     missing_policy_only:bool,
     variant_page:usize,
     skipped_page:usize,
+    recipe_editor:RecipeEditor,
 }
 
 fn edit_roots(ui: &mut Ui, values: &mut Vec<String>, hint: &str, max: usize) {
@@ -155,13 +156,15 @@ impl Panel for BuildPanel {
                 .color(pal.text_weak),
         );
         }
+        if batch_mode {self.recipe_editor.show(ui,env.ctx,!build_busy&&!package_busy);}
+        let recipe_pending=batch_mode&&self.recipe_editor.has_pending_changes();
         ui.separator();
         ui.horizontal(|ui| {
             let label = if batch_mode { "Compile Shader Batches" } else if shader_mode { "Compile Shaders" } else if module_mode { "Build Modules" } else { "Build" };
-            if ui.add_enabled(!build_busy && !package_busy && module_error.is_none(), egui::Button::new(RichText::new(label).strong())).clicked() {
+            if ui.add_enabled(!build_busy && !package_busy && !recipe_pending && module_error.is_none(), egui::Button::new(RichText::new(label).strong())).clicked() {
                 env.ctx.post("build", serde_json::Value::Null);
             }
-            if ui.add_enabled(batch_mode&&!build_busy&&!package_busy&&module_error.is_none(),egui::Button::new("Discover Variants")).clicked(){
+            if ui.add_enabled(batch_mode&&!build_busy&&!package_busy&&!recipe_pending&&module_error.is_none(),egui::Button::new("Discover Variants")).clicked(){
                 self.variant_page=0;self.skipped_page=0;
                 env.ctx.start_build(inspect_options.clone(),false);
             }
@@ -401,7 +404,7 @@ fn show_shader_variants(ui:&mut Ui,report:&crate::application::shader_batch::Sha
                     for (key,value) in &g.defines{ui.label(format!("{key} = {value}"));}
                     ui.label("Shader stages");
                     for (role,stage) in &g.stages{
-                        ui.label(format!("{role}: {}",stage.entry_point));
+                        ui.label(format!("{role}: {}",stage.entry_point.as_deref().unwrap_or("main")));
                         ui.label(RichText::new(&stage.plan_key).monospace().small());
                     }
                     ui.label("Consumers");
@@ -418,4 +421,163 @@ fn show_shader_variants(ui:&mut Ui,report:&crate::application::shader_batch::Sha
             ui.label(format!("{} · {} · T{} P{} · {}: {}",pass.package,pass.id,pass.technique,pass.pass,pass.reason,pass.r#macro));
         }
     });
+}
+
+// The form owns a detached draft. Only Save writes to disk.
+#[derive(Default)]
+struct RecipeEditor{
+    document:Option<crate::application::shader_recipe_edit::ShaderRecipeDocument>,
+    dirty:bool,
+    row:Option<RecipeRow>,
+    error:Option<String>,
+    retained_page:usize,
+    policy_page:usize,
+}
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum RecipeRowKind{Retained,Policy}
+struct RecipeRow{
+    kind:RecipeRowKind,
+    index:Option<usize>,
+    package:String,
+    id:String,
+    effect:String,
+    technique:usize,
+    pass:usize,
+    payload:String,
+}
+impl RecipeRow{
+    fn new(kind:RecipeRowKind)->Self{
+        Self{kind,index:None,package:String::new(),id:String::new(),effect:String::new(),technique:0,pass:0,
+            payload:if kind==RecipeRowKind::Retained{"[{}]".into()}else{"{}".into()}}
+    }
+    fn retained(value:&serde_json::Value,index:usize)->Result<Self,String>{
+        let value:crate::application::shader_recipe_edit::RetainedShaderVariant=serde_json::from_value(value.clone()).map_err(|e|e.to_string())?;
+        Ok(Self{kind:RecipeRowKind::Retained,index:Some(index),package:value.package,id:value.id,effect:value.effect_uuid,
+            technique:value.technique,pass:0,payload:serde_json::to_string_pretty(&value.defines).map_err(|e|e.to_string())?})
+    }
+    fn policy(value:&crate::application::shader_batch::ShaderPassPolicy,index:usize)->Result<Self,String>{
+        Ok(Self{kind:RecipeRowKind::Policy,index:Some(index),package:String::new(),id:String::new(),effect:value.effect_uuid.clone(),
+            technique:value.technique,pass:value.pass,payload:serde_json::to_string_pretty(&value.preparation).map_err(|e|e.to_string())?})
+    }
+    fn apply(&self,recipe:&mut crate::application::shader_batch::ShaderBatchRecipe)->Result<(),String>{
+        if self.payload.len()>1024*1024{return Err("Shader row payload exceeds 1 MiB".into());}
+        match self.kind{
+            RecipeRowKind::Retained=>{
+                let v=crate::application::shader_recipe_edit::RetainedShaderVariant{package:self.package.clone(),id:self.id.clone(),
+                    effect_uuid:self.effect.clone(),technique:self.technique,defines:serde_json::from_str(&self.payload).map_err(|e|e.to_string())?};
+                v.validate()?;
+                if !recipe.packages.iter().any(|p|p.id==v.package){return Err("Select a declared package".into());}
+                if !recipe.effects.contains_key(&v.effect_uuid){return Err("Select a declared Effect UUID".into());}
+                let value=serde_json::to_value(v).map_err(|e|e.to_string())?;
+                if let Some(index)=self.index{*recipe.retained.get_mut(index).ok_or("Retained row no longer exists")?=value;}
+                else{if recipe.retained.len()>=4096{return Err("Retained variant limit exceeded".into());}recipe.retained.push(value);}
+            },
+            RecipeRowKind::Policy=>{
+                let preparation=serde_json::from_str(&self.payload).map_err(|e|e.to_string())?;
+                crate::application::shader_recipe_edit::validate_preparation_shape(&preparation)?;
+                if !recipe.effects.contains_key(&self.effect)||self.technique>255||self.pass>1023{
+                    return Err("Select a declared Effect and valid technique/pass".into());
+                }
+                let value=crate::application::shader_batch::ShaderPassPolicy{effect_uuid:self.effect.clone(),
+                    technique:self.technique,pass:self.pass,preparation};
+                if let Some(index)=self.index{*recipe.policies.get_mut(index).ok_or("Policy row no longer exists")?=value;}
+                else{if recipe.policies.len()>=1024{return Err("Policy limit exceeded".into());}recipe.policies.push(value);}
+            }
+        }
+        Ok(())
+    }
+}
+impl RecipeEditor{
+    fn has_pending_changes(&self)->bool{self.dirty||self.row.is_some()}
+    fn show(&mut self,ui:&mut Ui,ctx:&mut crate::application::EditorContext,enabled:bool){
+        ui.collapsing("Shader Recipe Editor",|ui|{
+            ui.label("Edit retained variants and pass policies. Save explicitly; discovery/build always read the saved recipe.");
+            ui.add_enabled_ui(enabled,|ui|{
+                ui.horizontal_wrapped(|ui|{
+                    if ui.add_enabled(!self.has_pending_changes(),egui::Button::new("Load recipe")).clicked(){
+                        match ctx.load_shader_recipe(){
+                            Ok(document)=>{self.document=Some(document);self.error=None;}
+                            Err(e)=>self.error=Some(e),
+                        }
+                    }
+                    if ui.add_enabled(self.document.is_some(),egui::Button::new("Discard draft")).clicked(){*self=Self::default();}
+                    if ui.add_enabled(self.dirty&&self.row.is_none(),egui::Button::new("Save recipe")).clicked(){
+                        if let Some(document)=&self.document{
+                            match ctx.save_shader_recipe(document){
+                                Ok(saved)=>{self.document=Some(saved);self.dirty=false;self.error=None;ctx.console.info("Shader recipe saved; rerun discovery");}
+                                Err(e)=>self.error=Some(e),
+                            }
+                        }
+                    }
+                });
+                if let Some(document)=&mut self.document{
+                    ui.label(format!("{}{}",document.config.recipe,if self.dirty{" (unsaved)"}else{""}));
+                    ui.label(RichText::new(&document.sha256).monospace().small());
+                    let active=ctx.build_options.shader_batches.as_ref().is_some_and(|c|c.recipe==document.config.recipe);
+                    if !active{ui.label("Select this recipe in Build settings before saving.");}
+                    if self.row.is_none(){
+                        ui.horizontal(|ui|{
+                            if ui.button("Add retained variant").clicked(){self.row=Some(RecipeRow::new(RecipeRowKind::Retained));}
+                            if ui.button("Add pass policy").clicked(){self.row=Some(RecipeRow::new(RecipeRowKind::Policy));}
+                        });
+                        // Limit rendered rows to a bounded scroll area, even for a large recipe.
+                        let mut remove=None;
+                        egui::ScrollArea::vertical().id_salt("shader-recipe-rows").max_height(260.0).show(ui,|ui|{
+                            ui.strong(format!("Retained variants ({})",document.recipe.retained.len()));
+                            page_controls(ui,"recipe-retained-pages",&mut self.retained_page,document.recipe.retained.len(),25);
+                            for (index,value) in document.recipe.retained.iter().enumerate().skip(self.retained_page*25).take(25){
+                                ui.push_id(("retained",index),|ui|ui.horizontal_wrapped(|ui|{
+                                    ui.label(format!("{} / {} · T{}",value["package"],value["id"],value["technique"]));
+                                    if ui.small_button("Edit").clicked(){match RecipeRow::retained(value,index){Ok(row)=>self.row=Some(row),Err(e)=>self.error=Some(e)}}
+                                    if ui.small_button("Remove").clicked(){remove=Some((RecipeRowKind::Retained,index));}
+                                }));
+                            }
+                            ui.strong(format!("Pass policies ({})",document.recipe.policies.len()));
+                            page_controls(ui,"recipe-policy-pages",&mut self.policy_page,document.recipe.policies.len(),25);
+                            for (index,value) in document.recipe.policies.iter().enumerate().skip(self.policy_page*25).take(25){
+                                ui.push_id(("policy",index),|ui|ui.horizontal_wrapped(|ui|{
+                                    ui.label(format!("{} · T{} P{} · {}",value.effect_uuid,value.technique,value.pass,value.preparation.mode_name()));
+                                    if ui.small_button("Edit").clicked(){match RecipeRow::policy(value,index){Ok(row)=>self.row=Some(row),Err(e)=>self.error=Some(e)}}
+                                    if ui.small_button("Remove").clicked(){remove=Some((RecipeRowKind::Policy,index));}
+                                }));
+                            }
+                        });
+                        if let Some((kind,index))=remove{
+                            match kind{RecipeRowKind::Retained=>{document.recipe.retained.remove(index);},
+                                RecipeRowKind::Policy=>{document.recipe.policies.remove(index);}}
+                            self.dirty=true;self.error=None;
+                        }
+                    }else if let Some(row)=&mut self.row{
+                        let mut apply=false;let mut cancel=false;
+                        ui.label(if row.kind==RecipeRowKind::Retained{"Retained variant"}else{"Pass policy"});
+                        if row.kind==RecipeRowKind::Retained{
+                            egui::ComboBox::from_id_salt("retained-package").selected_text(if row.package.is_empty(){"Select package"}else{&row.package})
+                                .show_ui(ui,|ui|{for p in &document.recipe.packages{ui.selectable_value(&mut row.package,p.id.clone(),&p.id);}});
+                            ui.horizontal(|ui|{ui.label("ID");ui.add(egui::TextEdit::singleline(&mut row.id).char_limit(128));});
+                        }
+                        egui::ComboBox::from_id_salt("recipe-effect").selected_text(if row.effect.is_empty(){"Select Effect UUID"}else{&row.effect})
+                            .show_ui(ui,|ui|{for effect in document.recipe.effects.keys(){ui.selectable_value(&mut row.effect,effect.clone(),effect);}});
+                        ui.horizontal(|ui|{
+                            ui.label("Technique");ui.add(egui::DragValue::new(&mut row.technique).range(0..=255));
+                            if row.kind==RecipeRowKind::Policy{ui.label("Pass");ui.add(egui::DragValue::new(&mut row.pass).range(0..=1023));}
+                        });
+                        ui.label(if row.kind==RecipeRowKind::Retained{"Per-pass macro maps (JSON array)"}else{"Preparation (JSON object with mode and policy/context)"});
+                        ui.add(egui::TextEdit::multiline(&mut row.payload).code_editor().desired_rows(8).desired_width(f32::INFINITY).char_limit(1024*1024));
+                        if row.kind==RecipeRowKind::Policy{
+                            ui.label("Modes: reflected, material, ui-mask, dynamic-material, dynamic-ui-mask");
+                        }
+                        ui.horizontal(|ui|{apply=ui.button("Apply to draft").clicked();cancel=ui.button("Cancel row edit").clicked();});
+                        if apply{
+                            match row.apply(&mut document.recipe){
+                                Ok(())=>{self.dirty=true;self.error=None;self.row=None;}
+                                Err(e)=>self.error=Some(e),
+                            }
+                        }else if cancel{self.row=None;self.error=None;}
+                    }
+                    if self.has_pending_changes(){ui.label("Save or discard pending recipe changes before shader discovery/build.");}
+                }
+            });
+            if let Some(error)=&self.error{ui.colored_label(theme::palette(ui).error,error);}
+        });
+    }
 }

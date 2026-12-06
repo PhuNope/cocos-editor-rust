@@ -9,7 +9,7 @@ use crate::application::{
 };
 use crate::infrastructure::{
     fs_repos::ProjectPaths,shader_catalog::{FsShaderCatalogCollector,EngineShaderAssets,with_shader_catalog_input},
-    shader_compiler::NodeShaderCompiler,shader_artifacts::MAX_JSON,web_compilation::read_plain,shader_discovery::digest,
+    shader_compiler::NodeShaderCompiler,
 };
 use super::shader_batches::publish_shader_batches;
 
@@ -23,19 +23,9 @@ struct RecipeInputs {
 fn load_inputs(paths:&ProjectPaths,config:&ShaderBatchBuildOptions,inspect:bool,control:&BuildControl)
     ->Result<RecipeInputs,String>{
     control.checkpoint()?;
-    config.validate()?;
     let root=fs::canonicalize(&paths.root).map_err(|e|e.to_string())?;
-    let mut file=root.clone();
-    let mut parts=config.recipe.split('/').peekable();
-    while let Some(part)=parts.next(){
-        file.push(part);
-        let kind=fs::symlink_metadata(&file).map_err(|e|format!("Shader recipe {}: {e}",file.display()))?.file_type();
-        if (parts.peek().is_some()&&!kind.is_dir())||(parts.peek().is_none()&&!kind.is_file()){
-            return Err("Expected plain project-local shader recipe".into());
-        }
-    }
-    let bytes=read_plain(&file,MAX_JSON)?;
-    let recipe:ShaderBatchRecipe=serde_json::from_slice(&bytes).map_err(|e|format!("Invalid shader recipe: {e}"))?;
+    let document=super::shader_recipe_store::read_document(&root,config)?;
+    let recipe=document.recipe;
     let policy=if inspect{recipe.inspection_resolver()?}else{recipe.resolver()?};
     let compiler=NodeShaderCompiler::from_host_environment()?;
     let identity=compiler.identify(control)?;
@@ -49,7 +39,7 @@ fn load_inputs(paths:&ProjectPaths,config:&ShaderBatchBuildOptions,inspect:bool,
         collector.collect_with_engine_chunks(&options,&EngineShaderAssets{engine_root,packages:recipe.engine_packages},control)?
     };
     control.checkpoint()?;
-    Ok(RecipeInputs{root,recipe_sha256:digest(&bytes),policy,compiler,snapshot})
+    Ok(RecipeInputs{root,recipe_sha256:document.sha256,policy,compiler,snapshot})
 }
 pub(super) fn build_from_recipe(paths:&ProjectPaths,config:&ShaderBatchBuildOptions,control:&BuildControl)
     ->Result<ShaderBatchReport,String>{
