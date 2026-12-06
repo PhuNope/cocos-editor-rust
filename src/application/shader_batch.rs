@@ -51,6 +51,9 @@ pub struct ShaderBatchReport{
     /// Execution metrics are not included in deterministic publication identity.
     pub cache_hits:usize,
     pub cache_misses:usize,
+    /// Groups whose exact prepared bundle was reused, not compiler cache hits.
+    #[serde(default)]
+    pub reused_groups:usize,
     pub hard_linked_files:usize,
     pub copied_duplicate_files:usize,
 }

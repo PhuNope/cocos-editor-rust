@@ -213,3 +213,6 @@ The pure application shader_recipe_edit helpers own mode templates and constrain
 
 ### Visual renderer context (SP1b.3d.2c)
 Application shader_renderer_context owns typed detached context and bounded structural validation; presentation panels/build/shader_context projects controls and writes the detached JSON only after explicit interaction. Apply validates material layout; existing ShaderRecipeStore revision guard remains the only disk write path. Engine owns reflection and actual renderer semantics; reflected policy remains a separate JSON schema.
+
+### Incremental shader batch reuse (SP1b.3d.3a)
+EditorContext owns an in-memory last successful shader batch receipt per builder. BuildJob routes the explicit incremental request through Builder capability; FsBuilder verifies the pinned prior aggregate under StagedOutput lock. Fresh prepared identity plus byte equality determines reuse. Reused snapshots enter the same BinaryPool and final independent aggregate verification as compiled groups. Stage metrics are execution-only; reused_groups is not an index field. Never derive trust from the prior directory's own hash.

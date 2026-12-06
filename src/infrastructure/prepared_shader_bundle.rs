@@ -167,6 +167,21 @@ fn verify_dynamic_mapping(request:&[u8],files:&BTreeMap<String,Vec<u8>>)->Result
 pub(super) fn verify_published_bundle(dir:&Path,entry:&crate::application::shader_batch::ShaderBatchEntry,
     aggregate:&crate::application::shader_batch::ShaderBatchIndex,group:&Value,control:&BuildControl)
     ->Result<BTreeMap<String,u64>,String>{
+    let files=read_published_bundle(dir,entry,aggregate,group,control)?;
+    let mut result=BTreeMap::new();
+    for (name,bytes) in files {
+        if let Some(id)=name.strip_prefix("compiled/").and_then(|n|n.strip_suffix(".spv")) {
+            result.insert(id.to_owned(),bytes.len() as u64);
+        }
+    }
+    Ok(result)
+}
+
+/// Read exactly the same verified files used by offline verification, retaining
+/// the snapshots for a new independent staged publication.
+pub(super) fn read_published_bundle(dir:&Path,entry:&crate::application::shader_batch::ShaderBatchEntry,
+    aggregate:&crate::application::shader_batch::ShaderBatchIndex,group:&Value,control:&BuildControl)
+    ->Result<BTreeMap<String,Vec<u8>>,String>{
     control.checkpoint()?;
     exact_bundle_entries(dir)?;
     let index_bytes=read_plain(&dir.join("prepared-bundle.json"),MAX_JSON)?;
@@ -195,11 +210,10 @@ pub(super) fn verify_published_bundle(dir:&Path,entry:&crate::application::shade
     verify_group_mapping(&req,&prov,group)?;
     let files=verify_published_artifacts(&dir.join("compiled"),&expected,entry,control)?;
     verify_dynamic_mapping(&request,&files)?;
-    let mut result=BTreeMap::new();
-    for (name,bytes) in files{
-        if name=="shader-artifacts.json"{continue;}
-        let id=name.strip_suffix(".spv").ok_or("Invalid published binary name")?;
-        result.insert(id.to_owned(),bytes.len() as u64);
+    let mut result=BTreeMap::from([("request.json".to_owned(),request),
+        ("preparation.json".to_owned(),provenance),("prepared-bundle.json".to_owned(),index_bytes)]);
+    for (name,bytes) in files {
+        result.insert(format!("compiled/{name}"),bytes);
     }
     control.checkpoint()?;
     Ok(result)

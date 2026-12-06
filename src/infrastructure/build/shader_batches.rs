@@ -7,11 +7,11 @@ use crate::application::{
     build::{BuildControl,BuildStage},semantic_generation::valid_fingerprint,
     shader_batch::{ShaderBatchEntry,ShaderBatchIndex,ShaderBatchReport,ShaderGroupPolicy},
     shader_catalog::ShaderCatalogSnapshot,
-    shader_compilation::{PreparedShaderCompiler,PreparedShaderCompilation},
+    shader_compilation::PreparedShaderCompiler,
     shader_discovery::{ShaderDiscoveryService,ShaderPreparationService,ShaderPreparationSelection},
 };
 use crate::infrastructure::{shader_catalog::with_shader_catalog_input,shader_discovery::digest,
-    shader_artifacts::MAX_JSON,prepared_shader_bundle::verify_bundle,web_compilation::read_plain};
+    shader_artifacts::MAX_JSON,prepared_shader_bundle::{verify_bundle,read_published_bundle},web_compilation::read_plain};
 use super::output::StagedOutput;
 pub(super) const OWNER:&[u8]=b"cocos-shader-batches-v1\n";
 pub(super) const MARKER:&str=".cocos-shader-batches";
@@ -46,10 +46,10 @@ struct BinaryPool{
     copies:usize,
 }
 impl BinaryPool{
-    fn stage(&mut self,dir:&Path,compilation:&PreparedShaderCompilation,control:&BuildControl)->Result<(),String>{
+    fn stage(&mut self,dir:&Path,files:&BTreeMap<String,Vec<u8>>,control:&BuildControl)->Result<(),String>{
         fs::create_dir(dir).map_err(|e|e.to_string())?;
         fs::create_dir(dir.join("compiled")).map_err(|e|e.to_string())?;
-        for (name,bytes) in &compilation.files{
+        for (name,bytes) in files{
             control.checkpoint()?;
             let len=bytes.len() as u64;
             checked_add(&mut self.output_bytes,len,MAX_LOGICAL)?;
@@ -86,6 +86,15 @@ impl BinaryPool{
 pub fn publish_shader_batches(project_root:&Path,snapshot:&ShaderCatalogSnapshot,
     discovery:&dyn ShaderDiscoveryService,preparation:&dyn ShaderPreparationService,
     compiler:&dyn PreparedShaderCompiler,policy:&dyn ShaderGroupPolicy,control:&BuildControl)->Result<ShaderBatchReport,String>{
+    publish_shader_batches_incremental(project_root,snapshot,discovery,preparation,compiler,policy,None,control)
+}
+
+/// A receipt is supplied by the trusted caller, never derived from the previous
+/// output itself. Without one this is the existing full compile path.
+pub fn publish_shader_batches_incremental(project_root:&Path,snapshot:&ShaderCatalogSnapshot,
+    discovery:&dyn ShaderDiscoveryService,preparation:&dyn ShaderPreparationService,
+    compiler:&dyn PreparedShaderCompiler,policy:&dyn ShaderGroupPolicy,
+    previous_index_sha256:Option<&str>,control:&BuildControl)->Result<ShaderBatchReport,String>{
     control.checkpoint()?;
     if control.stage()!=BuildStage::Queued{return Err("Shader batch build requires fresh build control".into());}
     let root=std::path::absolute(project_root).map_err(|e|e.to_string())?;
@@ -94,6 +103,10 @@ pub fn publish_shader_batches(project_root:&Path,snapshot:&ShaderCatalogSnapshot
     let destination=root.join("build/shader-batches");
     let transaction=StagedOutput::begin(&destination)?;
     owned(&destination)?;
+    let previous=previous_index_sha256.map(|sha|
+        super::shader_batch_verifier::verify_shader_batches(&destination,sha,control)
+            .map_err(|e|format!("Previous shader batch receipt rejected; use a full compile to rebuild: {e}")))
+        .transpose()?;
     let report=with_shader_catalog_input(snapshot,control,|input|{
         let discovered=discovery.discover(input,control)?;
         let summary=&discovered.summary;
@@ -121,7 +134,7 @@ pub fn publish_shader_batches(project_root:&Path,snapshot:&ShaderCatalogSnapshot
         write_new(&stage.join("discovery.json"),&discovered.report_json)?;
         let mut pool=BinaryPool::default();
         let mut entries=Vec::with_capacity(selections.len());
-        let (mut hits,mut misses)=(0usize,0usize);
+        let (mut hits,mut misses,mut reused)=(0usize,0usize,0usize);
         let total=selections.len();
         control.set_shader_group_progress(0,total);
         control.advance(BuildStage::ShaderCompilation)?;
@@ -135,13 +148,33 @@ pub fn publish_shader_batches(project_root:&Path,snapshot:&ShaderCatalogSnapshot
                 ||s.toolchain_sha256!=summary.toolchain_sha256||s.target!=summary.target||s.build_qualified||s.runtime_qualified{
                 return Err("Shader batch preparation identity mismatch".into());
             }
+            let dir=stage.join("batches").join(&key);
+            if let Some(old)=previous.as_ref().filter(|old|old.target==summary.target
+                &&old.toolchain_sha256==summary.toolchain_sha256&&old.catalog_sha256==summary.catalog_sha256
+                &&old.discovery_fingerprint==summary.discovery_fingerprint&&old.discovery_sha256==summary.discovery_sha256){
+                if let Some(entry)=old.batches.iter().find(|e|e.group_key==key
+                    &&e.request_sha256==s.request_sha256&&e.preparation_sha256==s.preparation_sha256){
+                    // Fresh preparation and exact byte equality, not a guess from the group key.
+                    let group=groups.iter().find(|g|g["key"].as_str()==Some(key.as_str())).ok_or("Missing current group")?;
+                    let source=destination.join("batches").join(&key);
+                    let files=read_published_bundle(&source,entry,old,group,control)?;
+                    if files.get("request.json")!=Some(&batch.request_json)
+                        ||files.get("preparation.json")!=Some(&batch.preparation_json){
+                        return Err("Reused shader batch does not match fresh preparation bytes".into());
+                    }
+                    pool.stage(&dir,&files,control)?;
+                    entries.push(entry.clone());
+                    reused+=1;
+                    control.set_shader_group_progress(entries.len(),total);
+                    continue;
+                }
+            }
             let compiled=compiler.compile_prepared(&batch,control).map_err(|e|format!("Compile group {key}: {e}"))?;
             let c=&compiled.summary.compilation;
             if c.build_qualified||c.runtime_qualified||c.toolchain_sha256!=summary.toolchain_sha256||c.target!=summary.target{
                 return Err("Shader batch compilation identity mismatch".into());
             }
-            let dir=stage.join("batches").join(&key);
-            pool.stage(&dir,&compiled,control)?;
+            pool.stage(&dir,&compiled.files,control)?;
             // Re-read staged bytes through existing independent verifier,
             // including exact files, manifest closure and dynamic flag mapping.
             let verified=verify_bundle(&dir,&batch,compiled.summary.clone(),control)?;
@@ -167,7 +200,7 @@ pub fn publish_shader_batches(project_root:&Path,snapshot:&ShaderCatalogSnapshot
         super::shader_batch_verifier::verify_shader_batches(stage,&digest(&bytes),control)?;
         control.checkpoint()?;
         Ok(ShaderBatchReport{out_dir:destination.clone(),index_sha256:digest(&bytes),index,
-            cache_hits:hits,cache_misses:misses,hard_linked_files:pool.links,copied_duplicate_files:pool.copies})
+            cache_hits:hits,cache_misses:misses,reused_groups:reused,hard_linked_files:pool.links,copied_duplicate_files:pool.copies})
     })?;
     control.advance(BuildStage::Publishing)?;
     transaction.publish()?;
@@ -178,7 +211,7 @@ pub fn publish_shader_batches(project_root:&Path,snapshot:&ShaderCatalogSnapshot
 mod tests{
     use super::*;
     use crate::infrastructure::host_process::RunDirectory;
-    use crate::application::shader_compilation::{PreparedShaderCompileSummary,ShaderCompileSummary,ShaderCompileMetrics};
+    use crate::application::shader_compilation::{PreparedShaderCompilation,PreparedShaderCompileSummary,ShaderCompileSummary,ShaderCompileMetrics};
     #[test]
     fn same_binary_is_deduplicated_without_changing_bundle_bytes(){
         let run=RunDirectory::create().unwrap();
@@ -193,13 +226,13 @@ mod tests{
         let c=PreparedShaderCompilation{summary,files:BTreeMap::from([(name.clone(),binary.clone())])};
         let mut pool=BinaryPool::default();
         let control=BuildControl::default();
-        pool.stage(&run.0.join("a"),&c,&control).unwrap();
-        pool.stage(&run.0.join("b"),&c,&control).unwrap();
+        pool.stage(&run.0.join("a"),&c.files,&control).unwrap();
+        pool.stage(&run.0.join("b"),&c.files,&control).unwrap();
         assert_eq!(pool.entries.len(),1);assert_eq!(pool.unique_bytes,20);assert_eq!(pool.logical_bytes,40);
         assert_eq!(pool.links+pool.copies,1);
         assert_eq!(fs::read(run.0.join("b").join(&name)).unwrap(),binary);
         let mut corrupt=c;corrupt.files.get_mut(&name).unwrap()[19]^=1;
-        assert!(pool.stage(&run.0.join("c"),&corrupt,&control).is_err());
-        assert!(control.cancel());assert!(pool.stage(&run.0.join("d"),&corrupt,&control).is_err());
+        assert!(pool.stage(&run.0.join("c"),&corrupt.files,&control).is_err());
+        assert!(control.cancel());assert!(pool.stage(&run.0.join("d"),&corrupt.files,&control).is_err());
     }
 }

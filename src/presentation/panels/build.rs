@@ -177,6 +177,15 @@ impl Panel for BuildPanel {
                 env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
             }
         });
+        if batch_mode {
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(!build_busy&&!package_busy&&!recipe_pending&&module_error.is_none()
+                    &&env.ctx.has_shader_batch_receipt(),egui::Button::new("Incremental Shader Build")).clicked(){
+                    env.ctx.start_incremental_shader_build();
+                }
+                ui.label("Reuse exact verified batches from this session; full compile remains available.");
+            });
+        }
         ui.horizontal(|ui| {
             if ui.add_enabled(shader_mode && !batch_mode && !build_busy && !package_busy, egui::Button::new("Save shader profile")).clicked() {
                 match env.ctx.save_shader_build_profile() {
@@ -270,9 +279,13 @@ impl Panel for BuildPanel {
                         index.batches.iter().map(|b|b.pipeline_count).sum::<usize>(),index.unique_binary_count));
                     ui.label(format!("{:.2} KiB unique / {:.2} KiB logical · {} ms",index.unique_binary_bytes as f64/1024.0,
                         index.logical_binary_bytes as f64/1024.0,r.millis));
+                    ui.label(format!("{} reused groups · {} compiled groups",shader.reused_groups,index.batches.len().saturating_sub(shader.reused_groups)));
                     let total=shader.cache_hits+shader.cache_misses;
-                    let ratio=if total==0{0.0}else{shader.cache_hits as f32/total as f32};
-                    ui.add(egui::ProgressBar::new(ratio).text(format!("Cache: {} hit / {} miss",shader.cache_hits,shader.cache_misses)));
+                    if total==0 { ui.label("Stage cache: no compile calls measured"); }
+                    else {
+                        let ratio=shader.cache_hits as f32/total as f32;
+                        ui.add(egui::ProgressBar::new(ratio).text(format!("Stage cache: {} hit / {} miss",shader.cache_hits,shader.cache_misses)));
+                    }
                     ui.label(format!("{} hard links · {} duplicate copies",shader.hard_linked_files,shader.copied_duplicate_files));
                     ui.label(RichText::new(&shader.index_sha256).monospace().small());
                 } else if let Some(shader) = &r.shader_artifacts {

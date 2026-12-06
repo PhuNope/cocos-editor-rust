@@ -123,6 +123,8 @@ pub struct EditorContext {
     /// Options the Build window edits.
     pub build_options: super::build::BuildOptions,
     pub last_build: Option<Result<super::build::BuildReport, String>>,
+    /// Last successful shader batch publication for this builder/session.
+    shader_batch_receipt: Option<String>,
     /// In-editor preview running (Game panel shows the scene as the player sees it).
     pub playing: bool,
     engine_tools: Option<Box<dyn super::engine::EngineTools>>,
@@ -191,6 +193,7 @@ impl EditorContext {
             launcher: None,
             build_options: Default::default(),
             last_build: None,
+            shader_batch_receipt: None,
             playing: false,
             engine_tools: None,
             package_manager: None,
@@ -1868,6 +1871,7 @@ impl EditorContext {
         b: Box<dyn super::build::Builder>,
         l: Box<dyn super::build::Launcher>,
     ) {
+        self.shader_batch_receipt = None;
         self.builder = Some(std::sync::Arc::from(b));
         self.launcher = Some(l);
     }
@@ -1923,8 +1927,9 @@ impl EditorContext {
                     self.console.info(format!("Shader discovery completed: {} groups, {} missing policies, {} skipped passes (no compilation or publication)",
                         inspection.groups.len(),inspection.missing_policy_count,inspection.skipped.len()));
                 } else if let Some(shader) = &r.shader_batches {
-                    self.console.info(format!("Shader batches ready in {} ms: {} groups, {} unique bytes, cache {} hit / {} miss -> {} (runtime not qualified)",
-                        r.millis,shader.index.batches.len(),shader.index.unique_binary_bytes,shader.cache_hits,shader.cache_misses,shader.out_dir.display()));
+                    self.shader_batch_receipt=Some(shader.index_sha256.clone());
+                    self.console.info(format!("Shader batches ready in {} ms: {} groups ({} reused), {} unique bytes, cache {} hit / {} miss -> {} (runtime not qualified)",
+                        r.millis,shader.index.batches.len(),shader.reused_groups,shader.index.unique_binary_bytes,shader.cache_hits,shader.cache_misses,shader.out_dir.display()));
                 } else if let Some(shader) = &r.shader_artifacts {
                     let s = &shader.summary;
                     self.console.info(format!("Shader artifacts ready in {} ms: {} stages, {} pipelines, {} bytes, cache {}/{} hit -> {} (runtime not qualified)",
@@ -1989,6 +1994,20 @@ impl EditorContext {
 
     /// UI entry point. Keep the synchronous build method for non-UI callers.
     pub fn start_build(&mut self, opts: super::build::BuildOptions, open_browser: bool) {
+        self.start_build_with_receipt(opts,open_browser,None);
+    }
+
+    pub fn has_shader_batch_receipt(&self)->bool { self.shader_batch_receipt.is_some() }
+
+    pub fn start_incremental_shader_build(&mut self) {
+        let Some(receipt)=self.shader_batch_receipt.clone() else {
+            self.console.error("Compile shader batches first to obtain a session receipt");
+            return;
+        };
+        self.start_build_with_receipt(self.build_options.clone(),false,Some(receipt));
+    }
+
+    fn start_build_with_receipt(&mut self, opts: super::build::BuildOptions, open_browser: bool, receipt:Option<String>) {
         if self.build_busy() || self.packages_busy() {
             self.console.warn("Wait for the active build or package operation to finish");
             return;
@@ -2006,7 +2025,7 @@ impl EditorContext {
             design: (self.profile.project.design_width, self.profile.project.design_height),
             interfaces, implementations,
         };
-        match super::build::BuildJob::start(builder, snapshot, opts, open_browser) {
+        match super::build::BuildJob::start_with_shader_receipt(builder, snapshot, opts, open_browser,receipt) {
             Ok(job) => {
                 self.console.info(if job.preview { "Preview build started" } else { "Build started" });
                 self.build_job = Some(job);

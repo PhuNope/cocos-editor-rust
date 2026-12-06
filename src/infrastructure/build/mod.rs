@@ -185,6 +185,16 @@ impl crate::application::shader_recipe_edit::ShaderRecipeStore for FsBuilder {
     }
 }
 impl Builder for FsBuilder {
+    fn build_shader_batches_incremental(&self,opts:&BuildOptions,receipt:&str,control:&BuildControl)->Result<BuildReport,String>{
+        opts.validate_module_mode()?;
+        let config=opts.shader_batches.as_ref().filter(|_|!opts.shader_discovery_only)
+            .ok_or("Incremental build requires shader batch compilation")?;
+        let started=Instant::now();
+        let shader=shader_batch_profile::build_from_recipe_incremental(&self.paths,config,Some(receipt),control)?;
+        Ok(BuildReport{out_dir:shader.out_dir.clone(),shader_batches:Some(shader),millis:started.elapsed().as_millis(),
+            warnings:vec!["Shader batch artifact-only output: not a playable build, GPU runtime not qualified.".into()],
+            ..Default::default()})
+    }
     fn shader_recipe_store(&self)->Option<&dyn crate::application::shader_recipe_edit::ShaderRecipeStore>{Some(self)}
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String> {
         self.build_controlled(input, opts, &BuildControl::default())

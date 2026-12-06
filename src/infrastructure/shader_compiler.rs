@@ -467,6 +467,18 @@ mod tests {
         let warm=build(&BuildControl::default()).unwrap();
         assert_eq!(warm.index_sha256,first.index_sha256);
         assert_eq!(warm.cache_hits,2);
+        use crate::infrastructure::build::shader_batches::publish_shader_batches_incremental;
+        struct NoCompile;
+        impl PreparedShaderCompiler for NoCompile {
+            fn compile_prepared(&self,_:&PreparedShaderBatch,_:&BuildControl)->Result<PreparedShaderCompilation,String>{
+                Err("Unexpected compile on exact reuse".into())
+            }
+        }
+        let reused=publish_shader_batches_incremental(&run.0,&snapshot,&compiler,&compiler,&NoCompile,&policy,
+            Some(&warm.index_sha256),&BuildControl::default()).unwrap();
+        assert_eq!(reused.reused_groups,2);
+        assert_eq!(reused.cache_hits+reused.cache_misses,0);
+        assert_eq!(reused.index_sha256,warm.index_sha256);
         let index=warm.out_dir.join("shader-batches.json");
         let old=fs::read(&index).unwrap();
         use crate::infrastructure::build::shader_batch_verifier::verify_shader_batches;
@@ -488,6 +500,9 @@ mod tests {
         let mut corrupt=original.clone();corrupt[19]^=1;
         fs::write(&binary,corrupt).unwrap();
         assert!(check().unwrap_err().contains("SHA-256"));
+        assert!(publish_shader_batches_incremental(&run.0,&snapshot,&compiler,&compiler,&NoCompile,&policy,
+            Some(&warm.index_sha256),&BuildControl::default()).unwrap_err().contains("receipt rejected"));
+        assert_eq!(fs::read(&index).unwrap(),old);
         fs::write(&binary,original).unwrap();
         // A correctly rehashed but incorrect aggregate accounting record
         // must still fail the independent closure check.
@@ -500,6 +515,20 @@ mod tests {
         let cancelled=BuildControl::default();assert!(cancelled.cancel());
         assert!(verify_shader_batches(&warm.out_dir,&warm.index_sha256,&cancelled).is_err());
         assert!(check().is_ok());
+        assert!(publish_shader_batches_incremental(&run.0,&snapshot,&compiler,&compiler,&NoCompile,&policy,
+            Some(&"0".repeat(64)),&BuildControl::default()).unwrap_err().contains("receipt rejected"));
+        assert_eq!(fs::read(&index).unwrap(),old);
+        // A changed policy must be compiled, not accepted by the old group key.
+        let changed_policy=|group:&Value| {
+            let id=if group["key"].as_str()==Some(warm.index.batches[0].group_key.as_str()) {"changed-policy"}else{"batch-compute"};
+            Ok(ShaderPreparationMode::Reflected{policy:serde_json::json!({"id":id})})
+        };
+        let mixed=publish_shader_batches_incremental(&run.0,&snapshot,&compiler,&compiler,&compiler,&changed_policy,
+            Some(&warm.index_sha256),&BuildControl::default()).unwrap();
+        assert_eq!(mixed.reused_groups,1);
+        assert_ne!(mixed.index_sha256,warm.index_sha256);
+        let restored=build(&BuildControl::default()).unwrap();
+        assert_eq!(restored.index_sha256,warm.index_sha256);
         // Fail the second actual compile, not just policy resolution,
         // after the first batch is already written into staging.
         struct FailSecond<'a>{inner:&'a NodeShaderCompiler,calls:std::sync::atomic::AtomicUsize}

@@ -11,7 +11,7 @@ use crate::infrastructure::{
     fs_repos::ProjectPaths,shader_catalog::{FsShaderCatalogCollector,EngineShaderAssets,with_shader_catalog_input},
     shader_compiler::NodeShaderCompiler,
 };
-use super::shader_batches::publish_shader_batches;
+use super::shader_batches::publish_shader_batches_incremental;
 
 struct RecipeInputs {
     root:PathBuf,
@@ -43,8 +43,13 @@ fn load_inputs(paths:&ProjectPaths,config:&ShaderBatchBuildOptions,inspect:bool,
 }
 pub(super) fn build_from_recipe(paths:&ProjectPaths,config:&ShaderBatchBuildOptions,control:&BuildControl)
     ->Result<ShaderBatchReport,String>{
+    build_from_recipe_incremental(paths,config,None,control)
+}
+pub(super) fn build_from_recipe_incremental(paths:&ProjectPaths,config:&ShaderBatchBuildOptions,
+    previous_index_sha256:Option<&str>,control:&BuildControl)->Result<ShaderBatchReport,String>{
     let inputs=load_inputs(paths,config,false,control)?;
-    publish_shader_batches(&inputs.root,&inputs.snapshot,&inputs.compiler,&inputs.compiler,&inputs.compiler,&inputs.policy,control)
+    publish_shader_batches_incremental(&inputs.root,&inputs.snapshot,&inputs.compiler,&inputs.compiler,&inputs.compiler,
+        &inputs.policy,previous_index_sha256,control)
 }
 pub(super) fn inspect_recipe(paths:&ProjectPaths,config:&ShaderBatchBuildOptions,control:&BuildControl)
     ->Result<ShaderVariantInspection,String>{

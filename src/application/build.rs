@@ -334,6 +334,12 @@ impl BuildControl {
 }
 
 pub trait Builder: Send + Sync {
+    /// Optional explicit incremental build capability. A receipt is session
+    /// data, not a project profile field or a filesystem-supplied digest.
+    fn build_shader_batches_incremental(&self, _opts: &BuildOptions, _receipt: &str,
+        _control: &BuildControl) -> Result<BuildReport, String> {
+        Err("Incremental shader builds are unsupported by this builder".into())
+    }
     fn shader_recipe_store(&self) -> Option<&dyn super::shader_recipe_edit::ShaderRecipeStore> { None }
     fn build(&self, input: &BuildInput, opts: &BuildOptions) -> Result<BuildReport, String>;
     /// Legacy adapters are non-cancellable once execution starts. Staged adapters
@@ -353,14 +359,26 @@ pub struct BuildJob {
 
 impl BuildJob {
     pub fn start(builder: Arc<dyn Builder>, snapshot: BuildSnapshot, opts: BuildOptions, open_browser: bool) -> Result<Self, String> {
+        Self::start_with_shader_receipt(builder,snapshot,opts,open_browser,None)
+    }
+    pub fn start_with_shader_receipt(builder: Arc<dyn Builder>, snapshot: BuildSnapshot, opts: BuildOptions,
+        open_browser: bool, receipt: Option<String>) -> Result<Self, String> {
         opts.validate_module_mode()?;
+        if let Some(sha)=&receipt {
+            if opts.shader_batches.is_none()||opts.shader_discovery_only||!super::semantic_generation::valid_fingerprint(sha) {
+                return Err("Incremental build requires a valid shader batch receipt and compile profile".into());
+            }
+        }
         let open_browser = open_browser && opts.web_modules.is_none() && opts.shader_artifacts.is_none() && opts.shader_batches.is_none();
         let control = BuildControl::default();
         let worker_control = control.clone();
         let preview = opts.preview;
         let (tx, result) = mpsc::channel();
         std::thread::Builder::new().name("cocos-build".into()).spawn(move || {
-            let outcome = builder.build_controlled(&snapshot.input(), &opts, &worker_control);
+            let outcome = match receipt {
+                Some(sha)=>builder.build_shader_batches_incremental(&opts,&sha,&worker_control),
+                None=>builder.build_controlled(&snapshot.input(), &opts, &worker_control),
+            };
             let _ = tx.send(outcome);
         }).map_err(|e| format!("Cannot start build worker: {e}"))?;
         Ok(Self { preview, open_browser, control, result })

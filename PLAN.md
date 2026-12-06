@@ -260,3 +260,5 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 - 2026-12-06 — SP1b.3d.2b visual preparation mode templates, dynamic flags and UI mask stages; structural editor and two unit regressions implemented, CI/GUI pending. Incremental verified batch reuse, richer context layout editor and cross-bundle delivery remain open. See [shader roadmap](docs/SHADER_PRECOMPILATION_ROADMAP.md).
 
 - 2026-12-06 — SP1b.3d.2c visual material renderer context with typed layout/attachment checks, three unit regressions, CI/GUI pending. Incremental batch reuse and cross-bundle delivery remain open.
+
+- 2026-12-06 — SP1b.3d.3a receipt-pinned exact incremental shader batch reuse, worker/UI and mixed/tamper integration regressions; CI pending. Cross-catalog content-local reuse and delivery remain open.
