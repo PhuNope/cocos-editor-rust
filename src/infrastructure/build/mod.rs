@@ -416,3 +416,5 @@ pub mod shader_batch_verifier;
 mod shader_batch_profile;
 
 mod shader_recipe_store;
+
+pub mod shader_delivery;

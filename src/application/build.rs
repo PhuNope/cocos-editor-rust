@@ -111,7 +111,7 @@ impl BuildOptions {
             }
             return config.validate();
         }
-        if self.platform.eq_ignore_ascii_case("shader-batches") || self.platform.eq_ignore_ascii_case("prepared-shaders") || self.platform.eq_ignore_ascii_case("shader-artifacts") || self.platform.eq_ignore_ascii_case("linux-vulkan") {
+        if self.platform.eq_ignore_ascii_case("shader-delivery") || self.platform.eq_ignore_ascii_case("shader-batches") || self.platform.eq_ignore_ascii_case("prepared-shaders") || self.platform.eq_ignore_ascii_case("shader-artifacts") || self.platform.eq_ignore_ascii_case("linux-vulkan") {
             return Err("Linux Vulkan is reserved for the shader artifact profile, not a playable game build".into());
         }
         let Some(config) = &self.web_modules else { return Ok(()) };

@@ -38,3 +38,5 @@ Clean architecture: domain typed assets/graph/commands, stable IDs, schema valid
 
 ## Shader pre-compilation and cross-bundle warmup — 2026-12-05
 [SHADER_PRECOMPILATION_ROADMAP.md](SHADER_PRECOMPILATION_ROADMAP.md) pairs SP0–SP8 with Editor 13.22/13.23-SP, 8.14/8.15-SP, 5.12-SP and 15.10-SP. Engine b7ce6e3 implements planning-only SP0a package closure, boot/on-demand shader variant dedup, feature/target rejection, stable hashes (5/5 local tests, exact blobs verified). Actual offline compilation, GPU PSO warmup, late-load remote bundle activation, signed manifests, feature clipping and hot-update integration remain planned. No legacy fallback, no code/release/deploy in Editor. M5/E3/E7 critical; SP0b actual descriptor/evidence next.
+
+- 2026-12-06 SP3a: shader-only deterministic consumer/dependency delivery plan and content-addressed exporter in Editor; explicit headless commands, global manifest, staged publication and integrity verification. Not yet CP runtime delivery or Addressables activation; per-package manifests, delta, signature and loader pending. See SHADER_BATCH_BUILD.md.

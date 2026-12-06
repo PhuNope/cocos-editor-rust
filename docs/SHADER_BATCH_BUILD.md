@@ -80,3 +80,14 @@ Supersedes the earlier conservative catalog-wide invalidation rule: a same-group
 ## Persistent incremental receipt
 
 After a successful full or incremental Editor shader batch build, the verified aggregate digest is saved outside the project in the current user's configuration directory (APPDATA/cocos-editor-rs/shader-receipts-v1 or HOME/.config/cocos-editor-rs/shader-receipts-v1). The receipt is keyed by canonical project path, not the project name. Restarting Editor restores it; no build runs automatically. Incremental build still verifies the previous output against that receipt, then runs fresh discovery/preparation. If output is missing, corrupted, or receipt is stale, run Compile Shader Batches explicitly. If receipt persistence fails, current session reuse still works. Moving a project requires a new full build. Do not copy receipts between projects or treat receipts as signed manifests. No separate historical artifact cache is created; the latest build directory must remain available.
+
+## SP3a — Package verified shaders for delivery
+
+After a successful shader batch build, use the trusted index SHA-256 from the Build Window report:
+
+```sh
+cocos_editor_rs --package-shaders /absolute/project <trusted-index-sha256>
+cocos_editor_rs --verify-shader-delivery /absolute/project/build/shader-delivery <trusted-manifest-sha256>
+```
+
+The first command returns JSON containing manifestSha256 and counts. The second takes that independently recorded digest and verifies the complete object store. Output is separate from build/shader-batches; the global manifest lists each selected package's directGroups, requiredGroups and dependencies, bootGroups, per-group bundle filenames mapped to content hashes, and unique object sizes. Each object is stored once; consumer package demand, not Effect owner phase, drives boot selection. No runtime loader, signed manifest or per-package archive yet. Keep the trusted digest separately, not a hash recomputed from an untrusted directory.

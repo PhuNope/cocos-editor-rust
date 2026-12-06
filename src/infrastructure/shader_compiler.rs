@@ -475,6 +475,23 @@ mod tests {
         assert_eq!(first.index.unique_binary_count,1);
         assert_eq!(first.index.logical_binary_bytes,2*first.index.unique_binary_bytes);
         assert_eq!(first.hard_linked_files+first.copied_duplicate_files,1);
+        use crate::infrastructure::build::shader_delivery::{publish_shader_delivery,verify_shader_delivery};
+        let delivery=publish_shader_delivery(&run.0,&first.index_sha256,&BuildControl::default()).unwrap();
+        let delivered=verify_shader_delivery(&delivery.out_dir,&delivery.manifest_sha256,&BuildControl::default()).unwrap();
+        assert_eq!(delivered.groups.len(),2);
+        let spv=|g:&crate::application::shader_delivery::DeliveryGroup|
+            g.files.iter().find(|(name,_)|name.ends_with(".spv")).unwrap().1.clone();
+        assert_eq!(spv(&delivered.groups[0]),spv(&delivered.groups[1]));
+        let object=delivery.out_dir.join("objects").join(spv(&delivered.groups[0]));
+        let original=fs::read(&object).unwrap();
+        let mut damaged=original.clone();damaged[19]^=1;
+        fs::write(&object,damaged).unwrap();
+        assert!(verify_shader_delivery(&delivery.out_dir,&delivery.manifest_sha256,&BuildControl::default()).is_err());
+        // Full packaging repairs its own damaged output, not the source.
+        let repaired=publish_shader_delivery(&run.0,&first.index_sha256,&BuildControl::default()).unwrap();
+        assert_eq!(repaired.manifest_sha256,delivery.manifest_sha256);
+        assert!(publish_shader_delivery(&run.0,&"0".repeat(64),&BuildControl::default()).is_err());
+        assert!(verify_shader_delivery(&delivery.out_dir,&delivery.manifest_sha256,&BuildControl::default()).is_ok());
         for entry in &first.index.batches{
             let dir=first.out_dir.join("batches").join(&entry.group_key);
             let work=RunDirectory::create().unwrap();

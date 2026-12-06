@@ -35,3 +35,5 @@ pub mod shader_batch;
 pub mod shader_recipe_edit;
 
 pub mod shader_renderer_context;
+
+pub mod shader_delivery;

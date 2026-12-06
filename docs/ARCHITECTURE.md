@@ -222,3 +222,6 @@ The existing incremental service reads the old discovery with its pinned digest.
 
 ### Persistent shader receipt (SP1b.3d.3c)
 FsBuilder writes the returned aggregate digest only after successful publication through infrastructure shader_receipt_store; user config storage is separate from portable project settings and output. EditorContext obtains the receipt via the optional Builder load port and retains it in memory. The receipt is a local trust anchor, not a signed manifest; exact aggregate verification under StagedOutput remains required. Receipt write errors become warnings, not publication rollback. Concurrent/crash-stale receipts fail closed.
+
+### Shader delivery SP3a
+Application shader_delivery computes actual consumer demand over a validated package graph. Infrastructure build/shader_delivery consumes an independently pinned verified aggregate, copies detached bytes into a separate staged content-addressed store, then verifies the manifest/object closure before publication. Headless CLI invokes the service; no UI, Engine or runtime dependency added. Original output and receipt are not mutated.

@@ -10,6 +10,24 @@ use cocos_editor_rs::presentation::app::{EditorApp, GateApp, LaunchOptions};
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--package-shaders" || a == "--verify-shader-delivery") {
+        use cocos_editor_rs::{application::build::BuildControl, infrastructure::build::shader_delivery};
+        let result = if args.len() != 4 {
+            Err("Usage: --package-shaders <project> <trusted-index-sha256> | --verify-shader-delivery <directory> <trusted-manifest-sha256>".into())
+        } else if args[1] == "--package-shaders" {
+            shader_delivery::publish_shader_delivery(std::path::Path::new(&args[2]), &args[3], &BuildControl::default())
+                .and_then(|r| serde_json::to_string(&r).map_err(|e| e.to_string()))
+        } else {
+            std::path::absolute(&args[2]).map_err(|e| e.to_string()).and_then(|p|
+                shader_delivery::verify_shader_delivery(&p, &args[3], &BuildControl::default()))
+                .and_then(|r| serde_json::to_string(&r).map_err(|e| e.to_string()))
+        };
+        match result {
+            Ok(json) => println!("{json}"),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--update-ide-api") {
         cocos_editor_rs::presentation::app::update_ide_api_headless();
         return Ok(());
