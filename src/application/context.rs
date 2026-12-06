@@ -1919,7 +1919,10 @@ impl EditorContext {
         let what = if preview { "Preview build" } else { "Build" };
         match result {
             Ok(r) => {
-                if let Some(shader) = &r.shader_batches {
+                if let Some(inspection)=&r.shader_inspection {
+                    self.console.info(format!("Shader discovery completed: {} groups, {} missing policies, {} skipped passes (no compilation or publication)",
+                        inspection.groups.len(),inspection.missing_policy_count,inspection.skipped.len()));
+                } else if let Some(shader) = &r.shader_batches {
                     self.console.info(format!("Shader batches ready in {} ms: {} groups, {} unique bytes, cache {} hit / {} miss -> {} (runtime not qualified)",
                         r.millis,shader.index.batches.len(),shader.index.unique_binary_bytes,shader.cache_hits,shader.cache_misses,shader.out_dir.display()));
                 } else if let Some(shader) = &r.shader_artifacts {

@@ -102,8 +102,14 @@ pub struct ShaderBatchRecipe{
 }
 impl ShaderBatchRecipe{
     pub fn resolver(&self)->Result<PassPolicyResolver,String>{
+        if self.policies.is_empty(){return Err("Shader build requires at least one pass policy".into());}
+        self.inspection_resolver()
+    }
+    /// Missing coverage is a diagnostic during inspection, not a reason
+    /// to hide every discovered group. Malformed or duplicate rules still fail.
+    pub fn inspection_resolver(&self)->Result<PassPolicyResolver,String>{
         if self.version!=1||self.features["version"].as_u64()!=Some(1)
-            ||self.features["target"].as_str()!=Some("linux-vulkan")||self.policies.is_empty()||self.policies.len()>1024{
+            ||self.features["target"].as_str()!=Some("linux-vulkan")||self.policies.len()>1024{
             return Err("Invalid Linux Vulkan shader build recipe".into());
         }
         let mut rules=std::collections::BTreeMap::new();
@@ -124,5 +130,84 @@ impl ShaderGroupPolicy for PassPolicyResolver{
         let pass=group["pass"].as_u64().filter(|n|*n<=1023).ok_or("Invalid discovered pass")? as usize;
         self.0.get(&(uuid.to_owned(),technique,pass)).cloned()
             .ok_or_else(||format!("Missing shader pass policy: {uuid}, technique {technique}, pass {pass}"))
+    }
+}
+
+
+/// Read-only projection of a verified Engine discovery report. A matched
+/// policy is not a successful reflection or device qualification.
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ShaderVariantStage {
+    pub plan_key:String,
+    pub entry_point:String,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ShaderVariantConsumer {
+    pub kind:String,
+    pub package:String,
+    pub id:String,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ShaderVariantGroup {
+    pub key:String,
+    pub effect_uuid:String,
+    pub technique:usize,
+    pub pass:usize,
+    pub owner:String,
+    pub defines:std::collections::BTreeMap<String,Value>,
+    pub stages:std::collections::BTreeMap<String,ShaderVariantStage>,
+    pub consumers:Vec<ShaderVariantConsumer>,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct SkippedShaderPass {
+    pub kind:String,
+    pub package:String,
+    pub id:String,
+    pub effect_uuid:String,
+    pub technique:usize,
+    pub pass:usize,
+    pub reason:String,
+    pub r#macro:String,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ShaderVariantRow {
+    pub group:ShaderVariantGroup,
+    pub effect_url:Option<String>,
+    /// Only the mode is exposed here; the recipe remains authoritative.
+    pub policy_mode:Option<String>,
+    pub policy_error:Option<String>,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ShaderVariantInspection {
+    pub recipe:String,
+    pub recipe_sha256:String,
+    pub summary:super::shader_discovery::ShaderDiscoverySummary,
+    pub asset_count:usize,
+    pub source_count:usize,
+    pub groups:Vec<ShaderVariantRow>,
+    pub skipped:Vec<SkippedShaderPass>,
+    pub missing_policy_count:usize,
+    pub group_limit:usize,
+}
+impl ShaderVariantInspection {
+    pub fn has_policy_coverage(&self)->bool{
+        self.missing_policy_count==0&&!self.groups.is_empty()&&self.groups.len()<=self.group_limit
+    }
+}
+impl ShaderPreparationMode {
+    pub fn mode_name(&self)->&'static str{
+        match self {
+            Self::Reflected{..}=>"reflected",
+            Self::Material{..}=>"material",
+            Self::UiMask{..}=>"ui-mask",
+            Self::DynamicMaterial{..}=>"dynamic-material",
+            Self::DynamicUiMask{..}=>"dynamic-ui-mask",
+        }
     }
 }

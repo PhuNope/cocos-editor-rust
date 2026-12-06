@@ -79,17 +79,23 @@ pub struct BuildOptions {
     pub shader_artifacts: Option<ShaderArtifactBuildOptions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader_batches: Option<super::shader_batch::ShaderBatchBuildOptions>,
+    /// One-shot inspection; never publishes build output.
+    #[serde(default)]
+    pub shader_discovery_only: bool,
 }
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None, shader_artifacts: None, shader_batches: None }
+        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None, shader_artifacts: None, shader_batches: None, shader_discovery_only: false }
     }
 }
 
 impl BuildOptions {
     /// Reject unsupported combinations before starting a worker or touching output.
     pub fn validate_module_mode(&self) -> Result<(), String> {
+        if self.shader_discovery_only && self.shader_batches.is_none() {
+            return Err("Shader discovery requires the shader batch profile".into());
+        }
         if let Some(config) = &self.shader_batches {
             if self.platform != "linux-vulkan" || self.preview || self.web_modules.is_some()
                 || self.shader_artifacts.is_some() || self.native_scene || self.native_prefabs
@@ -215,6 +221,8 @@ pub struct BuildReport {
     pub shader_artifacts: Option<super::shader_compilation::ShaderArtifactReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader_batches: Option<super::shader_batch::ShaderBatchReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_inspection: Option<super::shader_batch::ShaderVariantInspection>,
     pub files_copied: usize,
     pub scripts: usize,
     pub scenes: usize,

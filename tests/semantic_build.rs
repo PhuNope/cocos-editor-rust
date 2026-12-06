@@ -411,20 +411,32 @@ fn actual_shader_batch_build_worker(){
     let path=settings.join("build.json");fs::write(&path,serde_json::to_vec(&recipe).unwrap()).unwrap();
     let options=BuildOptions{platform:"linux-vulkan".into(),shader_batches:Some(ShaderBatchBuildOptions::default()),..Default::default()};
     let scene=Scene::new("Test");
-    let execute=||{
-        let job=BuildJob::start(Arc::new(project.builder()),BuildSnapshot::capture(&input(&scene)),options.clone(),true).unwrap();
+    let execute=|options:BuildOptions|{
+        let inspect=options.shader_discovery_only;
+        let job=BuildJob::start(Arc::new(project.builder()),BuildSnapshot::capture(&input(&scene)),options,true).unwrap();
         assert!(!job.open_browser);
         let started=Instant::now();
         loop{
             if let Some(result)=job.poll(){
-                if result.is_ok(){assert_eq!(job.control.shader_group_progress(),Some((1,1)));}
+                if result.is_ok()&&!inspect{assert_eq!(job.control.shader_group_progress(),Some((1,1)));}
                 break result;
             }
             assert!(started.elapsed()<Duration::from_secs(150));
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    let report=execute().unwrap();
+    let inspection_options=BuildOptions{shader_discovery_only:true,..options.clone()};
+    let report=execute(inspection_options.clone()).unwrap();
+    assert!(report.entry.is_none()&&report.shader_batches.is_none()&&report.out_dir.as_os_str().is_empty());
+    let inspection=report.shader_inspection.unwrap();
+    assert!(inspection.has_policy_coverage());
+    assert_eq!(inspection.groups.len(),1);
+    assert_eq!(inspection.groups[0].group.effect_uuid,uuid);
+    assert_eq!(inspection.groups[0].effect_url.as_deref(),Some("db://assets/kernel.effect"));
+    assert_eq!(inspection.groups[0].policy_mode.as_deref(),Some("reflected"));
+    assert!(inspection.groups[0].group.stages.contains_key("compute"));
+    assert!(!project.0.join("build").exists());
+    let report=execute(options.clone()).unwrap();
     assert!(report.entry.is_none()&&report.shader_artifacts.is_none()&&report.web_modules.is_none());
     let batch=report.shader_batches.unwrap();
     assert_eq!(batch.index.batches.len(),1);
@@ -433,7 +445,16 @@ fn actual_shader_batch_build_worker(){
     let previous=fs::read(&index).unwrap();
     recipe["policies"][0]["pass"]=serde_json::json!(1);
     fs::write(&path,serde_json::to_vec(&recipe).unwrap()).unwrap();
-    assert!(execute().unwrap_err().contains("Missing shader pass policy"));
+    let inspection=execute(inspection_options.clone()).unwrap().shader_inspection.unwrap();
+    assert_eq!(inspection.missing_policy_count,1);
+    assert!(!inspection.has_policy_coverage());
+    assert!(inspection.groups[0].policy_error.as_deref().unwrap().contains("Missing shader pass policy"));
+    assert!(execute(options.clone()).unwrap_err().contains("Missing shader pass policy"));
+    assert_eq!(fs::read(&index).unwrap(),previous);
+    recipe["policies"]=serde_json::json!([]);
+    fs::write(&path,serde_json::to_vec(&recipe).unwrap()).unwrap();
+    assert_eq!(execute(inspection_options).unwrap().shader_inspection.unwrap().missing_policy_count,1);
+    assert!(execute(options).unwrap_err().contains("at least one pass policy"));
     assert_eq!(fs::read(index).unwrap(),previous);
     assert!(!project.0.join("build/web").exists());
 }
@@ -449,7 +470,8 @@ fn shader_batch_options_reject_conflicts_and_unsafe_recipe_paths(){
         BuildOptions{shader_batches:Some(ShaderBatchBuildOptions{recipe:"settings/../bad.json".into()}),..valid.clone()},
         BuildOptions{platform:"web".into(),..valid.clone()},
         BuildOptions{platform:"shader-batches".into(),..Default::default()},
-        BuildOptions{platform:"prepared-shaders".into(),..Default::default()}
+        BuildOptions{platform:"prepared-shaders".into(),..Default::default()},
+        BuildOptions{shader_discovery_only:true,..Default::default()}
     ]{assert!(bad.validate_module_mode().is_err());}
     let restored:BuildOptions=serde_json::from_slice(&serde_json::to_vec(&valid).unwrap()).unwrap();
     assert_eq!(restored.shader_batches.unwrap().recipe,"settings/shaders/build.json");

@@ -52,3 +52,7 @@ Example for a project compute Effect with matching .effect.meta UUID and Materia
 ```
 
 For graphics use explicit material context (vertexBuffers, colorFormats, depthFormat, sampleCount) or a reflected graphics policy. Each discovered pass must match exactly one policy; variants of a pass use that policy. Engine package roots and chunk roots are relative to trusted editor/assets; enginePackages maps package IDs to curated Effect/Material paths. Project assets roots are relative to assets. Recipe has no executable or absolute Engine paths. Output build/shader-batches is replaced only after all groups verify; index digest is in BuildReport. Cache hit counts reflect stage compilation, PSO count is a sum across groups, unique bytes are content identity not disk allocation. No GPU qualification.
+
+## Inspect variants before compilation
+
+In shader batch mode click **Discover Variants**. This runs host identify, asset collection and verified Engine discovery on the existing BuildJob, not shader reflection or compilation. The result is read-only and never replaces build/shader-batches. Search by Effect URL/UUID, owner, macro or consumer ID/package; filter missing policies, expand stages/consumers and page skipped passes. Empty policy lists are allowed for inspection, not compilation; duplicate or malformed rules still fail. Policy presence is not a proof of valid renderer layout. Rerun after changes. Discovery currently requires at least one active pass and a configured host compiler identity. No GUI recipe mutation in this milestone.

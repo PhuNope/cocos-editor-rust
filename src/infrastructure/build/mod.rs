@@ -212,6 +212,14 @@ impl FsBuilder {
         opts.validate_module_mode()?;
         let started = Instant::now();
         if let Some(config) = &opts.shader_batches {
+            if opts.shader_discovery_only {
+                let inspection=shader_batch_profile::inspect_recipe(&self.paths,config,control)?;
+                return Ok(BuildReport{
+                    shader_inspection:Some(inspection),millis:started.elapsed().as_millis(),
+                    warnings:vec!["Discovery only: renderer policies are not compiled or GPU qualified.".into()],
+                    ..Default::default()
+                });
+            }
             let shader=shader_batch_profile::build_from_recipe(&self.paths,config,control)?;
             return Ok(BuildReport{
                 out_dir:shader.out_dir.clone(),shader_batches:Some(shader),millis:started.elapsed().as_millis(),

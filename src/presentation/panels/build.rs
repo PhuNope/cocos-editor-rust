@@ -13,6 +13,10 @@ pub struct BuildPanel {
     defines_text: Option<String>,
     package_name: String,
     package_version: String,
+    variant_filter:String,
+    missing_policy_only:bool,
+    variant_page:usize,
+    skipped_page:usize,
 }
 
 fn edit_roots(ui: &mut Ui, values: &mut Vec<String>, hint: &str, max: usize) {
@@ -133,6 +137,8 @@ impl Panel for BuildPanel {
         let shader_mode = o.shader_artifacts.is_some() || batch_mode;
         let module_mode = o.web_modules.is_some();
         let module_error = o.validate_module_mode().err();
+        let mut inspect_options=o.clone();
+        inspect_options.shader_discovery_only=true;
         if batch_mode {
             ui.label(RichText::new("Scan project assets, discover variants and compile all groups using the recipe. Output: build/shader-batches. Trusted host compiler required. Artifact-only; no playable game.").small().color(pal.text_weak));
             if let Some(error)=&module_error{ui.colored_label(pal.warn,error);}
@@ -154,6 +160,10 @@ impl Panel for BuildPanel {
             let label = if batch_mode { "Compile Shader Batches" } else if shader_mode { "Compile Shaders" } else if module_mode { "Build Modules" } else { "Build" };
             if ui.add_enabled(!build_busy && !package_busy && module_error.is_none(), egui::Button::new(RichText::new(label).strong())).clicked() {
                 env.ctx.post("build", serde_json::Value::Null);
+            }
+            if ui.add_enabled(batch_mode&&!build_busy&&!package_busy&&module_error.is_none(),egui::Button::new("Discover Variants")).clicked(){
+                self.variant_page=0;self.skipped_page=0;
+                env.ctx.start_build(inspect_options.clone(),false);
             }
             if ui.add_enabled(!build_busy && !package_busy && !module_mode && !shader_mode, egui::Button::new("🌐 Preview in Browser")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
@@ -245,7 +255,10 @@ impl Panel for BuildPanel {
                 ui.colored_label(pal.error, format!("Build failed: {e}"));
             }
             Some(Ok(r)) => {
-                if let Some(shader)=&r.shader_batches{
+                if let Some(inspection)=&r.shader_inspection{
+                    show_shader_variants(ui,inspection,&mut self.variant_filter,&mut self.missing_policy_only,
+                        &mut self.variant_page,&mut self.skipped_page);
+                } else if let Some(shader)=&r.shader_batches{
                     let index=&shader.index;
                     ui.label(RichText::new("Shader batches — GPU runtime not qualified").strong());
                     ui.label(format!("{} groups · {} PSOs (sum) · {} unique binaries",index.batches.len(),
@@ -311,7 +324,7 @@ impl Panel for BuildPanel {
                     ui.colored_label(pal.warn, w);
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Open output folder").clicked() {
+                    if r.shader_inspection.is_none() && ui.button("Open output folder").clicked() {
                         env.ctx.open_path(&r.out_dir);
                     }
                     if let Some(e) = &r.entry
@@ -323,4 +336,86 @@ impl Panel for BuildPanel {
             }
         }
     }
+}
+
+
+fn page_controls(ui:&mut Ui,id:&str,page:&mut usize,count:usize,page_size:usize){
+    let pages=count.div_ceil(page_size).max(1);
+    *page=(*page).min(pages-1);
+    ui.push_id(id,|ui|ui.horizontal(|ui|{
+        if ui.add_enabled(*page>0,egui::Button::new("Previous")).clicked(){*page-=1;}
+        ui.label(format!("Page {} / {} · {} entries",*page+1,pages,count));
+        if ui.add_enabled(*page+1<pages,egui::Button::new("Next")).clicked(){*page+=1;}
+    }));
+}
+fn show_shader_variants(ui:&mut Ui,report:&crate::application::shader_batch::ShaderVariantInspection,
+    filter:&mut String,missing_only:&mut bool,page:&mut usize,skipped_page:&mut usize){
+    let pal=theme::palette(ui);
+    let counts=&report.summary.counts;
+    ui.heading("Shader Variant Collection");
+    ui.label(format!("{} groups · {} shader variants · {} consumers · {} skipped passes",
+        report.groups.len(),counts.unique_shader_variants,counts.consumers,report.skipped.len()));
+    ui.label(format!("{} assets · {} unique source files · {}",report.asset_count,report.source_count,report.recipe));
+    if report.has_policy_coverage(){
+        ui.label("All discovered groups have a renderer policy. Reflection has not run.");
+    }else{
+        ui.colored_label(pal.warn,format!("{} groups without policy; build group limit: {}",report.missing_policy_count,report.group_limit));
+    }
+    ui.label(RichText::new("Read-only snapshot. Rerun discovery after editing project assets or recipe. No shader binaries produced.").small().color(pal.text_weak));
+    ui.collapsing("Discovery identity",|ui|{
+        for (label,value) in [("Recipe",&report.recipe_sha256),("Catalog",&report.summary.catalog_sha256),
+            ("Discovery",&report.summary.discovery_fingerprint)]{
+            ui.label(label);ui.label(RichText::new(value).monospace().small());
+        }
+    });
+    ui.horizontal(|ui|{
+        let changed=ui.add(egui::TextEdit::singleline(filter).hint_text("Search Effect, macro, package or consumer").char_limit(128)).changed();
+        let toggle=ui.checkbox(missing_only,"Missing policy only").changed();
+        if changed||toggle{*page=0;}
+    });
+    let query=filter.trim().to_ascii_lowercase();
+    let contains=|s:&str|s.to_ascii_lowercase().contains(&query);
+    let filtered:Vec<_>=report.groups.iter().filter(|row|{
+        if *missing_only&&row.policy_error.is_none(){return false;}
+        let g=&row.group;
+        query.is_empty()||contains(&g.effect_uuid)||contains(&g.owner)||contains(&g.key)
+            ||row.effect_url.as_deref().is_some_and(contains)
+            ||g.defines.iter().any(|(key,value)|contains(key)||contains(&value.to_string()))
+            ||g.consumers.iter().any(|c|contains(&c.id)||contains(&c.package))
+    }).collect();
+    const PAGE:usize=25;
+    page_controls(ui,"variant-pages",page,filtered.len(),PAGE);
+    egui::ScrollArea::vertical().id_salt("shader-variant-list").max_height(390.0).show(ui,|ui|{
+        for row in filtered.iter().skip(*page*PAGE).take(PAGE){
+            let g=&row.group;
+            ui.push_id(&g.key,|ui|{
+                let label=format!("{} · T{} P{} · {} consumer(s) · {}",
+                    row.effect_url.as_deref().unwrap_or(&g.effect_uuid),g.technique,g.pass,g.consumers.len(),
+                    row.policy_mode.as_deref().unwrap_or("MISSING POLICY"));
+                ui.collapsing(label,|ui|{
+                    ui.label(format!("Effect UUID: {} · owner: {}",g.effect_uuid,g.owner));
+                    ui.label(RichText::new(&g.key).monospace().small());
+                    if let Some(error)=&row.policy_error{ui.colored_label(pal.warn,error);}
+                    ui.label("Effective macros");
+                    if g.defines.is_empty(){ui.label("(none)");}
+                    for (key,value) in &g.defines{ui.label(format!("{key} = {value}"));}
+                    ui.label("Shader stages");
+                    for (role,stage) in &g.stages{
+                        ui.label(format!("{role}: {}",stage.entry_point));
+                        ui.label(RichText::new(&stage.plan_key).monospace().small());
+                    }
+                    ui.label("Consumers");
+                    for consumer in &g.consumers{
+                        ui.label(format!("{} · {} · {}",consumer.kind,consumer.package,consumer.id));
+                    }
+                });
+            });
+        }
+    });
+    ui.collapsing(format!("Skipped passes ({})",report.skipped.len()),|ui|{
+        page_controls(ui,"skipped-pages",skipped_page,report.skipped.len(),PAGE);
+        for pass in report.skipped.iter().skip(*skipped_page*PAGE).take(PAGE){
+            ui.label(format!("{} · {} · T{} P{} · {}: {}",pass.package,pass.id,pass.technique,pass.pass,pass.reason,pass.r#macro));
+        }
+    });
 }
