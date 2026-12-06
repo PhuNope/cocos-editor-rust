@@ -156,5 +156,6 @@ jobs:
           cargo +1.100.1 test --locked --test semantic_build --features eframe/x11 actual_shader_build_worker -- --ignored --exact
           cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::shader_compiler::tests::shader_process_protocol_limits_and_cancellation -- --ignored --exact
           cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::shader_compiler::tests::actual_discovery_and_preparation -- --ignored --exact
+          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::shader_compiler::tests::actual_prepared_bundle_publication -- --ignored --exact
       - name: Debug build with X11
         run: cargo +1.100.1 build --locked --workspace --features eframe/x11

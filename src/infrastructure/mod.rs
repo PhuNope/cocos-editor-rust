@@ -24,3 +24,5 @@ mod shader_artifacts;
 pub mod shader_compiler;
 
 mod shader_discovery;
+
+mod prepared_shader_bundle;

@@ -360,3 +360,5 @@ impl FsBuilder {
         Ok(report)
     }
 }
+
+pub mod prepared_shaders;

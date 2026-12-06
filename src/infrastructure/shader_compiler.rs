@@ -7,6 +7,8 @@ use crate::application::{build::BuildControl, semantic_generation::valid_fingerp
 use crate::application::shader_discovery::{ShaderDiscoveryInput, ShaderDiscovery, ShaderDiscoveryService,
     ShaderPreparationSelection, ShaderPreparationService, PreparedShaderBatch};
 use super::shader_discovery::{digest, validate_catalog, verify_discovery, verify_preparation};
+use crate::application::shader_compilation::{PreparedShaderCompilation,PreparedShaderCompiler};
+use super::prepared_shader_bundle::{decode_summary,validate_input,verify_response,verify_bundle};
 use super::{host_process::{RunDirectory, diagnostics, wait_controlled_checked},
     shader_artifacts::{MAX_JSON, expected_request, verify_shader_compilation}, web_compilation::read_plain};
 
@@ -134,6 +136,31 @@ impl ShaderPreparationService for NodeShaderCompiler {
         verify_preparation(&output,selection,&catalog,summary,control)
     }
 }
+impl PreparedShaderCompiler for NodeShaderCompiler {
+    fn compile_prepared(&self,input:&PreparedShaderBatch,control:&BuildControl)->Result<PreparedShaderCompilation,String>{
+        validate_input(input,control)?;
+        let run=RunDirectory::create()?;
+        let host=self.host_snapshot(&run.0)?;
+        let prepared=run.0.join("prepared");
+        let sources=prepared.join("sources");
+        fs::create_dir_all(&sources).map_err(|e|e.to_string())?;
+        fs::write(prepared.join("request.json"),&input.request_json).map_err(|e|e.to_string())?;
+        fs::write(prepared.join("preparation.json"),&input.preparation_json).map_err(|e|e.to_string())?;
+        for (id,bytes) in &input.sources {
+            control.checkpoint()?;
+            fs::write(sources.join(id),bytes).map_err(|e|e.to_string())?;
+        }
+        let output=run.0.join("published");
+        // Digests are ASCII tokens; Path::new transports them as single
+        // process arguments without shell interpolation.
+        let wire:Value=self.invoke(&run.0,"compile-prepared",&[&prepared,&output,&host,
+            Path::new(&input.summary.request_sha256),Path::new(&input.summary.preparation_sha256)],control)?;
+        let summary=decode_summary(wire)?;
+        let verified:Value=self.invoke(&run.0,"verify-prepared",&[&output,Path::new(&summary.bundle_sha256)],control)?;
+        verify_response(&summary,verified)?;
+        verify_bundle(&output,input,summary,control)
+    }
+}
 impl ShaderCompiler for NodeShaderCompiler {
     fn compile(&self, input: &ShaderCompileInput, control: &BuildControl) -> Result<ShaderCompilation, String> {
         control.checkpoint()?;
@@ -210,6 +237,52 @@ mod tests {
         fs::remove_file(sources.join("extra")).unwrap();
         fs::write(run.0.join("preparation.json"),b"{}").unwrap();
         assert!(check().is_err());
+    }
+
+    #[test]
+    #[ignore = "requires pinned Engine CLI and Vulkan host tools"]
+    fn actual_prepared_bundle_publication() {
+        use crate::application::shader_discovery::ShaderPreparationMode;
+        use crate::infrastructure::build::prepared_shaders::publish_prepared_shaders;
+        let fixture=PathBuf::from(std::env::var_os("COCOS_SHADER_FIXTURE").unwrap());
+        let compiler=NodeShaderCompiler::from_host_environment().unwrap();
+        let root=RunDirectory::create().unwrap();
+        let control=BuildControl::default();
+        let input=ShaderDiscoveryInput{catalog_json:fs::read(fixture.join("mask-catalog.json")).unwrap(),source_store:fixture.join("sources")};
+        let discovery=compiler.discover(&input,&control).unwrap();
+        let report:Value=serde_json::from_slice(&discovery.report_json).unwrap();
+        let selection=ShaderPreparationSelection{version:1,catalog_sha256:discovery.summary.catalog_sha256,
+            discovery_fingerprint:discovery.summary.discovery_fingerprint,
+            group_key:report["discovery"]["groups"][0]["key"].as_str().unwrap().to_owned(),
+            mode:ShaderPreparationMode::DynamicUiMask{
+                context:serde_json::json!({"vertexBuffers":[],"colorFormats":["rgba8unorm"],"depthFormat":"depth24plus-stencil8","sampleCount":1}),
+                stages:serde_json::json!([{"stage":"enabled","depth":1},{"stage":"enabled","depth":8},{"stage":"disabled","depth":0}]),flags:48}};
+        let mut batch=compiler.prepare(&input,&selection,&control).unwrap();
+        assert_eq!(batch.summary.pipeline_count,2);
+        let provenance:Value=serde_json::from_slice(&batch.preparation_json).unwrap();
+        assert!(provenance["variants"].as_array().unwrap().iter().any(|v|v["consumers"].as_array().unwrap().iter()
+            .any(|c|c["drawState"]["stencil"]["front"]["reference"]==255)));
+        let published=publish_prepared_shaders(&root.0,&compiler,&batch,&control).unwrap();
+        assert_eq!(control.stage(),crate::application::build::BuildStage::Publishing);
+        assert_eq!(published.summary.compilation.pipeline_count,2);
+        assert_eq!(published.summary.compilation.stage_count,2);
+        assert_eq!(fs::read(published.bundle_dir.join("preparation.json")).unwrap(),batch.preparation_json);
+        let run=RunDirectory::create().unwrap();
+        let wire:Value=compiler.invoke(&run.0,"verify-prepared",&[&published.bundle_dir,Path::new(&published.summary.bundle_sha256)],&BuildControl::default()).unwrap();
+        verify_response(&published.summary,wire).unwrap();
+        let second=publish_prepared_shaders(&root.0,&compiler,&batch,&BuildControl::default()).unwrap();
+        assert_eq!(second.summary.bundle_sha256,published.summary.bundle_sha256);
+        assert_eq!(second.summary.compilation.metrics.cache_hits,2);
+        let saved=fs::read(&second.index).unwrap();
+        batch.preparation_json.push(b' ');
+        assert!(publish_prepared_shaders(&root.0,&compiler,&batch,&BuildControl::default()).unwrap_err().contains("metadata identity"));
+        assert_eq!(fs::read(&second.index).unwrap(),saved);
+        assert!(!root.0.join("build/.prepared-shaders.publish").exists());
+        batch.preparation_json.pop();
+        // Tampering in the already published output is rejected independently
+        // of invoking the Engine verifier.
+        fs::write(second.bundle_dir.join("preparation.json"),b"{}").unwrap();
+        assert!(verify_bundle(&second.bundle_dir,&batch,second.summary,&BuildControl::default()).unwrap_err().contains("metadata snapshot"));
     }
 
     #[test]

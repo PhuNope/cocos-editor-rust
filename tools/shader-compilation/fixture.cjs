@@ -32,3 +32,11 @@ const catalog={version:1,request:{...request,packages:request.packages.map(p=>({
         materials:[],retained:[{package:'dlc',id:'runtime',effectUuid:uuid,technique:0,defines:[{}]}]},
     chunkCatalog:{version:1,chunks:[]}};
 fs.writeFileSync(path.join(root,'catalog.json'),JSON.stringify(catalog));
+
+// Independent graphics fixture for opt-in dynamic UI mask preparation.
+const maskEffect=Buffer.from('CCEffect %{\n  techniques:\n  - passes:\n    - vert: mask-v:main\n      frag: mask-f:main\n      depthStencilState: { depthTest: false, depthWrite: false }\n}%\nCCProgram mask-v %{\n#version 450\nvoid main() { gl_Position=vec4(0.0,0.0,0.0,1.0); }\n}%\nCCProgram mask-f %{\n#version 450\nlayout(location=0) out vec4 color;\nvoid main() { color=vec4(1.0); }\n}%\n');
+const maskHash=hash(maskEffect);
+fs.writeFileSync(path.join(root,'sources',maskHash),maskEffect);
+fs.writeFileSync(path.join(root,'mask-catalog.json'),JSON.stringify({...catalog,
+    catalog:{...catalog.catalog,effects:[{uuid,descriptor:{package:'dlc',id:'mask',sha256:maskHash,externals:[]},
+        requires:['ui'],defaults:{}}]}}));

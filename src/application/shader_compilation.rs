@@ -65,3 +65,36 @@ pub struct ShaderArtifactReport {
     pub manifest: PathBuf,
     pub summary: ShaderCompileSummary,
 }
+
+
+/// Outer bundle identity and inner compiled artifact summary. The CLI
+/// wire response is flat; this application model deliberately is not.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+pub struct PreparedShaderCompileSummary {
+    pub bundle_sha256: String,
+    pub request_sha256: String,
+    pub preparation_sha256: String,
+    pub compilation: ShaderCompileSummary,
+}
+
+#[derive(Debug)]
+pub struct PreparedShaderCompilation {
+    pub summary: PreparedShaderCompileSummary,
+    /// Exact relative names in the Engine prepared bundle, including compiled/.
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+pub trait PreparedShaderCompiler: Send + Sync {
+    fn compile_prepared(&self, input: &super::shader_discovery::PreparedShaderBatch,
+        control: &BuildControl) -> Result<PreparedShaderCompilation, String>;
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+pub struct PreparedShaderArtifactReport {
+    pub out_dir: PathBuf,
+    pub bundle_dir: PathBuf,
+    pub index: PathBuf,
+    pub summary: PreparedShaderCompileSummary,
+}
