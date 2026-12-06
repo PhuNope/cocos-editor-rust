@@ -3,6 +3,8 @@
 
 use egui::{RichText, Ui};
 
+mod shader_context;
+
 use crate::application::build::{BuildMode, ShaderArtifactBuildOptions, WebModuleBuildOptions};
 use crate::application::shader_batch::ShaderBatchBuildOptions;
 use crate::extension::api::{Panel, PanelEnv};
@@ -475,6 +477,7 @@ impl RecipeRow{
             RecipeRowKind::Policy=>{
                 let preparation=serde_json::from_str(&self.payload).map_err(|e|e.to_string())?;
                 crate::application::shader_recipe_edit::validate_preparation_shape(&preparation)?;
+                crate::application::shader_renderer_context::validate_context_for_authoring(&preparation)?;
                 if !recipe.effects.contains_key(&self.effect)||self.technique>255||self.pass>1023{
                     return Err("Select a declared Effect and valid technique/pass".into());
                 }
@@ -610,7 +613,8 @@ fn show_preparation_controls(ui: &mut Ui, payload: &mut String) -> Result<(), St
     };
     validate_preparation_shape(&mode)?;
     ui.label(format!("Preparation mode: {}", mode.mode_name()));
-    ui.label("Structural editing only. Complete the policy/context JSON; Engine validates the actual renderer.");
+    ui.label("Structural editing only. Engine validates the actual renderer.");
+    changed |= shader_context::show(ui, &mut mode)?;
     if dynamic_flags(&mode).is_some() {
         ui.strong("Dynamic states");
         for (bit, label) in DYNAMIC_STATE_FLAGS {

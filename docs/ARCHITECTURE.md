@@ -210,3 +210,6 @@ Rust authors versioned SO pipeline/renderer/feature and effect presets, typed sh
 
 ### Shader preparation visual authoring (SP1b.3d.2b)
 The pure application shader_recipe_edit helpers own mode templates and constrained flag/mask mutations. The presentation Build panel projects those controls onto the detached row JSON; no filesystem writes or Engine calls occur in the form. Apply/Save retain the existing ShaderRecipeStore port, structural checks, and optimistic revision guard. Engine is authoritative for actual renderer compatibility.
+
+### Visual renderer context (SP1b.3d.2c)
+Application shader_renderer_context owns typed detached context and bounded structural validation; presentation panels/build/shader_context projects controls and writes the detached JSON only after explicit interaction. Apply validates material layout; existing ShaderRecipeStore revision guard remains the only disk write path. Engine owns reflection and actual renderer semantics; reflected policy remains a separate JSON schema.
