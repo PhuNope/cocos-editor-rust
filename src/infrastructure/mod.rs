@@ -22,3 +22,5 @@ pub mod web_compiler;
 
 mod shader_artifacts;
 pub mod shader_compiler;
+
+mod shader_discovery;

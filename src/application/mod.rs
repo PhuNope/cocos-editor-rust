@@ -25,3 +25,5 @@ pub use selection::Selection;
 pub mod semantic_generation;
 
 pub mod shader_compilation;
+
+pub mod shader_discovery;

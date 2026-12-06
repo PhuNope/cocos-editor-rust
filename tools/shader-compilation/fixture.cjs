@@ -25,3 +25,10 @@ fs.writeFileSync(path.join(root,'sources',id),bytes);
 fs.writeFileSync(path.join(root,'sources',effectHash),effect);
 fs.writeFileSync(path.join(root,'request.json'),JSON.stringify(input));
 fs.writeFileSync(path.join(root,'host.json'),JSON.stringify({version:1,...options}));
+
+const uuid='60f7195c-ec2a-45eb-ba94-8955f60e81d0';
+const catalog={version:1,request:{...request,packages:request.packages.map(p=>({...p,variants:[]}))},
+    catalog:{version:1,effects:[{uuid,descriptor:input.effectDescriptor,requires:['ui'],defaults:{}}],
+        materials:[],retained:[{package:'dlc',id:'runtime',effectUuid:uuid,technique:0,defines:[{}]}]},
+    chunkCatalog:{version:1,chunks:[]}};
+fs.writeFileSync(path.join(root,'catalog.json'),JSON.stringify(catalog));

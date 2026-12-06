@@ -4,6 +4,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use crate::application::{build::BuildControl, semantic_generation::valid_fingerprint,
     shader_compilation::{ShaderCompilation, ShaderCompileInput, ShaderCompileSummary, ShaderCompiler, ShaderToolchainIdentity}};
+use crate::application::shader_discovery::{ShaderDiscoveryInput, ShaderDiscovery, ShaderDiscoveryService,
+    ShaderPreparationSelection, ShaderPreparationService, PreparedShaderBatch};
+use super::shader_discovery::{digest, validate_catalog, verify_discovery, verify_preparation};
 use super::{host_process::{RunDirectory, diagnostics, wait_controlled_checked},
     shader_artifacts::{MAX_JSON, expected_request, verify_shader_compilation}, web_compilation::read_plain};
 
@@ -94,6 +97,43 @@ impl NodeShaderCompiler {
         Ok(result)
     }
 }
+impl ShaderDiscoveryService for NodeShaderCompiler {
+    fn discover(&self, input: &ShaderDiscoveryInput, control: &BuildControl) -> Result<ShaderDiscovery, String> {
+        control.checkpoint()?;
+        let catalog = validate_catalog(&input.catalog_json,&input.source_store)?;
+        let run = RunDirectory::create()?;
+        if [&self.node,&self.cli].iter().any(|p| !p.is_absolute() || !p.is_file()) {
+            return Err("Configure trusted absolute shader discovery host paths".into());
+        }
+        let file = run.0.join("catalog.json");
+        fs::write(&file,&input.catalog_json).map_err(|e| e.to_string())?;
+        let output = run.0.join("discovery");
+        let summary = self.invoke(&run.0,"discover",&[&file,&input.source_store,&output],control)?;
+        verify_discovery(&output,&input.catalog_json,&catalog,summary,control)
+    }
+}
+impl ShaderPreparationService for NodeShaderCompiler {
+    fn prepare(&self, input: &ShaderDiscoveryInput, selection: &ShaderPreparationSelection,
+        control: &BuildControl) -> Result<PreparedShaderBatch,String> {
+        control.checkpoint()?;
+        let catalog = validate_catalog(&input.catalog_json,&input.source_store)?;
+        if selection.version != 1 || digest(&input.catalog_json) != selection.catalog_sha256
+            || !valid_fingerprint(&selection.discovery_fingerprint) || !valid_fingerprint(&selection.group_key) {
+            return Err("Stale or invalid shader preparation selection".into());
+        }
+        let selection_bytes = serde_json::to_vec(selection).map_err(|e| e.to_string())?;
+        if selection_bytes.len() as u64 > MAX_JSON { return Err("Shader selection size limit exceeded".into()); }
+        let run = RunDirectory::create()?;
+        let host = self.host_snapshot(&run.0)?;
+        let file = run.0.join("catalog.json");
+        let select = run.0.join("selection.json");
+        fs::write(&file,&input.catalog_json).map_err(|e| e.to_string())?;
+        fs::write(&select,selection_bytes).map_err(|e| e.to_string())?;
+        let output = run.0.join("prepared");
+        let summary = self.invoke(&run.0,"prepare",&[&file,&input.source_store,&output,&host,&select],control)?;
+        verify_preparation(&output,selection,&catalog,summary,control)
+    }
+}
 impl ShaderCompiler for NodeShaderCompiler {
     fn compile(&self, input: &ShaderCompileInput, control: &BuildControl) -> Result<ShaderCompilation, String> {
         control.checkpoint()?;
@@ -123,6 +163,53 @@ mod tests {
         fs::write(&cli, script).unwrap();
         fs::write(&host, b"{}").unwrap();
         NodeShaderCompiler::new(node, cli, host, timeout)
+    }
+
+    #[test]
+    #[ignore = "requires pinned Engine CLI and Vulkan host tools"]
+    fn actual_discovery_and_preparation() {
+        use crate::application::shader_discovery::ShaderPreparationMode;
+        let root = PathBuf::from(std::env::var_os("COCOS_SHADER_FIXTURE").unwrap());
+        let compiler = NodeShaderCompiler::from_host_environment().unwrap();
+        let input = ShaderDiscoveryInput { catalog_json: fs::read(root.join("catalog.json")).unwrap(),
+            source_store: root.join("sources") };
+        let control = BuildControl::default();
+        let discovery = compiler.discover(&input,&control).unwrap();
+        assert_eq!(discovery.summary.counts.unique_pass_variants,1);
+        let report: Value = serde_json::from_slice(&discovery.report_json).unwrap();
+        let selection = ShaderPreparationSelection { version:1, catalog_sha256:discovery.summary.catalog_sha256.clone(),
+            discovery_fingerprint:discovery.summary.discovery_fingerprint.clone(),
+            group_key:report["discovery"]["groups"][0]["key"].as_str().unwrap().to_owned(),
+            mode:ShaderPreparationMode::Reflected { policy:serde_json::json!({"id":"auto-compute"}) } };
+        let prepared = compiler.prepare(&input,&selection,&control).unwrap();
+        assert_eq!(prepared.summary.pipeline_count,1);
+        assert_eq!(prepared.sources.len(),2);
+        let request: Value = serde_json::from_slice(&prepared.request_json).unwrap();
+        assert_eq!(request["pipelineManifest"]["pipelines"][0]["pipeline"]["bindings"][0]["minBytes"],128);
+        let mut stale = selection.clone(); stale.catalog_sha256 = "b".repeat(64);
+        assert!(compiler.prepare(&input,&stale,&control).unwrap_err().contains("Stale"));
+        let cancelled = BuildControl::default(); assert!(cancelled.cancel());
+        assert!(compiler.discover(&input,&cancelled).is_err());
+        // Reconstitute a private snapshot only for verifier regression tests.
+        let run = RunDirectory::create().unwrap();
+        let sources = run.0.join("sources");
+        fs::create_dir(&sources).unwrap();
+        fs::write(run.0.join("request.json"),&prepared.request_json).unwrap();
+        fs::write(run.0.join("preparation.json"),&prepared.preparation_json).unwrap();
+        for (id, bytes) in &prepared.sources { fs::write(sources.join(id),bytes).unwrap(); }
+        let catalog = validate_catalog(&input.catalog_json,&input.source_store).unwrap();
+        let check = || verify_preparation(&run.0,&selection,&catalog,prepared.summary.clone(),&control);
+        assert!(check().is_ok());
+        let (id, bytes) = prepared.sources.iter().next().unwrap();
+        let mut corrupt = bytes.clone(); corrupt[0] ^= 1;
+        fs::write(sources.join(id),corrupt).unwrap();
+        assert!(check().unwrap_err().contains("SHA-256"));
+        fs::write(sources.join(id),bytes).unwrap();
+        fs::write(sources.join("extra"),b"unexpected").unwrap();
+        assert!(check().unwrap_err().contains("Unexpected"));
+        fs::remove_file(sources.join("extra")).unwrap();
+        fs::write(run.0.join("preparation.json"),b"{}").unwrap();
+        assert!(check().is_err());
     }
 
     #[test]
