@@ -30,6 +30,20 @@ impl CollisionMatrix {
         }
         Ok(Self{rows})
     }
+    /// An explicitly authored row, including a zero mask. Undefined and
+    /// out-of-range bit indices have no row; never shift an unchecked index.
+    pub fn row_mask(&self, bit: usize) -> Option<u32> {
+        self.rows.get(bit).copied().flatten()
+    }
+
+    /// Pair state for the authored matrix, not runtime contact evidence.
+    /// None means at least one row is undeclared (or index is invalid).
+    pub fn allows_pair(&self, a: usize, b: usize) -> Option<bool> {
+        let left = self.row_mask(a)?;
+        let right = self.row_mask(b)?;
+        Some(left & (1u32 << b) != 0 && right & (1u32 << a) != 0)
+    }
+
     /// Full replacement in Engine Settings. Undefined categories have a
     /// zero mask, rather than inheriting unrelated player override settings.
     pub fn engine_settings(&self)->Value{
@@ -87,6 +101,26 @@ mod tests{
             assert!(CollisionMatrix::parse(&invalid).is_err(),"{invalid}");
         }
     }
+    #[test]
+    fn visual_pair_state_preserves_undefined_zero_and_high_bit() {
+        let m = CollisionMatrix::parse(&json!({"0":-2147483647,"1":0,"31":1})).unwrap();
+        assert_eq!(m.row_mask(0), Some(2147483649));
+        assert_eq!(m.row_mask(1), Some(0));
+        assert_eq!(m.row_mask(2), None);
+        assert_eq!(m.row_mask(31), Some(1));
+        assert_eq!(m.row_mask(32), None);
+        assert_eq!(m.allows_pair(0, 0), Some(true));
+        assert_eq!(m.allows_pair(0, 31), Some(true));
+        assert_eq!(m.allows_pair(31, 0), Some(true));
+        assert_eq!(m.allows_pair(1, 31), Some(false));
+        assert_eq!(m.allows_pair(31, 31), Some(false));
+        assert_eq!(m.allows_pair(0, 2), None);
+        assert_eq!(m.allows_pair(2, 0), None);
+        assert_eq!(m.allows_pair(usize::MAX, 0), None);
+        assert_eq!(m.allows_pair(0, usize::MAX), None);
+        assert_eq!(m.engine_settings()["2"], 0);
+    }
+
     #[test]
     fn collider_inherits_body_group_only_when_default(){
         let m=CollisionMatrix::parse(&json!({"0":1,"31":0})).unwrap();

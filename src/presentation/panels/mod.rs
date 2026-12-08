@@ -14,3 +14,4 @@ pub mod settings;
 mod physics_gizmos;
 
 mod physics_edit;
+pub mod physics_matrix;

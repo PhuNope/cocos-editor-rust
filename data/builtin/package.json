@@ -2449,6 +2449,15 @@
       },
       {
         "path": "Project",
+        "label": "Physics Collision Matrix...",
+        "message": "open-panel",
+        "args": {
+          "panel": "physics-matrix"
+        },
+        "order": 1
+      },
+      {
+        "path": "Project",
         "label": "Build...",
         "message": "open-panel",
         "args": {
