@@ -190,11 +190,14 @@ mod input_tests {
             let input=RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(500.,500.))),
                 events,focused:true,..Default::default()};
             let ctx=&mut self.ctx;let edit=&mut self.edit;
-            let _=self.egui.run_ui(input,|ui|{
+            let mut output=self.egui.run_ui(input,|ui|{
                 let (_,response)=ui.allocate_exact_size(vec2(450.,450.),Sense::click_and_drag());
                 edit.input(ui,&response,ctx,&|p|origin+vec2(p.x as f32,-p.y as f32),
                     &|p|Vec2::new(f64::from(p.x-origin.x),f64::from(origin.y-p.y)));
             });
+            // This fixture has no painter/texture backend: explicitly discard
+            // texture uploads rather than dropping an unapplied TexturesDelta.
+            output.textures_delta.clear();
         }
         fn button(&mut self,p:Pos2,pressed:bool){
             self.frame(vec![Event::PointerMoved(p),Event::PointerButton{pos:p,button:PointerButton::Primary,pressed,modifiers:Modifiers::default()}]);
