@@ -56,3 +56,8 @@ function checkContract(map,manifest,fixtures){
 const mapping=read('data/export/cocos38-mapping.json');
 const fixtures=Object.fromEntries(["scene-2d.scene","Sprite.prefab","Label.prefab","Button.prefab","Layout.prefab"].map(name=>[name,read('tests/fixtures/cocos38/'+name)]));
 console.log(JSON.stringify(checkContract(mapping,read('data/builtin/package.json'),fixtures),null,2));
+
+// Source-audited custom Engine physics contract, separate from original Cocos fixtures.
+console.log(JSON.stringify(checkContract(read('data/export/physics2d-mapping.json'),read('data/builtin/package.json'),{
+    'physics.scene':read('tests/fixtures/physics/physics.scene')
+}),null,2));

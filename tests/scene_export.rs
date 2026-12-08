@@ -184,6 +184,14 @@ fn physics_web_export_verifies_package_and_preserves_previous_output() {
     assert_eq!(exported["physics"]["backend2D"],"cocos.box2d-v3-components");
     assert_eq!(exported["physics"]["box2DWasm"]["capacity"],48);
     assert!(report.warnings.iter().any(|w|w.contains("runtime not qualified")));
+    let mut unsupported=scene.clone();
+    let node=unsupported.create_node(unsupported.root,"Animated",None).unwrap();
+    add(&mut unsupported,node,"cc.RigidBody2D",[("type",Value::Enum(3))]);
+    let bad_input=BuildInput{scene:&unsupported,..input};
+    assert!(builder.build(&bad_input,&opts).unwrap_err().contains("Animated"));
+    assert_eq!(fs::read_to_string(out.join("physics-player-bootstrap.mjs")).unwrap(),bootstrap);
+    let input=BuildInput{project_name:"Physics".into(),scene:&scene,scene_url:None,design:(640.0,480.0),
+        interfaces:Default::default(),implementations:Default::default()};
     fs::write(package.join("cocos-box2d-wasm-host.mjs"),b"tampered").unwrap();
     assert!(builder.build(&input,&opts).is_err());
     assert_eq!(fs::read_to_string(out.join("physics-player-bootstrap.mjs")).unwrap(),bootstrap);
@@ -192,4 +200,26 @@ fn physics_web_export_verifies_package_and_preserves_previous_output() {
     assert!(!legacy.out_dir.join("physics").exists());
     assert!(!legacy.out_dir.join("physics-player-bootstrap.mjs").exists());
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn physics_component_fields_and_forward_body_reference_are_serialized() {
+    let mut scene=Scene::new("Physics");
+    let mover=scene.create_node(scene.root,"Mover",None).unwrap();
+    let anchor=scene.create_node(scene.root,"Anchor",None).unwrap();
+    add(&mut scene,mover,"cc.RigidBody2D",[("type",Value::Enum(2)),("linearVelocity",Value::Vec2(Vec2::new(0.5,-0.25)))]);
+    add(&mut scene,mover,"cc.CircleCollider2D",[("radius",Value::Float(8.0)),("density",Value::Float(2.0))]);
+    add(&mut scene,mover,"cc.BoxCollider2D",[("size",Value::Vec2(Vec2::new(12.0,24.0)))]);
+    add(&mut scene,mover,"cc.SpringJoint2D",[("connectedBody",Value::Node(Some(anchor))),("frequency",Value::Float(4.0)),("autoCalcDistance",Value::Bool(false))]);
+    add(&mut scene,anchor,"cc.RigidBody2D",[("type",Value::Enum(0))]);
+    let table=export_scene(&scene,"physics",&ProjectRegistry::default()).unwrap().table;
+    let joint=record(&table,"cc.SpringJoint2D");
+    let body=&table[index(&joint["connectedBody"])];
+    assert_eq!(body["__type__"],"cc.RigidBody2D");
+    assert_eq!(body["_type"],0);
+    assert_eq!(table[index(&body["node"])]["_name"],"Anchor");
+    assert_eq!(record(&table,"cc.BoxCollider2D")["_size"],json!({"__type__":"cc.Size","width":12.0,"height":24.0}));
+    assert_eq!(record(&table,"cc.CircleCollider2D")["_radius"],8.0);
+    scene.node_mut(anchor).unwrap().components.clear();
+    assert!(export_scene(&scene,"physics",&ProjectRegistry::default()).unwrap_err().message.contains("no cc.RigidBody2D"));
 }

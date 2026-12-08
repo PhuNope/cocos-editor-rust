@@ -179,6 +179,276 @@
     ],
     "components": [
       {
+        "id": "cc.RigidBody2D",
+        "category": "Physics2D",
+        "disallow_multiple": true,
+        "requires": [],
+        "properties": [
+          {
+            "name": "type",
+            "kind": "enum",
+            "default": 2,
+            "enum_list": [
+              {
+                "name": "Static",
+                "value": 0
+              },
+              {
+                "name": "Kinematic",
+                "value": 1
+              },
+              {
+                "name": "Dynamic",
+                "value": 2
+              },
+              {
+                "name": "Animated",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "name": "group",
+            "kind": "int",
+            "default": 1
+          },
+          {
+            "name": "enabledContactListener",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "bullet",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "awakeOnLoad",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "allowSleep",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "gravityScale",
+            "kind": "float",
+            "default": 1
+          },
+          {
+            "name": "linearDamping",
+            "kind": "float",
+            "default": 0,
+            "min": 0
+          },
+          {
+            "name": "angularDamping",
+            "kind": "float",
+            "default": 0,
+            "min": 0
+          },
+          {
+            "name": "linearVelocity",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "angularVelocity",
+            "kind": "float",
+            "default": 0
+          },
+          {
+            "name": "fixedRotation",
+            "kind": "bool",
+            "default": false
+          }
+        ]
+      },
+      {
+        "id": "cc.BoxCollider2D",
+        "category": "Physics2D/Colliders",
+        "disallow_multiple": false,
+        "requires": [],
+        "properties": [
+          {
+            "name": "tag",
+            "kind": "int",
+            "default": 0
+          },
+          {
+            "name": "group",
+            "kind": "int",
+            "default": 1
+          },
+          {
+            "name": "density",
+            "kind": "float",
+            "default": 1,
+            "min": 0
+          },
+          {
+            "name": "sensor",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "friction",
+            "kind": "float",
+            "default": 0.2,
+            "min": 0
+          },
+          {
+            "name": "restitution",
+            "kind": "float",
+            "default": 0,
+            "min": 0,
+            "max": 1
+          },
+          {
+            "name": "offset",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "size",
+            "kind": "vec2",
+            "default": [
+              1,
+              1
+            ],
+            "min": 0
+          }
+        ]
+      },
+      {
+        "id": "cc.CircleCollider2D",
+        "category": "Physics2D/Colliders",
+        "disallow_multiple": false,
+        "requires": [],
+        "properties": [
+          {
+            "name": "tag",
+            "kind": "int",
+            "default": 0
+          },
+          {
+            "name": "group",
+            "kind": "int",
+            "default": 1
+          },
+          {
+            "name": "density",
+            "kind": "float",
+            "default": 1,
+            "min": 0
+          },
+          {
+            "name": "sensor",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "friction",
+            "kind": "float",
+            "default": 0.2,
+            "min": 0
+          },
+          {
+            "name": "restitution",
+            "kind": "float",
+            "default": 0,
+            "min": 0,
+            "max": 1
+          },
+          {
+            "name": "offset",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "radius",
+            "kind": "float",
+            "default": 1,
+            "min": 0
+          }
+        ]
+      },
+      {
+        "id": "cc.SpringJoint2D",
+        "category": "Physics2D/Joints",
+        "disallow_multiple": false,
+        "requires": [
+          "cc.RigidBody2D"
+        ],
+        "properties": [
+          {
+            "name": "anchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedAnchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedBody",
+            "kind": "node",
+            "default": null,
+            "component_type": "cc.RigidBody2D"
+          },
+          {
+            "name": "collideConnected",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "frequency",
+            "kind": "float",
+            "default": 5,
+            "min": 0
+          },
+          {
+            "name": "dampingRatio",
+            "kind": "float",
+            "default": 0.7,
+            "min": 0
+          },
+          {
+            "name": "distance",
+            "kind": "float",
+            "default": 10,
+            "min": 0,
+            "visible_if": {
+              "property": "autoCalcDistance",
+              "equals": false
+            }
+          },
+          {
+            "name": "autoCalcDistance",
+            "kind": "bool",
+            "default": true
+          }
+        ]
+      },
+      {
         "id": "cc.UITransform",
         "category": "UI",
         "disallow_multiple": true,

@@ -13,6 +13,7 @@ use registry::{ExportResolver, FieldRule};
 use values::Encoder;
 
 const MAPPING: &str = include_str!("../../../data/export/cocos38-mapping.json");
+const PHYSICS_MAPPING: &str = include_str!("../../../data/export/physics2d-mapping.json");
 const GLOBALS: &str = include_str!("../../../data/export/cocos38-scene-globals.json");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -61,8 +62,12 @@ pub fn export_scene_with_policy(scene: &Scene, namespace: &str, resolver: &dyn E
 }
 
 fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, kind: AssetKind, links: LinkPolicy) -> Result<SceneExport, Diagnostic> {
-    let mapping: Mapping = serde_json::from_str(MAPPING).map_err(|e| error("mapping", e.to_string()))?;
-    if mapping.version != 1 { return Err(error("mapping", "unsupported mapping version")); }
+    let mut mapping: Mapping = serde_json::from_str(MAPPING).map_err(|e| error("mapping", e.to_string()))?;
+    let physics: Mapping = serde_json::from_str(PHYSICS_MAPPING).map_err(|e| error("physics mapping", e.to_string()))?;
+    if mapping.version != 1 || physics.version != 1 { return Err(error("mapping", "unsupported mapping version")); }
+    for (class, fields) in physics.components {
+        if mapping.components.insert(class, fields).is_some() { return Err(error("mapping", "duplicate built-in mapping")); }
+    }
     let graph = Graph::allocate(scene)?;
     let mut table = vec![Json::Null; graph.count];
     let mut warnings = Vec::new();

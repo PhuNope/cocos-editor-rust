@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "engineCommit": "85f1bedde4df12e7ff940a22435ef7bbba642368",
+  "format": "cocos-3.8-dynamic-object-table",
+  "components": {
+    "cc.RigidBody2D": {
+      "type": {
+        "target": "_type",
+        "kind": "enum"
+      },
+      "group": {
+        "target": "_group",
+        "kind": "int"
+      },
+      "enabledContactListener": {
+        "target": "enabledContactListener",
+        "kind": "bool"
+      },
+      "bullet": {
+        "target": "bullet",
+        "kind": "bool"
+      },
+      "awakeOnLoad": {
+        "target": "awakeOnLoad",
+        "kind": "bool"
+      },
+      "allowSleep": {
+        "target": "_allowSleep",
+        "kind": "bool"
+      },
+      "gravityScale": {
+        "target": "_gravityScale",
+        "kind": "float"
+      },
+      "linearDamping": {
+        "target": "_linearDamping",
+        "kind": "float"
+      },
+      "angularDamping": {
+        "target": "_angularDamping",
+        "kind": "float"
+      },
+      "linearVelocity": {
+        "target": "_linearVelocity",
+        "kind": "vec2"
+      },
+      "angularVelocity": {
+        "target": "_angularVelocity",
+        "kind": "float"
+      },
+      "fixedRotation": {
+        "target": "_fixedRotation",
+        "kind": "bool"
+      }
+    },
+    "cc.BoxCollider2D": {
+      "tag": {
+        "target": "tag",
+        "kind": "int"
+      },
+      "group": {
+        "target": "_group",
+        "kind": "int"
+      },
+      "density": {
+        "target": "_density",
+        "kind": "float"
+      },
+      "sensor": {
+        "target": "_sensor",
+        "kind": "bool"
+      },
+      "friction": {
+        "target": "_friction",
+        "kind": "float"
+      },
+      "restitution": {
+        "target": "_restitution",
+        "kind": "float"
+      },
+      "offset": {
+        "target": "_offset",
+        "kind": "vec2"
+      },
+      "size": {
+        "target": "_size",
+        "kind": "size"
+      }
+    },
+    "cc.CircleCollider2D": {
+      "tag": {
+        "target": "tag",
+        "kind": "int"
+      },
+      "group": {
+        "target": "_group",
+        "kind": "int"
+      },
+      "density": {
+        "target": "_density",
+        "kind": "float"
+      },
+      "sensor": {
+        "target": "_sensor",
+        "kind": "bool"
+      },
+      "friction": {
+        "target": "_friction",
+        "kind": "float"
+      },
+      "restitution": {
+        "target": "_restitution",
+        "kind": "float"
+      },
+      "offset": {
+        "target": "_offset",
+        "kind": "vec2"
+      },
+      "radius": {
+        "target": "_radius",
+        "kind": "float"
+      }
+    },
+    "cc.SpringJoint2D": {
+      "anchor": {
+        "target": "anchor",
+        "kind": "vec2"
+      },
+      "connectedAnchor": {
+        "target": "connectedAnchor",
+        "kind": "vec2"
+      },
+      "connectedBody": {
+        "target": "connectedBody",
+        "kind": "component-ref",
+        "component": "cc.RigidBody2D"
+      },
+      "collideConnected": {
+        "target": "collideConnected",
+        "kind": "bool"
+      },
+      "frequency": {
+        "target": "_frequency",
+        "kind": "float"
+      },
+      "dampingRatio": {
+        "target": "_dampingRatio",
+        "kind": "float"
+      },
+      "distance": {
+        "target": "_distance",
+        "kind": "float"
+      },
+      "autoCalcDistance": {
+        "target": "_autoCalcDistance",
+        "kind": "bool"
+      }
+    }
+  }
+}

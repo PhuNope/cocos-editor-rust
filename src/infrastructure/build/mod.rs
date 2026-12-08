@@ -5,6 +5,7 @@
 pub mod ts_transform;
 mod output;
 mod physics_web;
+mod physics_capability;
 pub mod web_modules;
 pub mod shader_artifacts;
 
@@ -325,6 +326,14 @@ impl FsBuilder {
         // Validate before generating artifacts. The published output stays untouched.
         let physics = physics_web::PhysicsWebExport::prepare(&self.paths.root, opts, control)?;
         let native = prepare_native(&self.paths,input,&files,opts)?;
+        if physics.is_some() {
+            if let Some(scene) = &native.scene {
+                physics_capability::validate_box2d_web(scene, "Native scene")?;
+            }
+            for (path, prefab) in &native.prefabs {
+                physics_capability::validate_box2d_web(prefab, &format!("Native prefab {}", path.display()))?;
+            }
+        }
         control.advance(BuildStage::SemanticPreflight)?;
         let semantic = if opts.semantic_preflight {
             let generator = generator.ok_or("Semantic preflight: no generator configured")?;
