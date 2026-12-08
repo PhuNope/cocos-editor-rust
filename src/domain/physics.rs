@@ -12,6 +12,9 @@ pub struct PhysicsBackendDescriptor {
     pub supported: &'static [&'static str],
     pub unsupported: &'static [&'static str],
     pub validate_fields: fn(&Value) -> Result<(),String>,
+    pub persistent_joints: &'static [&'static str],
+    pub validate_endpoints: fn(&Value,Option<&Value>,bool) -> Result<(),String>,
+    pub validate_projected_collider: fn(&Value,[f64;2]) -> Result<(),String>,
 }
 impl PhysicsBackendDescriptor {
     pub fn support(&self, component: &str) -> Support {
@@ -35,6 +38,9 @@ pub static BOX2D_WEB: PhysicsBackendDescriptor = PhysicsBackendDescriptor {
         "cc.WheelJoint2D","cc.RelativeJoint2D","cc.MouseJoint2D"],
     unsupported:&["cc.PolygonCollider2D"],
     validate_fields:validate_box2d_fields,
+    persistent_joints:&PERSISTENT_JOINTS,
+    validate_endpoints:validate_box2d_endpoints,
+    validate_projected_collider:validate_box2d_projection,
 };
 fn validate_box2d_fields(record: &Value) -> Result<(),String> {
     match class(record) {
@@ -157,3 +163,83 @@ fn validate_joint_fields(record: &Value) -> Result<(),String> {
     }
 }
 
+
+/// Resolvers own object identity and reference lookup; the backend owns
+/// restrictions on endpoint kinds. None is an implicit static world origin.
+fn validate_box2d_endpoints(a:&Value,b:Option<&Value>,same_body:bool)->Result<(),String>{
+    if same_body {return Err("connectedBody cannot reference its own body".into());}
+    let a=body_type(a)?;
+    let b=b.map(body_type).transpose()?.unwrap_or(0);
+    if a!=2 && b!=2 {return Err("joint requires at least one Dynamic RigidBody2D".into());}
+    Ok(())
+}
+
+/// Compose only known planar transforms using the same column lengths as
+/// Engine Mat4.toSRT. Callers decide whether the authored parent is known.
+pub fn planar_scale(transforms:&[(crate::domain::Vec3,crate::domain::Vec3)])->Option<[f64;2]> {
+    use crate::domain::{Affine2,Vec2};
+    let mut matrix=Affine2::IDENTITY;
+    for (rotation,scale) in transforms {
+        if rotation.x!=0.0 || rotation.y!=0.0 || !rotation.z.is_finite()
+            || !scale.x.is_finite() || !scale.y.is_finite() {return None;}
+        matrix=matrix.mul(&Affine2::from_trs(Vec2::new(0.0,0.0),rotation.z,Vec2::new(scale.x,scale.y)));
+    }
+    Some([matrix.a.hypot(matrix.b),matrix.c.hypot(matrix.d)])
+}
+
+/// Host rounds meters to float32 before range checks. Use projected
+/// half-extents and absolute scale for offset, as the component adapter does.
+fn validate_box2d_projection(record:&Value,scale:[f64;2])->Result<(),String>{
+    let circle=match class(record) {
+        "cc.CircleCollider2D"=>true,
+        "cc.BoxCollider2D"=>false,
+        _=>return Ok(()),
+    };
+    let [sx,sy]=scale.map(f64::abs);
+    if !sx.is_finite()||!sy.is_finite()||sx<=0.0||sy<=0.0 {
+        return Err("worldScale: collider requires positive finite absolute X/Y scale".into());
+    }
+    let read=|key:&str,axis:&str,default:f64| {
+        record.get(key).and_then(|v|v.get(axis)).and_then(Value::as_f64).unwrap_or(default)
+    };
+    let (x,y)=if circle {
+        let radius=record["_radius"].as_f64().unwrap_or(1.0)*sx;
+        (radius,radius)
+    }else{(read("_size","width",1.0)*sx/2.0,read("_size","height",1.0)*sy/2.0)};
+    let center=[read("_offset","x",0.0)*sx,read("_offset","y",0.0)*sy];
+    for (i,extent) in [x,y].into_iter().enumerate(){
+        let half=(extent/PTM) as f32;
+        let offset=(center[i]/PTM) as f32;
+        if !(0.01_f32..=100.0).contains(&half) {
+            return Err(format!("projected half extent {}: expected 0.01..100 meters",["X","Y"][i]));
+        }
+        if !offset.is_finite() || offset.abs()+half>100.0 {
+            return Err(format!("projected offset + extent {}: exceeds 100 meters",["X","Y"][i]));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use crate::domain::Vec3;
+    use serde_json::json;
+    #[test]
+    fn nested_planar_scale_uses_matrix_columns_not_componentwise_products(){
+        let s=planar_scale(&[(Vec3::ZERO,Vec3::new(2.,3.,1.)),
+            (Vec3::new(0.,0.,90.),Vec3::new(-4.,5.,1.))]).unwrap();
+        assert!((s[0]-12.).abs()<1e-9);
+        assert!((s[1]-10.).abs()<1e-9);
+        assert!(planar_scale(&[(Vec3::new(30.,0.,0.),Vec3::ONE)]).is_none());
+    }
+    #[test]
+    fn projected_extent_offset_and_mirror_follow_host_units(){
+        let c=json!({"__type__":"cc.CircleCollider2D","_radius":0.16,"_offset":{"x":0,"y":0}});
+        assert!(validate_box2d_projection(&c,[-2.,5.]).is_ok());
+        assert!(validate_box2d_projection(&c,[1.,5.]).unwrap_err().contains("half extent"));
+        assert!(validate_box2d_projection(&c,[2.,0.]).unwrap_err().contains("worldScale"));
+        let b=json!({"__type__":"cc.BoxCollider2D","_size":{"width":64,"height":64},"_offset":{"x":3200,"y":0}});
+        assert!(validate_box2d_projection(&b,[1.,1.]).unwrap_err().contains("offset + extent"));
+    }
+}

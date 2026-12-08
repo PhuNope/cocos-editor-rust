@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use crate::infrastructure::scene_export::SceneExport;
 
-use crate::domain::physics::{BOX2D_WEB, PERSISTENT_JOINTS, class, body_type};
+use crate::domain::{Vec3};
+use crate::domain::physics::{BOX2D_WEB, class, planar_scale};
 
 fn owner(record: &Value) -> Option<u64> { record["node"]["__id__"].as_u64() }
 
@@ -26,29 +27,55 @@ impl<'a> BodyIndex<'a> {
     fn validate_joint(&self, record: &Value) -> Result<(),String> {
         let local=owner(record).and_then(|node|self.by_node.get(&node))
             .filter(|indices|indices.len()==1).ok_or("requires exactly one local RigidBody2D")?[0];
-        let a=body_type(&self.table[local])?;
-        let b=match record.get("connectedBody") {
-            None | Some(Value::Null) => 0, // implicit static world origin
+        let a=&self.table[local];
+        let mut same=false;
+        let connected=match record.get("connectedBody") {
+            None | Some(Value::Null) => None,
             Some(value) => {
                 let target=value["__id__"].as_u64().and_then(|id|usize::try_from(id).ok())
                     .ok_or("connectedBody: invalid component reference")?;
-                if target==local {return Err("connectedBody cannot reference its own body".into());}
-                let body=self.table.get(target).filter(|r|class(r)=="cc.RigidBody2D")
-                    .ok_or("connectedBody: expected RigidBody2D component reference")?;
-                body_type(body)?
+                same=target==local;
+                Some(self.table.get(target).filter(|r|class(r)=="cc.RigidBody2D")
+                    .ok_or("connectedBody: expected RigidBody2D component reference")?)
             }
         };
-        if a!=2 && b!=2 {return Err("joint requires at least one Dynamic RigidBody2D".into());}
-        Ok(())
+        (BOX2D_WEB.validate_endpoints)(a,connected,same)
+
     }
+}
+/// A prefab's final world transform depends on its eventual parent.
+/// Only project actual standalone Scene hierarchy; skip incomplete/3D
+/// chains and let the Engine runtime enforce its final world geometry.
+fn scene_scale(table:&[Value],record:&Value)->Option<[f64;2]>{
+    if table.first().map(class)!=Some("cc.SceneAsset"){return None;}
+    let mut id=usize::try_from(owner(record)?).ok()?;
+    let mut chain=Vec::new();
+    let read=|v:&Value|Some(Vec3::new(v["x"].as_f64()?,v["y"].as_f64()?,v["z"].as_f64()?));
+    for _ in 0..table.len() {
+        let node=table.get(id)?;
+        if class(node)=="cc.Scene" {
+            chain.reverse();
+            return planar_scale(&chain);
+        }
+        if class(node)!="cc.Node"{return None;}
+        chain.push((read(&node["_euler"])?,read(&node["_lscale"])?));
+        id=usize::try_from(node["_parent"]["__id__"].as_u64()?).ok()?;
+    }
+    None // malformed cycle
 }
 pub(super) fn validate_box2d_web(asset: &SceneExport, label: &str) -> Result<(), String> {
     let bodies=BodyIndex::new(&asset.table);
     for (index,record) in asset.table.iter().enumerate() {
         let kind=class(record);
         let result=(|| {
-            if PERSISTENT_JOINTS.contains(&kind) { bodies.validate_joint(record)?; }
-            BOX2D_WEB.validate(record)
+            if BOX2D_WEB.persistent_joints.contains(&kind) { bodies.validate_joint(record)?; }
+            BOX2D_WEB.validate(record)?;
+            if matches!(kind,"cc.BoxCollider2D"|"cc.CircleCollider2D") {
+                if let Some(scale)=scene_scale(&asset.table,record) {
+                    (BOX2D_WEB.validate_projected_collider)(record,scale)?;
+                }
+            }
+            Ok::<(),String>(())
         })();
         result.map_err(|err|format!("{label}: component[{index}] {kind}: {err}"))?;
     }
@@ -151,5 +178,21 @@ mod tests {
             let a=asset(vec![joint,json!({"__type__":"cc.RigidBody2D","node":{"__id__":3}})]);
             assert!(validate_box2d_web(&a,"Scene").unwrap_err().contains(field),"{field}");
         }
+    }
+
+    #[test]
+    fn current_scene_projection_checks_parent_scale_but_prefab_parent_is_unknown(){
+        let mut a=asset(vec![
+            json!({"__type__":"cc.SceneAsset"}),
+            json!({"__type__":"cc.Scene"}),
+            json!({"__type__":"cc.Node","_parent":{"__id__":1},"_euler":{"x":0,"y":0,"z":0},"_lscale":{"x":2,"y":1,"z":1}}),
+            json!({"__type__":"cc.Node","_parent":{"__id__":2},"_euler":{"x":0,"y":0,"z":0},"_lscale":{"x":1,"y":1,"z":1}}),
+            json!({"__type__":"cc.CircleCollider2D","node":{"__id__":3},"_radius":0.16})
+        ]);
+        assert!(validate_box2d_web(&a,"Scene").is_ok());
+        a.table[2]["_lscale"]["x"]=json!(1);
+        assert!(validate_box2d_web(&a,"Scene").unwrap_err().contains("projected half extent"));
+        a.table[0]["__type__"]=json!("cc.Prefab");
+        assert!(validate_box2d_web(&a,"Prefab").is_ok());
     }
 }
