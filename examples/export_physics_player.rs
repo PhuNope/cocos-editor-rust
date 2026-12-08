@@ -30,8 +30,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "expectedManifestSha256": digest, "capacity": 48, "solverSubsteps": 4, "timeoutMs": 30000
     }))?)?;
     let mut scene = Scene::new("PhysicsPlayerExport");
-    let anchor = scene.create_node(scene.root,"Anchor",None)?;
-    let mover = scene.create_node(scene.root,"Mover",None)?;
+    let anchor = scene.create_node(scene.root,"Anchor",None).map_err(|e| e.to_string())?;
+    let mover = scene.create_node(scene.root,"Mover",None).map_err(|e| e.to_string())?;
     scene.node_mut(mover).ok_or("Missing mover")?.position=Vec3::new(64.0,0.0,0.0);
     fn add(scene:&mut Scene,node:NodeId,kind:&str,props:impl IntoIterator<Item=(&'static str,Value)>) {
         let id=ComponentId(scene.alloc_id());
@@ -40,6 +40,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     add(&mut scene,anchor,"cc.RigidBody2D",[("type",Value::Enum(0))]);
+    add(&mut scene,anchor,"cc.BoxCollider2D",[("size",Value::Vec2(Vec2::new(12.0,24.0))),
+        ("density",Value::Float(1.5)),("friction",Value::Float(0.3)),("restitution",Value::Float(0.2))]);
     add(&mut scene,mover,"cc.RigidBody2D",[("type",Value::Enum(2)),("gravityScale",Value::Float(0.0)),
         ("linearDamping",Value::Float(0.25)),("linearVelocity",Value::Vec2(Vec2::new(0.5,-0.25))),("enabledContactListener",Value::Bool(true))]);
     add(&mut scene,mover,"cc.CircleCollider2D",[("radius",Value::Float(8.0)),("density",Value::Float(2.0)),
@@ -53,7 +55,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }, &BuildOptions { native_scene: true, ..Default::default() })?;
     if !report.out_dir.join("physics-player-bootstrap.mjs").is_file()
         || !report.out_dir.join("physics-settings.json").is_file()
-        || !report.out_dir.join("physics/manifest.json").is_file() {
+        || !report.out_dir.join("physics/manifest.json").is_file()
+        || !report.out_dir.join("scenes/current.cocos.scene").is_file() {
         return Err("Incomplete physics player export".into());
     }
     println!("{}", report.out_dir.display());
