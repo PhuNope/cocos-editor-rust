@@ -183,7 +183,7 @@ impl Panel for ScenePanel {
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         let pal = theme::palette(ui);
-        if let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameSelection) {
+        if !self.physics_edit.dragging() && let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameSelection) {
             env.ctx.ui_requests.remove(i);
             self.frame_selection(env, rect);
         }
@@ -337,10 +337,10 @@ impl ScenePanel {
                 }
             });
             ui.separator();
-            if ui.button("Frame").on_hover_text("Frame selected (Alt+Shift+F)").clicked() {
+            if ui.add_enabled(!self.physics_edit.dragging(),egui::Button::new("Frame")).on_hover_text("Frame selected (Alt+Shift+F)").clicked() {
                 env.ctx.ui_requests.push(UiRequest::FrameSelection);
             }
-            if ui.button("1:1").on_hover_text("Reset zoom").clicked() {
+            if ui.add_enabled(!self.physics_edit.dragging(),egui::Button::new("1:1")).on_hover_text("Reset zoom").clicked() {
                 self.zoom = 1.0;
             }
             if ui.selectable_label(self.bookmarks_open, "Bookmarks").on_hover_text("Save or restore named project camera views").clicked() {
@@ -349,7 +349,7 @@ impl ScenePanel {
             }
         });
         if self.bookmarks_open {
-            ui.add_enabled_ui(self.drag.is_none() && self.box_select.is_none(), |ui| {
+            ui.add_enabled_ui(self.drag.is_none() && self.box_select.is_none() && !self.physics_edit.dragging(), |ui| {
                 self.bookmark_panel(ui, env);
             });
         }
