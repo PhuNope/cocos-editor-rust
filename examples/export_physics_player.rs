@@ -54,6 +54,26 @@ fn joint_prefab() -> Result<PrefabAsset, String> {
     Ok(PrefabAsset{kind:"prefab".into(),root,nodes})
 }
 
+// Two overlapping pairs, separated spatially. Only the inherited high-bit
+// category is allowed to contact group 2; explicit group 4 overrides it.
+fn collision_prefab() -> Result<PrefabAsset,String> {
+    let mut scene=Scene::new("CollisionPairs");
+    let root=scene.root;
+    for (name,x,override_group) in [("Allowed",0.0,1),("Blocked",256.0,4)] {
+        let anchor=scene.create_node(root,&format!("{name}Anchor"),None).map_err(|e|e.to_string())?;
+        let mover=scene.create_node(root,&format!("{name}Mover"),None).map_err(|e|e.to_string())?;
+        scene.node_mut(anchor).ok_or("Missing anchor")?.position=Vec3::new(x,0.0,0.0);
+        scene.node_mut(mover).ok_or("Missing mover")?.position=Vec3::new(x+12.0,0.0,0.0);
+        add(&mut scene,anchor,"cc.RigidBody2D",[("type",Value::Enum(0)),("group",Value::Int(2)),("enabledContactListener",Value::Bool(true))]);
+        add(&mut scene,anchor,"cc.CircleCollider2D",[("radius",Value::Float(8.0))]);
+        add(&mut scene,mover,"cc.RigidBody2D",[("type",Value::Enum(2)),("group",Value::Int(-2147483648)),
+            ("gravityScale",Value::Float(0.0)),("enabledContactListener",Value::Bool(true))]);
+        add(&mut scene,mover,"cc.CircleCollider2D",[("radius",Value::Float(8.0)),("group",Value::Int(override_group))]);
+    }
+    let (root,nodes)=scene.prefab_parts();
+    Ok(PrefabAsset{kind:"prefab".into(),root,nodes})
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 3 {
@@ -75,7 +95,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         fs::copy(entry.path(), input_package.join(entry.file_name()))?;
     }
     fs::write(root.join("settings/physics-web.json"), serde_json::to_vec_pretty(&json!({
-        "expectedManifestSha256": digest, "capacity": 48, "solverSubsteps": 4, "timeoutMs": 30000
+        "expectedManifestSha256": digest, "capacity": 48, "solverSubsteps": 4, "timeoutMs": 30000,
+        "collisionMatrix":{"0":1,"1":-2147483648i64,"2":0,"31":2}
     }))?)?;
     let mut scene = Scene::new("PhysicsPlayerExport");
     let anchor = scene.create_node(scene.root,"Anchor",None).map_err(|e| e.to_string())?;
@@ -91,6 +112,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     add(&mut scene,mover,"cc.SpringJoint2D",[("connectedBody",Value::Node(Some(anchor))),("autoCalcDistance",Value::Bool(false)),
         ("distance",Value::Float(64.0)),("frequency",Value::Float(4.0)),("dampingRatio",Value::Float(0.6))]);
     fs::write(root.join("assets/AllJoints.prefab"),joint_prefab()?.to_json())?;
+    fs::write(root.join("assets/CollisionPairs.prefab"),collision_prefab()?.to_json())?;
     let builder = FsBuilder { paths: ProjectPaths { root } };
     let report = builder.build(&BuildInput {
         project_name: "PhysicsPlayerExport".into(), scene: &scene, scene_url: None,
@@ -100,7 +122,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         || !report.out_dir.join("physics-settings.json").is_file()
         || !report.out_dir.join("physics/manifest.json").is_file()
         || !report.out_dir.join("scenes/current.cocos.scene").is_file()
-        || !report.out_dir.join("native-prefabs/AllJoints.prefab").is_file() {
+        || !report.out_dir.join("native-prefabs/AllJoints.prefab").is_file()
+        || !report.out_dir.join("native-prefabs/CollisionPairs.prefab").is_file() {
         return Err("Incomplete physics player export".into());
     }
     println!("{}", report.out_dir.display());
