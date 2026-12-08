@@ -248,3 +248,6 @@ mod collision;
 pub use collision::{CollisionMatrix,ConfiguredPhysicsBackend};
 
 pub mod gizmos;
+
+mod group_names;
+pub use group_names::{CollisionGroupNames, collision_group_bit};

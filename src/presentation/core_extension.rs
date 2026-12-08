@@ -46,6 +46,8 @@ impl EditorExtension for CoreExtension {
         h.register_panel("project-settings", "Project Settings", DockHint::Float, Rc::new(|| Box::new(SettingsPanel::new("project-settings", loader::default_profile()))));
         h.register_panel("physics-matrix", "Physics Collision Matrix", DockHint::Float,
             Rc::new(|| Box::new(crate::presentation::panels::physics_matrix::PhysicsMatrixPanel::default())));
+        h.register_panel("physics-group-names", "Physics Group Names", DockHint::Float,
+            Rc::new(|| Box::new(crate::presentation::panels::physics_group_names::PhysicsGroupNamesPanel::default())));
         h.register_panel("game", "Game", DockHint::Center, Rc::new(|| Box::new(GamePanel::default())));
         h.register_panel("build", "Build", DockHint::Float, Rc::new(|| Box::new(BuildPanel::default())));
         h.register_panel("shortcuts", "Shortcuts", DockHint::Float, Rc::new(|| Box::new(ShortcutsPanel::default())));

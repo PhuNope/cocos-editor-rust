@@ -2,7 +2,7 @@
 //! IO is performed only through application use cases on user actions.
 use egui::{RichText, Ui};
 
-use crate::domain::physics::CollisionMatrix;
+use crate::domain::physics::{CollisionMatrix, CollisionGroupNames};
 use crate::application::ports::CollisionMatrixDocument;
 use crate::extension::api::{Panel, PanelEnv};
 
@@ -52,7 +52,7 @@ impl Panel for PhysicsMatrixPanel {
             ui.label("No explicit collision matrix. The external player's matrix is preserved.");
             return;
         };
-        self.matrix_ui(ui, matrix);
+        self.matrix_ui(ui, matrix, &env.ctx.profile.project.physics_group_names);
         ui.separator();
         ui.label("Source: settings/physics-web.json (refreshed by project polling).");
         ui.label("An undeclared row exports a zero mask but fails preflight if an authored component uses that category.");
@@ -75,7 +75,7 @@ impl PhysicsMatrixPanel {
         ui.label(RichText::new("Draft — not saved. Apply changes project settings, not scene history.").strong());
         if let Some(status) = &self.status { ui.label(status); }
         if let Some(matrix) = &mut document.matrix {
-            self.matrix_ui(ui, matrix);
+            self.matrix_ui(ui, matrix, &env.ctx.profile.project.physics_group_names);
             let (a, b) = self.selected;
             let pair = matrix.allows_pair(a, b);
             ui.horizontal_wrapped(|ui| {
@@ -128,7 +128,7 @@ impl PhysicsMatrixPanel {
         self.draft = Some(document);
     }
 
-    fn matrix_ui(&mut self, ui: &mut Ui, matrix: &CollisionMatrix) {
+    fn matrix_ui(&mut self, ui: &mut Ui, matrix: &CollisionMatrix, names: &CollisionGroupNames) {
         let count = (0..32).filter(|&bit| matrix.row_mask(bit).is_some()).count();
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("{count}/32 explicit groups"));
@@ -148,20 +148,20 @@ impl PhysicsMatrixPanel {
         ui.label("+ Allowed   - Blocked   ? Undeclared");
         let (a, b) = self.selected;
         ui.label(RichText::new(format!("Selected pair: bit {a} / bit {b} — {}", pair_label(matrix.allows_pair(a, b)))).strong());
-        describe_group(ui, matrix, a);
+        describe_group(ui, matrix, names, a);
         if a != b {
-            describe_group(ui, matrix, b);
+            describe_group(ui, matrix, names, b);
         }
 
         egui::ScrollArea::both().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| {
             egui::Grid::new("physics-collision-matrix-grid").spacing([4.0, 3.0]).show(ui, |ui| {
                 ui.label("Bit");
                 for &b in &groups {
-                    ui.label(RichText::new(format!("{b:02}")).monospace());
+                    ui.label(RichText::new(format!("{b:02}")).monospace()).on_hover_text(names.label(b));
                 }
                 ui.end_row();
                 for &a in &groups {
-                    ui.label(RichText::new(format!("{a:02}")).monospace());
+                    ui.label(RichText::new(format!("{a:02}")).monospace()).on_hover_text(names.label(a));
                     for &b in &groups {
                         let state = matrix.allows_pair(a, b);
                         let symbol = match state {
@@ -171,7 +171,7 @@ impl PhysicsMatrixPanel {
                         };
                         let selected = self.selected == (a, b) || self.selected == (b, a);
                         let response = ui.selectable_label(selected, RichText::new(symbol).monospace())
-                            .on_hover_text(format!("Bit {a} / bit {b}: {}", pair_label(state)));
+                            .on_hover_text(format!("{} [bit {a}] / {} [bit {b}]: {}", names.label(a), names.label(b), pair_label(state)));
                         #[cfg(test)]
                         self.hitboxes.insert(format!("pair:{a}:{b}"), response.rect);
                         if response.clicked() {
@@ -193,14 +193,14 @@ fn pair_label(state: Option<bool>) -> &'static str {
     }
 }
 
-fn describe_group(ui: &mut Ui, matrix: &CollisionMatrix, bit: usize) {
+fn describe_group(ui: &mut Ui, matrix: &CollisionMatrix, names: &CollisionGroupNames, bit: usize) {
     // All indices originate from the fixed 0..32 domain above.
     let category = 1u32 << bit;
     let mask = match matrix.row_mask(bit) {
         Some(mask) => format!("0x{mask:08X} ({mask})"),
         None => "undeclared (exports zero)".to_owned(),
     };
-    ui.label(format!("Bit {bit}: category {category} (signed {}), mask {mask}", category as i32));
+    ui.label(format!("{} [bit {bit}]: category {category} (signed {}), mask {mask}", names.label(bit), category as i32));
 }
 
 #[cfg(test)]

@@ -2458,6 +2458,15 @@
       },
       {
         "path": "Project",
+        "label": "Physics Group Names...",
+        "message": "open-panel",
+        "args": {
+          "panel": "physics-group-names"
+        },
+        "order": 2
+      },
+      {
+        "path": "Project",
         "label": "Build...",
         "message": "open-panel",
         "args": {

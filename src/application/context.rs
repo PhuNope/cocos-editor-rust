@@ -2396,6 +2396,21 @@ impl EditorContext {
         Ok(())
     }
 
+    /// Labels are project metadata. Persist before publishing, and never
+    /// change the collision matrix, scene history, or runtime category IDs.
+    pub fn edit_physics_group_name(&mut self, bit: usize, name: Option<&str>) -> Result<(), String> {
+        if self.build_busy() || self.packages_busy() || self.playing {
+            return Err("Stop play mode and wait for active build/package operations".into());
+        }
+        let mut project = self.profile.project.clone();
+        project.physics_group_names.rename(bit, name)?;
+        if project.physics_group_names == self.profile.project.physics_group_names { return Ok(()); }
+        let value = serde_json::to_value(&project).map_err(|e| e.to_string())?;
+        self.settings.as_ref().ok_or("No project settings store")?.save(SettingsScope::Project, &value)?;
+        self.profile.project = project;
+        Ok(())
+    }
+
     /// Save only the portable shader input selection, not the active game
     /// build flags or machine-local toolchain. Persist before changing state.
     pub fn save_shader_build_profile(&mut self) -> Result<(), String> {

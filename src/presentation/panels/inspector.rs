@@ -502,6 +502,10 @@ impl InspectorPanel {
             }
         }
         state.show_body_unindented(ui, |ui| {
+            if let Some(label) = crate::application::physics_inspection::authored_group_label(
+                &env.ctx.profile.project.physics_group_names, comp, schema.as_ref()) {
+                ui.label(RichText::new(label).small());
+            }
             let editors = env.reg.editors_for(&comp.type_id).to_vec();
             let (edits, posts, writes) = {
                 let ctx_ref: &EditorContext = env.ctx;

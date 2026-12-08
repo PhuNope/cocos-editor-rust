@@ -94,6 +94,22 @@ pub fn collision_warning(matrix:&CollisionMatrix,scene:&Scene,node:NodeId,
     matrix.validate_collider(&record,body.as_ref()).err()
 }
 
+/// Label the authored group, not the effective runtime category. Default
+/// collider group retains its existing inherit-from-body semantics.
+pub fn authored_group_label(names: &crate::domain::physics::CollisionGroupNames,
+    component: &Component, schema: Option<&ComponentSchema>) -> Option<String> {
+    let collider = matches!(component.type_id.as_str(), "cc.BoxCollider2D" | "cc.CircleCollider2D");
+    if !collider && component.type_id != "cc.RigidBody2D" { return None; }
+    let record = serialized_fields(component, schema)?;
+    let category = match record.get("_group") {
+        None => 1,
+        Some(value) => value.as_i64()?,
+    };
+    let bit = crate::domain::physics::collision_group_bit(category)?;
+    let inheritance = if collider && bit == 0 { " (inherits body group when attached)" } else { "" };
+    Some(format!("Authored group: {} [bit {bit}]{inheritance}", names.label(bit)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,6 +118,21 @@ mod tests {
     fn component(kind:&str, props:impl IntoIterator<Item=(&'static str,Value)>)->Component {
         Component{id:ComponentId(1),type_id:kind.into(),enabled:true,props:props.into_iter().map(|(k,v)|(k.into(),v)).collect()}
     }
+    #[test]
+    fn group_labels_are_authored_only_and_do_not_rewrite_categories() {
+        let mut names = crate::domain::physics::CollisionGroupNames::default();
+        names.rename(31, Some("Enemy")).unwrap();
+        for value in [-2147483648i64, 2147483648] {
+            let body = component("cc.RigidBody2D", [("group", Value::Int(value))]);
+            assert_eq!(authored_group_label(&names, &body, None).as_deref(), Some("Authored group: Enemy [bit 31]"));
+            assert_eq!(serialized_fields(&body, None).unwrap()["_group"], json!(value));
+        }
+        let collider = component("cc.CircleCollider2D", []);
+        assert!(authored_group_label(&names, &collider, None).unwrap().contains("inherits body group"));
+        assert!(authored_group_label(&names, &component("cc.RigidBody2D", [("group", Value::Int(3))]), None).is_none());
+        assert!(authored_group_label(&names, &component("game.Custom", []), None).is_none());
+    }
+
     #[test]
     fn descriptor_distinguishes_unknown_and_explicit_unsupported() {
         assert_eq!(BOX2D_WEB.support("cc.RigidBody2D"),Support::Supported);
