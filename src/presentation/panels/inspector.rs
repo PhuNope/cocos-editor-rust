@@ -1334,3 +1334,159 @@ fn schema(name: &str, kind: ValueKind) -> PropertySchema {
         component_type: None,
     }
 }
+
+#[cfg(test)]
+mod collision_group_input_tests {
+    use super::*;
+    use crate::application::{messages::MessageRouter, profile::EditorProfile};
+    use crate::domain::{ComponentSchema, physics::{CollisionMatrix, ConfiguredPhysicsBackend}};
+    use crate::extension::registry::{EditorExtension, ExtensionHost, Registries};
+    use crate::infrastructure::fs_repos::{FsAssetRepository, FsSceneRepository, ProjectPaths};
+    use crate::presentation::{core_extension::CoreExtension, drawers::collision_group_hits};
+    use egui::{Event, PointerButton, Pos2, RawInput, Rect, vec2};
+    use serde_json::json;
+
+    struct Harness {
+        gui: egui::Context,
+        ctx: EditorContext,
+        reg: Registries,
+        panel: InspectorPanel,
+        targets: Vec<(NodeId, ComponentId)>,
+    }
+
+    impl Harness {
+        fn new(class: &str, values: &[i64]) -> Self {
+            let paths = ProjectPaths { root: std::env::temp_dir() };
+            let mut ctx = EditorContext::new(EditorProfile::default(),
+                Box::new(FsSceneRepository { paths: paths.clone() }),
+                Box::new(FsAssetRepository { paths, types: Default::default(), max_entries: 0 }));
+            let mut reg = Registries::default();
+            let mut router = MessageRouter::default();
+            CoreExtension.activate(&mut ExtensionHost {
+                owner: "core".into(), reg: &mut reg, router: &mut router,
+                ctx: &mut ctx, contributed: Vec::new(),
+            });
+            let builtin: Json = serde_json::from_str(include_str!("../../../data/builtin/package.json")).unwrap();
+            let schema: ComponentSchema = serde_json::from_value(builtin["contributions"]["components"]
+                .as_array().unwrap().iter().find(|s| s["id"].as_str() == Some(class)).unwrap().clone()).unwrap();
+            let defaults = schema.default_props();
+            ctx.schemas.register(schema);
+            ctx.profile.project.physics_group_names.rename(1, Some("Player")).unwrap();
+            ctx.profile.project.physics_group_names.rename(31, Some("Environment")).unwrap();
+            let matrix = CollisionMatrix::parse(&json!({"0":1,"1":2,"31":0})).unwrap();
+            ctx.physics_backend = Ok(Some(ConfiguredPhysicsBackend::box2d_web(Some(matrix))));
+            let mut targets = Vec::new();
+            for (index, value) in values.iter().enumerate() {
+                let node = ctx.scene.create_node(ctx.scene.root, &format!("Body {index}"), None).unwrap();
+                let component = ComponentId(ctx.scene.alloc_id());
+                let mut props = defaults.clone();
+                props.insert("group".into(), Value::Int(*value));
+                ctx.scene.node_mut(node).unwrap().components.push(Component {
+                    id: component, type_id: class.into(), enabled: true, props,
+                });
+                if index == 0 { ctx.selection.select_node(node); } else { ctx.selection.toggle_node(node); }
+                targets.push((node, component));
+            }
+            ctx.history.mark_saved();
+            let mut h = Self { gui: egui::Context::default(), ctx, reg,
+                panel: InspectorPanel::default(), targets };
+            h.frame(vec![]);
+            h.frame(vec![]);
+            h
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            collision_group_hits::clear();
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 1400.0))),
+                events, focused: true, ..Default::default()
+            };
+            let (panel, ctx, reg) = (&mut self.panel, &mut self.ctx, &self.reg);
+            let mut output = self.gui.run_ui(input, |ui| {
+                panel.ui(ui, &mut PanelEnv { ctx, reg, focused: true });
+            });
+            output.textures_delta.clear();
+        }
+
+        fn click(&mut self, key: &str) {
+            self.frame(vec![]);
+            self.frame(vec![]);
+            let pos = collision_group_hits::get(key)
+                .unwrap_or_else(|| panic!("Missing visible collision group widget {key}")).center();
+            self.frame(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                self.frame(vec![Event::PointerButton { pos, button: PointerButton::Primary,
+                    pressed, modifiers: Default::default() }]);
+            }
+            self.frame(vec![]);
+        }
+
+        fn choose(&mut self, bit: usize) {
+            self.click("combo");
+            self.click(&format!("bit:{bit}"));
+        }
+
+        fn groups(&self) -> Vec<Value> {
+            self.targets.iter().map(|(node, component)| {
+                self.ctx.scene.node(*node).unwrap().component_by_id(*component)
+                    .unwrap().get("group").unwrap().clone()
+            }).collect()
+        }
+
+        fn assert_registered_schema_unchanged(&self, class: &str) {
+            let property = self.ctx.schemas.get(class).unwrap().property("group").unwrap();
+            assert_eq!(property.kind, ValueKind::Int);
+            assert!(property.ui.is_none() && property.enum_list.is_empty());
+        }
+    }
+
+    #[test]
+    fn named_group_pointer_multi_edit_is_one_undoable_integer_batch() {
+        let mut h = Harness::new("cc.RigidBody2D", &[2147483648, 1]);
+        let before = h.groups();
+        assert_eq!(before, vec![Value::Int(2147483648), Value::Int(1)]);
+        assert!(!h.ctx.history.is_dirty());
+        h.choose(1);
+        assert_eq!(h.groups(), vec![Value::Int(2), Value::Int(2)]);
+        assert_eq!(h.ctx.history.len(), 1);
+        assert!(h.ctx.history.is_dirty());
+        h.ctx.undo();
+        assert_eq!(h.groups(), before);
+        assert!(!h.ctx.history.is_dirty());
+        assert!(h.ctx.history.can_redo());
+        h.ctx.redo();
+        assert_eq!(h.groups(), vec![Value::Int(2), Value::Int(2)]);
+        assert_eq!(h.ctx.history.len(), 1);
+        h.assert_registered_schema_unchanged("cc.RigidBody2D");
+    }
+
+    #[test]
+    fn named_group_pointer_repairs_imported_collider_without_declaring_matrix_rows() {
+        let mut h = Harness::new("cc.CircleCollider2D", &[3]);
+        let original_matrix = h.ctx.physics_backend.as_ref().unwrap().as_ref().unwrap()
+            .collision_matrix.as_ref().unwrap().authored_settings();
+        assert_eq!(h.groups(), vec![Value::Int(3)]);
+        h.choose(2);
+        assert_eq!(h.groups(), vec![Value::Int(4)]);
+        assert_eq!(h.ctx.history.len(), 1);
+        assert_eq!(h.ctx.physics_backend.as_ref().unwrap().as_ref().unwrap()
+            .collision_matrix.as_ref().unwrap().authored_settings(), original_matrix);
+        h.ctx.undo();
+        assert_eq!(h.groups(), vec![Value::Int(3)]);
+        assert!(!h.ctx.history.is_dirty());
+        h.ctx.redo();
+        assert_eq!(h.groups(), vec![Value::Int(4)]);
+        h.assert_registered_schema_unchanged("cc.CircleCollider2D");
+    }
+
+    #[test]
+    fn named_group_pointer_same_category_is_noop() {
+        let mut h = Harness::new("cc.BoxCollider2D", &[1]);
+        let before = h.groups();
+        h.choose(0);
+        assert_eq!(h.groups(), before);
+        assert_eq!(h.ctx.history.len(), 0);
+        assert!(!h.ctx.history.is_dirty());
+        h.assert_registered_schema_unchanged("cc.BoxCollider2D");
+    }
+}

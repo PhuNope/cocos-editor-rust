@@ -293,6 +293,23 @@ impl PropertyDrawer for EnumDrawer {
 /// signed/unsigned aliases and invalid imported values until an explicit edit.
 pub struct CollisionGroupDrawer;
 
+// Real widget geometry, compiled only for the headless Inspector regression
+// tests. Thread-local so parallel test runs cannot capture each other's UI.
+#[cfg(test)]
+pub(crate) mod collision_group_hits {
+    use std::{cell::RefCell, collections::BTreeMap};
+    thread_local! {
+        static HITS: RefCell<BTreeMap<String, egui::Rect>> = RefCell::new(BTreeMap::new());
+    }
+    pub fn clear() { HITS.with(|hits| hits.borrow_mut().clear()); }
+    pub fn record(key: String, rect: egui::Rect) {
+        HITS.with(|hits| { hits.borrow_mut().insert(key, rect); });
+    }
+    pub fn get(key: &str) -> Option<egui::Rect> {
+        HITS.with(|hits| hits.borrow().get(key).copied())
+    }
+}
+
 fn category_bit(value: &Value) -> Option<usize> {
     let number = match value {
         Value::Int(n) | Value::Enum(n) => *n,
@@ -317,18 +334,25 @@ impl PropertyDrawer for CollisionGroupDrawer {
             .unwrap_or_else(|| format!("Invalid category ({})", value.to_json()));
         let mut choice = None;
         prop_row(ui, p, env, |ui| {
-            egui::ComboBox::from_id_salt(&p.name)
+            let response = egui::ComboBox::from_id_salt(&p.name)
                 .selected_text(selected)
                 .width(ui.available_width())
                 .show_ui(ui, |ui| {
                     for item in &p.enum_list {
-                        let bit = crate::domain::physics::collision_group_bit(item.value);
-                        if bit.is_none() { continue; }
-                        if ui.selectable_label(bit == current, &item.name).clicked() {
+                        let Some(bit) = crate::domain::physics::collision_group_bit(item.value) else { continue; };
+                        let response = ui.selectable_label(Some(bit) == current, &item.name);
+                        #[cfg(test)]
+                        if ui.clip_rect().contains(response.rect.center()) {
+                            collision_group_hits::record(format!("bit:{bit}"), response.rect);
+                        }
+                        if response.clicked() {
                             choice = Some(item.value);
                         }
                     }
                 });
+            #[cfg(test)]
+            collision_group_hits::record("combo".into(), response.response.rect);
+            let _ = response;
         });
         choice.is_some_and(|selected| choose_category(value, selected))
     }
