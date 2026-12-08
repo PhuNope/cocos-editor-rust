@@ -142,3 +142,54 @@ fn opt_in_build_keeps_legacy_preview_and_previous_output_on_preflight_error() {
     assert!(preview.out_dir.join("scenes/current.scene.json").is_file());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn physics_web_export_verifies_package_and_preserves_previous_output() {
+    use cocos_editor_rs::application::build::{BuildInput,BuildOptions,Builder};
+    use cocos_editor_rs::infrastructure::{build::FsBuilder,fs_repos::ProjectPaths};
+    use sha2::{Digest,Sha256};
+    use std::fs;
+    let root=std::env::temp_dir().join(format!("cocos-physics-export-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let package=root.join("settings/physics-package");
+    fs::create_dir_all(&package).unwrap();fs::create_dir_all(root.join("assets")).unwrap();
+    let sha=|bytes:&[u8]|format!("{:x}",Sha256::digest(bytes));
+    // Structural fixture only: not a real Emscripten solver or runnable player.
+    let files:[(&str,&[u8]);3]=[("cocos-box2d-wasm-host.mjs",b"export default async()=>({});"),
+        ("cocos-box2d-wasm-host.wasm",b"\0asm\x01\0\0\0"),("LICENSE.box2d",b"fixture license")];
+    let inventory:Vec<_>=files.iter().map(|(name,bytes)|{
+        fs::write(package.join(name),bytes).unwrap();
+        json!({"path":name,"bytes":bytes.len(),"sha256":sha(bytes)})
+    }).collect();
+    let manifest=serde_json::to_vec(&json!({"version":1,"backend":"box2d-v3","solverVersion":"3.2.0","abiVersion":1,
+        "target":"wasm32-scalar-single-thread","toolchain":"emscripten-4.0.10","sourceCommit":"a".repeat(40),
+        "sourceInventorySha256":"b".repeat(64),"initialMemoryBytes":16777216,"maximumMemoryBytes":268435456,"files":inventory})).unwrap();
+    fs::write(package.join("manifest.json"),&manifest).unwrap();
+    let settings=json!({"expectedManifestSha256":sha(&manifest),"capacity":48,"solverSubsteps":4});
+    fs::write(root.join("settings/physics-web.json"),serde_json::to_vec(&settings).unwrap()).unwrap();
+    let builder=FsBuilder{paths:ProjectPaths{root:root.clone()}};
+    let scene=Scene::new("Physics");
+    let input=BuildInput{project_name:"Physics".into(),scene:&scene,scene_url:None,design:(640.0,480.0),
+        interfaces:Default::default(),implementations:Default::default()};
+    let opts=BuildOptions{native_scene:true,..Default::default()};
+    assert!(builder.build(&input,&BuildOptions::default()).is_err());
+    assert!(builder.build(&input,&BuildOptions{preview:true,..opts.clone()}).is_err());
+    let report=builder.build(&input,&opts).unwrap();
+    let out=&report.out_dir;
+    let bootstrap=fs::read_to_string(out.join("physics-player-bootstrap.mjs")).unwrap();
+    assert!(bootstrap.contains("installBox2DWasmStartup")&&bootstrap.contains(&sha(&manifest)));
+    assert_eq!(fs::read(out.join("physics/manifest.json")).unwrap(),manifest);
+    for (name,bytes) in files {assert_eq!(fs::read(out.join("physics").join(name)).unwrap(),bytes);}
+    let exported:Json=serde_json::from_slice(&fs::read(out.join("physics-settings.json")).unwrap()).unwrap();
+    assert_eq!(exported["physics"]["backend2D"],"cocos.box2d-v3-components");
+    assert_eq!(exported["physics"]["box2DWasm"]["capacity"],48);
+    assert!(report.warnings.iter().any(|w|w.contains("runtime not qualified")));
+    fs::write(package.join("cocos-box2d-wasm-host.mjs"),b"tampered").unwrap();
+    assert!(builder.build(&input,&opts).is_err());
+    assert_eq!(fs::read_to_string(out.join("physics-player-bootstrap.mjs")).unwrap(),bootstrap);
+    fs::remove_file(root.join("settings/physics-web.json")).unwrap();
+    let legacy=builder.build(&input,&opts).unwrap();
+    assert!(!legacy.out_dir.join("physics").exists());
+    assert!(!legacy.out_dir.join("physics-player-bootstrap.mjs").exists());
+    fs::remove_dir_all(root).unwrap();
+}

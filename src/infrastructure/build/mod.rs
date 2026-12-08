@@ -4,6 +4,7 @@
 
 pub mod ts_transform;
 mod output;
+mod physics_web;
 pub mod web_modules;
 pub mod shader_artifacts;
 
@@ -322,6 +323,7 @@ impl FsBuilder {
         walk(&assets_dir, &mut files, &mut editor_dirs, control)?;
         control.advance(BuildStage::NativePreflight)?;
         // Validate before generating artifacts. The published output stays untouched.
+        let physics = physics_web::PhysicsWebExport::prepare(&self.paths.root, opts, control)?;
         let native = prepare_native(&self.paths,input,&files,opts)?;
         control.advance(BuildStage::SemanticPreflight)?;
         let semantic = if opts.semantic_preflight {
@@ -425,6 +427,10 @@ impl FsBuilder {
         report.generic_calls_rewritten = tr.generic_calls_rewritten;
         report.interface_calls_rewritten = tr.interface_calls_rewritten;
         report.warnings = tr.warnings;
+        if let Some(physics) = physics {
+            physics.stage(out, control)?;
+            report.warnings.push("Physics package and external player bootstrap exported; legacy preview does not activate physics, compiled player runtime not qualified.".into());
+        }
         if report.semantic_preflight.is_some() {
             report.warnings.push("Semantic preflight validates authored project source only; generated registry is not activated and target scripts are not compiled.".into());
         }
