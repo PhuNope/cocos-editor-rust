@@ -289,6 +289,77 @@ impl PropertyDrawer for EnumDrawer {
     }
 }
 
+/// A single category bit, not a bitmask or Value::Enum. Preserve existing
+/// signed/unsigned aliases and invalid imported values until an explicit edit.
+pub struct CollisionGroupDrawer;
+
+fn category_bit(value: &Value) -> Option<usize> {
+    let number = match value {
+        Value::Int(n) | Value::Enum(n) => *n,
+        _ => return None,
+    };
+    crate::domain::physics::collision_group_bit(number)
+}
+
+fn choose_category(value: &mut Value, choice: i64) -> bool {
+    let Some(bit) = crate::domain::physics::collision_group_bit(choice) else { return false; };
+    if category_bit(value) == Some(bit) { return false; }
+    *value = Value::Int(choice);
+    true
+}
+
+impl PropertyDrawer for CollisionGroupDrawer {
+    fn ui(&self, ui: &mut Ui, p: &PropertySchema, value: &mut Value, env: &DrawEnv) -> bool {
+        let current = category_bit(value);
+        let selected = p.enum_list.iter()
+            .find(|e| crate::domain::physics::collision_group_bit(e.value).is_some_and(|b| Some(b) == current))
+            .map(|e| e.name.clone())
+            .unwrap_or_else(|| format!("Invalid category ({})", value.to_json()));
+        let mut choice = None;
+        prop_row(ui, p, env, |ui| {
+            egui::ComboBox::from_id_salt(&p.name)
+                .selected_text(selected)
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for item in &p.enum_list {
+                        let bit = crate::domain::physics::collision_group_bit(item.value);
+                        if bit.is_none() { continue; }
+                        if ui.selectable_label(bit == current, &item.name).clicked() {
+                            choice = Some(item.value);
+                        }
+                    }
+                });
+        });
+        choice.is_some_and(|selected| choose_category(value, selected))
+    }
+}
+
+#[cfg(test)]
+mod collision_group_drawer_tests {
+    use super::*;
+
+    #[test]
+    fn group_selection_keeps_numeric_contract_and_does_not_rewrite_aliases() {
+        for original in [-2147483648i64, 2147483648] {
+            let mut value = Value::Int(original);
+            assert!(!choose_category(&mut value, -2147483648));
+            assert_eq!(value, Value::Int(original));
+            assert!(choose_category(&mut value, 2));
+            assert_eq!(value, Value::Int(2));
+            assert!(choose_category(&mut value, -2147483648));
+            assert_eq!(value, Value::Int(-2147483648));
+        }
+        let mut invalid = Value::Int(3);
+        assert_eq!(category_bit(&invalid), None);
+        assert!(!choose_category(&mut invalid, 0));
+        assert!(!choose_category(&mut invalid, 3));
+        assert_eq!(invalid, Value::Int(3));
+        assert!(choose_category(&mut invalid, 1));
+        assert_eq!(invalid, Value::Int(1));
+        assert!(!choose_category(&mut invalid, 1));
+    }
+}
+
 /// Asset reference (Unity ObjectField): drag an asset from the Assets panel, or pick one with
 /// the target button; click pings it in Assets. Only assets of `asset_type` fit.
 pub struct AssetDrawer;

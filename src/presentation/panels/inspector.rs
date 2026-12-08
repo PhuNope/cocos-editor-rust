@@ -433,7 +433,13 @@ impl InspectorPanel {
         count: usize,
         nth: usize,
     ) {
-        let schema = env.ctx.schemas.get(&comp.type_id).cloned();
+        let mut schema = env.ctx.schemas.get(&comp.type_id).cloned();
+        if let Some(schema) = &mut schema {
+            let matrix = env.ctx.physics_backend.as_ref().ok().and_then(Option::as_ref)
+                .and_then(|backend| backend.collision_matrix.as_ref());
+            crate::application::physics_inspection::project_group_choices(
+                schema, &env.ctx.profile.project.physics_group_names, matrix);
+        }
         let overridden = self.overridden_component_props(env.ctx, *node_id, &comp.type_id, nth);
         let title = schema
             .as_ref()

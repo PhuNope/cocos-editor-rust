@@ -67,6 +67,7 @@ impl EditorExtension for CoreExtension {
         h.register_drawer("slider", Rc::new(SliderDrawer));
         h.register_drawer("angle", Rc::new(AngleDrawer));
         h.register_drawer("layer-mask", Rc::new(BitmaskDrawer));
+        h.register_drawer(crate::application::physics_inspection::COLLISION_GROUP_DRAWER, Rc::new(CollisionGroupDrawer));
 
         h.register_scene_drawer("cc.Canvas", Rc::new(CanvasFrame));
         h.register_scene_drawer("cc.Sprite", Rc::new(SpriteDrawer));

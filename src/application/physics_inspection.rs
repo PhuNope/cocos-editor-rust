@@ -94,6 +94,36 @@ pub fn collision_warning(matrix:&CollisionMatrix,scene:&Scene,node:NodeId,
     matrix.validate_collider(&record,body.as_ref()).err()
 }
 
+/// Stable UI drawer identifier, not a serialized component/property type.
+pub const COLLISION_GROUP_DRAWER: &str = "physics-group-category";
+
+/// Decorate a detached inspector schema; the registered schema and the
+/// integer serialization/export contract remain unchanged. Explicit extension
+/// drawers take precedence. Missing rows remain selectable for authoring,
+/// with the existing authoritative preflight responsible for validation.
+pub fn project_group_choices(schema: &mut ComponentSchema,
+    names: &crate::domain::physics::CollisionGroupNames, matrix: Option<&CollisionMatrix>) {
+    let collider = matches!(schema.id.as_str(), "cc.BoxCollider2D" | "cc.CircleCollider2D");
+    if !collider && schema.id != "cc.RigidBody2D" { return; }
+    let Some(property) = schema.properties.iter_mut().find(|p| p.name == "group") else { return; };
+    if property.kind != crate::domain::ValueKind::Int || property.ui.is_some() { return; }
+    property.ui = Some(COLLISION_GROUP_DRAWER.into());
+    property.enum_list = (0..32).map(|bit| {
+        let suffix = if collider && bit == 0 {
+            " — inherit body group"
+        } else if matrix.is_some_and(|m| m.row_mask(bit).is_none()) {
+            " — undeclared"
+        } else {
+            ""
+        };
+        crate::domain::schema::EnumItem {
+            name: format!("{} [bit {bit}]{suffix}", names.label(bit)),
+            // Match JS bitwise category representation for newly selected bits.
+            value: i64::from((1u32 << bit) as i32),
+        }
+    }).collect();
+}
+
 /// Label the authored group, not the effective runtime category. Default
 /// collider group retains its existing inherit-from-body semantics.
 pub fn authored_group_label(names: &crate::domain::physics::CollisionGroupNames,
@@ -118,6 +148,49 @@ mod tests {
     fn component(kind:&str, props:impl IntoIterator<Item=(&'static str,Value)>)->Component {
         Component{id:ComponentId(1),type_id:kind.into(),enabled:true,props:props.into_iter().map(|(k,v)|(k.into(),v)).collect()}
     }
+    #[test]
+    fn group_choices_decorate_only_supported_integer_fields() {
+        let mut names = crate::domain::physics::CollisionGroupNames::default();
+        names.rename(31, Some("Environment")).unwrap();
+        let matrix = CollisionMatrix::parse(&json!({"0":1,"31":0})).unwrap();
+        let schema: ComponentSchema = serde_json::from_value(json!({
+            "id":"cc.CircleCollider2D", "properties":[
+                {"name":"group","kind":"int","default":1},
+                {"name":"radius","kind":"float","default":20}
+            ]
+        })).unwrap();
+        let mut projected = schema.clone();
+        project_group_choices(&mut projected, &names, Some(&matrix));
+        let prop = projected.property("group").unwrap();
+        assert_eq!(prop.kind, crate::domain::ValueKind::Int);
+        assert_eq!(prop.default_value(), Value::Int(1));
+        assert_eq!(prop.ui.as_deref(), Some(COLLISION_GROUP_DRAWER));
+        assert_eq!(prop.enum_list.len(), 32);
+        assert_eq!(prop.enum_list[31].value, -2147483648);
+        assert!(prop.enum_list[31].name.contains("Environment [bit 31]"));
+        assert!(prop.enum_list[0].name.contains("inherit body group"));
+        assert!(prop.enum_list[1].name.contains("undeclared"));
+        assert!(!prop.enum_list[31].name.contains("undeclared"));
+        assert_eq!(projected.property("radius"), schema.property("radius"));
+        assert!(schema.property("group").unwrap().ui.is_none());
+
+        let mut body = schema.clone();
+        body.id = "cc.RigidBody2D".into();
+        project_group_choices(&mut body, &names, None);
+        assert!(!body.property("group").unwrap().enum_list[0].name.contains("inherit"));
+        assert!(body.property("group").unwrap().enum_list.iter().all(|e| !e.name.contains("undeclared")));
+        let mut custom = schema.clone();
+        custom.id = "game.Custom".into();
+        let original = custom.clone();
+        project_group_choices(&mut custom, &names, Some(&matrix));
+        assert_eq!(custom, original);
+        let mut extension = schema.clone();
+        extension.properties[0].ui = Some("custom:group".into());
+        let original = extension.clone();
+        project_group_choices(&mut extension, &names, Some(&matrix));
+        assert_eq!(extension, original);
+    }
+
     #[test]
     fn group_labels_are_authored_only_and_do_not_rewrite_categories() {
         let mut names = crate::domain::physics::CollisionGroupNames::default();
