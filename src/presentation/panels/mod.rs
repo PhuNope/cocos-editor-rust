@@ -10,3 +10,5 @@ pub mod hierarchy;
 pub mod inspector;
 pub mod scene;
 pub mod settings;
+
+mod physics_gizmos;

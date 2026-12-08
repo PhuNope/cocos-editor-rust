@@ -246,3 +246,5 @@ mod projection_tests {
 
 mod collision;
 pub use collision::{CollisionMatrix,ConfiguredPhysicsBackend};
+
+pub mod gizmos;

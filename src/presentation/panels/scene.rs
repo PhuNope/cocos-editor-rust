@@ -11,6 +11,7 @@ use crate::domain::{Affine2, NodeId, Value, Vec2, Vec3};
 use crate::extension::api::{Panel, PanelEnv, SceneDraw};
 use crate::presentation::panels::assets::AssetDrag;
 use crate::presentation::theme::{self, c32};
+use super::physics_gizmos::{self,PhysicsGizmoMode};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
@@ -142,11 +143,12 @@ pub struct ScenePanel {
     bookmark_error: Option<String>,
     /// Component types whose gizmos / editor icons are hidden.
     hidden_gizmos: std::collections::BTreeSet<String>,
+    physics_gizmos: PhysicsGizmoMode,
 }
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default() }
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default() }
     }
 }
 
@@ -232,6 +234,10 @@ impl Panel for ScenePanel {
             }
         }
 
+        // Scene-only authoring overlay, above content and below handles.
+        physics_gizmos::draw(&painter,&env.ctx.scene,&env.ctx.schemas,&order,
+            |id|env.ctx.selection.is_node_selected(id),self.physics_gizmos,&to_screen,self.zoom);
+
         // Selection outlines and the transform gizmo.
         let roots = env.ctx.selected_roots();
         for id in env.ctx.selection.nodes() {
@@ -302,6 +308,11 @@ impl ScenePanel {
                     .on_hover_text("Hold V while moving to snap a vertex to another node");
             }
             ui.menu_button("Gizmos", |ui| {
+                ui.label("Physics authoring overlays");
+                for mode in [PhysicsGizmoMode::Off,PhysicsGizmoMode::Selected,PhysicsGizmoMode::All] {
+                    ui.selectable_value(&mut self.physics_gizmos,mode,mode.label());
+                }
+                ui.separator();
                 ui.label(egui::RichText::new("Show gizmos and icons for").small().weak());
                 let types: Vec<String> = env
                     .reg
