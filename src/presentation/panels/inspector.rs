@@ -346,7 +346,10 @@ impl InspectorPanel {
             );
         }
 
-        // Components.
+        // Components. Configuration is refreshed outside the render loop.
+        if let Err(error)=&env.ctx.physics_backend {
+            ui.label(RichText::new(format!("Physics Web configuration: {error}")).color(theme::palette(ui).warn));
+        }
         let comps = first.components.clone();
         for (idx, comp) in comps.iter().enumerate() {
             ui.push_id(comp.id.0, |ui| {
@@ -487,6 +490,12 @@ impl InspectorPanel {
             });
         });
         let _ = header;
+        if let Ok(Some(backend))=&env.ctx.physics_backend {
+            if let Some(warning)=crate::application::physics_inspection::component_warning(backend,comp,schema.as_ref()) {
+                ui.label(RichText::new(format!("{}: {warning}",backend.label)).small().color(pal.warn))
+                    .on_hover_text("Authoring check for configured Web backend. Build preflight and package verification remain mandatory.");
+            }
+        }
         state.show_body_unindented(ui, |ui| {
             let editors = env.reg.editors_for(&comp.type_id).to_vec();
             let (edits, posts, writes) = {

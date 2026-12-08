@@ -34,6 +34,7 @@ pub struct EditorApp {
     engine_checked: std::time::Instant,
     /// When the project folder was last checked for outside edits (hot reload).
     project_checked: std::time::Instant,
+    project_root: PathBuf,
     /// Script editors version last registered.
     script_editors_applied: u64,
     /// Defer a normal window close until an active build releases its staging/locks.
@@ -60,6 +61,7 @@ impl EditorApp {
         let assets = FsAssetRepository { paths: paths.clone(), types, max_entries: 20_000 };
         let mut ctx = EditorContext::new(profile, Box::new(scenes), Box::new(assets));
         ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
+        ctx.physics_backend=crate::infrastructure::build::configured_physics_backend(&paths.root);
         let editor_dir = loader::locate("extensions").and_then(|p| p.parent().map(|x| x.to_path_buf())).unwrap_or_else(|| paths.root.clone());
         ctx.set_engine_tools(Box::new(crate::infrastructure::engine::FsEngineTools { project: paths.clone(), editor_dir }));
         if screenshot.is_none() {
@@ -111,7 +113,7 @@ impl EditorApp {
             workbench.restore(&saved);
         }
         let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
-        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), script_editors_applied: u64::MAX, closing_after_build: false }
+        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_build: false }
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -312,6 +314,7 @@ impl EditorApp {
         if self.screenshot.is_none() && self.project_checked.elapsed() > std::time::Duration::from_secs(2) && !ectx.input(|i| i.pointer.any_down()) {
             self.project_checked = std::time::Instant::now();
             self.ctx.poll_project_changes();
+            self.ctx.physics_backend=crate::infrastructure::build::configured_physics_backend(&self.project_root);
             ectx.request_repaint_after(std::time::Duration::from_secs(2));
         }
         if self.ctx.script_editors_version != self.script_editors_applied {

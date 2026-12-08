@@ -92,6 +92,8 @@ pub struct EditorContext {
     pub selection: SelectionService,
     pub console: Console,
     pub profile: EditorProfile,
+    /// Authoring hint from project configuration; never package admission.
+    pub physics_backend: Result<Option<&'static crate::domain::physics::PhysicsBackendDescriptor>,String>,
     pub schemas: SchemaRegistry,
     pub templates: TemplateRegistry,
     pub asset_types: AssetTypeTable,
@@ -188,6 +190,7 @@ impl EditorContext {
             script_editors_version: 0,
             scripts_fingerprint: None,
             settings: None,
+            physics_backend: Ok(None),
             builder: None,
             build_job: None,
             launcher: None,

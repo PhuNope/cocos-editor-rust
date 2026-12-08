@@ -58,6 +58,40 @@ fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         .and_then(|mut f| f.write_all(bytes)).map_err(|e| format!("Physics export {name}: {e}"))
 }
 
+fn read_config(root:&Path)->Result<Option<Config>,String> {
+    let settings = root.join("settings");
+    match fs::symlink_metadata(&settings) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+        Ok(meta) if !meta.file_type().is_dir() => {
+            // Do not alter existing projects with no opt-in file.
+            if !settings.join("physics-web.json").exists() { return Ok(None); }
+            return Err("Expected plain settings directory for physics export".into());
+        }
+        Ok(_) => {}
+    }
+    let path = settings.join("physics-web.json");
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+        Ok(_) => {}
+    }
+    let config: Config = serde_json::from_slice(&read_plain(&path, MAX_MANIFEST)?)
+        .map_err(|e| format!("Invalid physics-web settings: {e}"))?;
+    if !hex(&config.expected_manifest_sha256, 64) || !(1..=65536).contains(&config.capacity)
+        || !(1..=16).contains(&config.solver_substeps) || config.timeout_ms.is_some_and(|n| !(1..=120000).contains(&n)) {
+        return Err("Invalid physics-web settings digest or bounds".into());
+    }
+    Ok(Some(config))
+
+}
+
+/// Read only bounded configuration for authoring diagnostics, not package
+/// admission. Build still verifies every package byte independently.
+pub fn configured_physics_backend(root:&Path)->Result<Option<&'static crate::domain::physics::PhysicsBackendDescriptor>,String> {
+    Ok(read_config(root)?.map(|_|&crate::domain::physics::BOX2D_WEB))
+}
+
 pub(super) struct PhysicsWebExport {
     manifest: Vec<u8>,
     files: Vec<(&'static str, Vec<u8>)>,
@@ -69,32 +103,11 @@ impl PhysicsWebExport {
     /// independently of package bytes. No symlink traversal in settings inputs.
     pub(super) fn prepare(root: &Path, opts: &BuildOptions, control: &BuildControl) -> Result<Option<Self>, String> {
         control.checkpoint()?;
-        let settings = root.join("settings");
-        match fs::symlink_metadata(&settings) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.to_string()),
-            Ok(meta) if !meta.file_type().is_dir() => {
-                // Do not alter existing projects with no opt-in file.
-                if !settings.join("physics-web.json").exists() { return Ok(None); }
-                return Err("Expected plain settings directory for physics export".into());
-            }
-            Ok(_) => {}
-        }
-        let path = settings.join("physics-web.json");
-        match fs::symlink_metadata(&path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.to_string()),
-            Ok(_) => {}
-        }
+        let Some(config)=read_config(root)? else {return Ok(None);};
         if opts.platform != "web" || opts.preview || !opts.native_scene {
             return Err("Physics Web export requires Web Build with native scene export; legacy preview cannot run this backend".into());
         }
-        let config: Config = serde_json::from_slice(&read_plain(&path, MAX_MANIFEST)?)
-            .map_err(|e| format!("Invalid physics-web settings: {e}"))?;
-        if !hex(&config.expected_manifest_sha256, 64) || !(1..=65536).contains(&config.capacity)
-            || !(1..=16).contains(&config.solver_substeps) || config.timeout_ms.is_some_and(|n| !(1..=120000).contains(&n)) {
-            return Err("Invalid physics-web settings digest or bounds".into());
-        }
+        let settings=root.join("settings");
         let package = settings.join("physics-package");
         plain_dir(&package)?;
         let mut names = fs::read_dir(&package).map_err(|e| e.to_string())?
@@ -130,7 +143,7 @@ impl PhysicsWebExport {
             files.push((name, bytes));
         }
         let settings = json!({
-            "backend2D": "cocos.box2d-v3-components",
+            "backend2D": crate::domain::physics::BOX2D_WEB.id,
             "box2DWasm": {
                 "baseUrl": "./physics/",
                 "expectedManifestSha256": config.expected_manifest_sha256,

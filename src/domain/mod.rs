@@ -3,6 +3,7 @@
 pub mod asset;
 pub mod math;
 pub mod prefab;
+pub mod physics;
 pub mod scene;
 pub mod scriptable;
 pub mod schema;

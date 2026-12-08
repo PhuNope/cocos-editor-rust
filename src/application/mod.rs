@@ -39,3 +39,5 @@ pub mod shader_renderer_context;
 pub mod shader_delivery;
 
 pub mod shader_transfer;
+
+pub mod physics_inspection;
