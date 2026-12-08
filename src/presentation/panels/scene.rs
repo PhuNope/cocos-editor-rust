@@ -12,6 +12,7 @@ use crate::extension::api::{Panel, PanelEnv, SceneDraw};
 use crate::presentation::panels::assets::AssetDrag;
 use crate::presentation::theme::{self, c32};
 use super::physics_gizmos::{self,PhysicsGizmoMode};
+use super::physics_edit::PhysicsEdit;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
@@ -144,11 +145,12 @@ pub struct ScenePanel {
     /// Component types whose gizmos / editor icons are hidden.
     hidden_gizmos: std::collections::BTreeSet<String>,
     physics_gizmos: PhysicsGizmoMode,
+    physics_edit: PhysicsEdit,
 }
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default() }
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default() }
     }
 }
 
@@ -252,9 +254,10 @@ impl Panel for ScenePanel {
             .map(|d| d.pivot_world)
             .or_else(|| self.selection_origin(env, &roots));
         let gizmo_at = origin.filter(|_| !roots.is_empty()).map(|p| view.to_screen(p));
-        if let Some(g) = gizmo_at {
-            self.draw_gizmo(&painter, g, env, roots[0], &view);
+        if !self.physics_edit.enabled {
+            if let Some(g) = gizmo_at { self.draw_gizmo(&painter, g, env, roots[0], &view); }
         }
+        self.physics_edit.paint(&painter,&env.ctx,&to_screen);
 
         self.handle_input(ui, &resp, rect, &view, env, gizmo_at, &order);
 
@@ -303,6 +306,7 @@ impl ScenePanel {
                     .on_hover_text("Use the first selected root's orientation");
             });
             ui.checkbox(&mut self.show_grid, "Grid");
+            self.physics_edit.toolbar(ui,&env.ctx,self.drag.is_some()||self.box_select.is_some());
             if self.tool == Tool::Move {
                 ui.label(egui::RichText::new("V: vertex snap").small().weak())
                     .on_hover_text("Hold V while moving to snap a vertex to another node");
@@ -609,7 +613,7 @@ impl ScenePanel {
     fn handle_input(&mut self, ui: &mut Ui, resp: &egui::Response, rect: Rect, view: &View, env: &mut PanelEnv, gizmo_at: Option<Pos2>, order: &[NodeId]) {
         let prof = env.ctx.profile.scene.clone();
         // Zoom with the wheel around the cursor (wheel speed from the profile).
-        if resp.hovered() {
+        if resp.hovered() && !self.physics_edit.dragging() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0
                 && let Some(mp) = ui.ctx().pointer_hover_pos()
@@ -622,9 +626,10 @@ impl ScenePanel {
             }
         }
         // Pan with the right or middle button.
-        if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) {
+        if !self.physics_edit.dragging() && (resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle)) {
             self.pan += resp.drag_delta();
         }
+        if self.physics_edit.input(ui,resp,env.ctx,&|p|view.to_screen(p),&|p|view.to_world(p)){return;}
         let Some(mp) = ui.ctx().pointer_interact_pos() else { return };
 
         if resp.drag_started_by(egui::PointerButton::Primary) {

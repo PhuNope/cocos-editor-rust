@@ -12,3 +12,5 @@ pub mod scene;
 pub mod settings;
 
 mod physics_gizmos;
+
+mod physics_edit;

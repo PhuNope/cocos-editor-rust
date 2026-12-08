@@ -23,7 +23,7 @@ pub enum Gizmo {
     Unprojectable{origin:Vec2},
 }
 
-#[derive(Clone,Copy,Debug)]
+#[derive(Clone,Copy,Debug,PartialEq)]
 struct Pose { origin:Vec2, angle:f64, scale:Vec2 }
 impl Pose {
     fn from_world(w:Affine2)->Option<Self>{
@@ -181,3 +181,5 @@ mod tests{
         assert!(matches!(project(&scene,n,&c,None),Some(Gizmo::Unprojectable{..})));
     }
 }
+
+pub mod editing;
