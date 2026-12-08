@@ -61,7 +61,7 @@ fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         .and_then(|mut f| f.write_all(bytes)).map_err(|e| format!("Physics export {name}: {e}"))
 }
 
-fn read_config(root:&Path)->Result<Option<Config>,String> {
+fn read_config_bytes(root:&Path)->Result<Option<Vec<u8>>,String> {
     let settings = root.join("settings");
     match fs::symlink_metadata(&settings) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -79,14 +79,22 @@ fn read_config(root:&Path)->Result<Option<Config>,String> {
         Err(e) => return Err(e.to_string()),
         Ok(_) => {}
     }
-    let config: Config = serde_json::from_slice(&read_plain(&path, MAX_MANIFEST)?)
+    read_plain(&path, MAX_MANIFEST).map(Some)
+}
+
+fn parse_config(bytes: &[u8]) -> Result<Config, String> {
+    let config: Config = serde_json::from_slice(bytes)
         .map_err(|e| format!("Invalid physics-web settings: {e}"))?;
     if !hex(&config.expected_manifest_sha256, 64) || !(1..=65536).contains(&config.capacity)
         || !(1..=16).contains(&config.solver_substeps) || config.timeout_ms.is_some_and(|n| !(1..=120000).contains(&n)) {
         return Err("Invalid physics-web settings digest or bounds".into());
     }
     config.matrix()?;
-    Ok(Some(config))
+    Ok(config)
+}
+
+fn read_config(root: &Path) -> Result<Option<Config>, String> {
+    read_config_bytes(root)?.map(|bytes| parse_config(&bytes)).transpose()
 }
 impl Config {
     fn matrix(&self)->Result<Option<CollisionMatrix>,String>{
@@ -98,6 +106,83 @@ impl Config {
 /// admission. Build still verifies every package byte independently.
 pub fn configured_physics_backend(root:&Path)->Result<Option<ConfiguredPhysicsBackend>,String> {
     read_config(root)?.map(|config|Ok(ConfiguredPhysicsBackend::box2d_web(config.matrix()?))).transpose()
+}
+
+/// Project-local persistence adapter for an existing opt-in configuration.
+/// Never creates a backend selection or changes package trust/settings.
+pub struct FsCollisionMatrixStore {
+    pub root: std::path::PathBuf,
+}
+
+use crate::application::ports::{CollisionMatrixDocument, CollisionMatrixStore};
+use std::sync::atomic::{AtomicU64, Ordering};
+static NEXT_MATRIX_TEMP: AtomicU64 = AtomicU64::new(0);
+
+struct MatrixTemp(std::path::PathBuf);
+impl Drop for MatrixTemp {
+    fn drop(&mut self) { let _ = fs::remove_file(&self.0); }
+}
+
+impl FsCollisionMatrixStore {
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        read_config_bytes(&self.root)?.ok_or("No explicit Physics Web backend configured".into())
+    }
+    fn document(bytes: &[u8]) -> Result<CollisionMatrixDocument, String> {
+        Ok(CollisionMatrixDocument { revision: sha(bytes), matrix: parse_config(bytes)?.matrix()? })
+    }
+}
+
+impl CollisionMatrixStore for FsCollisionMatrixStore {
+    fn load(&self) -> Result<CollisionMatrixDocument, String> {
+        Self::document(&self.bytes()?)
+    }
+
+    fn save(&self, document: &CollisionMatrixDocument) -> Result<CollisionMatrixDocument, String> {
+        let settings = self.root.join("settings");
+        plain_dir(&settings)?;
+        // Serialize cooperating editor writers. An abandoned lock fails
+        // closed; never remove another process's lock automatically.
+        let lock_path = settings.join(".physics-web.edit.lock");
+        let lock_file = OpenOptions::new().write(true).create_new(true).open(&lock_path)
+            .map_err(|e| format!("Cannot acquire physics configuration edit lock: {e}"))?;
+        let _lock = MatrixTemp(lock_path);
+        drop(lock_file);
+        let bytes = self.bytes()?;
+        let current = Self::document(&bytes)?;
+        if current.revision != document.revision {
+            return Err("Physics configuration changed; discard draft and reload before saving".into());
+        }
+        if current.matrix == document.matrix { return Ok(current); }
+        let mut value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let object = value.as_object_mut().ok_or("Invalid physics configuration object")?;
+        match &document.matrix {
+            Some(matrix) => { object.insert("collisionMatrix".into(), matrix.authored_settings()); }
+            None => { object.remove("collisionMatrix"); }
+        }
+        let updated = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
+        if updated.len() as u64 > MAX_MANIFEST { return Err("Physics configuration exceeds size limit".into()); }
+        let saved = Self::document(&updated)?;
+        let path = settings.join("physics-web.json");
+        let temp = settings.join(format!(".physics-web-{}-{}.tmp", std::process::id(),
+            NEXT_MATRIX_TEMP.fetch_add(1, Ordering::Relaxed)));
+        let mut output = OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e| e.to_string())?;
+        let cleanup = MatrixTemp(temp);
+        // Preserve permissions of the existing plain file. Recheck exact
+        // bytes immediately before replace; non-cooperating writers are
+        // not an OS-level compare-and-swap, so cannot be fully excluded.
+        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if !meta.file_type().is_file() { return Err("Expected plain physics configuration file".into()); }
+        let result = output.set_permissions(meta.permissions())
+            .and_then(|_| output.write_all(&updated))
+            .and_then(|_| output.sync_all());
+        drop(output);
+        result.map_err(|e| e.to_string())?;
+        if self.bytes()? != bytes {
+            return Err("Physics configuration changed during save; reload before saving".into());
+        }
+        fs::rename(&cleanup.0, &path).map_err(|e| format!("Cannot replace physics configuration: {e}"))?;
+        Ok(saved)
+    }
 }
 
 pub(super) struct PhysicsWebExport {
@@ -182,5 +267,82 @@ impl PhysicsWebExport {
         let module = BOOTSTRAP.replace("/*__PHYSICS_SETTINGS__*/null", &embedded);
         write_new(out, "physics-player-bootstrap.mjs", module.as_bytes())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod matrix_store_tests {
+    use super::*;
+    struct Root(std::path::PathBuf);
+    impl Root {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("cocos-matrix-{}-{}", std::process::id(),
+                NEXT_MATRIX_TEMP.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir(&path).unwrap();
+            fs::create_dir(path.join("settings")).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> std::path::PathBuf { self.0.join("settings/physics-web.json") }
+        fn store(&self) -> FsCollisionMatrixStore { FsCollisionMatrixStore { root: self.0.clone() } }
+    }
+    impl Drop for Root { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+    fn config() -> Value {
+        json!({"expectedManifestSha256":"a".repeat(64),"capacity":48,"solverSubsteps":4,"timeoutMs":1234})
+    }
+    fn write(root: &Root, value: &Value) { fs::write(root.path(), serde_json::to_vec(value).unwrap()).unwrap(); }
+
+    #[test]
+    fn matrix_save_preserves_other_fields_and_inheritance() {
+        let root = Root::new();
+        let original = config();
+        write(&root, &original);
+        let store = root.store();
+        let mut draft = store.load().unwrap();
+        let original_bytes = fs::read(root.path()).unwrap();
+        assert!(draft.matrix.is_none());
+        assert_eq!(store.save(&draft).unwrap().revision, draft.revision);
+        assert_eq!(fs::read(root.path()).unwrap(), original_bytes);
+        let mut matrix = CollisionMatrix::default_group_only();
+        matrix.declare_group(31).unwrap();
+        matrix.set_pair(0, 31, true).unwrap();
+        draft.matrix = Some(matrix.clone());
+        let mut saved = store.save(&draft).unwrap();
+        assert_ne!(saved.revision, draft.revision);
+        assert_eq!(saved.matrix, Some(matrix.clone()));
+        let mut expected = original.clone();
+        expected["collisionMatrix"] = matrix.authored_settings();
+        assert_eq!(serde_json::from_slice::<Value>(&fs::read(root.path()).unwrap()).unwrap(), expected);
+        assert_eq!(configured_physics_backend(&root.0).unwrap().unwrap().collision_matrix, Some(matrix));
+        saved.matrix = None;
+        store.save(&saved).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&fs::read(root.path()).unwrap()).unwrap(), original);
+        assert_eq!(fs::read_dir(root.0.join("settings")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn matrix_save_rejects_stale_invalid_missing_or_locked_config() {
+        let root = Root::new();
+        let store = root.store();
+        assert!(store.load().is_err());
+        write(&root, &config());
+        let mut draft = store.load().unwrap();
+        draft.matrix = Some(CollisionMatrix::default_group_only());
+        let mut changed = config(); changed["capacity"] = json!(64);
+        write(&root, &changed);
+        let bytes = fs::read(root.path()).unwrap();
+        assert!(store.save(&draft).unwrap_err().contains("changed"));
+        assert_eq!(fs::read(root.path()).unwrap(), bytes);
+        let draft = store.load().unwrap();
+        let lock = root.0.join("settings/.physics-web.edit.lock");
+        fs::write(&lock, b"another writer").unwrap();
+        assert!(store.save(&draft).unwrap_err().contains("lock"));
+        assert!(lock.exists());
+        fs::remove_file(lock).unwrap();
+        fs::write(root.path(), b"invalid").unwrap();
+        assert!(store.save(&draft).is_err());
+        assert_eq!(fs::read(root.path()).unwrap(), b"invalid");
+        fs::remove_file(root.path()).unwrap();
+        assert!(store.save(&draft).is_err());
+        assert!(!root.path().exists());
     }
 }

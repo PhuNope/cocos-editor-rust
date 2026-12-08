@@ -3,7 +3,7 @@
 use serde_json::{Value,Map};
 use super::{PhysicsBackendDescriptor,BOX2D_WEB};
 
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,PartialEq,Eq)]
 pub struct CollisionMatrix {
     rows:[Option<u32>;32],
 }
@@ -42,6 +42,48 @@ impl CollisionMatrix {
         let left = self.row_mask(a)?;
         let right = self.row_mask(b)?;
         Some(left & (1u32 << b) != 0 && right & (1u32 << a) != 0)
+    }
+
+    /// Explicit authoring template, not an inferred player matrix.
+    pub fn default_group_only() -> Self {
+        let mut rows = [None; 32];
+        rows[0] = Some(1);
+        Self { rows }
+    }
+
+    /// Persist only declared rows, including explicit zero masks.
+    pub fn authored_settings(&self) -> Value {
+        Value::Object(self.rows.iter().enumerate().filter_map(|(bit, row)|
+            row.map(|mask| (bit.to_string(), Value::from(mask)))).collect())
+    }
+
+    pub fn declare_group(&mut self, bit: usize) -> Result<(), String> {
+        let row = self.rows.get_mut(bit).ok_or("Invalid collision group bit")?;
+        if row.is_none() { *row = Some(0); }
+        Ok(())
+    }
+
+    /// Removing a category also removes every incoming reference. Keep
+    /// at least one explicit row; inheritance is a separate author action.
+    pub fn remove_group(&mut self, bit: usize) -> Result<(), String> {
+        let row = self.rows.get(bit).ok_or("Invalid collision group bit")?;
+        if row.is_none() { return Ok(()); }
+        if self.rows.iter().flatten().count() == 1 {
+            return Err("Keep at least one explicit group or choose player matrix inheritance".into());
+        }
+        self.rows[bit] = None;
+        for row in self.rows.iter_mut().flatten() { *row &= !(1u32 << bit); }
+        Ok(())
+    }
+
+    pub fn set_pair(&mut self, a: usize, b: usize, allowed: bool) -> Result<(), String> {
+        // Validate both endpoints before mutation (including diagonal pairs).
+        let left = self.row_mask(a).ok_or("First collision group is undeclared or invalid")?;
+        let right = self.row_mask(b).ok_or("Second collision group is undeclared or invalid")?;
+        let set = |mask: u32, bit: usize| if allowed { mask | (1u32 << bit) } else { mask & !(1u32 << bit) };
+        self.rows[a] = Some(set(left, b));
+        self.rows[b] = Some(set(right, a));
+        Ok(())
     }
 
     /// Full replacement in Engine Settings. Undefined categories have a
@@ -119,6 +161,28 @@ mod tests{
         assert_eq!(m.allows_pair(usize::MAX, 0), None);
         assert_eq!(m.allows_pair(0, usize::MAX), None);
         assert_eq!(m.engine_settings()["2"], 0);
+    }
+
+    #[test]
+    fn matrix_authoring_preserves_symmetry_and_explicit_rows() {
+        let mut m = CollisionMatrix::default_group_only();
+        assert!(m.remove_group(0).is_err());
+        let original = m.clone();
+        assert!(m.set_pair(0, 31, true).is_err());
+        assert!(m.declare_group(32).is_err());
+        assert_eq!(m, original);
+        m.declare_group(31).unwrap();
+        m.set_pair(0, 31, true).unwrap();
+        m.set_pair(31, 31, true).unwrap();
+        assert_eq!(m.authored_settings(), json!({"0":2147483649u32,"31":2147483649u32}));
+        assert_eq!(CollisionMatrix::parse(&m.authored_settings()).unwrap(), m);
+        m.set_pair(31, 31, false).unwrap();
+        m.set_pair(0, 31, false).unwrap();
+        assert_eq!(m.row_mask(31), Some(0));
+        m.set_pair(31, 0, true).unwrap();
+        m.remove_group(31).unwrap();
+        assert_eq!(m, original);
+        assert_eq!(m.authored_settings(), json!({"0":1}));
     }
 
     #[test]

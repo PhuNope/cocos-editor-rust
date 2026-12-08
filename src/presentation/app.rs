@@ -62,6 +62,7 @@ impl EditorApp {
         let mut ctx = EditorContext::new(profile, Box::new(scenes), Box::new(assets));
         ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
         ctx.physics_backend=crate::infrastructure::build::configured_physics_backend(&paths.root);
+        ctx.set_collision_matrix_store(Box::new(crate::infrastructure::build::FsCollisionMatrixStore { root: paths.root.clone() }));
         let editor_dir = loader::locate("extensions").and_then(|p| p.parent().map(|x| x.to_path_buf())).unwrap_or_else(|| paths.root.clone());
         ctx.set_engine_tools(Box::new(crate::infrastructure::engine::FsEngineTools { project: paths.clone(), editor_dir }));
         if screenshot.is_none() {

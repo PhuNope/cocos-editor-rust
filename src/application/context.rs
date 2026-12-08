@@ -119,6 +119,7 @@ pub struct EditorContext {
     /// Interfaces declared by the project's scripts.
     pub script_interfaces: std::collections::BTreeSet<String>,
     settings: Option<Box<dyn SettingsStore>>,
+    collision_matrix_store: Option<Box<dyn super::ports::CollisionMatrixStore>>,
     builder: Option<std::sync::Arc<dyn super::build::Builder>>,
     build_job: Option<super::build::BuildJob>,
     launcher: Option<Box<dyn super::build::Launcher>>,
@@ -190,6 +191,7 @@ impl EditorContext {
             script_editors_version: 0,
             scripts_fingerprint: None,
             settings: None,
+            collision_matrix_store: None,
             physics_backend: Ok(None),
             builder: None,
             build_job: None,
@@ -2460,6 +2462,29 @@ impl EditorContext {
         self.build_options.shader_artifacts=None;
         self.build_options.shader_batches=Some(config);
         Ok(())
+    }
+
+    pub fn set_collision_matrix_store(&mut self, store: Box<dyn super::ports::CollisionMatrixStore>) {
+        self.collision_matrix_store = Some(store);
+    }
+
+    pub fn load_collision_matrix(&self) -> Result<super::ports::CollisionMatrixDocument, String> {
+        if self.build_busy() || self.packages_busy() || self.playing {
+            return Err("Stop play mode and wait for active build/package operations".into());
+        }
+        self.collision_matrix_store.as_ref().ok_or("Collision matrix store unavailable")?.load()
+    }
+
+    /// Persist before changing cached authoring diagnostics. This is a
+    /// project setting, not an undoable scene property.
+    pub fn save_collision_matrix(&mut self, document: &super::ports::CollisionMatrixDocument)
+        -> Result<super::ports::CollisionMatrixDocument, String> {
+        if self.build_busy() || self.packages_busy() || self.playing {
+            return Err("Stop play mode and wait for active build/package operations".into());
+        }
+        let saved = self.collision_matrix_store.as_ref().ok_or("Collision matrix store unavailable")?.save(document)?;
+        self.physics_backend = Ok(Some(crate::domain::physics::ConfiguredPhysicsBackend::box2d_web(saved.matrix.clone())));
+        Ok(saved)
     }
 
     pub fn set_settings_store(&mut self, s: Box<dyn SettingsStore>) {

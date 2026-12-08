@@ -1,20 +1,28 @@
-//! Read-only projection of the validated authoring matrix. The composition
-//! root refreshes configuration; drawing never reads or writes project files.
+//! Collision matrix viewer and explicit detached draft editor.
+//! IO is performed only through application use cases on user actions.
 use egui::{RichText, Ui};
 
 use crate::domain::physics::CollisionMatrix;
+use crate::application::ports::CollisionMatrixDocument;
 use crate::extension::api::{Panel, PanelEnv};
 
 #[derive(Default)]
 pub struct PhysicsMatrixPanel {
     configured_only: bool,
     selected: (usize, usize),
+    draft: Option<CollisionMatrixDocument>,
+    status: Option<String>,
 }
 
 impl Panel for PhysicsMatrixPanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
         ui.heading("Physics 2D Collision Matrix");
-        ui.label("Read-only authoring view. Not a runtime contact monitor.");
+        ui.label("Authoring settings. Not a runtime contact monitor.");
+        if self.draft.is_some() {
+            self.draft_ui(ui, env);
+            return;
+        }
+        if let Some(status) = &self.status { ui.label(status); }
         let backend = match &env.ctx.physics_backend {
             Err(error) => {
                 ui.label(RichText::new("Invalid physics configuration").strong());
@@ -28,6 +36,14 @@ impl Panel for PhysicsMatrixPanel {
             Ok(Some(backend)) => backend,
         };
         ui.label(format!("Backend: {}", backend.descriptor.label));
+        let can_edit = !env.ctx.build_busy() && !env.ctx.packages_busy() && !env.ctx.playing;
+        if ui.add_enabled(can_edit, egui::Button::new("Edit matrix...")).clicked() {
+            match env.ctx.load_collision_matrix() {
+                Ok(document) => { self.draft = Some(document); self.status = None; }
+                Err(error) => self.status = Some(error),
+            }
+            return;
+        }
         let Some(matrix) = &backend.collision_matrix else {
             ui.label("No explicit collision matrix. The external player's matrix is preserved.");
             return;
@@ -41,6 +57,65 @@ impl Panel for PhysicsMatrixPanel {
 }
 
 impl PhysicsMatrixPanel {
+    fn draft_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        // Take the detached document so matrix_ui can update selection.
+        let Some(mut document) = self.draft.take() else { return; };
+        ui.label(RichText::new("Draft — not saved. Apply changes project settings, not scene history.").strong());
+        if let Some(status) = &self.status { ui.label(status); }
+        if let Some(matrix) = &mut document.matrix {
+            self.matrix_ui(ui, matrix);
+            let (a, b) = self.selected;
+            let pair = matrix.allows_pair(a, b);
+            ui.horizontal_wrapped(|ui| {
+                for bit in [a, b].into_iter().take(if a == b { 1 } else { 2 }) {
+                    if matrix.row_mask(bit).is_none() {
+                        if ui.button(format!("Declare bit {bit}")).clicked() {
+                            self.status = matrix.declare_group(bit).err();
+                        }
+                    } else if ui.button(format!("Remove bit {bit}")).on_hover_text("Also removes all pairs involving this group").clicked() {
+                        self.status = matrix.remove_group(bit).err();
+                    }
+                }
+                if let Some(allowed) = pair {
+                    if ui.button(if allowed { "Block pair" } else { "Allow pair" }).clicked() {
+                        self.status = matrix.set_pair(a, b, !allowed).err();
+                    }
+                }
+            });
+            if ui.button("Use external player matrix instead").clicked() {
+                document.matrix = None;
+                self.status = None;
+            }
+        } else {
+            ui.label("The external player's matrix will be preserved.");
+            if ui.button("Create explicit matrix (Default group self-collision only)").clicked() {
+                document.matrix = Some(CollisionMatrix::default_group_only());
+                self.configured_only = false;
+                self.selected = (0, 0);
+                self.status = None;
+            }
+        }
+        ui.separator();
+        let mut cancel = false;
+        let mut apply = false;
+        let can_apply = !env.ctx.build_busy() && !env.ctx.packages_busy() && !env.ctx.playing;
+        ui.horizontal(|ui| {
+            apply = ui.add_enabled(can_apply, egui::Button::new("Apply")).clicked();
+            cancel = ui.button("Cancel").clicked();
+        });
+        if cancel {
+            self.status = None;
+            return;
+        }
+        if apply {
+            match env.ctx.save_collision_matrix(&document) {
+                Ok(_) => { self.status = Some("Collision matrix saved.".into()); return; }
+                Err(error) => self.status = Some(error),
+            }
+        }
+        self.draft = Some(document);
+    }
+
     fn matrix_ui(&mut self, ui: &mut Ui, matrix: &CollisionMatrix) {
         let count = (0..32).filter(|&bit| matrix.row_mask(bit).is_some()).count();
         ui.horizontal_wrapped(|ui| {

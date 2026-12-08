@@ -80,3 +80,16 @@ pub trait SettingsStore {
 pub trait SemanticMetadataSource {
     fn load(&self) -> Result<crate::domain::semantic::SemanticIndex, String>;
 }
+
+/// Detached draft. Revision identifies the entire validated source file,
+/// not just its collision matrix; saving a stale draft must fail.
+#[derive(Clone, Debug)]
+pub struct CollisionMatrixDocument {
+    pub revision: String,
+    pub matrix: Option<crate::domain::physics::CollisionMatrix>,
+}
+
+pub trait CollisionMatrixStore {
+    fn load(&self) -> Result<CollisionMatrixDocument, String>;
+    fn save(&self, document: &CollisionMatrixDocument) -> Result<CollisionMatrixDocument, String>;
+}

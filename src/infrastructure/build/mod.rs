@@ -5,7 +5,7 @@
 pub mod ts_transform;
 mod output;
 mod physics_web;
-pub use physics_web::configured_physics_backend;
+pub use physics_web::{configured_physics_backend, FsCollisionMatrixStore};
 mod physics_capability;
 pub mod web_modules;
 pub mod shader_artifacts;
