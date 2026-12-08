@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "engineCommit": "85f1bedde4df12e7ff940a22435ef7bbba642368",
+  "engineCommit": "097b6e14fe80b6e4aeb9b0904b5833cc5928ca31",
   "format": "cocos-3.8-dynamic-object-table",
   "components": {
     "cc.RigidBody2D": {
@@ -154,6 +154,271 @@
       "autoCalcDistance": {
         "target": "_autoCalcDistance",
         "kind": "bool"
+      }
+    },
+    "cc.DistanceJoint2D": {
+      "anchor": {
+        "target": "anchor",
+        "kind": "vec2"
+      },
+      "connectedAnchor": {
+        "target": "connectedAnchor",
+        "kind": "vec2"
+      },
+      "connectedBody": {
+        "target": "connectedBody",
+        "kind": "component-ref",
+        "component": "cc.RigidBody2D"
+      },
+      "collideConnected": {
+        "target": "collideConnected",
+        "kind": "bool"
+      },
+      "autoCalcDistance": {
+        "target": "_autoCalcDistance",
+        "kind": "bool"
+      },
+      "maxLength": {
+        "target": "_maxLength",
+        "kind": "float"
+      }
+    },
+    "cc.FixedJoint2D": {
+      "anchor": {
+        "target": "anchor",
+        "kind": "vec2"
+      },
+      "connectedAnchor": {
+        "target": "connectedAnchor",
+        "kind": "vec2"
+      },
+      "connectedBody": {
+        "target": "connectedBody",
+        "kind": "component-ref",
+        "component": "cc.RigidBody2D"
+      },
+      "collideConnected": {
+        "target": "collideConnected",
+        "kind": "bool"
+      },
+      "frequency": {
+        "target": "_frequency",
+        "kind": "float"
+      },
+      "dampingRatio": {
+        "target": "_dampingRatio",
+        "kind": "float"
+      }
+    },
+    "cc.HingeJoint2D": {
+      "anchor": {
+        "target": "anchor",
+        "kind": "vec2"
+      },
+      "connectedAnchor": {
+        "target": "connectedAnchor",
+        "kind": "vec2"
+      },
+      "connectedBody": {
+        "target": "connectedBody",
+        "kind": "component-ref",
+        "component": "cc.RigidBody2D"
+      },
+      "collideConnected": {
+        "target": "collideConnected",
+        "kind": "bool"
+      },
+      "enableLimit": {
+        "target": "_enableLimit",
+        "kind": "bool"
+      },
+      "lowerAngle": {
+        "target": "_lowerAngle",
+        "kind": "float"
+      },
+      "upperAngle": {
+        "target": "_upperAngle",
+        "kind": "float"
+      },
+      "enableMotor": {
+        "target": "_enableMotor",
+        "kind": "bool"
+      },
+      "maxMotorTorque": {
+        "target": "_maxMotorTorque",
+        "kind": "float"
+      },
+      "motorSpeed": {
+        "target": "_motorSpeed",
+        "kind": "float"
+      }
+    },
+    "cc.SliderJoint2D": {
+      "anchor": {
+        "target": "anchor",
+        "kind": "vec2"
+      },
+      "connectedAnchor": {
+        "target": "connectedAnchor",
+        "kind": "vec2"
+      },
+      "connectedBody": {
+        "target": "connectedBody",
+        "kind": "component-ref",
+        "component": "cc.RigidBody2D"
+      },
+      "collideConnected": {
+        "target": "collideConnected",
+        "kind": "bool"
+      },
+      "autoCalcAngle": {
+        "target": "_autoCalcAngle",
+        "kind": "bool"
+      },
+      "angle": {
+        "target": "_angle",
+        "kind": "float"
+      },
+      "enableMotor": {
+        "target": "_enableMotor",
+        "kind": "bool"
+      },
+      "maxMotorForce": {
+        "target": "_maxMotorForce",
+        "kind": "float"
+      },
+      "motorSpeed": {
+        "target": "_motorSpeed",
+        "kind": "float"
+      },
+      "enableLimit": {
+        "target": "_enableLimit",
+        "kind": "bool"
+      },
+      "lowerLimit": {
+        "target": "_lowerLimit",
+        "kind": "float"
+      },
+      "upperLimit": {
+        "target": "_upperLimit",
+        "kind": "float"
+      }
+    },
+    "cc.WheelJoint2D": {
+      "anchor": {
+        "target": "anchor",
+        "kind": "vec2"
+      },
+      "connectedAnchor": {
+        "target": "connectedAnchor",
+        "kind": "vec2"
+      },
+      "connectedBody": {
+        "target": "connectedBody",
+        "kind": "component-ref",
+        "component": "cc.RigidBody2D"
+      },
+      "collideConnected": {
+        "target": "collideConnected",
+        "kind": "bool"
+      },
+      "angle": {
+        "target": "_angle",
+        "kind": "float"
+      },
+      "enableMotor": {
+        "target": "_enableMotor",
+        "kind": "bool"
+      },
+      "maxMotorTorque": {
+        "target": "_maxMotorTorque",
+        "kind": "float"
+      },
+      "motorSpeed": {
+        "target": "_motorSpeed",
+        "kind": "float"
+      },
+      "frequency": {
+        "target": "_frequency",
+        "kind": "float"
+      },
+      "dampingRatio": {
+        "target": "_dampingRatio",
+        "kind": "float"
+      }
+    },
+    "cc.RelativeJoint2D": {
+      "anchor": {
+        "target": "anchor",
+        "kind": "vec2"
+      },
+      "connectedAnchor": {
+        "target": "connectedAnchor",
+        "kind": "vec2"
+      },
+      "connectedBody": {
+        "target": "connectedBody",
+        "kind": "component-ref",
+        "component": "cc.RigidBody2D"
+      },
+      "collideConnected": {
+        "target": "collideConnected",
+        "kind": "bool"
+      },
+      "maxForce": {
+        "target": "_maxForce",
+        "kind": "float"
+      },
+      "maxTorque": {
+        "target": "_maxTorque",
+        "kind": "float"
+      },
+      "correctionFactor": {
+        "target": "_correctionFactor",
+        "kind": "float"
+      },
+      "autoCalcOffset": {
+        "target": "_autoCalcOffset",
+        "kind": "bool"
+      },
+      "linearOffset": {
+        "target": "_linearOffset",
+        "kind": "vec2"
+      },
+      "angularOffset": {
+        "target": "_angularOffset",
+        "kind": "float"
+      }
+    },
+    "cc.MouseJoint2D": {
+      "anchor": {
+        "target": "anchor",
+        "kind": "vec2"
+      },
+      "connectedAnchor": {
+        "target": "connectedAnchor",
+        "kind": "vec2"
+      },
+      "connectedBody": {
+        "target": "connectedBody",
+        "kind": "component-ref",
+        "component": "cc.RigidBody2D"
+      },
+      "collideConnected": {
+        "target": "collideConnected",
+        "kind": "bool"
+      },
+      "maxForce": {
+        "target": "_maxForce",
+        "kind": "float"
+      },
+      "dampingRatio": {
+        "target": "_dampingRatio",
+        "kind": "float"
+      },
+      "frequency": {
+        "target": "_frequency",
+        "kind": "float"
       }
     }
   }

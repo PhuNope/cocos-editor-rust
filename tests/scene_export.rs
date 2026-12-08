@@ -223,3 +223,51 @@ fn physics_component_fields_and_forward_body_reference_are_serialized() {
     scene.node_mut(anchor).unwrap().components.clear();
     assert!(export_scene(&scene,"physics",&ProjectRegistry::default()).unwrap_err().message.contains("no cc.RigidBody2D"));
 }
+
+#[test]
+fn all_joint_schema_defaults_roundtrip_to_native_fields_and_component_refs() {
+    use cocos_editor_rs::domain::schema::ComponentSchema;
+    let package:Json=serde_json::from_str(include_str!("../data/builtin/package.json")).unwrap();
+    let mapping:Json=serde_json::from_str(include_str!("../data/export/physics2d-mapping.json")).unwrap();
+    let fixture:Vec<Json>=serde_json::from_str(include_str!("fixtures/physics/physics.scene")).unwrap();
+    let mut scene=Scene::new("AllJointSchemas");
+    let mover=scene.create_node(scene.root,"Mover",None).unwrap();
+    let anchor=scene.create_node(scene.root,"Anchor",None).unwrap();
+    add(&mut scene,mover,"cc.RigidBody2D",[("type",Value::Enum(2))]);
+    add(&mut scene,anchor,"cc.RigidBody2D",[("type",Value::Enum(0))]);
+    let mut count=0;
+    for entry in package["contributions"]["components"].as_array().unwrap() {
+        let id=entry["id"].as_str().unwrap();
+        if !id.ends_with("Joint2D") {continue;}
+        let schema:ComponentSchema=serde_json::from_value(entry.clone()).unwrap();
+        let mut props=schema.default_props();
+        props.insert("connectedBody".into(),Value::Node(Some(anchor)));
+        let id=ComponentId(scene.alloc_id());
+        scene.node_mut(mover).unwrap().components.push(Component{id,type_id:schema.id,enabled:true,props});
+        count+=1;
+    }
+    assert_eq!(count,8);
+    let out=export_scene(&scene,"joint-schema",&ProjectRegistry::default()).unwrap();
+    for (class,fields) in mapping["components"].as_object().unwrap() {
+        if !class.ends_with("Joint2D") {continue;}
+        let actual=record(&out.table,class);
+        let expected=record(&fixture,class);
+        for rule in fields.as_object().unwrap().values() {
+            let field=rule["target"].as_str().unwrap();
+            if field=="connectedBody" {
+                let body=&out.table[index(&actual[field])];
+                assert_eq!(body["__type__"],"cc.RigidBody2D");
+                assert_eq!(out.table[index(&body["node"])]["_name"],"Anchor");
+            } else {
+                // JSON represents float defaults such as 5.0 and 5 with
+                // different number variants; compare scalar numeric values.
+                if let (Some(a),Some(b))=(actual[field].as_f64(),expected[field].as_f64()) {
+                    assert_eq!(a,b,"{class}.{field}");
+                } else if actual[field]["__type__"]=="cc.Vec2" {
+                    for axis in ["x","y"] {assert_eq!(actual[field][axis].as_f64(),expected[field][axis].as_f64(),"{class}.{field}.{axis}");}
+                } else {assert_eq!(actual[field],expected[field],"{class}.{field}");}
+            }
+        }
+    }
+    assert!(record(&out.table,"cc.MouseJoint2D").get("_target").is_none());
+}

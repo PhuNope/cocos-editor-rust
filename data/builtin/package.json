@@ -179,6 +179,512 @@
     ],
     "components": [
       {
+        "id": "cc.DistanceJoint2D",
+        "category": "Physics2D/Joints",
+        "disallow_multiple": false,
+        "requires": [
+          "cc.RigidBody2D"
+        ],
+        "properties": [
+          {
+            "name": "anchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedAnchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedBody",
+            "kind": "node",
+            "default": null,
+            "component_type": "cc.RigidBody2D"
+          },
+          {
+            "name": "collideConnected",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "autoCalcDistance",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "maxLength",
+            "kind": "float",
+            "default": 5,
+            "min": 0,
+            "visible_if": {
+              "property": "autoCalcDistance",
+              "equals": false
+            }
+          }
+        ]
+      },
+      {
+        "id": "cc.FixedJoint2D",
+        "category": "Physics2D/Joints",
+        "disallow_multiple": false,
+        "requires": [
+          "cc.RigidBody2D"
+        ],
+        "properties": [
+          {
+            "name": "anchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedAnchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedBody",
+            "kind": "node",
+            "default": null,
+            "component_type": "cc.RigidBody2D"
+          },
+          {
+            "name": "collideConnected",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "frequency",
+            "kind": "float",
+            "default": 0.7,
+            "min": 0,
+            "unit": "Hz"
+          },
+          {
+            "name": "dampingRatio",
+            "kind": "float",
+            "default": 0.5,
+            "min": 0
+          }
+        ]
+      },
+      {
+        "id": "cc.HingeJoint2D",
+        "category": "Physics2D/Joints",
+        "disallow_multiple": false,
+        "requires": [
+          "cc.RigidBody2D"
+        ],
+        "properties": [
+          {
+            "name": "anchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedAnchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedBody",
+            "kind": "node",
+            "default": null,
+            "component_type": "cc.RigidBody2D"
+          },
+          {
+            "name": "collideConnected",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "enableLimit",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "lowerAngle",
+            "kind": "float",
+            "default": 0,
+            "unit": "deg",
+            "visible_if": {
+              "property": "enableLimit",
+              "equals": true
+            }
+          },
+          {
+            "name": "upperAngle",
+            "kind": "float",
+            "default": 0,
+            "unit": "deg",
+            "visible_if": {
+              "property": "enableLimit",
+              "equals": true
+            }
+          },
+          {
+            "name": "enableMotor",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "maxMotorTorque",
+            "kind": "float",
+            "default": 1000,
+            "min": 0,
+            "visible_if": {
+              "property": "enableMotor",
+              "equals": true
+            }
+          },
+          {
+            "name": "motorSpeed",
+            "kind": "float",
+            "default": 0,
+            "visible_if": {
+              "property": "enableMotor",
+              "equals": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "cc.SliderJoint2D",
+        "category": "Physics2D/Joints",
+        "disallow_multiple": false,
+        "requires": [
+          "cc.RigidBody2D"
+        ],
+        "properties": [
+          {
+            "name": "anchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedAnchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedBody",
+            "kind": "node",
+            "default": null,
+            "component_type": "cc.RigidBody2D"
+          },
+          {
+            "name": "collideConnected",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "autoCalcAngle",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "angle",
+            "kind": "float",
+            "default": 0,
+            "unit": "deg",
+            "visible_if": {
+              "property": "autoCalcAngle",
+              "equals": false
+            }
+          },
+          {
+            "name": "enableMotor",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "maxMotorForce",
+            "kind": "float",
+            "default": 1000,
+            "min": 0,
+            "visible_if": {
+              "property": "enableMotor",
+              "equals": true
+            }
+          },
+          {
+            "name": "motorSpeed",
+            "kind": "float",
+            "default": 1000,
+            "visible_if": {
+              "property": "enableMotor",
+              "equals": true
+            }
+          },
+          {
+            "name": "enableLimit",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "lowerLimit",
+            "kind": "float",
+            "default": 0,
+            "unit": "units",
+            "visible_if": {
+              "property": "enableLimit",
+              "equals": true
+            }
+          },
+          {
+            "name": "upperLimit",
+            "kind": "float",
+            "default": 0,
+            "unit": "units",
+            "visible_if": {
+              "property": "enableLimit",
+              "equals": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "cc.WheelJoint2D",
+        "category": "Physics2D/Joints",
+        "disallow_multiple": false,
+        "requires": [
+          "cc.RigidBody2D"
+        ],
+        "properties": [
+          {
+            "name": "anchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedAnchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedBody",
+            "kind": "node",
+            "default": null,
+            "component_type": "cc.RigidBody2D"
+          },
+          {
+            "name": "collideConnected",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "angle",
+            "kind": "float",
+            "default": 90,
+            "unit": "deg"
+          },
+          {
+            "name": "enableMotor",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "maxMotorTorque",
+            "kind": "float",
+            "default": 1000,
+            "min": 0,
+            "visible_if": {
+              "property": "enableMotor",
+              "equals": true
+            }
+          },
+          {
+            "name": "motorSpeed",
+            "kind": "float",
+            "default": 0,
+            "visible_if": {
+              "property": "enableMotor",
+              "equals": true
+            }
+          },
+          {
+            "name": "frequency",
+            "kind": "float",
+            "default": 5,
+            "min": 0,
+            "unit": "Hz"
+          },
+          {
+            "name": "dampingRatio",
+            "kind": "float",
+            "default": 0.7,
+            "min": 0
+          }
+        ]
+      },
+      {
+        "id": "cc.RelativeJoint2D",
+        "category": "Physics2D/Joints",
+        "disallow_multiple": false,
+        "requires": [
+          "cc.RigidBody2D"
+        ],
+        "properties": [
+          {
+            "name": "anchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedAnchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedBody",
+            "kind": "node",
+            "default": null,
+            "component_type": "cc.RigidBody2D"
+          },
+          {
+            "name": "collideConnected",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "maxForce",
+            "kind": "float",
+            "default": 5,
+            "min": 0
+          },
+          {
+            "name": "maxTorque",
+            "kind": "float",
+            "default": 0.7,
+            "min": 0
+          },
+          {
+            "name": "correctionFactor",
+            "kind": "float",
+            "default": 0.3,
+            "min": 0,
+            "max": 1
+          },
+          {
+            "name": "autoCalcOffset",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "linearOffset",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ],
+            "visible_if": {
+              "property": "autoCalcOffset",
+              "equals": false
+            }
+          },
+          {
+            "name": "angularOffset",
+            "kind": "float",
+            "default": 0,
+            "unit": "deg",
+            "visible_if": {
+              "property": "autoCalcOffset",
+              "equals": false
+            }
+          }
+        ]
+      },
+      {
+        "id": "cc.MouseJoint2D",
+        "category": "Physics2D/Joints",
+        "disallow_multiple": false,
+        "requires": [],
+        "properties": [
+          {
+            "name": "anchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedAnchor",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "connectedBody",
+            "kind": "node",
+            "default": null,
+            "component_type": "cc.RigidBody2D"
+          },
+          {
+            "name": "collideConnected",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "maxForce",
+            "kind": "float",
+            "default": 1000,
+            "min": 0
+          },
+          {
+            "name": "dampingRatio",
+            "kind": "float",
+            "default": 0.7,
+            "min": 0
+          },
+          {
+            "name": "frequency",
+            "kind": "float",
+            "default": 5,
+            "min": 0,
+            "unit": "Hz"
+          }
+        ]
+      },
+      {
         "id": "cc.RigidBody2D",
         "category": "Physics2D",
         "disallow_multiple": true,
