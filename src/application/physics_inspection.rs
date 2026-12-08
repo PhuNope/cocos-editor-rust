@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 use serde_json::{Value as Json, json};
 use crate::domain::{Component, ComponentSchema, NodeId, Scene, Value};
-use crate::domain::physics::{PhysicsBackendDescriptor,Support};
+use crate::domain::physics::{CollisionMatrix,PhysicsBackendDescriptor,Support};
 
 fn mapping() -> &'static Json {
     static MAPPING: OnceLock<Json> = OnceLock::new();
@@ -80,6 +80,18 @@ pub fn graph_warning(backend:&PhysicsBackendDescriptor,scene:&Scene,node:NodeId,
         current=n.parent?;
     }
     None
+}
+
+pub fn collision_warning(matrix:&CollisionMatrix,scene:&Scene,node:NodeId,
+    component:&Component,schema:Option<&ComponentSchema>)->Option<String>{
+    if !matches!(component.type_id.as_str(),"cc.RigidBody2D"|"cc.CircleCollider2D"|"cc.BoxCollider2D"){return None;}
+    let record=serialized_fields(component,schema)?;
+    if component.type_id=="cc.RigidBody2D"{return matrix.validate_body(&record).err();}
+    let mut bodies=scene.node(node)?.components.iter().filter(|c|c.type_id=="cc.RigidBody2D");
+    let body=bodies.next();
+    if bodies.next().is_some(){return Some("collider has ambiguous local RigidBody2D".into());}
+    let body=body.and_then(|c|serialized_fields(c,None));
+    matrix.validate_collider(&record,body.as_ref()).err()
 }
 
 #[cfg(test)]

@@ -490,9 +490,12 @@ impl InspectorPanel {
             });
         });
         let _ = header;
-        if let Ok(Some(backend))=&env.ctx.physics_backend {
+        if let Ok(Some(config))=&env.ctx.physics_backend {
+            let backend=config.descriptor;
             let warning=crate::application::physics_inspection::component_warning(backend,comp,schema.as_ref())
-                .or_else(||crate::application::physics_inspection::graph_warning(backend,&env.ctx.scene,*node_id,comp,schema.as_ref()));
+                .or_else(||crate::application::physics_inspection::graph_warning(backend,&env.ctx.scene,*node_id,comp,schema.as_ref()))
+                .or_else(||config.collision_matrix.as_ref().and_then(|matrix|
+                    crate::application::physics_inspection::collision_warning(matrix,&env.ctx.scene,*node_id,comp,schema.as_ref())));
             if let Some(warning)=warning {
                 ui.label(RichText::new(format!("{}: {warning}",backend.label)).small().color(pal.warn))
                     .on_hover_text("Authoring check for configured Web backend. Build preflight and package verification remain mandatory.");

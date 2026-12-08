@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::infrastructure::scene_export::SceneExport;
 
 use crate::domain::{Vec3};
-use crate::domain::physics::{BOX2D_WEB, class, planar_scale};
+use crate::domain::physics::{BOX2D_WEB, CollisionMatrix, class, planar_scale};
 
 fn owner(record: &Value) -> Option<u64> { record["node"]["__id__"].as_u64() }
 
@@ -63,13 +63,25 @@ fn scene_scale(table:&[Value],record:&Value)->Option<[f64;2]>{
     }
     None // malformed cycle
 }
-pub(super) fn validate_box2d_web(asset: &SceneExport, label: &str) -> Result<(), String> {
+#[cfg(test)]
+fn validate_box2d_web(asset: &SceneExport, label: &str) -> Result<(), String> {
+    validate_box2d_web_matrix(asset,label,None)
+}
+pub(super) fn validate_box2d_web_matrix(asset: &SceneExport, label: &str, matrix:Option<&CollisionMatrix>) -> Result<(), String> {
     let bodies=BodyIndex::new(&asset.table);
     for (index,record) in asset.table.iter().enumerate() {
         let kind=class(record);
         let result=(|| {
             if BOX2D_WEB.persistent_joints.contains(&kind) { bodies.validate_joint(record)?; }
             BOX2D_WEB.validate(record)?;
+            if let Some(matrix)=matrix {
+                if kind=="cc.RigidBody2D" {matrix.validate_body(record)?;}
+                if matches!(kind,"cc.BoxCollider2D"|"cc.CircleCollider2D") {
+                    let body=owner(record).and_then(|id|bodies.by_node.get(&id));
+                    if body.is_some_and(|ids|ids.len()!=1) {return Err("collider has ambiguous local RigidBody2D".into());}
+                    matrix.validate_collider(record,body.map(|ids|&asset.table[ids[0]]))?;
+                }
+            }
             if matches!(kind,"cc.BoxCollider2D"|"cc.CircleCollider2D") {
                 if let Some(scale)=scene_scale(&asset.table,record) {
                     (BOX2D_WEB.validate_projected_collider)(record,scale)?;
@@ -194,5 +206,18 @@ mod tests {
         assert!(validate_box2d_web(&a,"Scene").unwrap_err().contains("projected half extent"));
         a.table[0]["__type__"]=json!("cc.Prefab");
         assert!(validate_box2d_web(&a,"Prefab").is_ok());
+    }
+
+    #[test]
+    fn explicit_matrix_applies_to_serialized_scene_and_prefab(){
+        let a=asset(vec![
+            json!({"__type__":"cc.RigidBody2D","node":{"__id__":5},"_group":4}),
+            json!({"__type__":"cc.CircleCollider2D","node":{"__id__":5},"_group":1})
+        ]);
+        let missing=CollisionMatrix::parse(&json!({"0":1})).unwrap();
+        assert!(validate_box2d_web_matrix(&a,"Prefab",Some(&missing)).unwrap_err().contains("collisionMatrix[2]"));
+        let matrix=CollisionMatrix::parse(&json!({"2":0})).unwrap();
+        assert!(validate_box2d_web_matrix(&a,"Scene",Some(&matrix)).is_ok());
+        assert!(validate_box2d_web(&a,"Scene").is_ok());
     }
 }

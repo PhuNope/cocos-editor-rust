@@ -243,3 +243,6 @@ mod projection_tests {
         assert!(validate_box2d_projection(&b,[1.,1.]).unwrap_err().contains("offset + extent"));
     }
 }
+
+mod collision;
+pub use collision::{CollisionMatrix,ConfiguredPhysicsBackend};

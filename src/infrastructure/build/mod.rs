@@ -327,12 +327,12 @@ impl FsBuilder {
         // Validate before generating artifacts. The published output stays untouched.
         let physics = physics_web::PhysicsWebExport::prepare(&self.paths.root, opts, control)?;
         let native = prepare_native(&self.paths,input,&files,opts)?;
-        if physics.is_some() {
+        if let Some(physics)=&physics {
             if let Some(scene) = &native.scene {
-                physics_capability::validate_box2d_web(scene, "Native scene")?;
+                physics_capability::validate_box2d_web_matrix(scene, "Native scene",physics.collision_matrix.as_ref())?;
             }
             for (path, prefab) in &native.prefabs {
-                physics_capability::validate_box2d_web(prefab, &format!("Native prefab {}", path.display()))?;
+                physics_capability::validate_box2d_web_matrix(prefab, &format!("Native prefab {}", path.display()),physics.collision_matrix.as_ref())?;
             }
         }
         control.advance(BuildStage::SemanticPreflight)?;

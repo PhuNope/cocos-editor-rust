@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use crate::application::build::{BuildControl, BuildOptions};
+use crate::domain::physics::{CollisionMatrix,ConfiguredPhysicsBackend};
 use crate::infrastructure::web_compilation::read_plain;
 
 const FILES: [&str; 3] = ["cocos-box2d-wasm-host.mjs", "cocos-box2d-wasm-host.wasm", "LICENSE.box2d"];
@@ -19,6 +20,8 @@ struct Config {
     capacity: u32,
     solver_substeps: u32,
     timeout_ms: Option<u32>,
+    #[serde(default)]
+    collision_matrix: Option<Value>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -82,20 +85,26 @@ fn read_config(root:&Path)->Result<Option<Config>,String> {
         || !(1..=16).contains(&config.solver_substeps) || config.timeout_ms.is_some_and(|n| !(1..=120000).contains(&n)) {
         return Err("Invalid physics-web settings digest or bounds".into());
     }
+    config.matrix()?;
     Ok(Some(config))
-
+}
+impl Config {
+    fn matrix(&self)->Result<Option<CollisionMatrix>,String>{
+        self.collision_matrix.as_ref().map(CollisionMatrix::parse).transpose()
+    }
 }
 
 /// Read only bounded configuration for authoring diagnostics, not package
 /// admission. Build still verifies every package byte independently.
-pub fn configured_physics_backend(root:&Path)->Result<Option<&'static crate::domain::physics::PhysicsBackendDescriptor>,String> {
-    Ok(read_config(root)?.map(|_|&crate::domain::physics::BOX2D_WEB))
+pub fn configured_physics_backend(root:&Path)->Result<Option<ConfiguredPhysicsBackend>,String> {
+    read_config(root)?.map(|config|Ok(ConfiguredPhysicsBackend::box2d_web(config.matrix()?))).transpose()
 }
 
 pub(super) struct PhysicsWebExport {
     manifest: Vec<u8>,
     files: Vec<(&'static str, Vec<u8>)>,
     settings: Value,
+    pub(super) collision_matrix: Option<CollisionMatrix>,
 }
 
 impl PhysicsWebExport {
@@ -142,7 +151,8 @@ impl PhysicsWebExport {
             }
             files.push((name, bytes));
         }
-        let settings = json!({
+        let collision_matrix=config.matrix()?;
+        let mut settings = json!({
             "backend2D": crate::domain::physics::BOX2D_WEB.id,
             "box2DWasm": {
                 "baseUrl": "./physics/",
@@ -152,7 +162,8 @@ impl PhysicsWebExport {
                 "timeoutMs": config.timeout_ms.unwrap_or(30000)
             }
         });
-        Ok(Some(Self { manifest, files, settings }))
+        if let Some(matrix)=&collision_matrix {settings["collisionMatrix"]=matrix.engine_settings();}
+        Ok(Some(Self { manifest, files, settings, collision_matrix }))
     }
 
     pub(super) fn stage(self, out: &Path, control: &BuildControl) -> Result<(), String> {

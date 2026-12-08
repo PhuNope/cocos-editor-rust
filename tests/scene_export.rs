@@ -165,7 +165,7 @@ fn physics_web_export_verifies_package_and_preserves_previous_output() {
         "target":"wasm32-scalar-single-thread","toolchain":"emscripten-4.0.10","sourceCommit":"a".repeat(40),
         "sourceInventorySha256":"b".repeat(64),"initialMemoryBytes":16777216,"maximumMemoryBytes":268435456,"files":inventory})).unwrap();
     fs::write(package.join("manifest.json"),&manifest).unwrap();
-    let settings=json!({"expectedManifestSha256":sha(&manifest),"capacity":48,"solverSubsteps":4});
+    let settings=json!({"expectedManifestSha256":sha(&manifest),"capacity":48,"solverSubsteps":4,"collisionMatrix":{"0":1,"31":0}});
     fs::write(root.join("settings/physics-web.json"),serde_json::to_vec(&settings).unwrap()).unwrap();
     let builder=FsBuilder{paths:ProjectPaths{root:root.clone()}};
     let scene=Scene::new("Physics");
@@ -183,7 +183,18 @@ fn physics_web_export_verifies_package_and_preserves_previous_output() {
     let exported:Json=serde_json::from_slice(&fs::read(out.join("physics-settings.json")).unwrap()).unwrap();
     assert_eq!(exported["physics"]["backend2D"],"cocos.box2d-v3-components");
     assert_eq!(exported["physics"]["box2DWasm"]["capacity"],48);
+    assert_eq!(exported["physics"]["collisionMatrix"].as_object().unwrap().len(),32);
+    assert_eq!(exported["physics"]["collisionMatrix"]["0"],1);
+    assert_eq!(exported["physics"]["collisionMatrix"]["31"],0);
+    assert!(bootstrap.contains("collisionMatrix"));
     assert!(report.warnings.iter().any(|w|w.contains("runtime not qualified")));
+    let mut incompatible=scene.clone();
+    let node=incompatible.create_node(incompatible.root,"UnknownCategory",None).unwrap();
+    add(&mut incompatible,node,"cc.RigidBody2D",[("group",Value::Int(4))]);
+    let incompatible_input=BuildInput{project_name:"Physics".into(),scene:&incompatible,scene_url:None,design:(640.0,480.0),
+        interfaces:Default::default(),implementations:Default::default()};
+    assert!(builder.build(&incompatible_input,&opts).unwrap_err().contains("collisionMatrix[2]"));
+    assert_eq!(fs::read_to_string(out.join("physics-player-bootstrap.mjs")).unwrap(),bootstrap);
     let mut unsupported=scene.clone();
     let node=unsupported.create_node(unsupported.root,"Animated",None).unwrap();
     add(&mut unsupported,node,"cc.RigidBody2D",[("type",Value::Enum(3))]);

@@ -93,7 +93,7 @@ pub struct EditorContext {
     pub console: Console,
     pub profile: EditorProfile,
     /// Authoring hint from project configuration; never package admission.
-    pub physics_backend: Result<Option<&'static crate::domain::physics::PhysicsBackendDescriptor>,String>,
+    pub physics_backend: Result<Option<crate::domain::physics::ConfiguredPhysicsBackend>,String>,
     pub schemas: SchemaRegistry,
     pub templates: TemplateRegistry,
     pub asset_types: AssetTypeTable,
