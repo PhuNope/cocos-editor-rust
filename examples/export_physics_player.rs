@@ -1,0 +1,45 @@
+//! Exercise the production Rust staged Web exporter with an actual Engine
+//! solver package. The expected digest is supplied by the trusted packager.
+use std::{error::Error, fs, path::PathBuf};
+use cocos_editor_rs::application::build::{BuildInput, BuildOptions, Builder};
+use cocos_editor_rs::domain::Scene;
+use cocos_editor_rs::infrastructure::{build::FsBuilder, fs_repos::ProjectPaths};
+use serde_json::json;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() != 3 {
+        return Err("usage: export_physics_player <new-project-dir> <engine-package-dir> <trusted-manifest-sha256>".into());
+    }
+    let root = PathBuf::from(&args[0]);
+    let package = PathBuf::from(&args[1]);
+    let digest = args[2].to_str().ok_or("Invalid manifest digest encoding")?;
+    // Never overwrite an existing project or accept a self-derived trust root.
+    fs::create_dir(&root)?;
+    fs::create_dir(root.join("assets"))?;
+    let input_package = root.join("settings/physics-package");
+    fs::create_dir_all(&input_package)?;
+    for entry in fs::read_dir(package)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            return Err("Expected plain package file".into());
+        }
+        fs::copy(entry.path(), input_package.join(entry.file_name()))?;
+    }
+    fs::write(root.join("settings/physics-web.json"), serde_json::to_vec_pretty(&json!({
+        "expectedManifestSha256": digest, "capacity": 48, "solverSubsteps": 4, "timeoutMs": 30000
+    }))?)?;
+    let scene = Scene::new("PhysicsPlayerExport");
+    let builder = FsBuilder { paths: ProjectPaths { root } };
+    let report = builder.build(&BuildInput {
+        project_name: "PhysicsPlayerExport".into(), scene: &scene, scene_url: None,
+        design: (640.0, 480.0), interfaces: Default::default(), implementations: Default::default(),
+    }, &BuildOptions { native_scene: true, ..Default::default() })?;
+    if !report.out_dir.join("physics-player-bootstrap.mjs").is_file()
+        || !report.out_dir.join("physics-settings.json").is_file()
+        || !report.out_dir.join("physics/manifest.json").is_file() {
+        return Err("Incomplete physics player export".into());
+    }
+    println!("{}", report.out_dir.display());
+    Ok(())
+}
