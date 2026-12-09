@@ -50,3 +50,6 @@ The pinned Engine CLI now accepts the optional final absolute `stop` path. See `
 
 ## Shared presentation projection (2026-12-10)
 `PhysicsDebuggerViewModel` consumes trusted worker snapshots, exposes five display layers and filtered borrowed lines, counts and visible game-unit bounds. Only Connected with a sequence renders; empty Connected remains distinct from no snapshot or terminal state. On unavailable snapshot, stop or switch, clear projection and retain preferences. No UI/process integration or physics backend dependency. Branch acceptance pending.
+
+## Debugger viewport (2026-12-10)
+The presentation branch adds a reusable egui window and independent f64 camera with cursor-anchored pan/zoom, fit, reset and segment clipping before f32 rendering. It consumes only ViewModel geometry, does not own worker or start a session. Not registered in the app yet. Branch/compiled worker gate acceptance pending.
