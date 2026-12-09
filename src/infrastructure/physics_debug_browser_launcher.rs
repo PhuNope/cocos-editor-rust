@@ -199,16 +199,20 @@ mod tests {
             .expect("Missing explicit Chromium executable"));
         assert!(chrome.is_absolute() && chrome.is_file());
 
-        let mut assets = PreviewAssets::default();
-        assets.insert("/", PreviewAssetKind::Html,
-            b"<!doctype html><meta name=\"referrer\" content=\"no-referrer\"><script type=\"module\" src=\"/runtime.mjs\"></script><body>pending</body>".to_vec()).unwrap();
-        assets.insert("/runtime.mjs", PreviewAssetKind::JavaScript,
-            b"import {marker} from '/dependency.mjs'; document.body.textContent = marker;".to_vec()).unwrap();
-        assets.insert("/dependency.mjs", PreviewAssetKind::JavaScript,
-            b"export const marker = 'COCOS_PREVIEW_MODULE_READY';".to_vec()).unwrap();
+        let directory = RunDirectory::create().expect("Create isolated asset probe directory");
+        let staged = directory.0.join("staged");
+        fs::create_dir(&staged).unwrap();
+        fs::write(staged.join("index.html"),
+            b"<!doctype html><meta name=\"referrer\" content=\"no-referrer\"><script type=\"module\" src=\"/runtime.mjs\"></script><body>pending</body>").unwrap();
+        fs::write(staged.join("runtime.mjs"),
+            b"import {marker} from '/dependency.mjs'; document.body.textContent = marker;").unwrap();
+        fs::write(staged.join("dependency.mjs"),
+            b"export const marker = 'COCOS_PREVIEW_MODULE_READY';").unwrap();
+        let assets = PreviewAssets::from_staged_directory(&staged, &["index.html", "runtime.mjs", "dependency.mjs"]).unwrap();
+        // Delivery must use the immutable snapshot, not live filesystem reads.
+        fs::remove_dir_all(staged).unwrap();
         let mut server = BrowserDebugHttpServer::bind_with_assets(
             "0123456789abcdef0123456789abcdef", [0x5a; 32], assets).unwrap();
-        let directory = RunDirectory::create().expect("Create isolated asset probe directory");
         let output_path = directory.0.join("dom.html");
         let output = File::create(&output_path).unwrap();
         let profile = directory.0.join("profile");

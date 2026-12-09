@@ -29,3 +29,6 @@ process protection. Existing legacy file preview remains unchanged.
 
 ## Pending header admission (2026-12-09)
 Up to 16 accepted sockets may hold incomplete nonblocking request heads, each bounded to 16 KiB and the original 2s accept deadline. Poll rotates incomplete heads, processes at most one completed body/response, never prefetches body or queues decoded frames. Terminal state/cancel drops all pending heads. This is bounded head readiness, not concurrent body processing or a guarantee against local denial of service.
+
+## Staged asset snapshot (2026-12-09)
+`PreviewAssets::from_staged_directory` reads an explicit trusted relative inventory before listener binding. `index.html` maps only to `/`; regular listed files, no symlinks, canonical containment and bounded reads. Existing table budgets and exact routes remain. No filesystem reads during HTTP serving. Producer must verify provenance/digests, exclude secrets and prevent concurrent changes; this is not a filesystem security sandbox. Actual compiled Engine/WASM producer and simulation remain separate gates.
