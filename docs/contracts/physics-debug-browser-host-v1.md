@@ -26,3 +26,6 @@ at preparation. Launch promptly; host must poll off UI thread. Direct
 child cleanup only, no process-tree or secure memory wipe guarantee.
 Same-origin scripts are trusted; no TLS/OS attestation or hostile-local
 process protection. Existing legacy file preview remains unchanged.
+
+## Pending header admission (2026-12-09)
+Up to 16 accepted sockets may hold incomplete nonblocking request heads, each bounded to 16 KiB and the original 2s accept deadline. Poll rotates incomplete heads, processes at most one completed body/response, never prefetches body or queues decoded frames. Terminal state/cancel drops all pending heads. This is bounded head readiness, not concurrent body processing or a guarantee against local denial of service.

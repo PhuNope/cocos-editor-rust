@@ -259,8 +259,13 @@ mod tests {
         let guard = StopGuard { host: &mut host, marker: &marker };
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut accepted = 0;
+        let mut response_counts = BTreeMap::<u16, usize>::new();
+        let mut lost = 0usize;
         while accepted < 2 {
             let result = guard.host.server().poll_once(&|| false).expect("Poll actual HTTP receiver");
+            if let BrowserDebugPoll::Responded(status) = &result {
+                *response_counts.entry(*status).or_default() += 1;
+            }
             match result {
                 BrowserDebugPoll::Responded(204) => {
                     accepted += 1;
@@ -281,11 +286,12 @@ mod tests {
                         }
                     } else { assert!(lines.is_empty()); }
                 }
-                BrowserDebugPoll::Finished(status) => panic!("Browser receiver ended before both frames: {status:?}"),
+                BrowserDebugPoll::Finished(status) => panic!("Browser receiver ended before both frames: {status:?}; accepted={accepted}; HTTP status counts={response_counts:?}; response losses={lost}"),
+                BrowserDebugPoll::ResponseLost => lost += 1,
                 _ => {}
             }
-            assert!(guard.host.try_wait().unwrap().is_none(), "Chromium host exited before acceptance");
-            assert!(Instant::now() < deadline, "Actual Chromium frame deadline");
+            assert!(guard.host.try_wait().unwrap().is_none(), "Chromium host exited before acceptance; accepted={accepted}; HTTP status counts={response_counts:?}; response losses={lost}");
+            assert!(Instant::now() < deadline, "Actual Chromium frame deadline; accepted={accepted}; HTTP status counts={response_counts:?}; response losses={lost}");
             thread::sleep(Duration::from_millis(5));
         }
         // Observe expiry after the browser peer closes without a new frame.

@@ -3,7 +3,8 @@
 //! The caller owns a dedicated worker and trusted credential provisioning.
 //! Never run poll_once on the UI thread.
 use std::{
-    io::{self, Write},
+    collections::VecDeque,
+    io::{self, Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     time::{Duration, Instant},
 };
@@ -37,11 +38,14 @@ pub enum BrowserDebugPoll {
     Finished(BrowserDebugStatus),
 }
 
+pub const MAX_PENDING_HEADS: usize = 16;
+
 pub struct BrowserDebugHttpServer {
     listener: Option<TcpListener>,
     receiver: BrowserDebugReceiver,
     address: SocketAddr,
     assets: Option<PreviewAssets>,
+    pending: VecDeque<PendingHead>,
 }
 
 impl BrowserDebugHttpServer {
@@ -66,7 +70,7 @@ impl BrowserDebugHttpServer {
         listener.set_nonblocking(true)?;
         let receiver = BrowserDebugReceiver::new(address, session, token)
             .map_err(BrowserDebugServerError::Receiver)?;
-        Ok(Self { listener: Some(listener), receiver, address, assets })
+        Ok(Self { listener: Some(listener), receiver, address, assets, pending: VecDeque::new() })
     }
 
     pub fn address(&self) -> SocketAddr { self.address }
@@ -78,13 +82,14 @@ impl BrowserDebugHttpServer {
     pub fn close(&mut self) {
         self.listener.take();
         self.assets.take();
+        self.pending.clear();
         self.receiver.close();
     }
 
-    /// Accept at most one socket, then process one bounded request. Idle
-    /// is nonblocking; an accepted socket can occupy the worker for 2s.
-    /// Caller must poll even while idle to observe expiry. OS backlog is
-    /// not an application request queue; no parallel readers are created.
+    /// Poll up to 16 incomplete request heads without blocking on them,
+    /// then process at most one completed head/body/response. Body and
+    /// response use the original absolute accept deadline. Caller polls
+    /// even when idle; no parallel body reader or decoded-frame queue.
     pub fn poll_once(&mut self, cancelled: &impl Fn() -> bool)
         -> Result<BrowserDebugPoll, BrowserDebugServerError>
     {
@@ -96,37 +101,79 @@ impl BrowserDebugHttpServer {
         if matches!(status, BrowserDebugStatus::Closed | BrowserDebugStatus::Expired) {
             self.listener.take();
             self.assets.take();
+            self.pending.clear();
             return Ok(BrowserDebugPoll::Finished(status));
         }
         let Some(listener) = &self.listener else {
             return Ok(BrowserDebugPoll::Finished(BrowserDebugStatus::Closed));
         };
-        let (mut stream, peer) = match listener.accept() {
-            Ok(value) => value,
-            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted)
-                => return Ok(BrowserDebugPoll::Idle),
-            Err(error) => { self.close(); return Err(error.into()); }
-        };
-        // Deadline starts at accept, including a silent peer, not after
-        // a complete header. Always drop the accepted socket after handling.
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
-        if let Err(error) = stream.set_nonblocking(false) {
-            self.close();
-            return Err(error.into());
+        // Accept a bounded batch. Chromium can preconnect unused sockets
+        // before the socket carrying a module or fetch request. Never let
+        // an incomplete head occupy the body-processing worker.
+        self.pending.retain(|head| Instant::now() < head.deadline);
+        while self.pending.len() < MAX_PENDING_HEADS {
+            match listener.accept() {
+                Ok((stream, peer)) => {
+                    if let Err(error) = stream.set_nonblocking(true) {
+                        self.close();
+                        return Err(error.into());
+                    }
+                    self.pending.push_back(PendingHead {
+                        stream, peer, deadline: Instant::now() + REQUEST_TIMEOUT,
+                        bytes: Vec::with_capacity(1024),
+                    });
+                }
+                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => break,
+                Err(error) => { self.close(); return Err(error.into()); }
+            }
         }
-        let result = handle_connection(&mut self.receiver, self.assets.as_ref(), self.address, &mut stream, peer, deadline, cancelled);
-        // No drain of denied bodies, no second request even if pipelined.
-        let _ = stream.shutdown(Shutdown::Both);
-        drop(stream);
+
+        // Rotate incomplete heads; at most one body/response per poll.
+        // No payload bytes are read during this readiness scan.
+        for _ in 0..self.pending.len() {
+            if cancelled() {
+                self.close();
+                return Err(BrowserDebugServerError::Cancelled);
+            }
+            let mut head = self.pending.pop_front().expect("pending head count");
+            let state = head.advance(cancelled);
+            if matches!(state, HeadState::Pending) {
+                self.pending.push_back(head);
+                continue;
+            }
+            if matches!(state, HeadState::Abandoned) { continue; }
+            if let Err(error) = head.stream.set_nonblocking(false) {
+                self.close();
+                return Err(error.into());
+            }
+            let result = match state {
+                HeadState::Complete => handle_connection(&mut self.receiver, self.assets.as_ref(),
+                    self.address, &mut head.stream, head.peer, &head.bytes, head.deadline, cancelled),
+                HeadState::Rejected(status) => {
+                    if write_response(&mut head.stream, status, head.deadline, cancelled).is_ok() {
+                        BrowserDebugPoll::Responded(status)
+                    } else { BrowserDebugPoll::ResponseLost }
+                }
+                _ => unreachable!("handled incomplete head"),
+            };
+            let _ = head.stream.shutdown(Shutdown::Both);
+            drop(head);
+            if cancelled() {
+                self.close();
+                return Err(BrowserDebugServerError::Cancelled);
+            }
+            if matches!(self.receiver.status(), BrowserDebugStatus::Closed | BrowserDebugStatus::Expired) {
+                self.listener.take();
+                self.assets.take();
+                self.pending.clear();
+            }
+            return Ok(result);
+        }
         if cancelled() {
             self.close();
             return Err(BrowserDebugServerError::Cancelled);
         }
-        if matches!(self.receiver.status(), BrowserDebugStatus::Closed | BrowserDebugStatus::Expired) {
-            self.listener.take();
-            self.assets.take();
-        }
-        Ok(result)
+        Ok(BrowserDebugPoll::Idle)
     }
 }
 
@@ -144,10 +191,9 @@ fn body_error(error: DebugTransportError) -> BrowserDebugBodyError {
 }
 
 fn handle_connection(receiver: &mut BrowserDebugReceiver, assets: Option<&PreviewAssets>, address: SocketAddr,
-    stream: &mut TcpStream, peer: SocketAddr, deadline: Instant, cancelled: &impl Fn() -> bool) -> BrowserDebugPoll
+    stream: &mut TcpStream, peer: SocketAddr, bytes: &[u8], deadline: Instant, cancelled: &impl Fn() -> bool) -> BrowserDebugPoll
 {
-    let status = match read_head(stream, deadline, cancelled) {
-        Ok(bytes) => match parse_head(&bytes, peer) {
+    let status = match parse_head(bytes, peer) {
             Ok(parsed) if parsed.method == "GET" && assets.is_some() => {
                 match assets.expect("guarded assets").get(&parsed.request(), address) {
                     Ok(asset) => {
@@ -173,8 +219,6 @@ fn handle_connection(receiver: &mut BrowserDebugReceiver, assets: Option<&Previe
                 Err(error) => error.http_status(),
             },
             Err(status) => status,
-        },
-        Err(status) => status,
     };
     // A timed-out request may have no time left for an HTTP error. Close
     // rather than extending its deadline or blocking on a slow reader.
@@ -186,6 +230,36 @@ fn handle_connection(receiver: &mut BrowserDebugReceiver, assets: Option<&Previe
     }
 }
 
+/// Only incomplete request heads are retained. Dropping a head closes
+/// its socket without draining or allocating a body.
+struct PendingHead {
+    stream: TcpStream,
+    peer: SocketAddr,
+    deadline: Instant,
+    bytes: Vec<u8>,
+}
+
+enum HeadState { Pending, Complete, Rejected(u16), Abandoned }
+
+impl PendingHead {
+    fn advance(&mut self, cancelled: &impl Fn() -> bool) -> HeadState {
+        while self.bytes.len() < MAX_HEADER_BYTES {
+            if cancelled() || Instant::now() >= self.deadline { return HeadState::Abandoned; }
+            let mut byte = [0u8; 1];
+            match self.stream.read(&mut byte) {
+                Ok(0) => return HeadState::Abandoned,
+                Ok(_) => self.bytes.push(byte[0]),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return HeadState::Pending,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => return HeadState::Abandoned,
+            }
+            if self.bytes.ends_with(b"\r\n\r\n") { return HeadState::Complete; }
+        }
+        HeadState::Rejected(431)
+    }
+}
+
+#[cfg(test)]
 fn read_head(stream: &mut TcpStream, deadline: Instant, cancelled: &impl Fn() -> bool)
     -> Result<Vec<u8>, u16>
 {
@@ -289,7 +363,7 @@ fn write_bounded(stream: &mut TcpStream, bytes: &[u8], deadline: Instant,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Read, thread, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+    use std::{thread, sync::{Arc, atomic::{AtomicBool, Ordering}}};
     use serde_json::{Value, json};
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
@@ -389,6 +463,53 @@ mod tests {
         assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Responded(400));
         assert_eq!(server.status(), BrowserDebugStatus::Closed);
         assert!(server.session().lines().is_empty());
+    }
+
+    #[test]
+    fn idle_and_partial_preconnections_do_not_block_ready_request() {
+        let mut server = server();
+        let silent = TcpStream::connect(server.address()).unwrap();
+        let mut partial = TcpStream::connect(server.address()).unwrap();
+        partial.write_all(b"POST /").unwrap();
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Idle);
+        assert_eq!(server.pending.len(), 2);
+        let token = "ab".repeat(32);
+        let request = head(server.address(), FIXTURE.len(), &token);
+        exchange(&mut server, &request, FIXTURE, 204);
+        assert_eq!(server.pending.len(), 2);
+        assert_eq!(server.session().sequence(), Some(1));
+        // Deterministic expiry without sleep; pending heads are discarded
+        // independently of the active authenticated session.
+        for head in &mut server.pending { head.deadline = Instant::now(); }
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Idle);
+        assert!(server.pending.is_empty());
+        assert_eq!(server.session().sequence(), Some(1));
+        drop(silent);
+        drop(partial);
+    }
+
+    #[test]
+    fn pending_header_pool_is_bounded_and_cancel_clears_it() {
+        let mut server = server();
+        let clients: Vec<_> = (0..MAX_PENDING_HEADS + 1)
+            .map(|_| TcpStream::connect(server.address()).unwrap()).collect();
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Idle);
+        assert_eq!(server.pending.len(), MAX_PENDING_HEADS);
+        assert_eq!(server.poll_once(&|| true), Err(BrowserDebugServerError::Cancelled));
+        assert!(server.pending.is_empty());
+        assert_eq!(server.status(), BrowserDebugStatus::Closed);
+        drop(clients);
+    }
+
+    #[test]
+    fn raw_header_limit_rejects_before_body_and_preserves_session() {
+        let mut server = server();
+        let token = "ab".repeat(32);
+        let request = head(server.address(), FIXTURE.len(), &token);
+        exchange(&mut server, &request, FIXTURE, 204);
+        let oversized = "X".repeat(MAX_HEADER_BYTES);
+        exchange(&mut server, &oversized, &[], 431);
+        assert_eq!(server.session().sequence(), Some(1));
     }
 
     #[test]
