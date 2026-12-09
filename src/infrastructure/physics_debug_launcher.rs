@@ -155,6 +155,79 @@ mod tests {
         assert!(peer.child.wait().unwrap().success());
     }
 
+    /// The workflow must supply a pinned Engine checkout and Node executable.
+    /// No fallback fixture, mock subprocess or silently skipped acceptance.
+    #[test]
+    #[ignore = "requires pinned Engine checkout and Node host; explicitly run by Verify"]
+    fn actual_engine_node_peer_roundtrip() {
+        use crate::application::physics_debug_session::{DebugLineRole, DebugPoint};
+        use std::{fs, path::PathBuf, thread, time::Instant};
+
+        let root = PathBuf::from(std::env::var_os("COCOS_PHYSICS_DEBUG_ENGINE_ROOT")
+            .expect("COCOS_PHYSICS_DEBUG_ENGINE_ROOT is required"));
+        let node = PathBuf::from(std::env::var_os("COCOS_PHYSICS_DEBUG_NODE")
+            .expect("COCOS_PHYSICS_DEBUG_NODE is required"));
+        assert!(root.is_absolute() && root.is_dir());
+        assert!(node.is_absolute() && node.is_file());
+        let probe = root.join("scripts/physics/physics-debug-node-probe.cjs");
+        assert!(probe.is_file(), "Pinned Engine Node probe is required");
+
+        // Detect drift in mirrored contracts before starting any subprocess.
+        // Normalize checkout line endings on Windows, not JSON semantics.
+        for (relative, editor) in [
+            ("docs/contracts/physics-debug-2d-v1.json",
+                include_str!("../../docs/contracts/physics-debug-2d-v1.json")),
+            ("docs/contracts/physics-debug-stream-v1.md",
+                include_str!("../../docs/contracts/physics-debug-stream-v1.md")),
+            ("docs/contracts/physics-debug-bootstrap-v1.md",
+                include_str!("../../docs/contracts/physics-debug-bootstrap-v1.md")),
+        ] {
+            let engine = fs::read_to_string(root.join(relative)).expect("Missing Engine contract");
+            assert_eq!(engine.replace("\r\n", "\n"), editor.replace("\r\n", "\n"),
+                "Cross-repository contract drift: {relative}");
+        }
+
+        let prepared = PreparedDebugLaunch::prepare().expect("Prepare real debug launch");
+        let mut command = Command::new(node);
+        command.arg(probe).current_dir(&root);
+        let mut peer = prepared.launch(&mut command).expect("Launch real Engine Node adapter");
+        let mut connection = peer.take_listener().expect("Unclaimed listener")
+            .accept(Duration::from_secs(10)).expect("Admit actual Node peer");
+        assert!(peer.take_listener().is_none());
+
+        // The actual Engine probe invokes the TS wire/framing codecs with
+        // its golden frame and the session ID read from private stdin.
+        assert_eq!(connection.receive(), Ok(true));
+        let session = connection.session();
+        assert_eq!(session.sequence(), Some(1));
+        let lines = session.lines();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].role, DebugLineRole::DynamicOrigin);
+        assert_eq!(lines[0].from, DebugPoint { x: -2., y: 3. });
+        assert_eq!(lines[0].to, DebugPoint { x: 4., y: 3. });
+        assert_eq!(lines[1].role, DebugLineRole::SensorOutline);
+        assert_eq!(lines[1].from, DebugPoint { x: 4., y: 3. });
+        assert_eq!(lines[1].to, DebugPoint { x: 4., y: 9. });
+        assert_eq!(lines[2].role, DebugLineRole::JointLink);
+        assert_eq!(lines[2].from, DebugPoint { x: 0., y: 0. });
+        assert_eq!(lines[2].to, DebugPoint { x: 4., y: 3. });
+
+        // Probe must close cleanly and exit successfully; EOF alone could
+        // otherwise hide a failing child. Drop owns cleanup on assertion.
+        assert_eq!(connection.receive(), Ok(false));
+        assert_eq!(connection.session().sequence(), None);
+        assert!(connection.session().lines().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = peer.child.try_wait().expect("Poll Node exit") {
+                assert!(status.success(), "Engine Node probe failed");
+                break;
+            }
+            assert!(Instant::now() < deadline, "Engine Node probe did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn launch_failure_returns_only_error_kind() {
         let prepared = PreparedDebugLaunch::prepare().unwrap();

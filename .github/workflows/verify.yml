@@ -112,6 +112,18 @@ jobs:
           cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_build real_build_preflight -- --ignored --exact
       - name: Workspace tests
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: PhuNope/cc-engine-custom
+          ref: 03b6562031b08bc7d3db20601747f78fe425f55d
+          path: .physics-debug-engine
+          persist-credentials: false
+      - name: Actual Engine Node physics debug peer through Rust launcher
+        shell: pwsh
+        run: |
+          $env:COCOS_PHYSICS_DEBUG_NODE = node -p "process.execPath"
+          $env:COCOS_PHYSICS_DEBUG_ENGINE_ROOT = Join-Path $env:GITHUB_WORKSPACE ".physics-debug-engine"
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::physics_debug_launcher::tests::actual_engine_node_peer_roundtrip -- --ignored --exact
       - name: Debug build
         run: cargo +1.100.1-x86_64-pc-windows-msvc build --locked --workspace
       - name: Generate native export fixtures (not engine acceptance)
@@ -145,6 +157,17 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.16.0'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: PhuNope/cc-engine-custom
+          ref: 03b6562031b08bc7d3db20601747f78fe425f55d
+          path: .physics-debug-engine
+          persist-credentials: false
+      - name: Actual Engine Node physics debug peer through Rust launcher
+        run: |
+          export COCOS_PHYSICS_DEBUG_NODE="$(node -p 'process.execPath')"
+          export COCOS_PHYSICS_DEBUG_ENGINE_ROOT="$GITHUB_WORKSPACE/.physics-debug-engine"
+          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_launcher::tests::actual_engine_node_peer_roundtrip -- --ignored --exact
       - name: Install Vulkan shader host tools
         run: |
           sudo apt-get install -y --no-install-recommends glslang-tools spirv-cross libvulkan-dev mesa-vulkan-drivers g++
