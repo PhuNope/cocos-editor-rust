@@ -17,6 +17,81 @@ const MESSAGE_TIMEOUT: Duration = Duration::from_secs(2);
 const READ_POLL: Duration = Duration::from_millis(25);
 const MAX_ADMISSION_WAIT: Duration = Duration::from_secs(30);
 
+pub const DEBUG_FRAMES_PER_SECOND: u64 = 30;
+pub const DEBUG_FRAME_BURST: u64 = 8;
+pub const DEBUG_BYTES_PER_SECOND: u64 = 32 * 1024 * 1024;
+pub const DEBUG_BYTE_BURST: u64 = 4 * 1024 * 1024;
+const CREDIT_SCALE: u128 = 1_000_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugRateLimit {
+    Frames,
+    Bytes,
+}
+
+/// Integer token bucket: one unit is represented by one billion credits.
+/// Nanosecond refill preserves fractional tokens without float rounding.
+struct CreditBucket {
+    per_second: u64,
+    capacity: u128,
+    available: u128,
+}
+
+impl CreditBucket {
+    fn new(per_second: u64, burst: u64) -> Self {
+        let capacity = u128::from(burst) * CREDIT_SCALE;
+        Self { per_second, capacity, available: capacity }
+    }
+
+    fn refill(&mut self, elapsed: Duration) {
+        let credits = elapsed.as_nanos().saturating_mul(u128::from(self.per_second));
+        self.available = self.available.saturating_add(credits).min(self.capacity);
+    }
+
+    fn can_charge(&self, units: u64) -> bool {
+        self.available >= u128::from(units) * CREDIT_SCALE
+    }
+
+    fn charge(&mut self, units: u64) {
+        self.available -= u128::from(units) * CREDIT_SCALE;
+    }
+}
+
+/// Independent per-connection frame and framed-byte budgets. Admit at
+/// the completed header, before allocating or reading its claimed payload.
+/// A denied header is terminal; no payload draining, delay or retry queue.
+struct DebugRateAdmission {
+    last: Instant,
+    frames: CreditBucket,
+    bytes: CreditBucket,
+}
+
+impl DebugRateAdmission {
+    fn new(now: Instant) -> Self {
+        Self {
+            last: now,
+            frames: CreditBucket::new(DEBUG_FRAMES_PER_SECOND, DEBUG_FRAME_BURST),
+            bytes: CreditBucket::new(DEBUG_BYTES_PER_SECOND, DEBUG_BYTE_BURST),
+        }
+    }
+
+    fn admit(&mut self, now: Instant, payload_length: usize) -> Result<(), DebugRateLimit> {
+        // The caller has already validated 1..MAX_BYTES. Charge the four
+        // framing bytes as well as the announced payload, not TCP overhead.
+        let cost = payload_length as u64 + 4;
+        let elapsed = now.saturating_duration_since(self.last);
+        self.last = self.last.max(now);
+        self.frames.refill(elapsed);
+        self.bytes.refill(elapsed);
+        if !self.frames.can_charge(1) { return Err(DebugRateLimit::Frames); }
+        if !self.bytes.can_charge(cost) { return Err(DebugRateLimit::Bytes); }
+        // Both checks must pass before either budget is consumed.
+        self.frames.charge(1);
+        self.bytes.charge(cost);
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DebugTransportError {
     Cancelled,
@@ -26,6 +101,7 @@ pub enum DebugTransportError {
     Timeout,
     Truncated,
     InvalidLength,
+    RateLimited(DebugRateLimit),
     Closed,
     Io(io::ErrorKind),
     Packet(DebugPacketError),
@@ -110,7 +186,10 @@ impl LocalDebugListener {
             return Err(DebugTransportError::AdmissionDenied);
         }
         check_cancelled(cancelled)?;
-        Ok(LocalDebugConnection { stream: Some(stream), session: self.session })
+        Ok(LocalDebugConnection {
+            stream: Some(stream), session: self.session,
+            admission: DebugRateAdmission::new(Instant::now()),
+        })
     }
 }
 
@@ -119,6 +198,7 @@ impl LocalDebugListener {
 pub struct LocalDebugConnection {
     stream: Option<TcpStream>,
     session: PhysicsDebugSession,
+    admission: DebugRateAdmission,
 }
 
 impl LocalDebugConnection {
@@ -146,6 +226,8 @@ impl LocalDebugConnection {
         if length == 0 || length > MAX_BYTES {
             return Err(DebugTransportError::InvalidLength);
         }
+        check_cancelled(cancelled)?;
+        self.admission.admit(Instant::now(), length).map_err(DebugTransportError::RateLimited)?;
         let mut payload = vec![0; length];
         if !read_complete_controlled(stream, &mut payload, deadline, cancelled)? {
             return Err(DebugTransportError::Truncated);
@@ -356,6 +438,73 @@ mod tests {
             thread::sleep(Duration::from_millis(60));
             cancel.store(true, Ordering::Release);
             assert_eq!(waiting.join().unwrap(), Err(DebugTransportError::Cancelled));
+        }
+    }
+
+    #[test]
+    fn rate_admission_frame_burst_fractional_refill_and_no_idle_credit_accumulation() {
+        let start = Instant::now();
+        let mut admission = DebugRateAdmission::new(start);
+        for _ in 0..DEBUG_FRAME_BURST {
+            assert_eq!(admission.admit(start, 1), Ok(()));
+        }
+        assert_eq!(admission.admit(start, 1), Err(DebugRateLimit::Frames));
+        // 30 Hz refills a fractional token at 33ms, not a whole one.
+        assert_eq!(admission.admit(start + Duration::from_millis(33), 1), Err(DebugRateLimit::Frames));
+        assert_eq!(admission.admit(start + Duration::from_millis(34), 1), Ok(()));
+        assert_eq!(admission.admit(start + Duration::from_millis(34), 1), Err(DebugRateLimit::Frames));
+
+        let after_idle = start + Duration::from_secs(120);
+        for _ in 0..DEBUG_FRAME_BURST {
+            assert_eq!(admission.admit(after_idle, 1), Ok(()));
+        }
+        assert_eq!(admission.admit(after_idle, 1), Err(DebugRateLimit::Frames));
+    }
+
+    #[test]
+    fn rate_admission_bytes_include_header_and_rejection_does_not_charge_frames() {
+        let start = Instant::now();
+        let mut admission = DebugRateAdmission::new(start);
+        // Exactly two payloads whose framed size sums to the byte burst.
+        let payload = DEBUG_BYTE_BURST as usize / 2 - 4;
+        assert!(payload <= MAX_BYTES);
+        assert_eq!(admission.admit(start, payload), Ok(()));
+        assert_eq!(admission.admit(start, payload), Ok(()));
+        let frame_credit = admission.frames.available;
+        assert_eq!(admission.admit(start, 1), Err(DebugRateLimit::Bytes));
+        assert_eq!(admission.frames.available, frame_credit);
+        assert_eq!(admission.bytes.available, 0);
+        // At 32 MiB/s, 62.5ms refills exactly 2 MiB.
+        let later = start + Duration::from_micros(62_500);
+        assert_eq!(admission.admit(later, MAX_BYTES - 4), Ok(()));
+        assert_eq!(admission.bytes.available, 0);
+        assert_eq!(admission.admit(later, 1), Err(DebugRateLimit::Bytes));
+        // One full legal wire packet, including header, fits a new bucket.
+        assert_eq!(DebugRateAdmission::new(start).admit(start, MAX_BYTES), Ok(()));
+    }
+
+    #[test]
+    fn rate_rejected_header_closes_real_connection_without_payload_or_decode() {
+        for limit in [DebugRateLimit::Frames, DebugRateLimit::Bytes] {
+            let (mut client, mut connection) = connected();
+            // Deterministic exhaustion with a zero-refill bucket, so this
+            // socket test is independent of OS/CI scheduling delays.
+            match limit {
+                DebugRateLimit::Frames => connection.admission.frames = CreditBucket::new(0, 1),
+                DebugRateLimit::Bytes => connection.admission.bytes =
+                    CreditBucket::new(0, (FIXTURE.len() + 4) as u64),
+            }
+            client.write_all(&framed(FIXTURE)).unwrap();
+            assert_eq!(connection.receive(), Ok(true));
+            assert_eq!(connection.session().sequence(), Some(1));
+            // Send only a valid length prefix, withhold all payload bytes.
+            // The required rate error (rather than timeout/parse error)
+            // proves admission ran before payload read/decoding.
+            client.write_all(&100u32.to_be_bytes()).unwrap();
+            assert_eq!(connection.receive(), Err(DebugTransportError::RateLimited(limit)));
+            assert!(connection.session().lines().is_empty());
+            assert_eq!(connection.session().sequence(), None);
+            assert_eq!(connection.receive(), Err(DebugTransportError::Closed));
         }
     }
 
