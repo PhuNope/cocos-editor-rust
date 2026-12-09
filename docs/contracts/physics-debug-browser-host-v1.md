@@ -32,3 +32,6 @@ Up to 16 accepted sockets may hold incomplete nonblocking request heads, each bo
 
 ## Staged asset snapshot (2026-12-09)
 `PreviewAssets::from_staged_directory` reads an explicit trusted relative inventory before listener binding. `index.html` maps only to `/`; regular listed files, no symlinks, canonical containment and bounded reads. Existing table budgets and exact routes remain. No filesystem reads during HTTP serving. Producer must verify provenance/digests, exclude secrets and prevent concurrent changes; this is not a filesystem security sandbox. Actual compiled Engine/WASM producer and simulation remain separate gates.
+
+## Compiled producer inventory (2026-12-09)
+`PreviewAssets::from_compiled_preview(output)` consumes strict v1 `inventory.json` (3 MiB limit) and `assets/` before binding. The inventory is not served or a trust root. The existing staged-file snapshot applies all path and byte limits. The explicit compiled WASM Chromium test requires the Engine CI producer output and verifies real moving-body and empty replacement frames at the Rust receiver; it does not substitute synthetic packets. See handoff for environment and gate status.

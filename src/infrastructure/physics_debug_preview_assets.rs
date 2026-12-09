@@ -7,6 +7,14 @@ use super::physics_debug_http::BrowserDebugRequest;
 pub const MAX_PREVIEW_ASSET_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_PREVIEW_TOTAL_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_PREVIEW_ASSETS: usize = 4096;
+const MAX_INVENTORY_BYTES: usize = 3 * 1024 * 1024;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StagedInventory {
+    version: u32,
+    files: Vec<String>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreviewAssetKind { Html, JavaScript, Json, Wasm, Css, Png, Jpeg, Binary }
@@ -27,7 +35,7 @@ impl PreviewAssetKind {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, Io(io::ErrorKind) }
+pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, Io(io::ErrorKind) }
 
 impl From<io::Error> for PreviewAssetError {
     fn from(error: io::Error) -> Self { Self::Io(error.kind()) }
@@ -45,6 +53,31 @@ pub struct PreviewAssets {
 }
 
 impl PreviewAssets {
+    /// Load the Engine producer's v1 inventory and snapshot its assets.
+    /// The inventory is metadata, not a signature or a served asset.
+    pub fn from_compiled_preview(output: &Path) -> Result<Self, PreviewAssetError> {
+        if !fs::symlink_metadata(output)?.is_dir() {
+            return Err(PreviewAssetError::InvalidStagedFile);
+        }
+        let inventory_path = output.join("inventory.json");
+        if !fs::symlink_metadata(&inventory_path)?.is_file() {
+            return Err(PreviewAssetError::InvalidStagedFile);
+        }
+        let file = File::open(inventory_path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() { return Err(PreviewAssetError::InvalidStagedFile); }
+        if meta.len() > MAX_INVENTORY_BYTES as u64 { return Err(PreviewAssetError::Budget); }
+        let mut bytes = Vec::new();
+        file.take(MAX_INVENTORY_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_INVENTORY_BYTES { return Err(PreviewAssetError::Budget); }
+        if bytes.len() as u64 != meta.len() { return Err(PreviewAssetError::InvalidStagedFile); }
+        let inventory: StagedInventory = serde_json::from_slice(&bytes)
+            .map_err(|_| PreviewAssetError::InvalidInventory)?;
+        if inventory.version != 1 { return Err(PreviewAssetError::InvalidInventory); }
+        let names: Vec<_> = inventory.files.iter().map(String::as_str).collect();
+        Self::from_staged_directory(&output.join("assets"), &names)
+    }
+
     /// Snapshot an explicit inventory from a trusted, completed staging
     /// directory before opening the HTTP listener. The producer owns trust,
     /// integrity verification and exclusion of secrets; this is not a
@@ -175,6 +208,34 @@ fn valid_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiled_preview_inventory_is_versioned_strict_and_not_served() {
+        use crate::infrastructure::host_process::RunDirectory;
+        let directory = RunDirectory::create().unwrap();
+        let root = &directory.0;
+        fs::create_dir(root.join("assets")).unwrap();
+        fs::write(root.join("assets/index.html"), b"preview").unwrap();
+        let inventory = root.join("inventory.json");
+        for raw in [
+            r#"{"version":2,"files":["index.html"]}"#,
+            r#"{"version":1,"files":["index.html"],"extra":true}"#,
+            r#"{"version":1,"files":[42]}"#,
+            r#"{"version":1,"version":1,"files":["index.html"]}"#,
+        ] {
+            fs::write(&inventory, raw).unwrap();
+            assert_eq!(PreviewAssets::from_compiled_preview(root).err(), Some(PreviewAssetError::InvalidInventory));
+        }
+        fs::write(&inventory, r#"{"version":1,"files":["index.html","index.html"]}"#).unwrap();
+        assert_eq!(PreviewAssets::from_compiled_preview(root).err(), Some(PreviewAssetError::DuplicatePath));
+        File::create(&inventory).unwrap().set_len(MAX_INVENTORY_BYTES as u64 + 1).unwrap();
+        assert_eq!(PreviewAssets::from_compiled_preview(root).err(), Some(PreviewAssetError::Budget));
+        fs::write(&inventory, r#"{"version":1,"files":["index.html"]}"#).unwrap();
+        let assets = PreviewAssets::from_compiled_preview(root).unwrap();
+        assert_eq!(assets.entries.len(), 1);
+        assert_eq!(assets.entries["/"].bytes, b"preview");
+        assert!(!assets.entries.contains_key("/inventory.json"));
+    }
 
     #[test]
     fn staged_inventory_snapshots_only_listed_files_and_assigns_mime() {

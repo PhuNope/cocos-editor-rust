@@ -82,6 +82,27 @@ mod tests {
     use std::{io::{Read, Write}, net::TcpStream, thread, time::{Duration, Instant}};
     use serde_json::Value;
 
+    // Test-only graceful stop, including assertion failures. The marker
+    // contains no credential and is never served as an HTTP asset.
+    struct StopGuard<'a> {
+        host: &'a mut LaunchedBrowserDebugHost,
+        marker: &'a std::path::Path,
+    }
+    impl Drop for StopGuard<'_> {
+        fn drop(&mut self) {
+            self.host.server().close();
+            let _ = std::fs::write(self.marker, []);
+            let deadline = Instant::now() + Duration::from_secs(6);
+            while Instant::now() < deadline {
+                match self.host.try_wait() {
+                    Ok(Some(_)) | Err(_) => return,
+                    Ok(None) => thread::sleep(Duration::from_millis(25)),
+                }
+            }
+            // Outer RAII still owns the direct child on timeout.
+        }
+    }
+
     const PAGE: &[u8] = b"<!doctype html><title>Trusted debug probe</title><script type=\"module\" src=\"/runtime.mjs\"></script>";
     const SCRIPT: &[u8] = b"export const probe = true;";
 
@@ -323,26 +344,6 @@ mod tests {
         command.arg(&probe).arg("--host").arg(&root).arg(&chrome).arg(&marker);
         let mut host = prepared.launch(&mut command).expect("Launch trusted Engine Chromium host");
 
-        // Test-only graceful stop, including assertion failures. The marker
-        // contains no credential and is never served as an HTTP asset.
-        struct StopGuard<'a> {
-            host: &'a mut LaunchedBrowserDebugHost,
-            marker: &'a Path,
-        }
-        impl Drop for StopGuard<'_> {
-            fn drop(&mut self) {
-                self.host.server().close();
-                let _ = fs::write(self.marker, []);
-                let deadline = Instant::now() + Duration::from_secs(6);
-                while Instant::now() < deadline {
-                    match self.host.try_wait() {
-                        Ok(Some(_)) | Err(_) => return,
-                        Ok(None) => thread::sleep(Duration::from_millis(25)),
-                    }
-                }
-                // Outer RAII still owns the direct child on timeout.
-            }
-        }
         let guard = StopGuard { host: &mut host, marker: &marker };
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut accepted = 0;
@@ -400,6 +401,100 @@ mod tests {
                 break;
             }
             assert!(Instant::now() < shutdown, "Chromium host stop deadline");
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// Invoked by the Engine's WASM CI after its actual compiled producer
+    /// and Node oracle pass. No source stripping or synthetic frame input.
+    #[test]
+    #[ignore = "requires trusted compiled Engine preview, Node and Chromium"]
+    fn actual_compiled_wasm_chromium_roundtrip() {
+        use crate::application::physics_debug_session::DebugLineRole;
+        use crate::infrastructure::host_process::RunDirectory;
+        use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
+        let required = |name: &str| {
+            let value = PathBuf::from(std::env::var_os(name).expect("Missing compiled preview prerequisite"));
+            assert!(value.is_absolute(), "{name} must be absolute");
+            value
+        };
+        let root = required("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
+        let output = required("COCOS_COMPILED_DEBUG_PREVIEW");
+        let node = required("COCOS_PHYSICS_DEBUG_NODE");
+        let chrome = required("COCOS_TEST_CHROME");
+        assert!(root.is_dir() && output.is_dir() && node.is_file() && chrome.is_file());
+        let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/physics/chromium-debug-probe.cjs");
+        assert!(probe.is_file());
+        let assets = PreviewAssets::from_compiled_preview(&output).expect("Snapshot trusted compiled preview");
+        let directory = RunDirectory::create().expect("Create isolated test stop directory");
+        let marker = directory.0.join("stop");
+        let prepared = PreparedBrowserDebugLaunch::prepare(assets).expect("Prepare compiled preview session");
+        let mut command = Command::new(&node);
+        command.arg(&probe).arg("--host").arg(&root).arg(&chrome).arg(&marker);
+        let mut host = prepared.launch(&mut command).expect("Launch trusted Engine Chromium host");
+        let guard = StopGuard { host: &mut host, marker: &marker };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut accepted = 0u32;
+        let mut initial_y = None;
+        let mut counts = BTreeMap::<u16, usize>::new();
+        let mut lost = 0usize;
+        while accepted < 3 {
+            let result = guard.host.server().poll_once(&|| false).expect("Poll compiled preview receiver");
+            if let BrowserDebugPoll::Responded(status) = &result {
+                *counts.entry(*status).or_default() += 1;
+            }
+            let connections = guard.host.server().connection_stats();
+            match result {
+                BrowserDebugPoll::Responded(204) => {
+                    accepted += 1;
+                    assert_eq!(guard.host.server().status(), BrowserDebugStatus::Active);
+                    let session = guard.host.server().session();
+                    assert_eq!(session.sequence(), Some(accepted));
+                    let lines = session.lines();
+                    if accepted == 3 {
+                        assert!(lines.is_empty(), "Destroyed scene must clear debug lines");
+                    } else {
+                        assert_eq!(lines.len(), 22);
+                        assert_eq!(lines.iter().filter(|line| line.role == DebugLineRole::ColliderOutline).count(), 16);
+                        assert_eq!(lines.iter().filter(|line| line.role == DebugLineRole::GeometryAabb).count(), 4);
+                        let origins: Vec<_> = lines.iter().filter(|line| line.role == DebugLineRole::DynamicOrigin).collect();
+                        assert_eq!(origins.len(), 2);
+                        let y = (origins[0].from.y + origins[0].to.y) / 2.0;
+                        assert!(y.is_finite());
+                        if accepted == 1 { initial_y = Some(y); }
+                        else { assert!(y < initial_y.unwrap() - 1.0, "Native solver must move body"); }
+                    }
+                }
+                BrowserDebugPoll::Finished(status) => panic!("Compiled receiver ended: {status:?}; accepted={accepted}; statuses={counts:?}; lost={lost}; {connections:?}"),
+                BrowserDebugPoll::ResponseLost => lost += 1,
+                _ => {}
+            }
+            assert!(guard.host.try_wait().unwrap().is_none(), "Compiled host exited; accepted={accepted}; statuses={counts:?}; lost={lost}; {connections:?}");
+            assert!(Instant::now() < deadline, "Compiled frame deadline; accepted={accepted}; statuses={counts:?}; lost={lost}; {connections:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(lost, 0);
+        assert_eq!(counts.get(&204), Some(&3));
+        // No further frame is expected. Admission expiry must clear the
+        // session, and the host must remain alive until explicit stop.
+        loop {
+            let result = guard.host.server().poll_once(&|| false).unwrap();
+            if result == BrowserDebugPoll::Finished(BrowserDebugStatus::Expired) { break; }
+            assert_ne!(result, BrowserDebugPoll::Responded(204), "Unexpected extra frame");
+            assert!(guard.host.try_wait().unwrap().is_none());
+            assert!(Instant::now() < deadline, "Compiled preview idle expiry deadline");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(guard.host.server().session().sequence(), None);
+        assert!(guard.host.server().session().lines().is_empty());
+        fs::write(&marker, []).expect("Request graceful Chromium host stop");
+        let shutdown = Instant::now() + Duration::from_secs(6);
+        loop {
+            if let Some(status) = guard.host.try_wait().unwrap() {
+                assert!(status.success(), "Compiled host cleanup failed");
+                break;
+            }
+            assert!(Instant::now() < shutdown, "Compiled host stop deadline");
             thread::sleep(Duration::from_millis(25));
         }
     }
