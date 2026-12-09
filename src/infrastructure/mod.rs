@@ -33,3 +33,4 @@ mod shader_receipt_store;
 
 pub mod physics_debug_transport;
 pub mod physics_debug_launcher;
+pub mod physics_debug_worker;

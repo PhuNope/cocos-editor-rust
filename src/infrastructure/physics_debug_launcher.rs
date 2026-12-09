@@ -11,7 +11,7 @@ use super::physics_debug_transport::{DebugTransportError, LocalDebugListener};
 const BOOTSTRAP_MAGIC: &[u8; 4] = b"CDB1";
 const BOOTSTRAP_BYTES: usize = 54;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DebugLaunchError {
     EntropyUnavailable,
     Transport(DebugTransportError),
