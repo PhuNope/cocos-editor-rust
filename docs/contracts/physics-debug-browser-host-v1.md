@@ -53,3 +53,6 @@ The pinned Engine CLI now accepts the optional final absolute `stop` path. See `
 
 ## Debugger viewport (2026-12-10)
 The presentation branch adds a reusable egui window and independent f64 camera with cursor-anchored pan/zoom, fit, reset and segment clipping before f32 rendering. It consumes only ViewModel geometry, does not own worker or start a session. Not registered in the app yet. Branch/compiled worker gate acceptance pending.
+
+## Editor composition root (2026-12-10)
+Physics Debugger registers through the panel/menu extension API. App owns one worker and latest model, polls even while the panel is hidden, joins only after completion, and defers normal close during cleanup. Opening the panel never launches runtime; explicit trusted attachment accepts a pre-started worker, Stop requests cancellation. No production Play Mode wiring. Branch CI pending.

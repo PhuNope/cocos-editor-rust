@@ -14,6 +14,7 @@ use crate::infrastructure::fs_repos::{FsAssetRepository, FsSceneRepository, FsSe
 use crate::infrastructure::loader;
 use crate::presentation::core_extension::CoreExtension;
 use crate::presentation::workbench::Workbench;
+use crate::presentation::physics_debug_session_owner::{PhysicsDebuggerExtension, SharedPhysicsDebugger};
 use crate::presentation::{menus, shortcuts, theme};
 
 pub struct ScreenshotJob {
@@ -37,8 +38,9 @@ pub struct EditorApp {
     project_root: PathBuf,
     /// Script editors version last registered.
     script_editors_applied: u64,
-    /// Defer a normal window close until an active build releases its staging/locks.
-    closing_after_build: bool,
+    /// Defer normal close until build and debug worker cleanup finish.
+    closing_after_cleanup: bool,
+    physics_debugger: SharedPhysicsDebugger,
 }
 
 impl EditorApp {
@@ -76,7 +78,9 @@ impl EditorApp {
         let mut reg = Registries::default();
         let mut router = MessageRouter::default();
         register_builtin(&mut router);
-        let mut exts: Vec<Box<dyn EditorExtension>> = vec![Box::new(CoreExtension)];
+        let physics_debugger = SharedPhysicsDebugger::default();
+        let mut exts: Vec<Box<dyn EditorExtension>> = vec![Box::new(CoreExtension),
+            Box::new(PhysicsDebuggerExtension { session: physics_debugger.clone() })];
         exts.extend(manifests.into_iter().map(|m| Box::new(DataExtension { loaded: m }) as Box<dyn EditorExtension>));
         activate_all(&exts, &mut reg, &mut router, &mut ctx);
         // Saved preferences, project settings and shortcut overrides apply over the defaults.
@@ -114,7 +118,7 @@ impl EditorApp {
             workbench.restore(&saved);
         }
         let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
-        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_build: false }
+        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, physics_debugger }
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -263,22 +267,27 @@ impl EditorApp {
 impl eframe::App for EditorApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if ctx.input(|input| input.viewport().close_requested()) && self.ctx.build_busy() {
+        if ctx.input(|input| input.viewport().close_requested())
+            && (self.ctx.build_busy() || self.physics_debugger.borrow().busy())
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.closing_after_build = true;
+            self.closing_after_cleanup = true;
             self.ctx.request_build_shutdown();
+            self.physics_debugger.borrow_mut().request_stop();
         }
-        if self.closing_after_build {
+        if self.closing_after_cleanup {
             // Do not pump new commands or open new browser previews during shutdown.
             ui.vertical_centered(|ui| {
                 ui.add(egui::Spinner::new());
-                ui.label("Closing after build cleanup...");
+                ui.label("Closing after build/debug cleanup...");
                 if let Some(stage) = self.ctx.build_stage() { ui.label(stage.label()); }
             });
-            if self.ctx.poll_build() {
+            let building = self.ctx.poll_build();
+            let debugging = self.physics_debugger.borrow_mut().poll();
+            if building || debugging {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             } else {
-                self.closing_after_build = false;
+                self.closing_after_cleanup = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             return;
@@ -293,10 +302,23 @@ impl EditorApp {
         &self.ctx
     }
 
+    /// Explicit composition-root seam for a trusted runtime owner. No
+    /// launch from menus, persisted settings, screenshots or messages.
+    /// Reject while closing, screenshotting, or an old worker is owned.
+    pub fn attach_physics_debug_worker(&mut self, worker: crate::infrastructure::physics_debug_worker::PhysicsDebugWorker)
+        -> Result<(), crate::infrastructure::physics_debug_worker::PhysicsDebugWorker>
+    {
+        if self.closing_after_cleanup || self.screenshot.is_some() { return Err(worker); }
+        self.physics_debugger.borrow_mut().attach(worker)
+    }
+
     /// One frame of the whole editor (eframe calls it; UI tests drive it without a window).
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();
         self.drive_screenshot(&ectx);
+        if self.physics_debugger.borrow_mut().poll() {
+            ectx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         let dirty = if self.ctx.history.is_dirty() { " *" } else { "" };
         ectx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{}{dirty}", self.title)));
 
