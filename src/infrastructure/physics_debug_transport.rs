@@ -60,14 +60,14 @@ impl CreditBucket {
 /// Independent per-connection frame and framed-byte budgets. Admit at
 /// the completed header, before allocating or reading its claimed payload.
 /// A denied header is terminal; no payload draining, delay or retry queue.
-struct DebugRateAdmission {
+pub(super) struct DebugRateAdmission {
     last: Instant,
     frames: CreditBucket,
     bytes: CreditBucket,
 }
 
 impl DebugRateAdmission {
-    fn new(now: Instant) -> Self {
+    pub(super) fn new(now: Instant) -> Self {
         Self {
             last: now,
             frames: CreditBucket::new(DEBUG_FRAMES_PER_SECOND, DEBUG_FRAME_BURST),
@@ -78,7 +78,12 @@ impl DebugRateAdmission {
     fn admit(&mut self, now: Instant, payload_length: usize) -> Result<(), DebugRateLimit> {
         // The caller has already validated 1..MAX_BYTES. Charge the four
         // framing bytes as well as the announced payload, not TCP overhead.
-        let cost = payload_length as u64 + 4;
+        self.admit_bytes(now, payload_length as u64 + 4)
+    }
+
+    // HTTP has no CPD1 length prefix. Its separately bounded header
+    // accounting belongs to the HTTP adapter.
+    pub(super) fn admit_bytes(&mut self, now: Instant, cost: u64) -> Result<(), DebugRateLimit> {
         let elapsed = now.saturating_duration_since(self.last);
         self.last = self.last.max(now);
         self.frames.refill(elapsed);
