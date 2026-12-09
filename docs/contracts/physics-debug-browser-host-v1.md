@@ -35,3 +35,6 @@ Up to 16 accepted sockets may hold incomplete nonblocking request heads, each bo
 
 ## Compiled producer inventory (2026-12-09)
 `PreviewAssets::from_compiled_preview(output)` consumes strict v1 `inventory.json` (3 MiB limit) and `assets/` before binding. The inventory is not served or a trust root. The existing staged-file snapshot applies all path and byte limits. The explicit compiled WASM Chromium test requires the Engine CI producer output and verifies real moving-body and empty replacement frames at the Rust receiver; it does not substitute synthetic packets. See handoff for environment and gate status.
+
+## Browser worker (2026-12-09)
+`PhysicsDebugWorker::start_browser(command, assets)` and `start_compiled_browser(command, output)` reuse the native latest-only immutable mailbox and nonblocking stop/snapshot handle. Compiled inventory loading occurs off-thread. Local 204 writes publish frames, terminal states clear them; no queue. Initial expiry and early child exit are failures; active expiry disconnects. Direct child reaping only, production browser process-tree/graceful cleanup not qualified. Actual compiled receiver gate passed; worker Chromium integration and independent asset smoke stability remain pending.
