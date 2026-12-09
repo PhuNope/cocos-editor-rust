@@ -188,6 +188,80 @@ mod tests {
         assert!(host.server().session().lines().is_empty());
     }
 
+    /// Independent, credential-free browser asset smoke test. Distinguish
+    /// HTTP/module delivery from private-pipe injection and physics transport.
+    #[test]
+    #[ignore = "requires explicit Chromium executable; run by Linux Verify"]
+    fn actual_chromium_preview_assets() {
+        use crate::infrastructure::host_process::RunDirectory;
+        use std::{fs::{self, File}, path::PathBuf, process::{Child, Stdio}};
+        let chrome = PathBuf::from(std::env::var_os("COCOS_TEST_CHROME")
+            .expect("Missing explicit Chromium executable"));
+        assert!(chrome.is_absolute() && chrome.is_file());
+
+        let mut assets = PreviewAssets::default();
+        assets.insert("/", PreviewAssetKind::Html,
+            b"<!doctype html><meta name=\"referrer\" content=\"no-referrer\"><script type=\"module\" src=\"/runtime.mjs\"></script><body>pending</body>".to_vec()).unwrap();
+        assets.insert("/runtime.mjs", PreviewAssetKind::JavaScript,
+            b"import {marker} from '/dependency.mjs'; document.body.textContent = marker;".to_vec()).unwrap();
+        assets.insert("/dependency.mjs", PreviewAssetKind::JavaScript,
+            b"export const marker = 'COCOS_PREVIEW_MODULE_READY';".to_vec()).unwrap();
+        let mut server = BrowserDebugHttpServer::bind_with_assets(
+            "0123456789abcdef0123456789abcdef", [0x5a; 32], assets).unwrap();
+        let directory = RunDirectory::create().expect("Create isolated asset probe directory");
+        let output_path = directory.0.join("dom.html");
+        let output = File::create(&output_path).unwrap();
+        let profile = directory.0.join("profile");
+        let mut command = Command::new(chrome);
+        command.args(["--headless", "--dump-dom", "--no-first-run", "--no-default-browser-check",
+            "--disable-background-networking", "--disable-dev-shm-usage", "--disable-gpu"])
+            .arg(format!("--user-data-dir={}", profile.display()));
+        if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+            command.arg("--no-sandbox");
+        }
+        command.arg(format!("http://{}/", server.address()))
+            .stdin(Stdio::null()).stdout(Stdio::from(output)).stderr(Stdio::null());
+        // Only this credential-free fixture uses a URL on argv and dump-dom.
+        // Own the direct child on every assertion/timeout path.
+        struct ChildGuard(Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                if !matches!(self.0.try_wait(), Ok(Some(_))) {
+                    let _ = self.0.kill();
+                    let _ = self.0.wait();
+                }
+            }
+        }
+        let mut child = ChildGuard(command.spawn().expect("Launch Chromium asset probe"));
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut served = 0u32;
+        let mut lost = 0u32;
+        loop {
+            match server.poll_once(&|| false).expect("Poll asset server") {
+                BrowserDebugPoll::Responded(200) => served += 1,
+                BrowserDebugPoll::ResponseLost => lost += 1,
+                _ => {}
+            }
+            let stats = server.connection_stats();
+            assert!(fs::metadata(&output_path).unwrap().len() <= 64 * 1024, "Asset probe output budget");
+            if let Some(status) = child.0.try_wait().unwrap() {
+                assert!(status.success(), "Asset browser exited unsuccessfully; served={served}; lost={lost}; {stats:?}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "Asset browser deadline; served={served}; lost={lost}; {stats:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let mut dom = String::new();
+        File::open(output_path).unwrap().take(64 * 1024 + 1).read_to_string(&mut dom).unwrap();
+        assert!(dom.len() <= 64 * 1024);
+        assert!(dom.contains("<body>COCOS_PREVIEW_MODULE_READY</body>"),
+            "Browser did not execute staged ES module chain; served={served}; lost={lost}; {:?}", server.connection_stats());
+        assert_eq!(served, 3, "Expected exact root and two module responses");
+        assert_eq!(lost, 0);
+        assert_eq!(server.status(), BrowserDebugStatus::AwaitingFrame);
+        assert!(server.session().lines().is_empty());
+    }
+
     /// Required Linux CI gate: actual Chromium and Engine TS browser peer
     /// through the production Rust private launcher and same-origin server.
     #[test]

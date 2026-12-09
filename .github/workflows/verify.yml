@@ -187,7 +187,13 @@ jobs:
           export COCOS_PHYSICS_DEBUG_ENGINE_ROOT="$GITHUB_WORKSPACE/.physics-debug-engine"
           export COCOS_TEST_CHROME="$(command -v google-chrome)"
           test -x "$COCOS_TEST_CHROME"
-          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_engine_chromium_roundtrip -- --ignored --exact
+          # Run both gates even if the credential-free asset smoke test fails.
+          # Preserve both exit statuses; neither is optional.
+          asset_status=0
+          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_chromium_preview_assets -- --ignored --exact || asset_status=$?
+          roundtrip_status=0
+          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_engine_chromium_roundtrip -- --ignored --exact || roundtrip_status=$?
+          test "$asset_status" -eq 0 && test "$roundtrip_status" -eq 0
       - name: Install Vulkan shader host tools
         run: |
           sudo apt-get install -y --no-install-recommends glslang-tools spirv-cross libvulkan-dev mesa-vulkan-drivers g++
