@@ -41,3 +41,6 @@ Up to 16 accepted sockets may hold incomplete nonblocking request heads, each bo
 
 ## Managed shutdown (2026-12-09)
 Opt-in `launch_with_stop_marker` appends a caller-owned temporary stop-marker path to an explicitly cooperating trusted host command. On worker shutdown close listener/session first, write empty marker, wait up to six seconds for direct child success; typed error on failure, direct-child RAII fallback. No credentials or control contents in marker. `start_managed_browser` and `start_managed_compiled_browser` opt in. Existing CI host probe supports this contract; production Engine CLI does not yet. No guaranteed grandchild cleanup or hostile local process protection.
+
+## Engine CLI stop contract (2026-12-10)
+The pinned Engine CLI now accepts the optional final absolute `stop` path. See `physics-debug-host-stop-v1.md` (mirrored byte-for-byte modulo checkout line endings). The managed worker test uses the actual CLI and is required alongside both earlier Chromium tests; full acceptance pending CI. No process-tree guarantee.

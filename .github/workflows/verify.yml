@@ -115,7 +115,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: PhuNope/cc-engine-custom
-          ref: 6bb2fec8298b509789df817efea232543296c2f9
+          ref: 67c7546d012ae418831ae8fec06b98e26bd57aac
           path: .physics-debug-engine
           persist-credentials: false
       - name: Actual Engine Node physics debug peer through Rust launcher
@@ -166,7 +166,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: PhuNope/cc-engine-custom
-          ref: 6bb2fec8298b509789df817efea232543296c2f9
+          ref: 67c7546d012ae418831ae8fec06b98e26bd57aac
           path: .physics-debug-engine
           persist-credentials: false
       - name: Actual Engine Node physics debug peer through Rust launcher
@@ -193,7 +193,9 @@ jobs:
           cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_chromium_preview_assets -- --ignored --exact || asset_status=$?
           roundtrip_status=0
           cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_engine_chromium_roundtrip -- --ignored --exact || roundtrip_status=$?
-          test "$asset_status" -eq 0 && test "$roundtrip_status" -eq 0
+          worker_status=0
+          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_worker::tests::actual_browser_worker_managed_roundtrip -- --ignored --exact || worker_status=$?
+          test "$asset_status" -eq 0 && test "$roundtrip_status" -eq 0 && test "$worker_status" -eq 0
       - name: Install Vulkan shader host tools
         run: |
           sudo apt-get install -y --no-install-recommends glslang-tools spirv-cross libvulkan-dev mesa-vulkan-drivers g++

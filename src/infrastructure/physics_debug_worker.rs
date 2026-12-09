@@ -633,18 +633,38 @@ mod tests {
                 else { super::super::physics_debug_preview_assets::PreviewAssetKind::JavaScript };
             assets.insert(&path, kind, source.into_bytes()).unwrap();
         }
+        // Invoke the real Engine CLI, not the CI-only marker wrapper.
+        let engine_contract = std::fs::read_to_string(root.join("docs/contracts/physics-debug-host-stop-v1.md"))
+            .expect("Pinned Engine stop contract required");
+        assert_eq!(engine_contract.replace("\r\n", "\n"),
+            include_str!("../../docs/contracts/physics-debug-host-stop-v1.md").replace("\r\n", "\n"),
+            "Cross-repository stop contract drift");
+        let cli = root.join("scripts/physics/physics-debug-chromium-host.cjs");
+        assert!(cli.is_file() && chrome.is_file());
         let mut command = Command::new(node);
-        command.arg(probe).arg("--host").arg(root).arg(chrome);
+        command.arg(cli).arg(chrome).arg("--headless").current_dir(root);
         let worker = PhysicsDebugWorker::start_managed_browser(command, assets).unwrap();
-        let frame = wait_for(&worker, |s| s.sequence == Some(2));
+        // Test failure must still wait for managed teardown; the UI handle
+        // itself remains nonblocking on drop.
+        struct WorkerGuard(Option<PhysicsDebugWorker>);
+        impl Drop for WorkerGuard {
+            fn drop(&mut self) {
+                if let Some(worker) = self.0.take() {
+                    let _ = worker.stop_and_join();
+                }
+            }
+        }
+        let mut owner = WorkerGuard(Some(worker));
+        let worker = owner.0.as_ref().unwrap();
+        let frame = wait_for(worker, |s| s.sequence == Some(2));
         assert_eq!(frame.status, DebugWorkerStatus::Connected);
         assert!(frame.lines.is_empty());
         worker.request_stop();
-        let terminal = wait_for(&worker, |s| s.status.terminal());
+        let terminal = wait_for(worker, |s| s.status.terminal());
         assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
         assert_eq!(terminal.sequence, None);
         assert!(terminal.lines.is_empty());
-        worker.stop_and_join().unwrap();
+        owner.0.take().unwrap().stop_and_join().unwrap();
     }
 
     #[test]
