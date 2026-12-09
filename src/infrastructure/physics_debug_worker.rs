@@ -293,6 +293,87 @@ mod tests {
         }
     }
 
+    /// Actual Engine TS sampler + Node peer, launched by the production Rust
+    /// worker. CI supplies a pinned checkout; missing prerequisites fail.
+    #[test]
+    #[ignore = "requires pinned Engine checkout and Node host; explicitly run by Verify"]
+    fn actual_engine_sampled_worker_roundtrip() {
+        use crate::application::physics_debug_session::{DebugLineRole, DebugPoint};
+        use crate::infrastructure::host_process::RunDirectory;
+        use std::{fs, path::PathBuf};
+
+        let root = PathBuf::from(std::env::var_os("COCOS_PHYSICS_DEBUG_ENGINE_ROOT")
+            .expect("COCOS_PHYSICS_DEBUG_ENGINE_ROOT is required"));
+        let node = PathBuf::from(std::env::var_os("COCOS_PHYSICS_DEBUG_NODE")
+            .expect("COCOS_PHYSICS_DEBUG_NODE is required"));
+        assert!(root.is_absolute() && root.is_dir());
+        assert!(node.is_absolute() && node.is_file());
+        let probe = root.join("scripts/physics/physics-debug-sampled-probe.cjs");
+        assert!(probe.is_file(), "Pinned Engine sampled probe is required");
+
+        // Test-only marker contains no credential or command. Its existence
+        // lets a slow CI observer explicitly request empty frames.
+        let directory = RunDirectory::create().expect("Create isolated probe directory");
+        let marker = directory.0.join("clear");
+        assert!(marker.is_absolute() && !marker.exists());
+        let mut command = Command::new(node);
+        command.arg(probe).arg("--hold-until-stop").arg(&marker).current_dir(&root);
+
+        // Join even on assertion failure, before the marker directory drops.
+        // This is a test thread, not the Editor UI thread.
+        struct WorkerGuard(Option<PhysicsDebugWorker>);
+        impl Drop for WorkerGuard {
+            fn drop(&mut self) {
+                if let Some(worker) = self.0.take() {
+                    let _ = worker.stop_and_join();
+                }
+            }
+        }
+        let mut owner = WorkerGuard(Some(PhysicsDebugWorker::start(command).expect("Start actual Node worker")));
+        let worker = owner.0.as_ref().unwrap();
+
+        fn assert_origin(snapshot: &DebugWorkerSnapshot) -> u32 {
+            assert_eq!(snapshot.status, DebugWorkerStatus::Connected);
+            let sequence = snapshot.sequence.expect("Sampled sequence");
+            let x = f64::from(sequence) * 10.;
+            assert_eq!(snapshot.lines.len(), 2);
+            assert_eq!(snapshot.lines[0].role, DebugLineRole::DynamicOrigin);
+            assert_eq!(snapshot.lines[0].from, DebugPoint { x: x - 2., y: 20. });
+            assert_eq!(snapshot.lines[0].to, DebugPoint { x: x + 2., y: 20. });
+            assert_eq!(snapshot.lines[1].role, DebugLineRole::DynamicOrigin);
+            assert_eq!(snapshot.lines[1].from, DebugPoint { x, y: 18. });
+            assert_eq!(snapshot.lines[1].to, DebugPoint { x, y: 22. });
+            sequence
+        }
+
+        // The mailbox is latest-only: observing sequence 1 specifically
+        // would incorrectly require the UI to see every sample.
+        let first = wait_for(worker, |s| s.sequence.is_some() && !s.lines.is_empty());
+        let first_sequence = assert_origin(&first);
+        let second = wait_for(worker, |s| s.sequence.is_some_and(|n| n > first_sequence));
+        let second_sequence = assert_origin(&second);
+        assert!(!Arc::ptr_eq(&first.lines, &second.lines));
+        assert_eq!(assert_origin(&first), first_sequence);
+
+        fs::write(&marker, []).expect("Request empty frame from CI probe");
+        let cleared = wait_for(worker, |s| s.status == DebugWorkerStatus::Connected
+            && s.sequence.is_some_and(|n| n > second_sequence) && s.lines.is_empty());
+        let clear_sequence = cleared.sequence.unwrap();
+        // Observe another empty frame: clearing is a connected state, not
+        // an EOF/teardown artifact or a one-shot fixture.
+        let next = wait_for(worker, |s| s.status == DebugWorkerStatus::Connected
+            && s.sequence.is_some_and(|n| n > clear_sequence));
+        assert!(next.lines.is_empty());
+        assert_eq!(assert_origin(&second), second_sequence);
+
+        worker.request_stop();
+        let stopped = wait_for(worker, |s| s.status.terminal());
+        assert_eq!(stopped.status, DebugWorkerStatus::Stopped);
+        assert_eq!(stopped.sequence, None);
+        assert!(stopped.lines.is_empty());
+        owner.0.take().unwrap().stop_and_join().expect("Join actual Engine worker");
+    }
+
     #[test]
     fn worker_launch_failure_is_terminal_and_poll_never_waits_for_lock() {
         let worker = PhysicsDebugWorker::start(Command::new("")).unwrap();
