@@ -254,6 +254,7 @@ dependencies = [
  "cocos-shared",
  "eframe",
  "egui",
+ "getrandom",
  "image",
  "serde",
  "serde_json",

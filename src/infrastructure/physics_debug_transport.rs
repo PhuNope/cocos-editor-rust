@@ -256,7 +256,7 @@ mod tests {
     fn oversized_zero_and_truncated_frames_close_without_publishing() {
         for (bytes, expected) in [
             (0u32.to_be_bytes().to_vec(), DebugTransportError::InvalidLength),
-            ((MAX_BYTES + 1) as u32).to_be_bytes().to_vec(), DebugTransportError::InvalidLength),
+            (((MAX_BYTES + 1) as u32).to_be_bytes().to_vec(), DebugTransportError::InvalidLength),
             (vec![0, 0], DebugTransportError::Truncated),
             (vec![0, 0, 0, 10, b'{'], DebugTransportError::Truncated),
             (vec![0, 0, 0, 10], DebugTransportError::Truncated),
