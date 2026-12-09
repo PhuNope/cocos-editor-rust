@@ -267,7 +267,7 @@ fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), DebugTransportEr
 /// False only if EOF occurred before reading any bytes. Partial messages
 /// never publish, and a slow sender cannot reset the absolute deadline.
 /// Poll slices allow cancellation without sharing socket ownership.
-fn read_complete_controlled(stream: &mut TcpStream, buffer: &mut [u8], deadline: Instant,
+pub(super) fn read_complete_controlled(stream: &mut TcpStream, buffer: &mut [u8], deadline: Instant,
     cancelled: &impl Fn() -> bool) -> Result<bool, DebugTransportError>
 {
     let mut offset = 0;

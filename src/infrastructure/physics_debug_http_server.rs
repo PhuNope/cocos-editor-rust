@@ -1,0 +1,380 @@
+//! Narrow HTTP/1.1 debug-only listener. Not a general HTTP/static-file server.
+//! One request per connection, no keep-alive/pipelining/upgrade/chunked input.
+//! The caller owns a dedicated worker and trusted credential provisioning.
+//! Never run poll_once on the UI thread.
+use std::{
+    io::{self, Write},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
+    time::{Duration, Instant},
+};
+
+use crate::application::physics_debug_session::PhysicsDebugSession;
+use super::{
+    physics_debug_http::{BrowserDebugBodyError, BrowserDebugError, BrowserDebugReceiver,
+        BrowserDebugRequest, BrowserDebugStatus, MAX_HEADERS, MAX_HEADER_BYTES, REQUEST_TIMEOUT},
+    physics_debug_transport::{DebugTransportError, read_complete_controlled},
+};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BrowserDebugServerError {
+    Io(io::ErrorKind),
+    Receiver(BrowserDebugError),
+    Cancelled,
+}
+
+impl From<io::Error> for BrowserDebugServerError {
+    fn from(error: io::Error) -> Self { Self::Io(error.kind()) }
+}
+
+/// The returned status is local handling outcome, not proof the browser
+/// received the response. An unsuccessful 204 write closes the session.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BrowserDebugPoll {
+    Idle,
+    Responded(u16),
+    ResponseLost,
+    Finished(BrowserDebugStatus),
+}
+
+pub struct BrowserDebugHttpServer {
+    listener: Option<TcpListener>,
+    receiver: BrowserDebugReceiver,
+    address: SocketAddr,
+}
+
+impl BrowserDebugHttpServer {
+    /// Isolated debug-only listener. The future same-origin preview host
+    /// must serve trusted page assets on this same address (or reuse the
+    /// connection handler on its own bounded listener). No page is served here.
+    pub fn bind(session: &str, token: [u8; 32]) -> Result<Self, BrowserDebugServerError> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let address = listener.local_addr()?;
+        listener.set_nonblocking(true)?;
+        let receiver = BrowserDebugReceiver::new(address, session, token)
+            .map_err(BrowserDebugServerError::Receiver)?;
+        Ok(Self { listener: Some(listener), receiver, address })
+    }
+
+    pub fn address(&self) -> SocketAddr { self.address }
+
+    pub fn session(&mut self) -> &PhysicsDebugSession { self.receiver.session() }
+
+    pub fn status(&mut self) -> BrowserDebugStatus { self.receiver.status() }
+
+    pub fn close(&mut self) {
+        self.listener.take();
+        self.receiver.close();
+    }
+
+    /// Accept at most one socket, then process one bounded request. Idle
+    /// is nonblocking; an accepted socket can occupy the worker for 2s.
+    /// Caller must poll even while idle to observe expiry. OS backlog is
+    /// not an application request queue; no parallel readers are created.
+    pub fn poll_once(&mut self, cancelled: &impl Fn() -> bool)
+        -> Result<BrowserDebugPoll, BrowserDebugServerError>
+    {
+        if cancelled() {
+            self.close();
+            return Err(BrowserDebugServerError::Cancelled);
+        }
+        let status = self.receiver.status();
+        if matches!(status, BrowserDebugStatus::Closed | BrowserDebugStatus::Expired) {
+            self.listener.take();
+            return Ok(BrowserDebugPoll::Finished(status));
+        }
+        let Some(listener) = &self.listener else {
+            return Ok(BrowserDebugPoll::Finished(BrowserDebugStatus::Closed));
+        };
+        let (mut stream, peer) = match listener.accept() {
+            Ok(value) => value,
+            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted)
+                => return Ok(BrowserDebugPoll::Idle),
+            Err(error) => { self.close(); return Err(error.into()); }
+        };
+        // Deadline starts at accept, including a silent peer, not after
+        // a complete header. Always drop the accepted socket after handling.
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        if let Err(error) = stream.set_nonblocking(false) {
+            self.close();
+            return Err(error.into());
+        }
+        let result = handle_connection(&mut self.receiver, &mut stream, peer, deadline, cancelled);
+        // No drain of denied bodies, no second request even if pipelined.
+        let _ = stream.shutdown(Shutdown::Both);
+        drop(stream);
+        if cancelled() {
+            self.close();
+            return Err(BrowserDebugServerError::Cancelled);
+        }
+        if matches!(self.receiver.status(), BrowserDebugStatus::Closed | BrowserDebugStatus::Expired) {
+            self.listener.take();
+        }
+        Ok(result)
+    }
+}
+
+impl Drop for BrowserDebugHttpServer {
+    fn drop(&mut self) { self.close(); }
+}
+
+fn body_error(error: DebugTransportError) -> BrowserDebugBodyError {
+    match error {
+        DebugTransportError::Timeout => BrowserDebugBodyError::Timeout,
+        DebugTransportError::Cancelled => BrowserDebugBodyError::Cancelled,
+        DebugTransportError::Truncated => BrowserDebugBodyError::Truncated,
+        _ => BrowserDebugBodyError::Io,
+    }
+}
+
+fn handle_connection(receiver: &mut BrowserDebugReceiver, stream: &mut TcpStream,
+    peer: SocketAddr, deadline: Instant, cancelled: &impl Fn() -> bool) -> BrowserDebugPoll
+{
+    let status = match read_head(stream, deadline, cancelled) {
+        Ok(bytes) => match parse_head(&bytes, peer) {
+            Ok(parsed) => match receiver.receive(&parsed.request(), deadline, |body, limit| {
+                match read_complete_controlled(stream, body, limit, cancelled) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(BrowserDebugBodyError::Truncated),
+                    Err(error) => Err(body_error(error)),
+                }
+            }) {
+                Ok(()) => 204,
+                Err(error) => error.http_status(),
+            },
+            Err(status) => status,
+        },
+        Err(status) => status,
+    };
+    // A timed-out request may have no time left for an HTTP error. Close
+    // rather than extending its deadline or blocking on a slow reader.
+    if write_response(stream, status, deadline, cancelled).is_ok() {
+        BrowserDebugPoll::Responded(status)
+    } else {
+        if status == 204 { receiver.close(); }
+        BrowserDebugPoll::ResponseLost
+    }
+}
+
+fn read_head(stream: &mut TcpStream, deadline: Instant, cancelled: &impl Fn() -> bool)
+    -> Result<Vec<u8>, u16>
+{
+    // Deliberately read exactly through CRLFCRLF; never prefetch the body
+    // before authentication/rate admission. Bounded by raw bytes and time.
+    let mut head = Vec::with_capacity(1024);
+    while head.len() < MAX_HEADER_BYTES {
+        let mut byte = [0u8; 1];
+        match read_complete_controlled(stream, &mut byte, deadline, cancelled) {
+            Ok(true) => head.push(byte[0]),
+            Ok(false) | Err(DebugTransportError::Truncated) => return Err(400),
+            Err(DebugTransportError::Timeout) => return Err(408),
+            Err(_) => return Err(400),
+        }
+        if head.ends_with(b"\r\n\r\n") { return Ok(head); }
+    }
+    Err(431)
+}
+
+/// Strict narrow subset only. Preserve header duplicates; do not unfold,
+/// merge, normalize request targets, decode escapes or accept bare LF.
+fn parse_head(bytes: &[u8], peer: SocketAddr) -> Result<ParsedHead<'_>, u16> {
+    let text = std::str::from_utf8(bytes).map_err(|_| 400u16)?;
+    let text = text.strip_suffix("\r\n\r\n").ok_or(400u16)?;
+    let mut lines = text.split("\r\n");
+    let first = lines.next().ok_or(400u16)?;
+    let mut parts = first.split(' ');
+    let method = parts.next().ok_or(400u16)?;
+    let target = parts.next().ok_or(400u16)?;
+    let version = parts.next().ok_or(400u16)?;
+    if parts.next().is_some() || [method, target, version].iter()
+        .any(|part| part.is_empty() || !part.bytes().all(|b| (0x21..=0x7e).contains(&b))) {
+        return Err(400);
+    }
+    let mut headers = Vec::new();
+    for line in lines {
+        if headers.len() == MAX_HEADERS { return Err(431); }
+        let (name, value) = line.split_once(':').ok_or(400u16)?;
+        // Reject whitespace before colon, obs-fold, and embedded controls.
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            || !value.bytes().all(|b| b == b'\t' || (0x20..=0x7e).contains(&b)) {
+            return Err(400);
+        }
+        headers.push((name, value.trim_matches([' ', '\t'])));
+    }
+    // Keep borrowed header values without allocating or leaking a slice:
+    // the caller needs the owned vector to outlive BrowserDebugRequest.
+    Ok(ParsedHead { peer, method, target, version, headers })
+}
+
+struct ParsedHead<'a> {
+    peer: SocketAddr,
+    method: &'a str,
+    target: &'a str,
+    version: &'a str,
+    headers: Vec<(&'a str, &'a str)>,
+}
+
+impl ParsedHead<'_> {
+    fn request(&self) -> BrowserDebugRequest<'_> {
+        BrowserDebugRequest { peer: self.peer, method: self.method, target: self.target,
+            version: self.version, headers: &self.headers }
+    }
+}
+
+fn write_response(stream: &mut TcpStream, status: u16, deadline: Instant,
+    cancelled: &impl Fn() -> bool) -> io::Result<()>
+{
+    let reason = match status {
+        204 => "No Content", 400 => "Bad Request", 403 => "Forbidden",
+        404 => "Not Found", 408 => "Request Timeout", 410 => "Gone",
+        413 => "Content Too Large", 429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large", _ => "Bad Request",
+    };
+    // HTTP 204 must not contain Content-Length. Other responses have zero
+    // body. No reflected request data, CORS, cookies or cacheable response.
+    let length = if status == 204 { "" } else { "Content-Length: 0\r\n" };
+    let response = format!("HTTP/1.1 {status} {reason}\r\nConnection: close\r\nCache-Control: no-store\r\n{length}\r\n");
+    let mut offset = 0;
+    while offset < response.len() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || cancelled() { return Err(io::ErrorKind::TimedOut.into()); }
+        stream.set_write_timeout(Some(remaining.min(Duration::from_millis(25)).max(Duration::from_millis(1))))?;
+        match stream.write(&response.as_bytes()[offset..]) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => offset += n,
+            Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    if Instant::now() >= deadline || cancelled() { return Err(io::ErrorKind::TimedOut.into()); }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Read, thread, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+    use serde_json::{Value, json};
+
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+    const TOKEN: [u8; 32] = [0xab; 32];
+    const FIXTURE: &[u8] = include_bytes!("../../docs/contracts/physics-debug-2d-v1.json");
+
+    fn server() -> BrowserDebugHttpServer { BrowserDebugHttpServer::bind(ID, TOKEN).unwrap() }
+
+    fn head(address: SocketAddr, length: usize, token: &str) -> String {
+        format!("POST /__cocos_debug/physics-2d/v1/frame HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\r\n")
+    }
+
+    fn exchange(server: &mut BrowserDebugHttpServer, head: &str, body: &[u8], expected: u16) -> String {
+        let mut client = TcpStream::connect(server.address()).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        client.write_all(head.as_bytes()).unwrap();
+        client.write_all(body).unwrap();
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Responded(expected));
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with(&format!("HTTP/1.1 {expected} ")));
+        assert!(response.ends_with("\r\n\r\n"));
+        assert!(response.contains("Connection: close\r\n"));
+        assert!(!response.contains("Access-Control"));
+        response
+    }
+
+    #[test]
+    fn actual_loopback_admits_multiple_requests_and_empty_frame() {
+        let mut server = server();
+        assert_eq!(server.address().ip(), std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Idle);
+        let token = "ab".repeat(32);
+        let request = head(server.address(), FIXTURE.len(), &token);
+        let response = exchange(&mut server, &request, FIXTURE, 204);
+        assert!(!response.contains("Content-Length"));
+        assert_eq!(server.session().sequence(), Some(1));
+        assert_eq!(server.session().lines().len(), 3);
+        let mut packet: Value = serde_json::from_slice(FIXTURE).unwrap();
+        packet["sequence"] = json!(2);
+        packet["frame"]["lines"] = json!([]);
+        let bytes = serde_json::to_vec(&packet).unwrap();
+        let request = head(server.address(), bytes.len(), &token);
+        exchange(&mut server, &request, &bytes, 204);
+        assert_eq!(server.session().sequence(), Some(2));
+        assert!(server.session().lines().is_empty());
+        server.close();
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Finished(BrowserDebugStatus::Closed));
+    }
+
+    #[test]
+    fn denied_headers_do_not_read_body_or_revoke_session() {
+        let mut server = server();
+        let token = "ab".repeat(32);
+        let request = head(server.address(), FIXTURE.len(), &token);
+        exchange(&mut server, &request, FIXTURE, 204);
+        let request = head(server.address(), 100, &"cd".repeat(32));
+        exchange(&mut server, &request, &[], 403);
+        let request = head(server.address(), 100, &token)
+            .replace("Content-Length: 100", "Content-Length: 100\r\ncontent-length: 100");
+        exchange(&mut server, &request, &[], 400);
+        let request = head(server.address(), 100, &token)
+            .replace("Content-Length: 100", "Content-Length: 100\r\nTransfer-Encoding: chunked");
+        exchange(&mut server, &request, &[], 400);
+        assert_eq!(server.session().sequence(), Some(1));
+        assert_eq!(server.session().lines().len(), 3);
+    }
+
+    #[test]
+    fn strict_parser_preserves_duplicates_and_rejects_ambiguous_syntax() {
+        let peer = "127.0.0.1:12345".parse().unwrap();
+        let valid = b"POST /path HTTP/1.1\r\nHost: a\r\nhOST:\tb \t\r\n\r\n";
+        let parsed = parse_head(valid, peer).ok().unwrap();
+        assert_eq!(parsed.request().headers, &[("Host", "a"), ("hOST", "b")]);
+        for input in [
+            "POST  /path HTTP/1.1\r\nHost: a\r\n\r\n",
+            "POST /path HTTP/1.1\r\nHost : a\r\n\r\n",
+            "POST /path HTTP/1.1\r\nHost: a\r\n folded\r\n\r\n",
+            "POST /path HTTP/1.1\r\nHost: a\nX: b\r\n\r\n",
+        ] {
+            assert_eq!(parse_head(input.as_bytes(), peer).err(), Some(400));
+        }
+        let excessive = format!("POST /path HTTP/1.1\r\n{}\r\n", "X: a\r\n".repeat(MAX_HEADERS + 1));
+        assert_eq!(parse_head(excessive.as_bytes(), peer).err(), Some(431));
+    }
+
+    #[test]
+    fn actual_loopback_truncated_body_closes_session() {
+        let mut server = server();
+        let token = "ab".repeat(32);
+        let request = head(server.address(), FIXTURE.len(), &token);
+        exchange(&mut server, &request, FIXTURE, 204);
+        let mut client = TcpStream::connect(server.address()).unwrap();
+        client.write_all(head(server.address(), 100, &token).as_bytes()).unwrap();
+        client.write_all(b"{").unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Responded(400));
+        assert_eq!(server.status(), BrowserDebugStatus::Closed);
+        assert!(server.session().lines().is_empty());
+    }
+
+    #[test]
+    fn incomplete_header_and_body_share_deadline_and_can_cancel() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        client.write_all(b"POST /").unwrap();
+        assert_eq!(read_head(&mut stream, Instant::now() + Duration::from_millis(100), &|| false), Err(408));
+
+        let mut server = server();
+        let mut client = TcpStream::connect(server.address()).unwrap();
+        client.write_all(head(server.address(), 100, &"ab".repeat(32)).as_bytes()).unwrap();
+        client.write_all(b"{").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let worker = thread::spawn(move || {
+            let result = server.poll_once(&|| flag.load(Ordering::Acquire));
+            assert!(server.session().lines().is_empty());
+            result
+        });
+        thread::sleep(Duration::from_millis(50));
+        cancel.store(true, Ordering::Release);
+        assert_eq!(worker.join().unwrap(), Err(BrowserDebugServerError::Cancelled));
+    }
+}
