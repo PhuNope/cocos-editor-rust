@@ -40,12 +40,25 @@ pub enum BrowserDebugPoll {
 
 pub const MAX_PENDING_HEADS: usize = 16;
 
+/// Aggregate connection diagnostics only; no peer addresses, headers,
+/// payloads or credentials. Counters saturate and survive session closure.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BrowserDebugConnectionStats {
+    pub accepted: u64,
+    pub completed_heads: u64,
+    pub rejected_heads: u64,
+    pub abandoned_heads: u64,
+    pub expired_heads: u64,
+    pub pending_heads: usize,
+}
+
 pub struct BrowserDebugHttpServer {
     listener: Option<TcpListener>,
     receiver: BrowserDebugReceiver,
     address: SocketAddr,
     assets: Option<PreviewAssets>,
     pending: VecDeque<PendingHead>,
+    stats: BrowserDebugConnectionStats,
 }
 
 impl BrowserDebugHttpServer {
@@ -70,10 +83,14 @@ impl BrowserDebugHttpServer {
         listener.set_nonblocking(true)?;
         let receiver = BrowserDebugReceiver::new(address, session, token)
             .map_err(BrowserDebugServerError::Receiver)?;
-        Ok(Self { listener: Some(listener), receiver, address, assets, pending: VecDeque::new() })
+        Ok(Self { listener: Some(listener), receiver, address, assets, pending: VecDeque::new(), stats: BrowserDebugConnectionStats::default() })
     }
 
     pub fn address(&self) -> SocketAddr { self.address }
+
+    pub fn connection_stats(&self) -> BrowserDebugConnectionStats {
+        BrowserDebugConnectionStats { pending_heads: self.pending.len(), ..self.stats }
+    }
 
     pub fn session(&mut self) -> &PhysicsDebugSession { self.receiver.session() }
 
@@ -110,10 +127,13 @@ impl BrowserDebugHttpServer {
         // Accept a bounded batch. Chromium can preconnect unused sockets
         // before the socket carrying a module or fetch request. Never let
         // an incomplete head occupy the body-processing worker.
+        let before = self.pending.len();
         self.pending.retain(|head| Instant::now() < head.deadline);
+        self.stats.expired_heads = self.stats.expired_heads.saturating_add((before - self.pending.len()) as u64);
         while self.pending.len() < MAX_PENDING_HEADS {
             match listener.accept() {
                 Ok((stream, peer)) => {
+                    self.stats.accepted = self.stats.accepted.saturating_add(1);
                     if let Err(error) = stream.set_nonblocking(true) {
                         self.close();
                         return Err(error.into());
@@ -141,7 +161,19 @@ impl BrowserDebugHttpServer {
                 self.pending.push_back(head);
                 continue;
             }
-            if matches!(state, HeadState::Abandoned) { continue; }
+            match state {
+                HeadState::Abandoned => {
+                    self.stats.abandoned_heads = self.stats.abandoned_heads.saturating_add(1);
+                    continue;
+                }
+                HeadState::Expired => {
+                    self.stats.expired_heads = self.stats.expired_heads.saturating_add(1);
+                    continue;
+                }
+                HeadState::Complete => self.stats.completed_heads = self.stats.completed_heads.saturating_add(1),
+                HeadState::Rejected(_) => self.stats.rejected_heads = self.stats.rejected_heads.saturating_add(1),
+                HeadState::Pending => unreachable!("handled pending head"),
+            }
             if let Err(error) = head.stream.set_nonblocking(false) {
                 self.close();
                 return Err(error.into());
@@ -239,12 +271,13 @@ struct PendingHead {
     bytes: Vec<u8>,
 }
 
-enum HeadState { Pending, Complete, Rejected(u16), Abandoned }
+enum HeadState { Pending, Complete, Rejected(u16), Abandoned, Expired }
 
 impl PendingHead {
     fn advance(&mut self, cancelled: &impl Fn() -> bool) -> HeadState {
         while self.bytes.len() < MAX_HEADER_BYTES {
-            if cancelled() || Instant::now() >= self.deadline { return HeadState::Abandoned; }
+            if cancelled() { return HeadState::Abandoned; }
+            if Instant::now() >= self.deadline { return HeadState::Expired; }
             let mut byte = [0u8; 1];
             match self.stream.read(&mut byte) {
                 Ok(0) => return HeadState::Abandoned,
@@ -486,6 +519,35 @@ mod tests {
         assert_eq!(server.session().sequence(), Some(1));
         drop(silent);
         drop(partial);
+    }
+
+    #[test]
+    fn connection_diagnostics_distinguish_silent_expired_and_complete_heads() {
+        let mut server = server();
+        let silent = TcpStream::connect(server.address()).unwrap();
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Idle);
+        assert_eq!(server.connection_stats(), BrowserDebugConnectionStats {
+            accepted: 1, pending_heads: 1, ..Default::default()
+        });
+        server.pending[0].deadline = Instant::now();
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Idle);
+        drop(silent);
+        let eof = TcpStream::connect(server.address()).unwrap();
+        eof.shutdown(Shutdown::Write).unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        while server.connection_stats().abandoned_heads == 0 {
+            assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Idle);
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(1));
+        }
+        let request = head(server.address(), FIXTURE.len(), &"ab".repeat(32));
+        exchange(&mut server, &request, FIXTURE, 204);
+        exchange(&mut server, &"X".repeat(MAX_HEADER_BYTES), &[], 431);
+        server.close();
+        assert_eq!(server.connection_stats(), BrowserDebugConnectionStats {
+            accepted: 4, completed_heads: 1, rejected_heads: 1,
+            abandoned_heads: 1, expired_heads: 1, pending_heads: 0,
+        });
     }
 
     #[test]
