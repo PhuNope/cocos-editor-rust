@@ -9,6 +9,7 @@ use std::{
 };
 
 use crate::application::physics_debug_session::PhysicsDebugSession;
+use super::physics_debug_preview_assets::PreviewAssets;
 use super::{
     physics_debug_http::{BrowserDebugBodyError, BrowserDebugError, BrowserDebugReceiver,
         BrowserDebugRequest, BrowserDebugStatus, MAX_HEADERS, MAX_HEADER_BYTES, REQUEST_TIMEOUT},
@@ -40,6 +41,7 @@ pub struct BrowserDebugHttpServer {
     listener: Option<TcpListener>,
     receiver: BrowserDebugReceiver,
     address: SocketAddr,
+    assets: Option<PreviewAssets>,
 }
 
 impl BrowserDebugHttpServer {
@@ -47,12 +49,24 @@ impl BrowserDebugHttpServer {
     /// must serve trusted page assets on this same address (or reuse the
     /// connection handler on its own bounded listener). No page is served here.
     pub fn bind(session: &str, token: [u8; 32]) -> Result<Self, BrowserDebugServerError> {
+        Self::bind_inner(session, token, None)
+    }
+
+    pub(super) fn bind_with_assets(session: &str, token: [u8; 32], assets: PreviewAssets)
+        -> Result<Self, BrowserDebugServerError>
+    {
+        Self::bind_inner(session, token, Some(assets))
+    }
+
+    fn bind_inner(session: &str, token: [u8; 32], assets: Option<PreviewAssets>)
+        -> Result<Self, BrowserDebugServerError>
+    {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
         listener.set_nonblocking(true)?;
         let receiver = BrowserDebugReceiver::new(address, session, token)
             .map_err(BrowserDebugServerError::Receiver)?;
-        Ok(Self { listener: Some(listener), receiver, address })
+        Ok(Self { listener: Some(listener), receiver, address, assets })
     }
 
     pub fn address(&self) -> SocketAddr { self.address }
@@ -63,6 +77,7 @@ impl BrowserDebugHttpServer {
 
     pub fn close(&mut self) {
         self.listener.take();
+        self.assets.take();
         self.receiver.close();
     }
 
@@ -80,6 +95,7 @@ impl BrowserDebugHttpServer {
         let status = self.receiver.status();
         if matches!(status, BrowserDebugStatus::Closed | BrowserDebugStatus::Expired) {
             self.listener.take();
+            self.assets.take();
             return Ok(BrowserDebugPoll::Finished(status));
         }
         let Some(listener) = &self.listener else {
@@ -98,7 +114,7 @@ impl BrowserDebugHttpServer {
             self.close();
             return Err(error.into());
         }
-        let result = handle_connection(&mut self.receiver, &mut stream, peer, deadline, cancelled);
+        let result = handle_connection(&mut self.receiver, self.assets.as_ref(), self.address, &mut stream, peer, deadline, cancelled);
         // No drain of denied bodies, no second request even if pipelined.
         let _ = stream.shutdown(Shutdown::Both);
         drop(stream);
@@ -108,6 +124,7 @@ impl BrowserDebugHttpServer {
         }
         if matches!(self.receiver.status(), BrowserDebugStatus::Closed | BrowserDebugStatus::Expired) {
             self.listener.take();
+            self.assets.take();
         }
         Ok(result)
     }
@@ -126,11 +143,25 @@ fn body_error(error: DebugTransportError) -> BrowserDebugBodyError {
     }
 }
 
-fn handle_connection(receiver: &mut BrowserDebugReceiver, stream: &mut TcpStream,
-    peer: SocketAddr, deadline: Instant, cancelled: &impl Fn() -> bool) -> BrowserDebugPoll
+fn handle_connection(receiver: &mut BrowserDebugReceiver, assets: Option<&PreviewAssets>, address: SocketAddr,
+    stream: &mut TcpStream, peer: SocketAddr, deadline: Instant, cancelled: &impl Fn() -> bool) -> BrowserDebugPoll
 {
     let status = match read_head(stream, deadline, cancelled) {
         Ok(bytes) => match parse_head(&bytes, peer) {
+            Ok(parsed) if parsed.method == "GET" && assets.is_some() => {
+                match assets.expect("guarded assets").get(&parsed.request(), address) {
+                    Ok(asset) => {
+                        let header = format!("HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n", asset.kind.mime(), asset.bytes.len());
+                        return if write_bounded(stream, header.as_bytes(), deadline, cancelled).is_ok()
+                            && write_bounded(stream, &asset.bytes, deadline, cancelled).is_ok() {
+                            BrowserDebugPoll::Responded(200)
+                        } else {
+                            BrowserDebugPoll::ResponseLost
+                        };
+                    }
+                    Err(status) => status,
+                }
+            }
             Ok(parsed) => match receiver.receive(&parsed.request(), deadline, |body, limit| {
                 match read_complete_controlled(stream, body, limit, cancelled) {
                     Ok(true) => Ok(()),
@@ -233,12 +264,18 @@ fn write_response(stream: &mut TcpStream, status: u16, deadline: Instant,
     // body. No reflected request data, CORS, cookies or cacheable response.
     let length = if status == 204 { "" } else { "Content-Length: 0\r\n" };
     let response = format!("HTTP/1.1 {status} {reason}\r\nConnection: close\r\nCache-Control: no-store\r\n{length}\r\n");
+    write_bounded(stream, response.as_bytes(), deadline, cancelled)
+}
+
+fn write_bounded(stream: &mut TcpStream, bytes: &[u8], deadline: Instant,
+    cancelled: &impl Fn() -> bool) -> io::Result<()>
+{
     let mut offset = 0;
-    while offset < response.len() {
+    while offset < bytes.len() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() || cancelled() { return Err(io::ErrorKind::TimedOut.into()); }
         stream.set_write_timeout(Some(remaining.min(Duration::from_millis(25)).max(Duration::from_millis(1))))?;
-        match stream.write(&response.as_bytes()[offset..]) {
+        match stream.write(&bytes[offset..]) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(n) => offset += n,
             Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => continue,

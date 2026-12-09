@@ -1,0 +1,192 @@
+//! Same-origin preview foundation. Credentials are transferred only to an
+//! explicitly trusted direct browser-host child via private stdin (CDB1).
+//! No credential-bearing HTTP route, build asset, URL, argv or environment.
+//! The trusted child must inject into its intended isolated page context;
+//! no generic browser launch or page injection implementation here.
+use std::{net::SocketAddr, process::Command};
+
+use super::{
+    physics_debug_http_server::{BrowserDebugHttpServer, BrowserDebugServerError},
+    physics_debug_launcher::{DebugLaunchCredentials, DebugLaunchError, PrivateDebugChild, BOOTSTRAP_BYTES},
+    physics_debug_preview_assets::{PreviewAssetError, PreviewAssets},
+};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BrowserDebugLaunchError {
+    Assets(PreviewAssetError),
+    Launch(DebugLaunchError),
+    Server(BrowserDebugServerError),
+}
+
+pub struct PreparedBrowserDebugLaunch {
+    server: BrowserDebugHttpServer,
+    bootstrap: [u8; BOOTSTRAP_BYTES],
+}
+
+impl PreparedBrowserDebugLaunch {
+    pub fn prepare(assets: PreviewAssets) -> Result<Self, BrowserDebugLaunchError> {
+        assets.require_page().map_err(BrowserDebugLaunchError::Assets)?;
+        let credentials = DebugLaunchCredentials::generate().map_err(BrowserDebugLaunchError::Launch)?;
+        let server = BrowserDebugHttpServer::bind_with_assets(&credentials.session, credentials.token(), assets)
+            .map_err(BrowserDebugLaunchError::Server)?;
+        let bootstrap = credentials.bootstrap(server.address().port());
+        Ok(Self { server, bootstrap })
+    }
+
+    /// Call promptly and off the UI thread; initial receiver expiry starts
+    /// at prepare. Executable/arguments must be trusted, never peer supplied.
+    pub fn launch(self, command: &mut Command) -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError> {
+        let child = PrivateDebugChild::launch(command, &self.bootstrap).map_err(BrowserDebugLaunchError::Launch)?;
+        Ok(LaunchedBrowserDebugHost { server: self.server, child })
+    }
+}
+
+/// Owns both listener/session and direct trusted host. Stop closes the
+/// server before terminating/reaping the child. Caller polls on a worker.
+pub struct LaunchedBrowserDebugHost {
+    server: BrowserDebugHttpServer,
+    child: PrivateDebugChild,
+}
+
+impl LaunchedBrowserDebugHost {
+    pub fn address(&self) -> SocketAddr { self.server.address() }
+
+    pub fn server(&mut self) -> &mut BrowserDebugHttpServer { &mut self.server }
+
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.child.try_wait()
+    }
+}
+
+impl Drop for LaunchedBrowserDebugHost {
+    fn drop(&mut self) { self.server.close(); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::{
+        physics_debug_http::BrowserDebugStatus,
+        physics_debug_http_server::BrowserDebugPoll,
+        physics_debug_preview_assets::PreviewAssetKind,
+    };
+    use std::{io::{Read, Write}, net::TcpStream, thread, time::{Duration, Instant}};
+    use serde_json::Value;
+
+    const PAGE: &[u8] = b"<!doctype html><title>Trusted debug probe</title><script type=\"module\" src=\"/runtime.mjs\"></script>";
+    const SCRIPT: &[u8] = b"export const probe = true;";
+
+    fn assets() -> PreviewAssets {
+        let mut assets = PreviewAssets::default();
+        assets.insert("/", PreviewAssetKind::Html, PAGE.to_vec()).unwrap();
+        assets.insert("/runtime.mjs", PreviewAssetKind::JavaScript, SCRIPT.to_vec()).unwrap();
+        assets
+    }
+
+    fn get(server: &mut BrowserDebugHttpServer, target: &str, extra: &str, status: u16) -> String {
+        let address = server.address();
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        write!(stream, "GET {target} HTTP/1.1\r\nHost: {address}\r\n{extra}\r\n").unwrap();
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Responded(status));
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with(&format!("HTTP/1.1 {status} ")));
+        response
+    }
+
+    #[test]
+    fn assets_and_credentials_are_separate_and_exact_origin_is_required() {
+        let mut prepared = PreparedBrowserDebugLaunch::prepare(assets()).unwrap();
+        let second = PreparedBrowserDebugLaunch::prepare(assets()).unwrap();
+        assert_ne!(&prepared.bootstrap[6..22], &second.bootstrap[6..22]);
+        assert_ne!(&prepared.bootstrap[22..], &second.bootstrap[22..]);
+        let secret = prepared.bootstrap[22..].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let response = get(&mut prepared.server, "/", "Sec-Fetch-Site: none\r\n", 200);
+        assert!(response.ends_with(std::str::from_utf8(PAGE).unwrap()));
+        assert!(response.contains("Referrer-Policy: no-referrer\r\n"));
+        assert!(!response.contains(&secret));
+        let response = get(&mut prepared.server, "/runtime.mjs", "Sec-Fetch-Site: same-origin\r\n", 200);
+        assert!(response.ends_with(std::str::from_utf8(SCRIPT).unwrap()));
+        assert!(!response.contains(&secret));
+        for target in ["/__cocos_debug/bootstrap", "/runtime.mjs?x=1", "/../runtime.mjs"] {
+            get(&mut prepared.server, target, "", 404);
+        }
+        get(&mut prepared.server, "/", "Sec-Fetch-Site: cross-site\r\n", 403);
+        get(&mut prepared.server, "/", "Origin: http://example.invalid\r\n", 403);
+        assert_eq!(prepared.server.status(), BrowserDebugStatus::AwaitingFrame);
+    }
+
+    #[test]
+    #[ignore = "private stdin subprocess used only by actual_browser_host_launch"]
+    fn browser_host_probe() {
+        if std::env::var_os("COCOS_BROWSER_DEBUG_TEST").is_none() { return; }
+        let mut bootstrap = [0u8; BOOTSTRAP_BYTES];
+        let mut stdin = std::io::stdin().lock();
+        stdin.read_exact(&mut bootstrap).unwrap();
+        assert_eq!(stdin.read(&mut [0; 1]).unwrap(), 0);
+        assert_eq!(&bootstrap[..4], b"CDB1");
+        let port = u16::from_be_bytes(bootstrap[4..6].try_into().unwrap());
+        let address = format!("127.0.0.1:{port}");
+        let session = bootstrap[6..22].iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let token = bootstrap[22..].iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let mut stream = TcpStream::connect(&address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        write!(stream, "GET / HTTP/1.1\r\nHost: {address}\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 "));
+        assert!(response.ends_with(std::str::from_utf8(PAGE).unwrap()));
+        assert!(!response.contains(&token) && !response.contains(&session));
+
+        let mut packet: Value = serde_json::from_str(include_str!("../../docs/contracts/physics-debug-2d-v1.json")).unwrap();
+        packet["session"] = Value::String(session);
+        let bytes = serde_json::to_vec(&packet).unwrap();
+        let mut stream = TcpStream::connect(&address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        write!(stream, "POST /__cocos_debug/physics-2d/v1/frame HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", bytes.len()).unwrap();
+        stream.write_all(&bytes).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 204 "));
+    }
+
+    #[test]
+    fn actual_browser_host_launch_uses_private_pipe_and_same_origin_server() {
+        let prepared = PreparedBrowserDebugLaunch::prepare(assets()).unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "infrastructure::physics_debug_browser_launcher::tests::browser_host_probe", "--ignored"])
+            .env("COCOS_BROWSER_DEBUG_TEST", "1");
+        let mut host = prepared.launch(&mut command).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut accepted = false;
+        loop {
+            let outcome = host.server().poll_once(&|| false).unwrap();
+            if outcome == BrowserDebugPoll::Responded(204) {
+                assert_eq!(host.server().session().sequence(), Some(1));
+                assert_eq!(host.server().session().lines().len(), 3);
+                accepted = true;
+            }
+            if let Some(status) = host.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            assert!(Instant::now() < deadline, "Trusted host probe deadline");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(accepted);
+        host.server().close();
+        assert!(host.server().session().lines().is_empty());
+    }
+
+    #[test]
+    fn missing_page_and_spawn_failure_fail_closed() {
+        assert!(matches!(PreparedBrowserDebugLaunch::prepare(PreviewAssets::default()),
+            Err(BrowserDebugLaunchError::Assets(PreviewAssetError::MissingPage))));
+        let prepared = PreparedBrowserDebugLaunch::prepare(assets()).unwrap();
+        let address = prepared.server.address();
+        assert!(matches!(prepared.launch(&mut Command::new("")),
+            Err(BrowserDebugLaunchError::Launch(DebugLaunchError::Spawn(_)))));
+        assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    }
+}

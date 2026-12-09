@@ -9,7 +9,7 @@ use std::{
 use super::physics_debug_transport::{DebugTransportError, LocalDebugListener};
 
 const BOOTSTRAP_MAGIC: &[u8; 4] = b"CDB1";
-const BOOTSTRAP_BYTES: usize = 54;
+pub(super) const BOOTSTRAP_BYTES: usize = 54;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DebugLaunchError {
@@ -33,22 +33,9 @@ pub struct PreparedDebugLaunch {
 
 impl PreparedDebugLaunch {
     pub fn prepare() -> Result<Self, DebugLaunchError> {
-        let mut random = [0u8; 48];
-        getrandom::fill(&mut random).map_err(|_| DebugLaunchError::EntropyUnavailable)?;
-        let mut session = String::with_capacity(32);
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        for &byte in &random[..16] {
-            session.push(HEX[(byte >> 4) as usize] as char);
-            session.push(HEX[(byte & 15) as usize] as char);
-        }
-        let mut token = [0u8; 32];
-        token.copy_from_slice(&random[16..]);
-        let listener = LocalDebugListener::bind(&session, token)?;
-        let port = listener.address()?.port();
-        let mut bootstrap = [0; BOOTSTRAP_BYTES];
-        bootstrap[..4].copy_from_slice(BOOTSTRAP_MAGIC);
-        bootstrap[4..6].copy_from_slice(&port.to_be_bytes());
-        bootstrap[6..].copy_from_slice(&random);
+        let credentials = DebugLaunchCredentials::generate()?;
+        let listener = LocalDebugListener::bind(&credentials.session, credentials.token())?;
+        let bootstrap = credentials.bootstrap(listener.address()?.port());
         Ok(Self { listener, bootstrap })
     }
 
@@ -57,14 +44,8 @@ impl PreparedDebugLaunch {
     /// stdout/stderr are not used for secrets or captured by this adapter.
     /// Blocking launch/teardown belong off the UI thread.
     pub fn launch(self, command: &mut Command) -> Result<LaunchedDebugPeer, DebugLaunchError> {
-        let child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
-            .spawn().map_err(|e| DebugLaunchError::Spawn(e.kind()))?;
-        let mut peer = LaunchedDebugPeer { child, listener: Some(self.listener) };
-        let mut stdin = peer.child.stdin.take().ok_or(DebugLaunchError::MissingStdin)?;
-        stdin.write_all(&self.bootstrap).map_err(|e| DebugLaunchError::Bootstrap(e.kind()))?;
-        // Closing the pipe indicates a complete single-use bootstrap.
-        drop(stdin);
-        Ok(peer)
+        let child = PrivateDebugChild::launch(command, &self.bootstrap)?;
+        Ok(LaunchedDebugPeer { child, listener: Some(self.listener) })
     }
 }
 
@@ -72,7 +53,7 @@ impl PreparedDebugLaunch {
 /// take the listener exactly once; it must own and close any resulting
 /// connection separately. Does not manage grandchildren/process groups.
 pub struct LaunchedDebugPeer {
-    child: Child,
+    child: PrivateDebugChild,
     listener: Option<LocalDebugListener>,
 }
 
@@ -82,17 +63,76 @@ impl LaunchedDebugPeer {
     }
 }
 
-impl Drop for LaunchedDebugPeer {
+/// Shared fresh OS-random material for either local debug transport.
+/// No public secret accessor, Debug, Clone or persistence.
+pub(super) struct DebugLaunchCredentials {
+    pub(super) session: String,
+    random: [u8; 48],
+}
+
+impl DebugLaunchCredentials {
+    pub(super) fn generate() -> Result<Self, DebugLaunchError> {
+        let mut random = [0u8; 48];
+        getrandom::fill(&mut random).map_err(|_| DebugLaunchError::EntropyUnavailable)?;
+        let mut session = String::with_capacity(32);
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        for &byte in &random[..16] {
+            session.push(HEX[(byte >> 4) as usize] as char);
+            session.push(HEX[(byte & 15) as usize] as char);
+        }
+        Ok(Self { session, random })
+    }
+
+    pub(super) fn token(&self) -> [u8; 32] {
+        self.random[16..].try_into().expect("fixed token length")
+    }
+
+    pub(super) fn bootstrap(&self, port: u16) -> [u8; BOOTSTRAP_BYTES] {
+        let mut bytes = [0; BOOTSTRAP_BYTES];
+        bytes[..4].copy_from_slice(BOOTSTRAP_MAGIC);
+        bytes[4..6].copy_from_slice(&port.to_be_bytes());
+        bytes[6..].copy_from_slice(&self.random);
+        bytes
+    }
+}
+
+/// Owns one direct child, also on bootstrap write failure. Shared by the
+/// native TCP launcher and browser-host launcher; no process-tree guarantee.
+pub(super) struct PrivateDebugChild {
+    process: Child,
+}
+
+impl PrivateDebugChild {
+    pub(super) fn launch(command: &mut Command, bootstrap: &[u8; BOOTSTRAP_BYTES])
+        -> Result<Self, DebugLaunchError>
+    {
+        let process = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn().map_err(|e| DebugLaunchError::Spawn(e.kind()))?;
+        let mut child = Self { process };
+        let mut stdin = child.process.stdin.take().ok_or(DebugLaunchError::MissingStdin)?;
+        stdin.write_all(bootstrap).map_err(|e| DebugLaunchError::Bootstrap(e.kind()))?;
+        drop(stdin);
+        Ok(child)
+    }
+
+    pub(super) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.process.try_wait()
+    }
+}
+
+impl Drop for PrivateDebugChild {
     fn drop(&mut self) {
-        // The listener is no longer needed, including on bootstrap errors.
-        drop(self.listener.take());
-        if matches!(self.child.try_wait(), Ok(Some(_))) { return; }
-        if self.child.kill().is_ok() {
-            let _ = self.child.wait();
+        if matches!(self.process.try_wait(), Ok(Some(_))) { return; }
+        if self.process.kill().is_ok() {
+            let _ = self.process.wait();
         } else {
-            let _ = self.child.try_wait();
+            let _ = self.process.try_wait();
         }
     }
+}
+
+impl Drop for LaunchedDebugPeer {
+    fn drop(&mut self) { drop(self.listener.take()); }
 }
 
 #[cfg(test)]
@@ -152,7 +192,7 @@ mod tests {
         assert_eq!(connection.session().lines().len(), 3);
         assert_eq!(connection.receive(), Ok(false));
         assert!(connection.session().lines().is_empty());
-        assert!(peer.child.wait().unwrap().success());
+        assert!(peer.child.process.wait().unwrap().success());
     }
 
     /// The workflow must supply a pinned Engine checkout and Node executable.

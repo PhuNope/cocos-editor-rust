@@ -1,0 +1,28 @@
+# Browser debug preview host foundation
+
+Opt-in Rust host owns an ephemeral IPv4 loopback listener and an immutable,
+explicitly trusted in-memory asset table. Exact GET paths only; no filesystem
+lookup, path normalization, credential endpoint or general static server.
+The root page must be a nonempty HTML asset. Bounded table: 4096 assets,
+32 MiB per asset, 128 MiB total. Assets must not contain credentials.
+No URL queries, percent escapes, path traversal, range or cookie support.
+GET requires exact Host, local peer and same-origin/none Fetch Metadata if
+present; Origin if present must match. Reject ambiguous headers, body/encoding,
+authorization and cross-site metadata. Responses no-store, no-referrer,
+nosniff, deny framing; no CORS. This is not an access-controlled asset store:
+a local process can fetch trusted non-secret assets. Debug POST retains
+the existing strict admission, deadline and receiver limits.
+
+Rust generates separate session (16 bytes) and bearer (32 bytes) from OS
+CSPRNG, reusing CDB1 private stdin layout (port now refers to HTTP preview).
+The explicitly chosen trusted direct browser-host child receives 54 bytes
+and EOF. No secret in URL, argv, environment, files, HTTP GET or logs.
+The trusted child must provision only its intended isolated browser context
+in memory, before engine capture begins. That injection, actual Chromium
+launch, compiled-player asset producer and production UI integration are
+NOT implemented here. No browser launch from arbitrary peer commands.
+Single-use prepared object; initial 10s receiver admission window starts
+at preparation. Launch promptly; host must poll off UI thread. Direct
+child cleanup only, no process-tree or secure memory wipe guarantee.
+Same-origin scripts are trusted; no TLS/OS attestation or hostile-local
+process protection. Existing legacy file preview remains unchanged.

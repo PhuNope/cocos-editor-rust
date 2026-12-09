@@ -36,3 +36,5 @@ pub mod physics_debug_launcher;
 pub mod physics_debug_worker;
 pub mod physics_debug_http;
 pub mod physics_debug_http_server;
+pub mod physics_debug_preview_assets;
+pub mod physics_debug_browser_launcher;
