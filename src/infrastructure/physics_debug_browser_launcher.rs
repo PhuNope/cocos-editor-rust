@@ -179,6 +179,137 @@ mod tests {
         assert!(host.server().session().lines().is_empty());
     }
 
+    /// Required Linux CI gate: actual Chromium and Engine TS browser peer
+    /// through the production Rust private launcher and same-origin server.
+    #[test]
+    #[ignore = "requires pinned Engine checkout, Node and Chromium; explicitly run by Linux Verify"]
+    fn actual_engine_chromium_roundtrip() {
+        use crate::application::physics_debug_session::{DebugLineRole, DebugPoint};
+        use crate::infrastructure::host_process::RunDirectory;
+        use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
+
+        let required = |name: &str| {
+            let value = PathBuf::from(std::env::var_os(name).expect("Missing explicit integration prerequisite"));
+            assert!(value.is_absolute(), "{name} must be absolute");
+            value
+        };
+        let root = required("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
+        let node = required("COCOS_PHYSICS_DEBUG_NODE");
+        let chrome = required("COCOS_TEST_CHROME");
+        assert!(root.is_dir() && node.is_file() && chrome.is_file());
+        let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/physics/chromium-debug-probe.cjs");
+        assert!(probe.is_file());
+        for (relative, editor) in [
+            ("docs/contracts/physics-debug-2d-v1.json", include_str!("../../docs/contracts/physics-debug-2d-v1.json")),
+            ("docs/contracts/physics-debug-bootstrap-v1.md", include_str!("../../docs/contracts/physics-debug-bootstrap-v1.md")),
+            ("docs/contracts/physics-debug-browser-v1.md", include_str!("../../docs/contracts/physics-debug-browser-v1.md")),
+        ] {
+            let engine = fs::read_to_string(root.join(relative)).expect("Missing pinned Engine contract");
+            assert_eq!(engine.replace("\r\n", "\n"), editor.replace("\r\n", "\n"),
+                "Cross-repository contract drift: {relative}");
+        }
+
+        // Strip types in the actual Engine source, adapting only the module
+        // specifier for the exact-path in-memory HTTP asset table.
+        let output = Command::new(&node).arg(&probe).arg("--assets").arg(&root)
+            .output().expect("Stage actual Engine browser test modules");
+        assert!(output.status.success(), "Browser module staging failed");
+        assert!(output.stdout.len() <= 1024 * 1024);
+        let mut staged: BTreeMap<String, String> = serde_json::from_slice(&output.stdout)
+            .expect("Parse bounded trusted module fixture");
+        let mut assets = PreviewAssets::default();
+        for (path, kind) in [
+            ("/", PreviewAssetKind::Html),
+            ("/runtime.mjs", PreviewAssetKind::JavaScript),
+            ("/wire.mjs", PreviewAssetKind::JavaScript),
+            ("/peer.mjs", PreviewAssetKind::JavaScript),
+        ] {
+            let bytes = staged.remove(path).expect("Missing browser module").into_bytes();
+            assets.insert(path, kind, bytes).unwrap();
+        }
+        assert!(staged.is_empty());
+
+        let directory = RunDirectory::create().expect("Create isolated test stop directory");
+        let marker = directory.0.join("stop");
+        let prepared = PreparedBrowserDebugLaunch::prepare(assets).expect("Prepare actual browser session");
+        let mut command = Command::new(&node);
+        command.arg(&probe).arg("--host").arg(&root).arg(&chrome).arg(&marker);
+        let mut host = prepared.launch(&mut command).expect("Launch trusted Engine Chromium host");
+
+        // Test-only graceful stop, including assertion failures. The marker
+        // contains no credential and is never served as an HTTP asset.
+        struct StopGuard<'a> {
+            host: &'a mut LaunchedBrowserDebugHost,
+            marker: &'a Path,
+        }
+        impl Drop for StopGuard<'_> {
+            fn drop(&mut self) {
+                self.host.server().close();
+                let _ = fs::write(self.marker, []);
+                let deadline = Instant::now() + Duration::from_secs(6);
+                while Instant::now() < deadline {
+                    match self.host.try_wait() {
+                        Ok(Some(_)) | Err(_) => return,
+                        Ok(None) => thread::sleep(Duration::from_millis(25)),
+                    }
+                }
+                // Outer RAII still owns the direct child on timeout.
+            }
+        }
+        let guard = StopGuard { host: &mut host, marker: &marker };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut accepted = 0;
+        while accepted < 2 {
+            let result = guard.host.server().poll_once(&|| false).expect("Poll actual HTTP receiver");
+            match result {
+                BrowserDebugPoll::Responded(204) => {
+                    accepted += 1;
+                    assert_eq!(guard.host.server().status(), BrowserDebugStatus::Active);
+                    let session = guard.host.server().session();
+                    assert_eq!(session.sequence(), Some(accepted));
+                    let lines = session.lines();
+                    if accepted == 1 {
+                        assert_eq!(lines.len(), 3);
+                        for (line, role, from, to) in [
+                            (&lines[0], DebugLineRole::DynamicOrigin, (-2., 3.), (4., 3.)),
+                            (&lines[1], DebugLineRole::SensorOutline, (4., 3.), (4., 9.)),
+                            (&lines[2], DebugLineRole::JointLink, (0., 0.), (4., 3.)),
+                        ] {
+                            assert_eq!(line.role, role);
+                            assert_eq!(line.from, DebugPoint { x: from.0, y: from.1 });
+                            assert_eq!(line.to, DebugPoint { x: to.0, y: to.1 });
+                        }
+                    } else { assert!(lines.is_empty()); }
+                }
+                BrowserDebugPoll::Finished(status) => panic!("Browser receiver ended before both frames: {status:?}"),
+                _ => {}
+            }
+            assert!(guard.host.try_wait().unwrap().is_none(), "Chromium host exited before acceptance");
+            assert!(Instant::now() < deadline, "Actual Chromium frame deadline");
+            thread::sleep(Duration::from_millis(5));
+        }
+        // Observe expiry after the browser peer closes without a new frame.
+        loop {
+            let outcome = guard.host.server().poll_once(&|| false).unwrap();
+            if outcome == BrowserDebugPoll::Finished(BrowserDebugStatus::Expired) { break; }
+            assert!(guard.host.try_wait().unwrap().is_none(), "Chromium host exited before expiry");
+            assert!(Instant::now() < deadline, "Browser idle expiry deadline");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(guard.host.server().session().sequence(), None);
+        assert!(guard.host.server().session().lines().is_empty());
+        fs::write(&marker, []).expect("Request graceful Chromium host stop");
+        let shutdown = Instant::now() + Duration::from_secs(6);
+        loop {
+            if let Some(status) = guard.host.try_wait().unwrap() {
+                assert!(status.success(), "Actual Chromium host cleanup failed");
+                break;
+            }
+            assert!(Instant::now() < shutdown, "Chromium host stop deadline");
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
     #[test]
     fn missing_page_and_spawn_failure_fail_closed() {
         assert!(matches!(PreparedBrowserDebugLaunch::prepare(PreviewAssets::default()),
