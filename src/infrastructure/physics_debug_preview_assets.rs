@@ -34,7 +34,7 @@ impl PreviewAssetKind {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, Io(io::ErrorKind) }
 
 impl From<io::Error> for PreviewAssetError {

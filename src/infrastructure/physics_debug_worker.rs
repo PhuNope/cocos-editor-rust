@@ -12,7 +12,7 @@ use std::{
 use crate::application::physics_debug_session::DebugLine;
 use super::{
     physics_debug_launcher::{DebugLaunchError, PreparedDebugLaunch},
-    physics_debug_browser_launcher::{BrowserDebugLaunchError, PreparedBrowserDebugLaunch},
+    physics_debug_browser_launcher::{BrowserDebugLaunchError, BrowserDebugStopError, LaunchedBrowserDebugHost, PreparedBrowserDebugLaunch},
     physics_debug_http::BrowserDebugStatus,
     physics_debug_http_server::{BrowserDebugPoll, BrowserDebugServerError},
     physics_debug_preview_assets::{PreviewAssetError, PreviewAssets},
@@ -27,6 +27,7 @@ pub enum DebugWorkerFailure {
     BrowserAssets(PreviewAssetError),
     BrowserLaunch(BrowserDebugLaunchError),
     BrowserServer(BrowserDebugServerError),
+    BrowserStop(BrowserDebugStopError),
     BrowserResponseLost,
     BrowserClosed,
     BrowserExpiredBeforeFrame,
@@ -98,17 +99,31 @@ impl PhysicsDebugWorker {
     /// Explicit trusted browser host and already-staged immutable assets.
     /// Binding, credential generation, launch and polling run off-thread.
     pub fn start_browser(command: Command, assets: PreviewAssets) -> std::io::Result<Self> {
-        Self::spawn(move |mailbox| run_browser(command, assets, mailbox))
+        Self::spawn(move |mailbox| run_browser(command, assets, false, mailbox))
     }
 
     /// Read the trusted producer inventory and files on the worker as well.
     /// Cancellation is checked before and after bounded snapshot loading,
     /// not during individual filesystem operations.
     pub fn start_compiled_browser(command: Command, output: PathBuf) -> std::io::Result<Self> {
+        Self::start_compiled(command, output, false)
+    }
+
+    /// Trusted host must accept a final stop-marker path argument. Use
+    /// this only with an explicitly cooperating host, never arbitrary commands.
+    pub fn start_managed_browser(command: Command, assets: PreviewAssets) -> std::io::Result<Self> {
+        Self::spawn(move |mailbox| run_browser(command, assets, true, mailbox))
+    }
+
+    pub fn start_managed_compiled_browser(command: Command, output: PathBuf) -> std::io::Result<Self> {
+        Self::start_compiled(command, output, true)
+    }
+
+    fn start_compiled(command: Command, output: PathBuf, managed: bool) -> std::io::Result<Self> {
         Self::spawn(move |mailbox| {
             if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
             match PreviewAssets::from_compiled_preview(&output) {
-                Ok(assets) => run_browser(command, assets, mailbox),
+                Ok(assets) => run_browser(command, assets, managed, mailbox),
                 Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
                 Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserAssets(error)),
             }
@@ -210,7 +225,7 @@ fn run(mut command: Command, mailbox: &Mailbox) -> DebugWorkerStatus {
     // before the outer worker publishes its terminal snapshot.
 }
 
-fn run_browser(mut command: Command, assets: PreviewAssets, mailbox: &Mailbox) -> DebugWorkerStatus {
+fn run_browser(mut command: Command, assets: PreviewAssets, managed: bool, mailbox: &Mailbox) -> DebugWorkerStatus {
     let cancelled = || mailbox.cancelled();
     if cancelled() { return DebugWorkerStatus::Stopped; }
     let prepared = match PreparedBrowserDebugLaunch::prepare(assets) {
@@ -218,10 +233,24 @@ fn run_browser(mut command: Command, assets: PreviewAssets, mailbox: &Mailbox) -
         Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
     };
     if cancelled() { return DebugWorkerStatus::Stopped; }
-    let mut host = match prepared.launch(&mut command) {
+    let launch = if managed { prepared.launch_with_stop_marker(&mut command) }
+        else { prepared.launch(&mut command) };
+    let mut host = match launch {
         Ok(value) => value,
         Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
     };
+    let status = poll_browser(&mut host, mailbox);
+    // A terminal snapshot is not published until graceful shutdown and
+    // direct-child fallback have completed. Hide geometry while stopping.
+    mailbox.publish(DebugWorkerSnapshot::empty(DebugWorkerStatus::Stopping));
+    match host.shutdown() {
+        Ok(()) => status,
+        Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserStop(error)),
+    }
+}
+
+fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox) -> DebugWorkerStatus {
+    let cancelled = || mailbox.cancelled();
     mailbox.publish(DebugWorkerSnapshot::empty(DebugWorkerStatus::AwaitingPeer));
     let mut received = false;
     loop {
@@ -267,8 +296,7 @@ fn run_browser(mut command: Command, assets: PreviewAssets, mailbox: &Mailbox) -
         }
         thread::sleep(Duration::from_millis(5));
     }
-    // Host drop closes the receiver and reaps the direct child before
-    // terminal publication. Grandchild cleanup is not guaranteed.
+    // The outer owner closes the receiver and shuts down the host.
 }
 
 fn transport_status(error: DebugTransportError, cancelled: bool) -> DebugWorkerStatus {
@@ -562,6 +590,59 @@ mod tests {
         let worker = PhysicsDebugWorker::start_browser(browser_probe_command("exit"), browser_assets()).unwrap();
         let terminal = wait_for(&worker, |s| s.status.terminal());
         assert_eq!(terminal.status, DebugWorkerStatus::Failed(DebugWorkerFailure::ChildExit));
+        assert!(terminal.lines.is_empty());
+        worker.stop_and_join().unwrap();
+    }
+
+    #[test]
+    fn browser_worker_failure_snapshot_clones_typed_errors() {
+        for failure in [
+            DebugWorkerFailure::BrowserAssets(PreviewAssetError::InvalidInventory),
+            DebugWorkerFailure::BrowserLaunch(BrowserDebugLaunchError::Assets(PreviewAssetError::MissingPage)),
+            DebugWorkerFailure::BrowserServer(BrowserDebugServerError::Cancelled),
+            DebugWorkerFailure::BrowserStop(BrowserDebugStopError::Deadline),
+        ] {
+            let original = DebugWorkerSnapshot::empty(DebugWorkerStatus::Failed(failure));
+            let cloned = original.clone();
+            assert_eq!(original.status, cloned.status);
+            assert!(cloned.lines.is_empty());
+        }
+    }
+
+    /// Linux Verify explicitly supplies the pinned Engine host and real
+    /// Chromium. The existing staged-module fixture sends a clear frame.
+    #[test]
+    #[ignore = "requires pinned Engine checkout, Node and Chromium"]
+    fn actual_browser_worker_managed_roundtrip() {
+        use std::path::Path;
+        let required = |name: &str| {
+            let path = PathBuf::from(std::env::var_os(name).expect("Missing browser worker prerequisite"));
+            assert!(path.is_absolute());
+            path
+        };
+        let root = required("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
+        let node = required("COCOS_PHYSICS_DEBUG_NODE");
+        let chrome = required("COCOS_TEST_CHROME");
+        let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/physics/chromium-debug-probe.cjs");
+        let output = Command::new(&node).arg(&probe).arg("--assets").arg(&root).output().unwrap();
+        assert!(output.status.success() && output.stdout.len() <= 1024 * 1024);
+        let staged: std::collections::BTreeMap<String, String> = serde_json::from_slice(&output.stdout).unwrap();
+        let mut assets = PreviewAssets::default();
+        for (path, source) in staged {
+            let kind = if path == "/" { super::super::physics_debug_preview_assets::PreviewAssetKind::Html }
+                else { super::super::physics_debug_preview_assets::PreviewAssetKind::JavaScript };
+            assets.insert(&path, kind, source.into_bytes()).unwrap();
+        }
+        let mut command = Command::new(node);
+        command.arg(probe).arg("--host").arg(root).arg(chrome);
+        let worker = PhysicsDebugWorker::start_managed_browser(command, assets).unwrap();
+        let frame = wait_for(&worker, |s| s.sequence == Some(2));
+        assert_eq!(frame.status, DebugWorkerStatus::Connected);
+        assert!(frame.lines.is_empty());
+        worker.request_stop();
+        let terminal = wait_for(&worker, |s| s.status.terminal());
+        assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
+        assert_eq!(terminal.sequence, None);
         assert!(terminal.lines.is_empty());
         worker.stop_and_join().unwrap();
     }

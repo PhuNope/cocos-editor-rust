@@ -17,7 +17,7 @@ use super::{
     physics_debug_transport::{DebugTransportError, read_complete_controlled},
 };
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BrowserDebugServerError {
     Io(io::ErrorKind),
     Receiver(BrowserDebugError),

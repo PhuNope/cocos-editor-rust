@@ -38,3 +38,6 @@ Up to 16 accepted sockets may hold incomplete nonblocking request heads, each bo
 
 ## Browser worker (2026-12-09)
 `PhysicsDebugWorker::start_browser(command, assets)` and `start_compiled_browser(command, output)` reuse the native latest-only immutable mailbox and nonblocking stop/snapshot handle. Compiled inventory loading occurs off-thread. Local 204 writes publish frames, terminal states clear them; no queue. Initial expiry and early child exit are failures; active expiry disconnects. Direct child reaping only, production browser process-tree/graceful cleanup not qualified. Actual compiled receiver gate passed; worker Chromium integration and independent asset smoke stability remain pending.
+
+## Managed shutdown (2026-12-09)
+Opt-in `launch_with_stop_marker` appends a caller-owned temporary stop-marker path to an explicitly cooperating trusted host command. On worker shutdown close listener/session first, write empty marker, wait up to six seconds for direct child success; typed error on failure, direct-child RAII fallback. No credentials or control contents in marker. `start_managed_browser` and `start_managed_compiled_browser` opt in. Existing CI host probe supports this contract; production Engine CLI does not yet. No guaranteed grandchild cleanup or hostile local process protection.

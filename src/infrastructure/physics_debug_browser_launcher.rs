@@ -3,7 +3,8 @@
 //! No credential-bearing HTTP route, build asset, URL, argv or environment.
 //! The trusted child must inject into its intended isolated page context;
 //! no generic browser launch or page injection implementation here.
-use std::{net::SocketAddr, process::Command};
+use std::{fs, net::SocketAddr, process::Command, thread, time::{Duration, Instant}};
+use super::host_process::RunDirectory;
 
 use super::{
     physics_debug_http_server::{BrowserDebugHttpServer, BrowserDebugServerError},
@@ -11,12 +12,23 @@ use super::{
     physics_debug_preview_assets::{PreviewAssetError, PreviewAssets},
 };
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BrowserDebugLaunchError {
     Assets(PreviewAssetError),
     Launch(DebugLaunchError),
     Server(BrowserDebugServerError),
+    StopDirectory,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BrowserDebugStopError {
+    Signal(std::io::ErrorKind),
+    Wait(std::io::ErrorKind),
+    UnsuccessfulExit,
+    Deadline,
+}
+
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(6);
 
 pub struct PreparedBrowserDebugLaunch {
     server: BrowserDebugHttpServer,
@@ -37,7 +49,21 @@ impl PreparedBrowserDebugLaunch {
     /// at prepare. Executable/arguments must be trusted, never peer supplied.
     pub fn launch(mut self, command: &mut Command) -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError> {
         let child = self.launch_child(command)?;
-        Ok(LaunchedBrowserDebugHost { server: self.server, child })
+        Ok(LaunchedBrowserDebugHost { server: self.server, child, stop_directory: None, stop_attempted: false })
+    }
+
+    /// Opt-in contract for a trusted host that accepts a final stop-marker
+    /// path argument. The path contains no secret; the child watches for
+    /// creation and performs its own graceful shutdown. This is not an
+    /// authentication boundary against another local process.
+    pub fn launch_with_stop_marker(mut self, command: &mut Command)
+        -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError>
+    {
+        let directory = RunDirectory::create().map_err(|_| BrowserDebugLaunchError::StopDirectory)?;
+        let directory_path = directory.0.canonicalize().map_err(|_| BrowserDebugLaunchError::StopDirectory)?;
+        command.arg(directory_path.join("stop"));
+        let child = self.launch_child(command)?;
+        Ok(LaunchedBrowserDebugHost { server: self.server, child, stop_directory: Some(directory), stop_attempted: false })
     }
 
     // Keep failure cleanup explicit and testable while the server is still
@@ -55,6 +81,9 @@ impl PreparedBrowserDebugLaunch {
 pub struct LaunchedBrowserDebugHost {
     server: BrowserDebugHttpServer,
     child: PrivateDebugChild,
+    // Drop after the child, so the marker survives fallback direct-child reap.
+    stop_directory: Option<RunDirectory>,
+    stop_attempted: bool,
 }
 
 impl LaunchedBrowserDebugHost {
@@ -65,10 +94,46 @@ impl LaunchedBrowserDebugHost {
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         self.child.try_wait()
     }
+
+    /// Consume on the worker thread. Close admission first, signal a
+    /// cooperating host, then wait for its exit. RAII reaps the direct
+    /// child on any failure; a successful exit is not process-tree proof.
+    pub fn shutdown(mut self) -> Result<(), BrowserDebugStopError> {
+        self.server.close();
+        self.graceful_stop()
+    }
+
+    fn graceful_stop(&mut self) -> Result<(), BrowserDebugStopError> {
+        let Some(directory) = &self.stop_directory else { return Ok(()); };
+        // Signal once, including on unwind. Retain the owned directory
+        // until direct-child fallback completes; do not retry in Drop.
+        let marker = directory.0.join("stop");
+        let result = self.wait_for_stop(&marker);
+        self.stop_attempted = true;
+        result
+    }
+
+    fn wait_for_stop(&mut self, marker: &std::path::Path) -> Result<(), BrowserDebugStopError> {
+        if let Some(status) = self.child.try_wait().map_err(|e| BrowserDebugStopError::Wait(e.kind()))? {
+            return if status.success() { Ok(()) } else { Err(BrowserDebugStopError::UnsuccessfulExit) };
+        }
+        fs::write(marker, []).map_err(|e| BrowserDebugStopError::Signal(e.kind()))?;
+        let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
+        loop {
+            if let Some(status) = self.child.try_wait().map_err(|e| BrowserDebugStopError::Wait(e.kind()))? {
+                return if status.success() { Ok(()) } else { Err(BrowserDebugStopError::UnsuccessfulExit) };
+            }
+            if Instant::now() >= deadline { return Err(BrowserDebugStopError::Deadline); }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
 }
 
 impl Drop for LaunchedBrowserDebugHost {
-    fn drop(&mut self) { self.server.close(); }
+    fn drop(&mut self) {
+        self.server.close();
+        if !self.stop_attempted { let _ = self.graceful_stop(); }
+    }
 }
 
 #[cfg(test)]
