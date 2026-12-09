@@ -11,3 +11,5 @@ pub mod ping;
 pub mod shortcuts;
 pub mod theme;
 pub mod workbench;
+
+pub mod physics_debugger;

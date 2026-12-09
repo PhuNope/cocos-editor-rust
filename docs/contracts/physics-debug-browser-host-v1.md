@@ -47,3 +47,6 @@ The pinned Engine CLI now accepts the optional final absolute `stop` path. See `
 
 ## Managed compiled worker acceptance (2026-12-10)
 `actual_compiled_browser_worker_managed_roundtrip` uses the trusted Engine compiled inventory and actual Engine host CLI, with the same stop contract as the source-staged worker gate. Mandatory final connected sequence 3 empty frame, then successful managed stop and join. Earlier samples may be skipped by a latest-only observer; direct receiver qualification still checks every frame and real solver movement. Engine CI invokes this separately after the direct receiver gate. Acceptance pending CI.
+
+## Shared presentation projection (2026-12-10)
+`PhysicsDebuggerViewModel` consumes trusted worker snapshots, exposes five display layers and filtered borrowed lines, counts and visible game-unit bounds. Only Connected with a sequence renders; empty Connected remains distinct from no snapshot or terminal state. On unavailable snapshot, stop or switch, clear projection and retain preferences. No UI/process integration or physics backend dependency. Branch acceptance pending.
