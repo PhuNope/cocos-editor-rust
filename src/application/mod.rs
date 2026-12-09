@@ -41,3 +41,5 @@ pub mod shader_delivery;
 pub mod shader_transfer;
 
 pub mod physics_inspection;
+
+pub mod physics_debug_session;

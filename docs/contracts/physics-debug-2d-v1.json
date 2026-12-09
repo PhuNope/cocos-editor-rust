@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "kind": "physics-debug-2d",
+  "session": "0123456789abcdef0123456789abcdef",
+  "sequence": 1,
+  "frame": {
+    "version": 1,
+    "units": "game-units",
+    "lines": [
+      {
+        "from": {
+          "x": -2,
+          "y": 3
+        },
+        "to": {
+          "x": 4,
+          "y": 3
+        },
+        "role": "dynamic-origin"
+      },
+      {
+        "from": {
+          "x": 4,
+          "y": 3
+        },
+        "to": {
+          "x": 4,
+          "y": 9
+        },
+        "role": "sensor-outline"
+      },
+      {
+        "from": {
+          "x": 0,
+          "y": 0
+        },
+        "to": {
+          "x": 4,
+          "y": 3
+        },
+        "role": "joint-link"
+      }
+    ]
+  }
+}
