@@ -609,30 +609,7 @@ mod tests {
         }
     }
 
-    /// Linux Verify explicitly supplies the pinned Engine host and real
-    /// Chromium. The existing staged-module fixture sends a clear frame.
-    #[test]
-    #[ignore = "requires pinned Engine checkout, Node and Chromium"]
-    fn actual_browser_worker_managed_roundtrip() {
-        use std::path::Path;
-        let required = |name: &str| {
-            let path = PathBuf::from(std::env::var_os(name).expect("Missing browser worker prerequisite"));
-            assert!(path.is_absolute());
-            path
-        };
-        let root = required("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
-        let node = required("COCOS_PHYSICS_DEBUG_NODE");
-        let chrome = required("COCOS_TEST_CHROME");
-        let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/physics/chromium-debug-probe.cjs");
-        let output = Command::new(&node).arg(&probe).arg("--assets").arg(&root).output().unwrap();
-        assert!(output.status.success() && output.stdout.len() <= 1024 * 1024);
-        let staged: std::collections::BTreeMap<String, String> = serde_json::from_slice(&output.stdout).unwrap();
-        let mut assets = PreviewAssets::default();
-        for (path, source) in staged {
-            let kind = if path == "/" { super::super::physics_debug_preview_assets::PreviewAssetKind::Html }
-                else { super::super::physics_debug_preview_assets::PreviewAssetKind::JavaScript };
-            assets.insert(&path, kind, source.into_bytes()).unwrap();
-        }
+    fn managed_engine_command(root: PathBuf, node: PathBuf, chrome: PathBuf) -> Command {
         // Invoke the real Engine CLI, not the CI-only marker wrapper.
         let engine_contract = std::fs::read_to_string(root.join("docs/contracts/physics-debug-host-stop-v1.md"))
             .expect("Pinned Engine stop contract required");
@@ -643,18 +620,47 @@ mod tests {
         assert!(cli.is_file() && chrome.is_file());
         let mut command = Command::new(node);
         command.arg(cli).arg(chrome).arg("--headless").current_dir(root);
-        let worker = PhysicsDebugWorker::start_managed_browser(command, assets).unwrap();
-        // Test failure must still wait for managed teardown; the UI handle
-        // itself remains nonblocking on drop.
-        struct WorkerGuard(Option<PhysicsDebugWorker>);
-        impl Drop for WorkerGuard {
-            fn drop(&mut self) {
-                if let Some(worker) = self.0.take() {
-                    let _ = worker.stop_and_join();
-                }
+        command
+    }
+
+    // On assertion failure join on the test thread, never on the UI.
+    struct ManagedWorkerGuard(Option<PhysicsDebugWorker>);
+    impl Drop for ManagedWorkerGuard {
+        fn drop(&mut self) {
+            if let Some(worker) = self.0.take() {
+                let _ = worker.stop_and_join();
             }
         }
-        let mut owner = WorkerGuard(Some(worker));
+    }
+
+    fn required_browser_path(name: &str) -> PathBuf {
+        let path = PathBuf::from(std::env::var_os(name).expect("Missing browser worker prerequisite"));
+        assert!(path.is_absolute(), "{name} must be absolute");
+        path
+    }
+
+    /// Linux Verify explicitly supplies the pinned Engine host and real
+    /// Chromium. The existing staged-module fixture sends a clear frame.
+    #[test]
+    #[ignore = "requires pinned Engine checkout, Node and Chromium"]
+    fn actual_browser_worker_managed_roundtrip() {
+        use std::path::Path;
+        let root = required_browser_path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
+        let node = required_browser_path("COCOS_PHYSICS_DEBUG_NODE");
+        let chrome = required_browser_path("COCOS_TEST_CHROME");
+        let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/physics/chromium-debug-probe.cjs");
+        let output = Command::new(&node).arg(&probe).arg("--assets").arg(&root).output().unwrap();
+        assert!(output.status.success() && output.stdout.len() <= 1024 * 1024);
+        let staged: std::collections::BTreeMap<String, String> = serde_json::from_slice(&output.stdout).unwrap();
+        let mut assets = PreviewAssets::default();
+        for (path, source) in staged {
+            let kind = if path == "/" { super::super::physics_debug_preview_assets::PreviewAssetKind::Html }
+                else { super::super::physics_debug_preview_assets::PreviewAssetKind::JavaScript };
+            assets.insert(&path, kind, source.into_bytes()).unwrap();
+        }
+        let command = managed_engine_command(root, node, chrome);
+        let worker = PhysicsDebugWorker::start_managed_browser(command, assets).unwrap();
+        let mut owner = ManagedWorkerGuard(Some(worker));
         let worker = owner.0.as_ref().unwrap();
         let frame = wait_for(worker, |s| s.sequence == Some(2));
         assert_eq!(frame.status, DebugWorkerStatus::Connected);
@@ -665,6 +671,83 @@ mod tests {
         assert_eq!(terminal.sequence, None);
         assert!(terminal.lines.is_empty());
         owner.0.take().unwrap().stop_and_join().unwrap();
+    }
+
+    /// Required by Engine WASM CI with the exact output previously
+    /// qualified by the Node oracle and direct Rust receiver. The mailbox
+    /// is intentionally latest-only: an observer can skip sequences 1/2.
+    #[test]
+    #[ignore = "requires trusted compiled Engine WASM preview and actual Chromium"]
+    fn actual_compiled_browser_worker_managed_roundtrip() {
+        use crate::application::physics_debug_session::DebugLineRole;
+        let root = required_browser_path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
+        let node = required_browser_path("COCOS_PHYSICS_DEBUG_NODE");
+        let chrome = required_browser_path("COCOS_TEST_CHROME");
+        let output = required_browser_path("COCOS_COMPILED_DEBUG_PREVIEW");
+        assert!(output.join("inventory.json").is_file());
+        assert!(output.join("assets").is_dir());
+        let command = managed_engine_command(root, node, chrome);
+        let mut owner = ManagedWorkerGuard(Some(
+            PhysicsDebugWorker::start_managed_compiled_browser(command, output)
+                .expect("Start actual compiled browser worker"),
+        ));
+        let worker = owner.0.as_ref().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut last_sequence = 0u32;
+        let mut initial_y = None;
+        let mut retained = None;
+        let cleared = loop {
+            if let Some(snapshot) = worker.try_snapshot() {
+                assert!(!snapshot.status.terminal(),
+                    "Compiled worker ended before clear frame: {:?}", snapshot.status);
+                if let Some(sequence) = snapshot.sequence {
+                    assert_eq!(snapshot.status, DebugWorkerStatus::Connected);
+                    assert!((1..=3).contains(&sequence));
+                    assert!(sequence >= last_sequence, "Mailbox sequence regressed");
+                    if sequence == 3 {
+                        assert!(snapshot.lines.is_empty(), "Destroyed scene must clear mailbox");
+                        break snapshot;
+                    }
+                    if sequence > last_sequence {
+                        assert_eq!(snapshot.lines.len(), 22);
+                        for (role, count) in [(DebugLineRole::ColliderOutline, 16),
+                            (DebugLineRole::GeometryAabb, 4), (DebugLineRole::DynamicOrigin, 2)] {
+                            assert_eq!(snapshot.lines.iter().filter(|line| line.role == role).count(), count);
+                        }
+                        let origin = snapshot.lines.iter().find(|line| line.role == DebugLineRole::DynamicOrigin).unwrap();
+                        let y = (origin.from.y + origin.to.y) / 2.0;
+                        assert!(y.is_finite());
+                        if sequence == 1 { initial_y = Some(y); }
+                        if sequence == 2 {
+                            if let Some(before) = initial_y {
+                                assert!(y < before - 1.0, "Native solver must move body");
+                            }
+                        }
+                        retained = Some(snapshot);
+                        last_sequence = sequence;
+                    }
+                }
+            }
+            assert!(Instant::now() < deadline, "Compiled mailbox clear-frame deadline");
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(cleared.sequence, Some(3));
+        // Retained views may outlive replacement/stop; the mailbox does
+        // not mutate them. The direct receiver gate checks all 3 frames
+        // regardless of observer scheduling, including motion.
+        if let Some(snapshot) = retained.as_ref() {
+            assert_eq!(snapshot.lines.len(), 22);
+            assert!(!Arc::ptr_eq(&snapshot.lines, &cleared.lines));
+        }
+        worker.request_stop();
+        let terminal = wait_for(worker, |s| s.status.terminal());
+        assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
+        assert_eq!(terminal.sequence, None);
+        assert!(terminal.lines.is_empty());
+        owner.0.take().unwrap().stop_and_join().expect("Join managed compiled worker");
+        if let Some(snapshot) = retained {
+            assert_eq!(snapshot.lines.len(), 22);
+        }
     }
 
     #[test]

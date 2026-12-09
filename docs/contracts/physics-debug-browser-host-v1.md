@@ -44,3 +44,6 @@ Opt-in `launch_with_stop_marker` appends a caller-owned temporary stop-marker pa
 
 ## Engine CLI stop contract (2026-12-10)
 The pinned Engine CLI now accepts the optional final absolute `stop` path. See `physics-debug-host-stop-v1.md` (mirrored byte-for-byte modulo checkout line endings). The managed worker test uses the actual CLI and is required alongside both earlier Chromium tests; full acceptance pending CI. No process-tree guarantee.
+
+## Managed compiled worker acceptance (2026-12-10)
+`actual_compiled_browser_worker_managed_roundtrip` uses the trusted Engine compiled inventory and actual Engine host CLI, with the same stop contract as the source-staged worker gate. Mandatory final connected sequence 3 empty frame, then successful managed stop and join. Earlier samples may be skipped by a latest-only observer; direct receiver qualification still checks every frame and real solver movement. Engine CI invokes this separately after the direct receiver gate. Acceptance pending CI.
