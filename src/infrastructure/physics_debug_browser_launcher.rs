@@ -35,9 +35,18 @@ impl PreparedBrowserDebugLaunch {
 
     /// Call promptly and off the UI thread; initial receiver expiry starts
     /// at prepare. Executable/arguments must be trusted, never peer supplied.
-    pub fn launch(self, command: &mut Command) -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError> {
-        let child = PrivateDebugChild::launch(command, &self.bootstrap).map_err(BrowserDebugLaunchError::Launch)?;
+    pub fn launch(mut self, command: &mut Command) -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError> {
+        let child = self.launch_child(command)?;
         Ok(LaunchedBrowserDebugHost { server: self.server, child })
+    }
+
+    // Keep failure cleanup explicit and testable while the server is still
+    // owned. Public launch consumes self; a failed session cannot be reused.
+    fn launch_child(&mut self, command: &mut Command) -> Result<PrivateDebugChild, BrowserDebugLaunchError> {
+        PrivateDebugChild::launch(command, &self.bootstrap).map_err(|error| {
+            self.server.close();
+            BrowserDebugLaunchError::Launch(error)
+        })
     }
 }
 
@@ -322,9 +331,27 @@ mod tests {
         assert!(matches!(PreparedBrowserDebugLaunch::prepare(PreviewAssets::default()),
             Err(BrowserDebugLaunchError::Assets(PreviewAssetError::MissingPage))));
         let prepared = PreparedBrowserDebugLaunch::prepare(assets()).unwrap();
-        let address = prepared.server.address();
         assert!(matches!(prepared.launch(&mut Command::new("")),
             Err(BrowserDebugLaunchError::Launch(DebugLaunchError::Spawn(_)))));
-        assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn spawn_failure_releases_owned_server_resources_before_returning() {
+        let mut prepared = PreparedBrowserDebugLaunch::prepare(assets()).unwrap();
+        let _silent = TcpStream::connect(prepared.server.address()).unwrap();
+        assert_eq!(prepared.server.poll_once(&|| false).unwrap(), BrowserDebugPoll::Idle);
+        assert_eq!(prepared.server.connection_stats().pending_heads, 1);
+        assert!(prepared.server.has_open_resources());
+        assert!(matches!(prepared.launch_child(&mut Command::new("")),
+            Err(BrowserDebugLaunchError::Launch(DebugLaunchError::Spawn(_)))));
+        // Inspect the original server before poll_once (which can perform
+        // cleanup itself). Connecting to the old numeric port is racy:
+        // unrelated listeners can reuse it after our listener is dropped.
+        assert!(!prepared.server.has_open_resources());
+        assert_eq!(prepared.server.status(), BrowserDebugStatus::Closed);
+        assert_eq!(prepared.server.session().sequence(), None);
+        assert!(prepared.server.session().lines().is_empty());
+        assert_eq!(prepared.server.poll_once(&|| false).unwrap(),
+            BrowserDebugPoll::Finished(BrowserDebugStatus::Closed));
     }
 }

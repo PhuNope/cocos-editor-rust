@@ -96,6 +96,11 @@ impl BrowserDebugHttpServer {
 
     pub fn status(&mut self) -> BrowserDebugStatus { self.receiver.status() }
 
+    #[cfg(test)]
+    pub(super) fn has_open_resources(&self) -> bool {
+        self.listener.is_some() || self.assets.is_some() || !self.pending.is_empty()
+    }
+
     pub fn close(&mut self) {
         self.listener.take();
         self.assets.take();
