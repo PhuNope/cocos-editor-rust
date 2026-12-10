@@ -345,6 +345,20 @@ impl EditorApp {
         Ok(())
     }
 
+    /// Explicit trusted authored handoff: use the retained build snapshot,
+    /// never infer association from receipt or the current open scene.
+    /// Association remains pending until the owned typed worker connects.
+    pub fn start_trusted_authored_physics_preview(&mut self,
+        request: crate::infrastructure::physics_debug_preview_launch::TrustedCompiledPreview,
+        snapshot: crate::application::build::BuildSnapshot)
+        -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError>
+    {
+        self.check_physics_preview_admission()?;
+        self.physics_debugger.borrow_mut().start_trusted_authored_preview(request, snapshot)?;
+        self.ctx.set_physics_preview_reserved(true);
+        Ok(())
+    }
+
     /// One frame of the whole editor (eframe calls it; UI tests drive it without a window).
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();
@@ -626,6 +640,90 @@ mod physics_debugger_ui_tests {
         app.ctx.post("stop-preview", serde_json::Value::Null);
         app.router.pump(&mut app.ctx);
         assert!(!app.ctx.playing);
+    }
+
+    mod authored_fixture {
+        use crate::domain::{Scene, Component, ComponentId, NodeId, Value, Vec2, Vec3};
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/physics/authored_scene.rs"));
+    }
+
+    #[test]
+    #[ignore = "requires actual Engine authored stage, Node and Chromium"]
+    fn actual_authored_preview_app_association_and_reservation() {
+        use crate::application::{build::BuildSnapshot, runtime_scene_identity::SceneOverlayAccess};
+        use crate::infrastructure::{physics_debug_preview_launch::{TrustedCompiledPreview, PreviewBrowserMode},
+            physics_debug_worker::DebugWorkerStatus};
+        use std::{thread, time::{Duration, Instant}};
+        let path = |name: &str| {
+            let path = PathBuf::from(std::env::var_os(name).expect("Missing authored preview prerequisite"));
+            assert!(path.is_absolute());
+            path
+        };
+        let root = Root(std::env::temp_dir().join(format!("cocos-authored-app-{}-{}",
+            std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
+        fs::create_dir(&root.0).unwrap();
+        fs::create_dir(root.0.join("assets")).unwrap();
+        let gui = egui::Context::default();
+        let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
+            LaunchOptions { project: Some(root.0.clone()), engine: None });
+        // Don't drive screenshot/layout side effects in this owner test.
+        app.screenshot = None;
+        app.ctx.scene = authored_fixture::authored_scene().unwrap();
+        app.ctx.scene_url = None;
+        app.ctx.profile.project.name = "PhysicsPlayerExport".into();
+        app.ctx.profile.project.design_width = 640.;
+        app.ctx.profile.project.design_height = 480.;
+        let snapshot = BuildSnapshot {
+            project_name: app.ctx.profile.project.name.clone(), scene: app.ctx.scene.clone(),
+            scene_url: None, design: (640., 480.),
+            interfaces: Default::default(), implementations: Default::default(),
+        };
+        let request = TrustedCompiledPreview::new(path("COCOS_PHYSICS_DEBUG_NODE"),
+            path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT"), path("COCOS_TEST_CHROME"),
+            path("COCOS_AUTHORED_DEBUG_PREVIEW"), PreviewBrowserMode::Headless).unwrap();
+        let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+            request.with_ci_no_sandbox()
+        } else { request };
+        let history = app.ctx.history.len();
+        app.start_trusted_authored_physics_preview(request, snapshot).unwrap();
+        assert!(app.ctx.physics_preview_reserved());
+        assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::AwaitingAuthoredFrame);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            assert!(app.poll_physics_debug_session(), "Authored worker finished before geometry");
+            {
+                let session = app.physics_debugger.borrow();
+                assert!(!session.model().status().is_some_and(DebugWorkerStatus::terminal),
+                    "Authored launch failed: {:?}", session.model().status());
+                if session.model().visible_count() > 0 {
+                    assert_eq!(session.scene_access(&app.ctx), SceneOverlayAccess::MatchingSnapshot);
+                    break;
+                }
+            }
+            assert!(Instant::now() < deadline, "Authored geometry deadline");
+            thread::sleep(Duration::from_millis(5));
+        }
+        // Compare against the same currently observed frame before the next poll.
+        let original_name = app.ctx.scene.name.clone();
+        app.ctx.scene.name.push_str(" changed");
+        assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::SceneChanged);
+        assert!(app.physics_debugger.borrow().model().visible_count() > 0);
+        app.ctx.scene.name = original_name;
+        assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::MatchingSnapshot);
+        app.physics_debugger.borrow_mut().request_stop();
+        assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::Inactive);
+        assert_eq!(app.physics_debugger.borrow().model().visible_count(), 0);
+        assert!(app.ctx.physics_preview_reserved());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while app.poll_physics_debug_session() {
+            assert!(app.ctx.physics_preview_reserved() && Instant::now() < deadline);
+            assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::Inactive);
+            assert_eq!(app.physics_debugger.borrow().model().visible_count(), 0);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!app.ctx.physics_preview_reserved());
+        assert_eq!(app.physics_debugger.borrow().model().status(), Some(&DebugWorkerStatus::Stopped));
+        assert_eq!(app.ctx.history.len(), history);
     }
 
     #[test]

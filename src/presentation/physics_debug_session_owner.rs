@@ -9,8 +9,8 @@ use crate::{
         model::{DockHint, MenuItem},
         registry::{EditorExtension, ExtensionHost, ExtensionInfo},
     },
-    application::{EditorContext, runtime_scene_identity::{RuntimeSceneAssociation, SceneOverlayAccess}},
-    infrastructure::{physics_debug_worker::PhysicsDebugWorker, physics_debug_preview_launch::TrustedCompiledPreview},
+    application::{EditorContext, build::BuildSnapshot, runtime_scene_identity::{AuthoredSceneIdentity, RuntimeSceneAssociation, SceneOverlayAccess}},
+    infrastructure::{physics_debug_worker::{DebugWorkerFailure, DebugWorkerSnapshot, DebugWorkerStatus, PhysicsDebugWorker}, physics_debug_preview_launch::TrustedCompiledPreview},
     presentation::{
         panels::physics_debugger::PhysicsDebuggerWindow,
         physics_debugger::PhysicsDebuggerViewModel,
@@ -55,6 +55,22 @@ impl PhysicsDebugSessionOwner {
         Ok(())
     }
 
+    /// Only this owned, typed launch may create a pending association.
+    /// Retain the exact submitted graph, not the mutable current scene.
+    pub(crate) fn start_trusted_authored_preview(&mut self, request: TrustedCompiledPreview,
+        snapshot: BuildSnapshot) -> Result<(), PreviewStartError>
+    {
+        if self.busy() { return Err(PreviewStartError::Busy); }
+        let identity = AuthoredSceneIdentity::from_build(&snapshot);
+        let worker = PhysicsDebugWorker::start_trusted_authored_preview(request, snapshot)
+            .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
+        self.model.clear();
+        self.stopping = false;
+        self.association = RuntimeSceneAssociation::PendingAuthoredSnapshot(Box::new(identity));
+        self.worker = Some(worker);
+        Ok(())
+    }
+
     pub fn busy(&self) -> bool { self.worker.is_some() }
     pub fn model(&self) -> &PhysicsDebuggerViewModel { &self.model }
     pub fn stopping(&self) -> bool { self.stopping }
@@ -77,6 +93,7 @@ impl PhysicsDebugSessionOwner {
         if let Some(worker) = &self.worker {
             worker.request_stop();
             self.stopping = true;
+            self.association = RuntimeSceneAssociation::Inactive;
             self.model.clear();
         }
     }
@@ -85,12 +102,38 @@ impl PhysicsDebugSessionOwner {
     /// finished. A terminal snapshot remains available after the join.
     pub fn poll(&mut self) -> bool {
         let Some(worker) = &self.worker else { return false; };
-        if !self.stopping { self.model.update(worker.try_snapshot()); }
+        if !self.stopping {
+            self.model.update(worker.try_snapshot());
+            // The dedicated authored worker can only publish Connected
+            // after export/receipt/immutable-byte validation and authenticated
+            // frame acceptance. No raw attach or fixture creates Pending.
+            if self.model.sequence().is_some()
+                && matches!(self.association, RuntimeSceneAssociation::PendingAuthoredSnapshot(_))
+            {
+                if let RuntimeSceneAssociation::PendingAuthoredSnapshot(identity) =
+                    std::mem::take(&mut self.association)
+                {
+                    self.association = RuntimeSceneAssociation::AuthoredSnapshot(identity);
+                }
+            }
+            if self.model.status().is_some_and(DebugWorkerStatus::terminal) {
+                self.association = RuntimeSceneAssociation::Inactive;
+            }
+        }
         if worker.is_finished() {
             // A finished thread cannot be writing to the mailbox anymore.
-            self.model.update(worker.try_snapshot());
+            let final_snapshot = worker.try_snapshot().filter(|s| s.status.terminal());
             let worker = self.worker.take().expect("Owned finished worker");
-            let _ = worker.stop_and_join();
+            let joined = worker.stop_and_join();
+            // Do not retain Connected geometry on an unexpected join or
+            // terminal mailbox failure.
+            self.model.update(if joined.is_ok() && final_snapshot.is_some() {
+                final_snapshot
+            } else {
+                Some(DebugWorkerSnapshot { status: DebugWorkerStatus::Failed(DebugWorkerFailure::Panicked),
+                    sequence: None, lines: std::sync::Arc::from([]) })
+            });
+            self.association = RuntimeSceneAssociation::Inactive;
             self.stopping = false;
         }
         self.busy()
@@ -152,7 +195,6 @@ impl Panel for PhysicsDebuggerPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::physics_debug_worker::DebugWorkerStatus;
     use std::{process::Command, thread, time::{Duration, Instant}};
 
     #[test]
@@ -166,6 +208,29 @@ mod tests {
         assert_eq!(owner.start_trusted_preview(request), Err(PreviewStartError::Busy));
         let worker = owner.worker.take().unwrap();
         worker.stop_and_join().unwrap();
+    }
+
+    #[test]
+    fn failed_authored_launch_never_promotes_pending_association() {
+        use crate::infrastructure::{physics_debug_authored_binding::test_snapshot,
+            physics_debug_preview_launch::PreviewBrowserMode};
+        let path = std::env::temp_dir().canonicalize().unwrap();
+        let request = TrustedCompiledPreview::new(path.join("missing-node"), path.clone(), path.clone(),
+            path, PreviewBrowserMode::Headless).unwrap();
+        let mut owner = PhysicsDebugSessionOwner::default();
+        owner.start_trusted_authored_preview(request, test_snapshot()).unwrap();
+        assert!(matches!(owner.association, RuntimeSceneAssociation::PendingAuthoredSnapshot(_)));
+        assert_eq!(owner.model().sequence(), None);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while owner.poll() {
+            assert!(!matches!(owner.association, RuntimeSceneAssociation::AuthoredSnapshot(_)));
+            assert_eq!(owner.model().visible_count(), 0);
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(owner.association, RuntimeSceneAssociation::Inactive));
+        assert!(matches!(owner.model().status(), Some(DebugWorkerStatus::Failed(_))));
+        assert_eq!(owner.model().visible_count(), 0);
     }
 
     #[test]
@@ -190,7 +255,9 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(owner.model().visible_count(), 3);
+        assert!(matches!(owner.association, RuntimeSceneAssociation::External));
         owner.request_stop();
+        assert!(matches!(owner.association, RuntimeSceneAssociation::Inactive));
         assert!(owner.stopping());
         assert_eq!(owner.model().visible_count(), 0);
         let deadline = Instant::now() + Duration::from_secs(5);

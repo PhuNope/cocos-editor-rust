@@ -34,20 +34,24 @@ impl AuthoredSceneIdentity {
     }
 }
 
-/// Only a future trusted authored-scene producer/consumer may assign an
-/// AuthoredSnapshot association. A valid fixture receipt is NOT that proof.
-/// The current production callers use External or CompiledFixture.
+/// Association belongs to the current session owner, not the receipt.
+/// A pending authored snapshot is not eligible until its dedicated
+/// verified worker has delivered an authenticated connected frame.
 #[derive(Default)]
 pub enum RuntimeSceneAssociation {
     #[default]
+    Inactive,
     External,
     CompiledFixture,
+    PendingAuthoredSnapshot(Box<AuthoredSceneIdentity>),
     AuthoredSnapshot(Box<AuthoredSceneIdentity>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SceneOverlayAccess {
     MatchingSnapshot,
+    Inactive,
+    AwaitingAuthoredFrame,
     ExternalRuntime,
     CompiledFixture,
     SceneChanged,
@@ -59,6 +63,8 @@ impl SceneOverlayAccess {
     pub fn label(self) -> &'static str {
         match self {
             Self::MatchingSnapshot => "Authored snapshot matches",
+            Self::Inactive => "No active authored runtime",
+            Self::AwaitingAuthoredFrame => "Waiting for verified authored runtime frame",
             Self::ExternalRuntime => "External runtime: use Physics Debugger",
             Self::CompiledFixture => "Compiled fixture: use Physics Debugger",
             Self::SceneChanged => "Authored snapshot differs: rebuild preview",
@@ -73,6 +79,8 @@ impl RuntimeSceneAssociation {
         use SceneOverlayAccess::*;
         if prefab_edit { return PrefabEdit; }
         match self {
+            Self::Inactive => Inactive,
+            Self::PendingAuthoredSnapshot(_) => AwaitingAuthoredFrame,
             Self::External => ExternalRuntime,
             Self::CompiledFixture => CompiledFixture,
             Self::AuthoredSnapshot(identity) if identity.matches(project_name, scene_url, design, scene) => MatchingSnapshot,
@@ -82,6 +90,8 @@ impl RuntimeSceneAssociation {
 
     pub fn label(&self) -> &'static str {
         match self {
+            Self::Inactive => "No active runtime association",
+            Self::PendingAuthoredSnapshot(_) => "Authored preview: awaiting verified runtime frame",
             Self::External => "External runtime (scene unverified)",
             Self::CompiledFixture => "Compiled physics fixture (not authored scene)",
             Self::AuthoredSnapshot(_) => "Authored snapshot association",
@@ -121,9 +131,11 @@ mod tests {
     }
 
     #[test]
-    fn external_and_fixture_never_claim_authored_geometry() {
+    fn inactive_pending_external_and_fixture_never_claim_authored_geometry() {
         let scene = Scene::new("main");
         for (association, expected) in [
+            (RuntimeSceneAssociation::Inactive, SceneOverlayAccess::Inactive),
+            (RuntimeSceneAssociation::PendingAuthoredSnapshot(Box::new(AuthoredSceneIdentity::capture("game", None, (640., 480.), &scene))), SceneOverlayAccess::AwaitingAuthoredFrame),
             (RuntimeSceneAssociation::External, SceneOverlayAccess::ExternalRuntime),
             (RuntimeSceneAssociation::CompiledFixture, SceneOverlayAccess::CompiledFixture),
         ] {

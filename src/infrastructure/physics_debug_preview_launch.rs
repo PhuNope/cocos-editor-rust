@@ -50,7 +50,7 @@ impl TrustedCompiledPreview {
     /// Explicit qualification-only override, absent from production builds.
     /// Never inherit it from the environment on a normal launch.
     #[cfg(test)]
-    pub(super) fn with_ci_no_sandbox(mut self) -> Self {
+    pub(crate) fn with_ci_no_sandbox(mut self) -> Self {
         self.ci_no_sandbox = true;
         self
     }

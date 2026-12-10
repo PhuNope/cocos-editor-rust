@@ -83,3 +83,6 @@ See `physics-debug-scene-association-v1.md`. External and compiled fixture sessi
 Dedicated worker regenerates exact native SceneAsset from retained BuildSnapshot, verifies authored receipt and compares immutable served bytes. Fixture receipt cannot be used. See `physics-debug-authored-binding-v1.md`. No presentation association yet; raw attach remains External until verified composition-root handoff. New CI pending.
 
 Actual authored worker acceptance is provided by a separate ignored integration test run in Engine WASM CI with the exact authored stage and production Rust export. It requires at least one observed geometry frame, clear and stop/join; the Node oracle verifies both nonempty frames. This does not establish production scene association.
+
+## Explicit authored EditorApp association (2026-12-10)
+`start_trusted_authored_physics_preview` retains pending snapshot association and reserves runtime slot, promotes only on a connected sequenced frame from the dedicated independently verified worker. Raw attach/fixture never promote. Stop, terminal status and join revoke association; mismatch and Prefab Edit remain fail-closed. Actual authored App owner/reservation qualification pending. No automatic staging or production Play Mode.
