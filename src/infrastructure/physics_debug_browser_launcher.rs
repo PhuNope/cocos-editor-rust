@@ -337,16 +337,26 @@ mod tests {
         loop {
             match server.poll_once(&|| false).expect("Poll asset server") {
                 BrowserDebugPoll::Responded(200) => served += 1,
+                BrowserDebugPoll::Responded(204) => panic!("Credential-free asset probe accepted a debug frame"),
                 BrowserDebugPoll::ResponseLost => lost += 1,
                 _ => {}
             }
             let stats = server.connection_stats();
+            // Check throughout the probe, not only after expiry could have
+            // cleared a previously admitted frame.
+            assert!(server.session().sequence().is_none());
+            assert!(server.session().lines().is_empty());
+            assert!(matches!(server.status(), BrowserDebugStatus::AwaitingFrame | BrowserDebugStatus::Expired));
             assert!(fs::metadata(&output_path).unwrap().len() <= 64 * 1024, "Asset probe output budget");
             assert!(fs::metadata(&stderr_path).unwrap().len() <= 1024 * 1024, "Asset probe stderr budget");
             if !ready_in_time && Instant::now() <= deadline && served == 3 {
                 let dom = fs::read(&output_path).unwrap();
-                ready_in_time = dom.windows(b"<body>COCOS_PREVIEW_MODULE_READY</body>".len())
-                    .any(|bytes| bytes == b"<body>COCOS_PREVIEW_MODULE_READY</body>");
+                if dom.windows(b"<body>COCOS_PREVIEW_MODULE_READY</body>".len())
+                    .any(|bytes| bytes == b"<body>COCOS_PREVIEW_MODULE_READY</body>") {
+                    assert_eq!(server.status(), BrowserDebugStatus::AwaitingFrame,
+                        "Module readiness must precede receiver expiry");
+                    ready_in_time = true;
+                }
             }
             if let Some(status) = child.0.try_wait().unwrap() {
                 assert!(status.success(), "Asset browser exited unsuccessfully; served={served}; lost={lost}; {stats:?}; Chromium stderr (bounded): {}", diagnostics());
@@ -363,7 +373,11 @@ mod tests {
         assert!(ready_in_time, "Asset module readiness exceeded 8s; served={served}; lost={lost}; {:?}; Chromium stderr (bounded): {}", server.connection_stats(), diagnostics());
         assert_eq!(served, 3, "Expected exact root and two module responses");
         assert_eq!(lost, 0);
-        assert_eq!(server.status(), BrowserDebugStatus::AwaitingFrame);
+        // Readiness was proved within 8s while AwaitingFrame. The separate
+        // cleanup allowance may cross the unchanged 10s idle deadline.
+        // Expired is valid only here, after successful readiness and exit.
+        assert!(matches!(server.status(), BrowserDebugStatus::AwaitingFrame | BrowserDebugStatus::Expired));
+        assert_eq!(server.session().sequence(), None);
         assert!(server.session().lines().is_empty());
     }
 

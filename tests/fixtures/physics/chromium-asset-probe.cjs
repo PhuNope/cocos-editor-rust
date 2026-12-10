@@ -65,7 +65,13 @@ async function main(){
             if(pipe&&!pipe.closed){try{await pipe.command('Browser.close',{},undefined,500);}catch{}}
             pipe?.close();
             if(child.exitCode===null&&child.signalCode===null)child.kill();
-            if(!await Promise.race([exited,delay(2000).then(()=>null)]))throw Error('Asset Chromium child did not exit');
+            // Cancel the losing timeout when the child exits: an otherwise
+            // referenced timer keeps the Node probe alive during cleanup.
+            const timer=new AbortController();
+            try{
+                if(!await Promise.race([exited,delay(2000,null,{signal:timer.signal})]))
+                    throw Error('Asset Chromium child did not exit');
+            }finally{timer.abort();}
         }
     }
 }

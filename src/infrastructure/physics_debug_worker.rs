@@ -662,6 +662,19 @@ mod tests {
     }
 
     #[test]
+    fn bounded_browser_lifetime_expires_before_first_frame() {
+        let worker = PhysicsDebugWorker::spawn(move |mailbox| {
+            run_browser_with_lifetime(browser_probe_command("wait"), browser_assets(), false,
+                mailbox, Some(Duration::from_millis(100)))
+        }).unwrap();
+        let terminal = wait_for(&worker, |s| s.status.terminal());
+        assert_eq!(terminal.status, DebugWorkerStatus::Failed(DebugWorkerFailure::SessionLifetimeExpired));
+        assert_eq!(terminal.sequence, None);
+        assert!(terminal.lines.is_empty());
+        worker.stop_and_join().unwrap();
+    }
+
+    #[test]
     fn browser_worker_stops_and_preserves_detached_snapshot() {
         let worker = PhysicsDebugWorker::start_browser(browser_probe_command("first"), browser_assets()).unwrap();
         let frame = wait_for(&worker, |s| s.sequence == Some(1));

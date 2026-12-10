@@ -16,3 +16,6 @@ Set all three host environment variables before launching Editor: `COCOS_PHYSICS
 ## Explicit continuous owned mode
 
 A trusted caller may opt in through `with_continuous_simulation()`. Default and host-configured toolbar remain finite. The owned stage supplies `--continuous`, requires the distinct receipt kind and receipted nonempty clock, verifies exact native scene, normalized settings, config mode and independently trusted solver manifest. Runtime worker limits continuous sessions to 15 minutes cooperatively after launch, returns typed lifetime failure and performs managed cleanup. Stop immediately clears Editor geometry; no acknowledged browser clear frame. See mirrored continuous candidate contract. Required actual owned continuous gate remains pending Engine CI wiring; no automatic mode promotion.
+
+
+Lifetime regression: local subprocess fixture exercises the same worker deadline with a 100ms cap before first frame; requires typed lifetime expiry, empty terminal snapshot and join. Production cap remains 15 minutes; actual long-session and in-page teardown qualification pending.
