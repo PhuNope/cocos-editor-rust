@@ -68,3 +68,5 @@ Headless egui Gizmos pointer test exercises opt-in Scene overlay, shared layer f
 
 ## Trusted compiled preview launch seam (2026-12-10)
 `TrustedCompiledPreview` accepts only explicit absolute paths and a browser mode. Worker validates file kinds and constructs the fixed Engine host CLI, then loads compiled inventory and uses managed stop. No inherited CI sandbox override or Node preload/module path flags. App rejects launch while closing, screenshotting, building or playing; owner rejects an existing worker. These are admission checks, not cross-system mutual exclusion or provenance verification. No default launch/production Play Mode wiring. Caller owns trust and staging stability; external scene identity unverified. CI pending.
+
+Headless overlay tests intentionally discard `FullOutput.textures_delta` via `clear()` (no GPU renderer in these harnesses). Both earlier CI runs failed on the epaint drop assertion, before overlay acceptance completed. Retain all acceptance checks.
