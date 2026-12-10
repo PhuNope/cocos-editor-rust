@@ -56,3 +56,6 @@ The presentation branch adds a reusable egui window and independent f64 camera w
 
 ## Editor composition root (2026-12-10)
 Physics Debugger registers through the panel/menu extension API. App owns one worker and latest model, polls even while the panel is hidden, joins only after completion, and defers normal close during cleanup. Opening the panel never launches runtime; explicit trusted attachment accepts a pre-started worker, Stop requests cancellation. No production Play Mode wiring. Branch CI pending.
+
+## Headless UI acceptance (2026-12-10)
+Actual egui pointer events exercise layer controls and camera buttons, and the registered Window menu opens the debugger; routed open/close/reopen checks idle ownership and no duplicate dock. This does not qualify a real OS window or attached runtime UI stop. Credential-free asset probe records bounded stderr diagnostics on failure only, no gate relaxation. Branch CI pending.

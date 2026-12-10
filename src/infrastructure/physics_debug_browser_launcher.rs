@@ -301,6 +301,11 @@ mod tests {
             "0123456789abcdef0123456789abcdef", [0x5a; 32], assets).unwrap();
         let output_path = directory.0.join("dom.html");
         let output = File::create(&output_path).unwrap();
+        let stderr_path = directory.0.join("chrome.stderr");
+        let stderr = File::create(&stderr_path).unwrap();
+        // Only the credential-free asset probe records Chromium diagnostics.
+        // Never enable this on credential-bearing private-pipe sessions.
+        let diagnostics = || crate::infrastructure::host_process::diagnostics(&stderr_path);
         let profile = directory.0.join("profile");
         let mut command = Command::new(chrome);
         command.args(["--headless", "--dump-dom", "--no-first-run", "--no-default-browser-check",
@@ -310,7 +315,7 @@ mod tests {
             command.arg("--no-sandbox");
         }
         command.arg(format!("http://{}/", server.address()))
-            .stdin(Stdio::null()).stdout(Stdio::from(output)).stderr(Stdio::null());
+            .stdin(Stdio::null()).stdout(Stdio::from(output)).stderr(Stdio::from(stderr));
         // Only this credential-free fixture uses a URL on argv and dump-dom.
         // Own the direct child on every assertion/timeout path.
         struct ChildGuard(Child);
@@ -334,18 +339,19 @@ mod tests {
             }
             let stats = server.connection_stats();
             assert!(fs::metadata(&output_path).unwrap().len() <= 64 * 1024, "Asset probe output budget");
+            assert!(fs::metadata(&stderr_path).unwrap().len() <= 1024 * 1024, "Asset probe stderr budget");
             if let Some(status) = child.0.try_wait().unwrap() {
-                assert!(status.success(), "Asset browser exited unsuccessfully; served={served}; lost={lost}; {stats:?}");
+                assert!(status.success(), "Asset browser exited unsuccessfully; served={served}; lost={lost}; {stats:?}; Chromium stderr (bounded): {}", diagnostics());
                 break;
             }
-            assert!(Instant::now() < deadline, "Asset browser deadline; served={served}; lost={lost}; {stats:?}");
+            assert!(Instant::now() < deadline, "Asset browser deadline; served={served}; lost={lost}; {stats:?}; Chromium stderr (bounded): {}", diagnostics());
             thread::sleep(Duration::from_millis(5));
         }
         let mut dom = String::new();
         File::open(output_path).unwrap().take(64 * 1024 + 1).read_to_string(&mut dom).unwrap();
         assert!(dom.len() <= 64 * 1024);
         assert!(dom.contains("<body>COCOS_PREVIEW_MODULE_READY</body>"),
-            "Browser did not execute staged ES module chain; served={served}; lost={lost}; {:?}", server.connection_stats());
+            "Browser did not execute staged ES module chain; served={served}; lost={lost}; {:?}; Chromium stderr (bounded): {}", server.connection_stats(), diagnostics());
         assert_eq!(served, 3, "Expected exact root and two module responses");
         assert_eq!(lost, 0);
         assert_eq!(server.status(), BrowserDebugStatus::AwaitingFrame);

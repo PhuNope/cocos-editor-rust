@@ -509,3 +509,74 @@ impl eframe::App for GateApp {
         });
     }
 }
+
+#[cfg(test)]
+mod physics_debugger_ui_tests {
+    use super::*;
+    use crate::presentation::physics_debug_session_owner::PANEL_ID;
+    use egui::{Event, Id, PointerButton, Pos2, RawInput, Rect, vec2};
+    use std::{fs, sync::atomic::{AtomicU64, Ordering}};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Root(PathBuf);
+    impl Drop for Root {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    fn frame(gui: &egui::Context, app: &mut EditorApp, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.))),
+            events, focused: true, ..Default::default()
+        };
+        let mut output = gui.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+    }
+
+    fn click(gui: &egui::Context, app: &mut EditorApp, id: Id) {
+        frame(gui, app, vec![]);
+        frame(gui, app, vec![]);
+        let rect = gui.data(|data| data.get_temp::<Rect>(id)).expect("Rendered menu control");
+        let pos = rect.center();
+        frame(gui, app, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(gui, app, vec![Event::PointerButton { pos, button: PointerButton::Primary,
+                pressed, modifiers: Default::default() }]);
+        }
+        frame(gui, app, vec![]);
+    }
+
+    #[test]
+    fn actual_window_menu_opens_debugger_and_message_close_reopen_preserves_idle_owner() {
+        let root = Root(std::env::temp_dir().join(format!("cocos-debugger-ui-{}-{}",
+            std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
+        fs::create_dir(&root.0).unwrap();
+        fs::create_dir(root.0.join("assets")).unwrap();
+        let gui = egui::Context::default();
+        // Existing screenshot test mode suppresses IDE writes/layout saves.
+        // No actual screenshot is requested within this short test.
+        let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
+            LaunchOptions { project: Some(root.0.clone()), engine: None });
+        frame(&gui, &mut app, vec![]);
+        assert!(!app.workbench.is_open(PANEL_ID));
+        assert!(app.reg.panel(PANEL_ID).is_some());
+        let before = app.ctx.history.len();
+        click(&gui, &mut app, Id::new(("test-menu-top", "Window")));
+        click(&gui, &mut app, Id::new(("test-menu-item", "Window", "Physics Debugger")));
+        assert!(app.workbench.is_open(PANEL_ID));
+        assert!(!app.workbench.layout.contains_panel(PANEL_ID), "Initially floating");
+        assert!(!app.physics_debugger.borrow().busy());
+        // Reopen via the actual registered message (not a direct handler).
+        app.ctx.post("open-panel", serde_json::json!({"panel": PANEL_ID}));
+        frame(&gui, &mut app, vec![]);
+        assert!(app.workbench.is_open(PANEL_ID));
+        assert!(!app.workbench.layout.contains_panel(PANEL_ID), "No duplicate docked panel");
+        app.ctx.post("close-panel", serde_json::json!({"panel": PANEL_ID}));
+        frame(&gui, &mut app, vec![]);
+        assert!(!app.workbench.is_open(PANEL_ID));
+        app.ctx.post("open-panel", serde_json::json!({"panel": PANEL_ID}));
+        frame(&gui, &mut app, vec![]);
+        assert!(app.workbench.is_open(PANEL_ID));
+        assert!(!app.physics_debugger.borrow().busy());
+        assert_eq!(app.ctx.history.len(), before);
+    }
+}

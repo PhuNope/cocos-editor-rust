@@ -13,6 +13,8 @@ use crate::{
 #[derive(Default)]
 pub struct PhysicsDebuggerWindow {
     camera: DebugViewport,
+    #[cfg(test)]
+    hitboxes: std::collections::BTreeMap<String, egui::Rect>,
 }
 
 impl PhysicsDebuggerWindow {
@@ -23,7 +25,15 @@ impl PhysicsDebuggerWindow {
             .show(ctx, |ui| self.ui(ui, model));
     }
 
+    fn record(&mut self, _key: &str, response: egui::Response) -> egui::Response {
+        #[cfg(test)]
+        self.hitboxes.insert(_key.to_owned(), response.rect);
+        response
+    }
+
     pub fn ui(&mut self, ui: &mut Ui, model: &mut PhysicsDebuggerViewModel) {
+        #[cfg(test)]
+        self.hitboxes.clear();
         ui.horizontal_wrapped(|ui| {
             ui.strong(status_label(model.status()));
             ui.separator();
@@ -34,23 +44,23 @@ impl PhysicsDebuggerWindow {
             ui.label(format!("{}/{} lines", model.visible_count(), model.stats().total()));
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Show all").clicked() { model.settings_mut().set_all(true); }
-            if ui.button("Hide all").clicked() { model.settings_mut().set_all(false); }
+            if self.record("show-all", ui.button("Show all")).clicked() { model.settings_mut().set_all(true); }
+            if self.record("hide-all", ui.button("Hide all")).clicked() { model.settings_mut().set_all(false); }
         });
         ui.horizontal_wrapped(|ui| {
             for layer in DebugLayer::ALL {
                 let mut visible = model.settings().is_visible(layer);
                 let count = model.stats().count(layer);
                 let label = format!("{} ({count})", layer.label());
-                if ui.checkbox(&mut visible, egui::RichText::new(label).color(layer_color(layer))).changed() {
+                if self.record(layer.label(), ui.checkbox(&mut visible, egui::RichText::new(label).color(layer_color(layer)))).changed() {
                     model.settings_mut().set_visible(layer, visible);
                 }
             }
         });
         let mut fit = false;
         ui.horizontal_wrapped(|ui| {
-            fit = ui.add_enabled(model.visible_count() > 0, egui::Button::new("Fit visible")).clicked();
-            if ui.button("Reset camera").clicked() { self.camera.reset(); }
+            fit = self.record("fit", ui.add_enabled(model.visible_count() > 0, egui::Button::new("Fit visible"))).clicked();
+            if self.record("reset", ui.button("Reset camera")).clicked() { self.camera.reset(); }
             ui.label(format!("{:.3} px/gu", self.camera.scale()));
             ui.weak("Drag to pan · Scroll to zoom");
         });
@@ -127,6 +137,79 @@ fn role_color(role: DebugLineRole) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::physics_debug_session::DebugLine;
+    use crate::infrastructure::physics_debug_worker::DebugWorkerSnapshot;
+    use egui::{Event, PointerButton, RawInput, Rect};
+    use std::sync::Arc;
+
+    struct Harness {
+        gui: Context,
+        window: PhysicsDebuggerWindow,
+        model: PhysicsDebuggerViewModel,
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            let mut model = PhysicsDebuggerViewModel::default();
+            model.update(Some(DebugWorkerSnapshot {
+                status: DebugWorkerStatus::Connected,
+                sequence: Some(1),
+                lines: Arc::from([
+                    DebugLine { role: DebugLineRole::ColliderOutline,
+                        from: DebugPoint { x: -10., y: 0. }, to: DebugPoint { x: 10., y: 0. } },
+                    DebugLine { role: DebugLineRole::GeometryAabb,
+                        from: DebugPoint { x: -20., y: -20. }, to: DebugPoint { x: 20., y: 20. } },
+                ]),
+            }));
+            Self { gui: Context::default(), window: PhysicsDebuggerWindow::default(), model }
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 800.))),
+                events, focused: true, ..Default::default() };
+            let (window, model) = (&mut self.window, &mut self.model);
+            let mut output = self.gui.run_ui(input, |ui| window.ui(ui, model));
+            output.textures_delta.clear();
+        }
+
+        fn click(&mut self, key: &str) {
+            self.frame(vec![]);
+            self.frame(vec![]);
+            let pos = self.window.hitboxes[key].center();
+            self.frame(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                self.frame(vec![Event::PointerButton { pos, button: PointerButton::Primary,
+                    pressed, modifiers: Default::default() }]);
+            }
+            self.frame(vec![]);
+        }
+    }
+
+    #[test]
+    fn actual_pointer_layer_filters_fit_reset_and_empty_frame() {
+        let mut h = Harness::new();
+        h.click("AABB");
+        assert!(!h.model.settings().is_visible(DebugLayer::Aabb));
+        assert_eq!(h.model.visible_count(), 1);
+        h.click("fit");
+        assert!(h.window.camera.scale() > 1.);
+        h.click("reset");
+        assert_eq!(h.window.camera.scale(), 1.);
+        h.click("hide-all");
+        assert_eq!(h.model.visible_count(), 0);
+        h.click("fit"); // disabled: no visible bounds
+        assert_eq!(h.window.camera.scale(), 1.);
+        h.click("show-all");
+        assert_eq!(h.model.visible_count(), 2);
+        h.model.update(Some(DebugWorkerSnapshot { status: DebugWorkerStatus::Connected,
+            sequence: Some(2), lines: Arc::from([]) }));
+        h.frame(vec![]);
+        assert_eq!(h.model.sequence(), Some(2));
+        assert_eq!(h.model.visible_count(), 0);
+        h.click("fit");
+        assert_eq!(h.window.camera.scale(), 1.);
+    }
+
     #[test]
     fn status_labels_distinguish_unavailable_and_empty_connected() {
         assert_eq!(status_label(None), "Snapshot unavailable");
