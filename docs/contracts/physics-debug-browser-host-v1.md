@@ -71,3 +71,5 @@ Headless egui Gizmos pointer test exercises opt-in Scene overlay, shared layer f
 
 ## Application runtime reservation (2026-12-10)
 The composition root reserves the debug runtime slot on successful attach/start until the worker has finished and joined. Built-in application build, preview, shader, package and engine mutation entry points reject conflicting operations throughout startup/stop. This is cooperative admission, not a process or filesystem lock. Ordinary BuildReport entry/out_dir do not certify compiled debug inventory or scene identity; a separate producer handoff is required. Stacked branch pending CI.
+
+Headless overlay harness now clears texture deltas without weakening assertions (parent 54a5133). Typed trusted launch additionally requires the dedicated fixture receipt described in `physics-debug-preview-receipt-v1.md`; legacy inventory-only APIs remain explicit. No scene identity or automatic production handoff.

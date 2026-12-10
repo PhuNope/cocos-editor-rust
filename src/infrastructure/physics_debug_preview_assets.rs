@@ -8,12 +8,29 @@ pub const MAX_PREVIEW_ASSET_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_PREVIEW_TOTAL_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_PREVIEW_ASSETS: usize = 4096;
 const MAX_INVENTORY_BYTES: usize = 3 * 1024 * 1024;
+const MAX_RECEIPT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StagedInventory {
     version: u32,
     files: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewReceipt {
+    version: u32,
+    kind: String,
+    inventory_sha256: String,
+    assets: Vec<ReceiptAsset>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReceiptAsset {
+    path: String,
+    sha256: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +52,7 @@ impl PreviewAssetKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, Io(io::ErrorKind) }
+pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, InvalidReceipt, ReceiptMismatch, Io(io::ErrorKind) }
 
 impl From<io::Error> for PreviewAssetError {
     fn from(error: io::Error) -> Self { Self::Io(error.kind()) }
@@ -56,26 +73,46 @@ impl PreviewAssets {
     /// Load the Engine producer's v1 inventory and snapshot its assets.
     /// The inventory is metadata, not a signature or a served asset.
     pub fn from_compiled_preview(output: &Path) -> Result<Self, PreviewAssetError> {
-        if !fs::symlink_metadata(output)?.is_dir() {
-            return Err(PreviewAssetError::InvalidStagedFile);
-        }
-        let inventory_path = output.join("inventory.json");
-        if !fs::symlink_metadata(&inventory_path)?.is_file() {
-            return Err(PreviewAssetError::InvalidStagedFile);
-        }
-        let file = File::open(inventory_path)?;
-        let meta = file.metadata()?;
-        if !meta.is_file() { return Err(PreviewAssetError::InvalidStagedFile); }
-        if meta.len() > MAX_INVENTORY_BYTES as u64 { return Err(PreviewAssetError::Budget); }
-        let mut bytes = Vec::new();
-        file.take(MAX_INVENTORY_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_INVENTORY_BYTES { return Err(PreviewAssetError::Budget); }
-        if bytes.len() as u64 != meta.len() { return Err(PreviewAssetError::InvalidStagedFile); }
-        let inventory: StagedInventory = serde_json::from_slice(&bytes)
-            .map_err(|_| PreviewAssetError::InvalidInventory)?;
-        if inventory.version != 1 { return Err(PreviewAssetError::InvalidInventory); }
+        let (inventory, _) = load_inventory(output)?;
         let names: Vec<_> = inventory.files.iter().map(String::as_str).collect();
         Self::from_staged_directory(&output.join("assets"), &names)
+    }
+
+    /// Dedicated fixture-producer handoff. Verify the receipt against the
+    /// exact inventory and immutable asset bytes, before binding/launch.
+    /// This is consistency checking, NOT a signature or scene identity.
+    pub fn from_receipted_preview(output: &Path) -> Result<Self, PreviewAssetError> {
+        let (inventory, raw) = load_inventory(output)?;
+        let raw_receipt = read_metadata_file(&output.join("receipt.json"), MAX_RECEIPT_BYTES)?;
+        let receipt: PreviewReceipt = serde_json::from_slice(&raw_receipt)
+            .map_err(|_| PreviewAssetError::InvalidReceipt)?;
+        if receipt.version != 1 || receipt.kind != "physics-debug-2d-fixture"
+            || !valid_digest(&receipt.inventory_sha256) || receipt.assets.len() > MAX_PREVIEW_ASSETS {
+            return Err(PreviewAssetError::InvalidReceipt);
+        }
+        if digest(&raw) != receipt.inventory_sha256 {
+            return Err(PreviewAssetError::ReceiptMismatch);
+        }
+        let mut expected = BTreeMap::new();
+        for asset in &receipt.assets {
+            if asset.path.is_empty() || asset.path.starts_with('/') || !valid_path(&format!("/{}", asset.path))
+                || !valid_digest(&asset.sha256) || expected.insert(asset.path.as_str(), asset.sha256.as_str()).is_some() {
+                return Err(PreviewAssetError::InvalidReceipt);
+            }
+        }
+        let names: Vec<_> = inventory.files.iter().map(String::as_str).collect();
+        if expected.len() != names.len() || names.iter().any(|name| !expected.contains_key(name)) {
+            return Err(PreviewAssetError::ReceiptMismatch);
+        }
+        let assets = Self::from_staged_directory(&output.join("assets"), &names)?;
+        for name in names {
+            let route = if name == "index.html" { "/".to_owned() } else { format!("/{name}") };
+            let actual = assets.entries.get(&route).ok_or(PreviewAssetError::ReceiptMismatch)?;
+            if digest(&actual.bytes) != expected[name] {
+                return Err(PreviewAssetError::ReceiptMismatch);
+            }
+        }
+        Ok(assets)
     }
 
     /// Snapshot an explicit inventory from a trusted, completed staging
@@ -185,6 +222,36 @@ impl PreviewAssets {
     }
 }
 
+fn read_metadata_file(path: &Path, limit: usize) -> Result<Vec<u8>, PreviewAssetError> {
+    if !fs::symlink_metadata(path)?.is_file() { return Err(PreviewAssetError::InvalidStagedFile); }
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() { return Err(PreviewAssetError::InvalidStagedFile); }
+    if meta.len() > limit as u64 { return Err(PreviewAssetError::Budget); }
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit { return Err(PreviewAssetError::Budget); }
+    if bytes.len() as u64 != meta.len() { return Err(PreviewAssetError::InvalidStagedFile); }
+    Ok(bytes)
+}
+
+fn load_inventory(output: &Path) -> Result<(StagedInventory, Vec<u8>), PreviewAssetError> {
+    if !fs::symlink_metadata(output)?.is_dir() { return Err(PreviewAssetError::InvalidStagedFile); }
+    let raw = read_metadata_file(&output.join("inventory.json"), MAX_INVENTORY_BYTES)?;
+    let inventory: StagedInventory = serde_json::from_slice(&raw).map_err(|_| PreviewAssetError::InvalidInventory)?;
+    if inventory.version != 1 { return Err(PreviewAssetError::InvalidInventory); }
+    Ok((inventory, raw))
+}
+
+fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn staged_kind(name: &str) -> PreviewAssetKind {
     match Path::new(name).extension().and_then(|ext| ext.to_str()) {
         Some("html") => PreviewAssetKind::Html,
@@ -208,6 +275,48 @@ fn valid_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dedicated_receipt_verifies_exact_loaded_bytes_and_inventory() {
+        use crate::infrastructure::host_process::RunDirectory;
+        use serde_json::json;
+        let dir = RunDirectory::create().unwrap();
+        let root = &dir.0;
+        fs::create_dir(root.join("assets")).unwrap();
+        fs::write(root.join("assets/index.html"), b"preview").unwrap();
+        fs::write(root.join("assets/main.mjs"), b"export {};").unwrap();
+        let inventory = b"{\"version\":1,\"files\":[\"index.html\",\"main.mjs\"]}";
+        fs::write(root.join("inventory.json"), inventory).unwrap();
+        assert!(matches!(PreviewAssets::from_receipted_preview(root), Err(PreviewAssetError::Io(io::ErrorKind::NotFound))));
+        let receipt = json!({"version":1,"kind":"physics-debug-2d-fixture",
+            "inventory_sha256":digest(inventory),
+            "assets":[{"path":"index.html","sha256":digest(b"preview")},
+                {"path":"main.mjs","sha256":digest(b"export {};")}]});
+        let write = |value: &serde_json::Value| fs::write(root.join("receipt.json"), serde_json::to_vec(value).unwrap()).unwrap();
+        write(&receipt);
+        let assets = PreviewAssets::from_receipted_preview(root).unwrap();
+        assert_eq!(assets.entries.len(), 2);
+        assert!(!assets.entries.contains_key("/receipt.json"));
+        fs::write(root.join("assets/main.mjs"), b"export {x};").unwrap();
+        assert!(matches!(PreviewAssets::from_receipted_preview(root), Err(PreviewAssetError::ReceiptMismatch)));
+        assert_eq!(assets.entries["/main.mjs"].bytes, b"export {};");
+        fs::write(root.join("assets/main.mjs"), b"export {};").unwrap();
+        fs::write(root.join("inventory.json"), [inventory.as_slice(), b"\n"].concat()).unwrap();
+        assert!(matches!(PreviewAssets::from_receipted_preview(root), Err(PreviewAssetError::ReceiptMismatch)));
+        fs::write(root.join("inventory.json"), inventory).unwrap();
+        let mut bad = receipt.clone();
+        bad["assets"][1]["path"] = json!("index.html");
+        write(&bad);
+        assert!(matches!(PreviewAssets::from_receipted_preview(root), Err(PreviewAssetError::InvalidReceipt)));
+        bad = receipt.clone();
+        bad["assets"].as_array_mut().unwrap().pop();
+        write(&bad);
+        assert!(matches!(PreviewAssets::from_receipted_preview(root), Err(PreviewAssetError::ReceiptMismatch)));
+        bad = receipt.clone();
+        bad["kind"] = json!("ordinary-web-build");
+        write(&bad);
+        assert!(matches!(PreviewAssets::from_receipted_preview(root), Err(PreviewAssetError::InvalidReceipt)));
+    }
 
     #[test]
     fn compiled_preview_inventory_is_versioned_strict_and_not_served() {

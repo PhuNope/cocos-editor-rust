@@ -127,7 +127,14 @@ impl PhysicsDebugWorker {
         Self::spawn(move |mailbox| {
             if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
             match request.into_command() {
-                Ok((command, output)) => run_compiled(command, output, true, mailbox),
+                Ok((command, output)) => {
+                    if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+                    match PreviewAssets::from_receipted_preview(&output) {
+                        Ok(assets) => run_browser(command, assets, true, mailbox),
+                        Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
+                        Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserAssets(error)),
+                    }
+                }
                 Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
                 Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::PreviewLaunch(error)),
             }

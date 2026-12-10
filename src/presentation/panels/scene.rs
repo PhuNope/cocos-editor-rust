@@ -1250,7 +1250,9 @@ mod runtime_overlay_tests {
         let frame = |scene: &mut ScenePanel, ctx: &mut EditorContext, events: Vec<Event>| {
             let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.,1000.))),
                 events, focused: true, ..Default::default() };
-            let _ = gui.run_ui(input, |ui| scene.ui(ui, &mut PanelEnv { ctx, reg: &reg, focused: true }));
+            let mut output = gui.run_ui(input, |ui| scene.ui(ui, &mut PanelEnv { ctx, reg: &reg, focused: true }));
+            // Headless test intentionally has no renderer to consume texture deltas.
+            output.textures_delta.clear();
         };
         let click = |scene: &mut ScenePanel, ctx: &mut EditorContext, pos: Pos2| {
             frame(scene, ctx, vec![Event::PointerMoved(pos)]);

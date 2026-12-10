@@ -244,10 +244,11 @@ mod tests {
         let mut h = Harness::new();
         let render = |h: &Harness, origin: Pos2, zoom: f64| {
             let mut count = 0;
-            let _ = h.gui.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 300.))), ..Default::default() }, |ui| {
+            let mut output = h.gui.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 300.))), ..Default::default() }, |ui| {
                 let rect = Rect::from_min_size(pos2(20., 30.), vec2(200., 100.));
                 count = draw_scene_runtime_overlay(&ui.painter_at(rect), rect, &h.model, origin, zoom);
             });
+            output.textures_delta.clear();
             count
         };
         assert_eq!(render(&h, pos2(120., 80.), 1.), 2);
