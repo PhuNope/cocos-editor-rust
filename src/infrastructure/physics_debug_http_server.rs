@@ -501,7 +501,13 @@ mod tests {
         let mut client = TcpStream::connect(server.address()).unwrap();
         client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         client.write_all(request.as_bytes()).unwrap();
-        client.write_all(&bytes).unwrap();
+        // Header-admission rejections must not consume a body. On Windows,
+        // closing a socket with unread bytes can reset the connection before
+        // the client observes EOF. Prove header-only rejection without
+        // supplying a body; admitted protocol failures still send it.
+        if !matches!(status, 403 | 404) {
+            client.write_all(&bytes).unwrap();
+        }
         assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::PlaybackResponded(status));
         let mut response = String::new();
         client.read_to_string(&mut response).unwrap();
