@@ -81,3 +81,5 @@ See `physics-debug-scene-association-v1.md`. External and compiled fixture sessi
 
 ## Authored native binding (2026-12-10)
 Dedicated worker regenerates exact native SceneAsset from retained BuildSnapshot, verifies authored receipt and compares immutable served bytes. Fixture receipt cannot be used. See `physics-debug-authored-binding-v1.md`. No presentation association yet; raw attach remains External until verified composition-root handoff. New CI pending.
+
+Actual authored worker acceptance is provided by a separate ignored integration test run in Engine WASM CI with the exact authored stage and production Rust export. It requires at least one observed geometry frame, clear and stop/join; the Node oracle verifies both nonempty frames. This does not establish production scene association.

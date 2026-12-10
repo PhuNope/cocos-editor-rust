@@ -779,6 +779,99 @@ mod tests {
         assert_compiled_worker_roundtrip(worker);
     }
 
+    mod authored_fixture {
+        use crate::domain::{Scene, Component, ComponentId, NodeId, Value, Vec2, Vec3};
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/physics/authored_scene.rs"));
+    }
+
+    /// Actual Rust-exported SceneAsset, Engine compiled ESM + solver WASM,
+    /// independent authored snapshot binding, and managed browser transport.
+    #[test]
+    #[ignore = "requires actual authored native export and compiled Chromium preview"]
+    fn actual_authored_trusted_preview_worker_roundtrip() {
+        use crate::application::{build::BuildSnapshot, physics_debug_session::DebugLineRole};
+        use crate::infrastructure::{physics_debug_authored_binding::AuthoredPreviewBinding,
+            physics_debug_preview_launch::PreviewBrowserMode};
+        let root = required_browser_path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
+        let node = required_browser_path("COCOS_PHYSICS_DEBUG_NODE");
+        let chrome = required_browser_path("COCOS_TEST_CHROME");
+        let output = required_browser_path("COCOS_AUTHORED_DEBUG_PREVIEW");
+        let export = required_browser_path("COCOS_PHYSICS_EDITOR_OUTPUT");
+        for (path, expected) in [
+            ("physics-debug-authored-preview-v1.md", include_str!("../../docs/contracts/physics-debug-authored-preview-v1.md")),
+            ("physics-debug-preview-receipt-v1.md", include_str!("../../docs/contracts/physics-debug-preview-receipt-v1.md")),
+            ("physics-debug-host-stop-v1.md", include_str!("../../docs/contracts/physics-debug-host-stop-v1.md")),
+        ] {
+            let actual = std::fs::read_to_string(root.join("docs/contracts").join(path)).unwrap();
+            assert_eq!(actual.replace("\r\n", "\n"), expected.replace("\r\n", "\n"), "Contract drift: {path}");
+        }
+        let snapshot = BuildSnapshot {
+            project_name: "PhysicsPlayerExport".into(),
+            scene: authored_fixture::authored_scene().unwrap(),
+            scene_url: None, design: (640., 480.),
+            interfaces: Default::default(), implementations: Default::default(),
+        };
+        let binding = AuthoredPreviewBinding::from_snapshot(&snapshot).unwrap();
+        let exported = std::fs::read(export.join("scenes/current.cocos.scene")).unwrap();
+        assert_eq!(exported.as_slice(), binding.native_scene(), "Production exporter drift");
+        let request = TrustedCompiledPreview::new(node, root, chrome, output, PreviewBrowserMode::Headless).unwrap();
+        let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+            request.with_ci_no_sandbox()
+        } else { request };
+        let mut owner = ManagedWorkerGuard(Some(
+            PhysicsDebugWorker::start_trusted_authored_preview(request, snapshot)
+                .expect("Start actual authored preview worker")));
+        let worker = owner.0.as_ref().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut last_sequence = 0;
+        let mut first_x = None;
+        let mut retained = None;
+        let cleared = loop {
+            if let Some(frame) = worker.try_snapshot() {
+                assert!(!frame.status.terminal(), "Authored worker ended before clear: {:?}", frame.status);
+                if let Some(sequence) = frame.sequence {
+                    assert_eq!(frame.status, DebugWorkerStatus::Connected);
+                    assert!((1..=3).contains(&sequence) && sequence >= last_sequence);
+                    if sequence == 3 {
+                        assert!(frame.lines.is_empty());
+                        break frame;
+                    }
+                    if sequence > last_sequence {
+                        assert!(frame.lines.len() > 22 && frame.lines.len() <= 8192);
+                        assert_eq!(frame.lines.iter().filter(|l| l.role == DebugLineRole::JointLink).count(), 1);
+                        let origins: Vec<_> = frame.lines.iter().filter(|l| l.role == DebugLineRole::DynamicOrigin).collect();
+                        assert_eq!(origins.len(), 2);
+                        assert!(frame.lines.iter().all(|l| [l.from.x, l.from.y, l.to.x, l.to.y].iter().all(|n| n.is_finite())));
+                        let x = (origins[0].from.x + origins[0].to.x) / 2.;
+                        if sequence == 1 {
+                            assert!((x - 64.).abs() < 1., "Expected authored mover position");
+                            first_x = Some(x);
+                        } else if let Some(before) = first_x {
+                            assert!((x - before).abs() > 1e-5, "Expected authored body motion");
+                        }
+                        last_sequence = sequence;
+                        retained = Some(frame);
+                    }
+                }
+            }
+            assert!(Instant::now() < deadline, "Authored clear frame deadline");
+            thread::sleep(Duration::from_millis(5));
+        };
+        // Latest-only mailbox may skip either early frame; the independent
+        // Node oracle verifies both. Require at least one actual geometry
+        // observation here as well, not just an empty frame.
+        let retained = retained.expect("No authored geometry observed before clear");
+        let count = retained.lines.len();
+        assert!(!Arc::ptr_eq(&retained.lines, &cleared.lines));
+        worker.request_stop();
+        let terminal = wait_for(worker, |s| s.status.terminal());
+        assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
+        assert_eq!(terminal.sequence, None);
+        assert!(terminal.lines.is_empty());
+        owner.0.take().unwrap().stop_and_join().expect("Join managed authored worker");
+        assert_eq!(retained.lines.len(), count);
+    }
+
     fn assert_compiled_worker_roundtrip(worker: PhysicsDebugWorker) {
         use crate::application::physics_debug_session::DebugLineRole;
         let mut owner = ManagedWorkerGuard(Some(worker));
