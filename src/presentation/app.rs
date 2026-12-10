@@ -12,7 +12,7 @@ use crate::extension::data_driven::DataExtension;
 use crate::extension::registry::{EditorExtension, Registries, activate_all};
 use crate::infrastructure::fs_repos::{FsAssetRepository, FsSceneRepository, FsSettingsStore, ProjectPaths};
 use crate::infrastructure::loader;
-use crate::presentation::core_extension::CoreExtension;
+use crate::presentation::core_extension::CoreExtensionWithDebugger;
 use crate::presentation::workbench::Workbench;
 use crate::presentation::physics_debug_session_owner::{PhysicsDebuggerExtension, SharedPhysicsDebugger};
 use crate::presentation::{menus, shortcuts, theme};
@@ -79,7 +79,7 @@ impl EditorApp {
         let mut router = MessageRouter::default();
         register_builtin(&mut router);
         let physics_debugger = SharedPhysicsDebugger::default();
-        let mut exts: Vec<Box<dyn EditorExtension>> = vec![Box::new(CoreExtension),
+        let mut exts: Vec<Box<dyn EditorExtension>> = vec![Box::new(CoreExtensionWithDebugger(physics_debugger.clone())),
             Box::new(PhysicsDebuggerExtension { session: physics_debugger.clone() })];
         exts.extend(manifests.into_iter().map(|m| Box::new(DataExtension { loaded: m }) as Box<dyn EditorExtension>));
         activate_all(&exts, &mut reg, &mut router, &mut ctx);
@@ -560,8 +560,8 @@ mod physics_debugger_ui_tests {
         assert!(!app.workbench.is_open(PANEL_ID));
         assert!(app.reg.panel(PANEL_ID).is_some());
         let before = app.ctx.history.len();
-        click(&gui, &mut app, Id::new(("test-menu-top", "Window")));
-        click(&gui, &mut app, Id::new(("test-menu-item", "Window", "Physics Debugger")));
+        click(&gui, &mut app, Id::unique(("test-menu-top", "Window")));
+        click(&gui, &mut app, Id::unique(("test-menu-item", "Window", "Physics Debugger")));
         assert!(app.workbench.is_open(PANEL_ID));
         assert!(!app.workbench.layout.contains_panel(PANEL_ID), "Initially floating");
         assert!(!app.physics_debugger.borrow().busy());

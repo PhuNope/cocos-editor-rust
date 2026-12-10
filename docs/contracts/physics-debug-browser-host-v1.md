@@ -59,3 +59,6 @@ Physics Debugger registers through the panel/menu extension API. App owns one wo
 
 ## Headless UI acceptance (2026-12-10)
 Actual egui pointer events exercise layer controls and camera buttons, and the registered Window menu opens the debugger; routed open/close/reopen checks idle ownership and no duplicate dock. This does not qualify a real OS window or attached runtime UI stop. Credential-free asset probe records bounded stderr diagnostics on failure only, no gate relaxation. Branch CI pending.
+
+## Scene runtime overlay and asset diagnostic (2026-12-10)
+Opt-in Scene Gizmos runtime overlay borrows the app-owned ViewModel, projects with the existing scene camera and clips before f32 paint, shares debugger layer filters, labels external geometry, and never mutates scene data. Defaults off; runtime scene identity is not established. Stop suppresses old connected frames until terminal join. Independent credential-free asset gate now uses explicit private CDP navigation (no bootstrap), 8s observed readiness plus separate bounded cleanup; original marker and exact HTTP response requirements preserved. Acceptance pending CI.

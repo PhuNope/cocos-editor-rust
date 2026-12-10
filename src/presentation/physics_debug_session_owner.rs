@@ -23,6 +23,7 @@ pub type SharedPhysicsDebugger = Rc<RefCell<PhysicsDebugSessionOwner>>;
 pub struct PhysicsDebugSessionOwner {
     worker: Option<PhysicsDebugWorker>,
     model: PhysicsDebuggerViewModel,
+    stopping: bool,
 }
 
 impl PhysicsDebugSessionOwner {
@@ -31,15 +32,19 @@ impl PhysicsDebugSessionOwner {
     pub fn attach(&mut self, worker: PhysicsDebugWorker) -> Result<(), PhysicsDebugWorker> {
         if self.worker.is_some() { return Err(worker); }
         self.model.clear();
+        self.stopping = false;
         self.worker = Some(worker);
         Ok(())
     }
 
     pub fn busy(&self) -> bool { self.worker.is_some() }
+    pub fn model(&self) -> &PhysicsDebuggerViewModel { &self.model }
+    pub fn stopping(&self) -> bool { self.stopping }
 
     pub fn request_stop(&mut self) {
         if let Some(worker) = &self.worker {
             worker.request_stop();
+            self.stopping = true;
             self.model.clear();
         }
     }
@@ -48,12 +53,13 @@ impl PhysicsDebugSessionOwner {
     /// finished. A terminal snapshot remains available after the join.
     pub fn poll(&mut self) -> bool {
         let Some(worker) = &self.worker else { return false; };
-        self.model.update(worker.try_snapshot());
+        if !self.stopping { self.model.update(worker.try_snapshot()); }
         if worker.is_finished() {
             // A finished thread cannot be writing to the mailbox anymore.
             self.model.update(worker.try_snapshot());
             let worker = self.worker.take().expect("Owned finished worker");
             let _ = worker.stop_and_join();
+            self.stopping = false;
         }
         self.busy()
     }
@@ -101,7 +107,8 @@ impl Panel for PhysicsDebuggerPanel {
         let mut session = self.session.borrow_mut();
         ui.label("Read-only runtime geometry. Opening or closing this panel does not start or stop a runtime.");
         if session.busy() {
-            if ui.button("Stop debug session").clicked() { session.request_stop(); }
+            if ui.add_enabled(!session.stopping(), egui::Button::new("Stop debug session")).clicked() { session.request_stop(); }
+            if session.stopping() { ui.weak("Stopping runtime..."); }
         } else {
             ui.weak("No active debug worker. Production Play Mode is not connected yet.");
         }

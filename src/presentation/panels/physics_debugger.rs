@@ -6,7 +6,7 @@ use crate::{
     infrastructure::physics_debug_worker::DebugWorkerStatus,
     presentation::{
         physics_debugger::{DebugLayer, PhysicsDebuggerViewModel},
-        physics_debug_viewport::{DebugViewport, ViewportSize},
+        physics_debug_viewport::{DebugViewport, ViewportSize, clip_segment},
     },
 };
 
@@ -20,7 +20,7 @@ pub struct PhysicsDebuggerWindow {
 impl PhysicsDebuggerWindow {
     pub fn show(&mut self, ctx: &Context, open: &mut bool, model: &mut PhysicsDebuggerViewModel) {
         egui::Window::new("Physics Debugger")
-            .id(egui::Id::new("physics-debugger-window"))
+            .id(egui::Id::unique("physics-debugger-window"))
             .open(open).default_size(vec2(640., 420.))
             .show(ctx, |ui| self.ui(ui, model));
     }
@@ -105,6 +105,32 @@ impl PhysicsDebuggerWindow {
                 FontId::proportional(13.), Color32::LIGHT_GRAY);
         }
     }
+}
+
+/// Same role colors and filtered immutable geometry as the independent
+/// window. Scene origin/zoom are supplied by the existing scene camera.
+pub(super) fn draw_scene_runtime_overlay(painter: &egui::Painter, rect: egui::Rect,
+    model: &PhysicsDebuggerViewModel, origin: Pos2, zoom: f64) {
+    let Some(size) = ViewportSize::new(f64::from(rect.width()), f64::from(rect.height())) else { return; };
+    let local_origin = origin - rect.min;
+    let project = |p: DebugPoint| DebugPoint {
+        x: f64::from(local_origin.x) + p.x * zoom,
+        y: f64::from(local_origin.y) - p.y * zoom,
+    };
+    let screen = |p: DebugPoint| pos2(rect.min.x + p.x as f32, rect.min.y + p.y as f32);
+    if zoom.is_finite() && zoom > 0. && origin.x.is_finite() && origin.y.is_finite() {
+        for line in model.visible_lines() {
+            if let Some([a,b]) = clip_segment(project(line.from), project(line.to), size) {
+                painter.line_segment([screen(a), screen(b)], Stroke::new(1.5, role_color(line.role)));
+            }
+        }
+    }
+    let label = match model.sequence() {
+        Some(sequence) => format!("Runtime physics · frame {sequence} · {} lines (external)", model.visible_count()),
+        None => format!("Runtime physics · {}", status_label(model.status())),
+    };
+    painter.text(rect.left_top() + vec2(8.,8.), Align2::LEFT_TOP, label,
+        FontId::proportional(11.), Color32::from_rgb(100, 180, 255));
 }
 
 fn status_label(status: Option<&DebugWorkerStatus>) -> &'static str {

@@ -19,6 +19,14 @@ use crate::presentation::panels::{assets::AssetsPanel, console::ConsolePanel, ex
 
 pub struct CoreExtension;
 
+/// Composition root variant supplying the same session to Scene View.
+pub struct CoreExtensionWithDebugger(pub crate::presentation::physics_debug_session_owner::SharedPhysicsDebugger);
+
+impl EditorExtension for CoreExtensionWithDebugger {
+    fn info(&self) -> ExtensionInfo { CoreExtension.info() }
+    fn activate(&self, h: &mut ExtensionHost) { activate_core(h, Some(self.0.clone())); }
+}
+
 impl EditorExtension for CoreExtension {
     fn info(&self) -> ExtensionInfo {
         ExtensionInfo {
@@ -33,10 +41,13 @@ impl EditorExtension for CoreExtension {
         }
     }
 
-    fn activate(&self, h: &mut ExtensionHost) {
+    fn activate(&self, h: &mut ExtensionHost) { activate_core(h, None); }
+}
+
+fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presentation::physics_debug_session_owner::SharedPhysicsDebugger>) {
         h.register_panel("hierarchy", "Hierarchy", DockHint::Left, Rc::new(|| Box::new(HierarchyPanel::default())));
         h.register_panel("assets", "Assets", DockHint::Left, Rc::new(|| Box::new(AssetsPanel::default())));
-        h.register_panel("scene", "Scene", DockHint::Center, Rc::new(|| Box::new(ScenePanel::default())));
+        h.register_panel("scene", "Scene", DockHint::Center, Rc::new(move || Box::new(ScenePanel::with_runtime_debugger(runtime_debugger.clone()))));
         h.register_panel("console", "Console", DockHint::Bottom, Rc::new(|| Box::new(ConsolePanel::default())));
         h.register_panel("inspector", "Inspector", DockHint::Right, Rc::new(|| Box::new(InspectorPanel::default())));
         h.register_panel("extensions", "Extension Manager", DockHint::Bottom, Rc::new(|| Box::new(ExtensionsPanel::default())));
@@ -80,7 +91,6 @@ impl EditorExtension for CoreExtension {
 
         h.register_component_editor("cc.UITransform", Rc::new(AnchorPresets));
         h.register_component_editor("cc.Label", Rc::new(LabelPreview));
-    }
 }
 
 // ---- scene drawers ----------------------------------------------------------------------------

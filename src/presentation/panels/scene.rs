@@ -146,11 +146,19 @@ pub struct ScenePanel {
     hidden_gizmos: std::collections::BTreeSet<String>,
     physics_gizmos: PhysicsGizmoMode,
     physics_edit: PhysicsEdit,
+    runtime_debugger: Option<crate::presentation::physics_debug_session_owner::SharedPhysicsDebugger>,
+    runtime_overlay: bool,
 }
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default() }
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false }
+    }
+}
+
+impl ScenePanel {
+    pub fn with_runtime_debugger(session: Option<crate::presentation::physics_debug_session_owner::SharedPhysicsDebugger>) -> Self {
+        Self { runtime_debugger: session, ..Self::default() }
     }
 }
 
@@ -239,6 +247,14 @@ impl Panel for ScenePanel {
         // Scene-only authoring overlay, above content and below handles.
         physics_gizmos::draw(&painter,&env.ctx.scene,&env.ctx.schemas,&order,
             |id|env.ctx.selection.is_node_selected(id),self.physics_gizmos,&to_screen,self.zoom);
+        if self.runtime_overlay {
+            if let Some(session) = &self.runtime_debugger {
+                let session = session.borrow();
+                let model = session.model();
+                super::physics_debugger::draw_scene_runtime_overlay(&painter, rect,
+                    model, view.center + view.pan, f64::from(view.zoom));
+            }
+        }
 
         // Selection outlines and the transform gizmo.
         let roots = env.ctx.selected_roots();
@@ -312,6 +328,11 @@ impl ScenePanel {
                     .on_hover_text("Hold V while moving to snap a vertex to another node");
             }
             ui.menu_button("Gizmos", |ui| {
+                if self.runtime_debugger.is_some() {
+                    ui.checkbox(&mut self.runtime_overlay, "Runtime physics overlay")
+                        .on_hover_text("External runtime geometry in game units; not proof it matches this authored scene. Shares Debugger layer filters.");
+                    ui.separator();
+                }
                 ui.label("Physics authoring overlays");
                 for mode in [PhysicsGizmoMode::Off,PhysicsGizmoMode::Selected,PhysicsGizmoMode::All] {
                     ui.selectable_value(&mut self.physics_gizmos,mode,mode.label());

@@ -103,7 +103,7 @@ impl DebugViewport {
     }
 }
 
-fn clip_segment(a: DebugPoint, b: DebugPoint, size: ViewportSize) -> Option<[DebugPoint; 2]> {
+pub(crate) fn clip_segment(a: DebugPoint, b: DebugPoint, size: ViewportSize) -> Option<[DebugPoint; 2]> {
     let dx = b.x - a.x;
     let dy = b.y - a.y;
     if !dx.is_finite() || !dy.is_finite() { return None; }
