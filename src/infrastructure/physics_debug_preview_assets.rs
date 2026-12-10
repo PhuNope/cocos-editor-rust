@@ -52,7 +52,7 @@ impl PreviewAssetKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, InvalidReceipt, ReceiptMismatch, AuthoredSceneMismatch, Io(io::ErrorKind) }
+pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, InvalidReceipt, ReceiptMismatch, AuthoredSceneMismatch, AuthoredSettingsMismatch, Io(io::ErrorKind) }
 
 impl From<io::Error> for PreviewAssetError {
     fn from(error: io::Error) -> Self { Self::Io(error.kind()) }
@@ -96,6 +96,27 @@ impl PreviewAssets {
             return Err(PreviewAssetError::AuthoredSceneMismatch);
         }
         Ok(assets)
+    }
+
+    /// For the owned build path, bind normalized runtime settings and
+    /// solver manifest to the independently verified project inputs.
+    pub(super) fn verify_authored_settings(&self, expected: &serde_json::Value, manifest_digest: &str)
+        -> Result<(), PreviewAssetError>
+    {
+        let config = self.entries.get("/config.json").ok_or(PreviewAssetError::AuthoredSettingsMismatch)?;
+        if config.bytes.len() > 65536 { return Err(PreviewAssetError::Budget); }
+        let value: serde_json::Value = serde_json::from_slice(&config.bytes)
+            .map_err(|_| PreviewAssetError::AuthoredSettingsMismatch)?;
+        if value.as_object().is_none_or(|obj| obj.len() != 2)
+            || value.get("entry").and_then(serde_json::Value::as_str).is_none()
+            || value.get("physics") != Some(expected) {
+            return Err(PreviewAssetError::AuthoredSettingsMismatch);
+        }
+        let manifest = self.entries.get("/solver/manifest.json").ok_or(PreviewAssetError::AuthoredSettingsMismatch)?;
+        if digest(&manifest.bytes) != manifest_digest {
+            return Err(PreviewAssetError::AuthoredSettingsMismatch);
+        }
+        Ok(())
     }
 
     fn load_receipt(output: &Path, expected_kind: &str) -> Result<Self, PreviewAssetError> {
@@ -292,6 +313,21 @@ fn valid_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_settings_check_rejects_different_settings_or_solver_manifest() {
+        use serde_json::json;
+        let expected = json!({"backend2D":"cocos.box2d-v3-components","box2DWasm":{"capacity":48}});
+        let mut assets = PreviewAssets::default();
+        assets.insert("/config.json", PreviewAssetKind::Json,
+            serde_json::to_vec(&json!({"entry":"/engine/cc.js","physics":expected})).unwrap()).unwrap();
+        assets.insert("/solver/manifest.json", PreviewAssetKind::Json, b"manifest".to_vec()).unwrap();
+        assert!(assets.verify_authored_settings(&expected, &digest(b"manifest")).is_ok());
+        assert_eq!(assets.verify_authored_settings(&json!({"different":true}), &digest(b"manifest")),
+            Err(PreviewAssetError::AuthoredSettingsMismatch));
+        assert_eq!(assets.verify_authored_settings(&expected, &digest(b"other")),
+            Err(PreviewAssetError::AuthoredSettingsMismatch));
+    }
 
     #[test]
     fn authored_receipt_must_match_independent_snapshot_even_when_rehashed() {

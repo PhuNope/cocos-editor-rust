@@ -86,3 +86,6 @@ Actual authored worker acceptance is provided by a separate ignored integration 
 
 ## Explicit authored EditorApp association (2026-12-10)
 `start_trusted_authored_physics_preview` retains pending snapshot association and reserves runtime slot, promotes only on a connected sequenced frame from the dedicated independently verified worker. Raw attach/fixture never promote. Stop, terminal status and join revoke association; mismatch and Prefab Edit remain fail-closed. Actual authored App owner/reservation qualification pending. No automatic staging or production Play Mode.
+
+## Owned build-to-preview seam (2026-12-10)
+`start_build_authored_physics_preview` uses the open project's verified local solver settings and retained snapshot. One worker owns private staging, fixed Engine compiler invocation, receipt/scene/settings/manifest checks and browser lifecycle; reserve through cleanup. No ordinary Web Build publication or automatic launch. See authored-build contract. Acceptance pending.

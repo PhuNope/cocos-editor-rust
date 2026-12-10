@@ -28,6 +28,7 @@ pub enum DebugWorkerFailure {
     BrowserAssets(PreviewAssetError),
     PreviewLaunch(PreviewLaunchError),
     AuthoredBinding(super::physics_debug_authored_binding::AuthoredBindingError),
+    AuthoredBuild(String),
     BrowserLaunch(BrowserDebugLaunchError),
     BrowserServer(BrowserDebugServerError),
     BrowserStop(BrowserDebugStopError),
@@ -73,6 +74,7 @@ impl DebugWorkerSnapshot {
 
 struct Mailbox {
     cancelled: AtomicBool,
+    staging_control: crate::application::build::BuildControl,
     latest: Mutex<DebugWorkerSnapshot>,
 }
 
@@ -171,6 +173,21 @@ impl PhysicsDebugWorker {
         })
     }
 
+    /// Build and launch from one retained snapshot and the project's
+    /// explicit verified solver configuration; no output publication.
+    pub fn start_build_authored_preview(request: super::physics_debug_preview_build::TrustedAuthoredPreviewBuild,
+        project: PathBuf, snapshot: crate::application::build::BuildSnapshot) -> std::io::Result<Self>
+    {
+        Self::spawn(move |mailbox| {
+            if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+            match request.prepare(&project, &snapshot, &mailbox.staging_control) {
+                Ok((command, assets)) => run_browser(command, assets, true, mailbox),
+                Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
+                Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::AuthoredBuild(error)),
+            }
+        })
+    }
+
     fn start_compiled(command: Command, output: PathBuf, managed: bool) -> std::io::Result<Self> {
         Self::spawn(move |mailbox| run_compiled(command, output, managed, mailbox))
     }
@@ -180,6 +197,7 @@ impl PhysicsDebugWorker {
     {
         let mailbox = Arc::new(Mailbox {
             cancelled: AtomicBool::new(false),
+            staging_control: crate::application::build::BuildControl::default(),
             latest: Mutex::new(DebugWorkerSnapshot::empty(DebugWorkerStatus::Starting)),
         });
         let shared = mailbox.clone();
@@ -197,6 +215,7 @@ impl PhysicsDebugWorker {
 
     pub fn request_stop(&self) {
         self.mailbox.cancelled.store(true, Ordering::Release);
+        self.mailbox.staging_control.cancel();
     }
 
     /// Never waits for the writer. None means retry on a later UI tick.

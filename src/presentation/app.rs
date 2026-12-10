@@ -359,6 +359,20 @@ impl EditorApp {
         Ok(())
     }
 
+    /// Explicit one-shot physics-only build/launch for the open project.
+    /// Capture the submitted snapshot before invoking this API. No menu or
+    /// automatic production Play Mode integration.
+    pub fn start_build_authored_physics_preview(&mut self,
+        request: crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild,
+        snapshot: crate::application::build::BuildSnapshot)
+        -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError>
+    {
+        self.check_physics_preview_admission()?;
+        self.physics_debugger.borrow_mut().start_build_authored_preview(request, self.project_root.clone(), snapshot)?;
+        self.ctx.set_physics_preview_reserved(true);
+        Ok(())
+    }
+
     /// One frame of the whole editor (eframe calls it; UI tests drive it without a window).
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();

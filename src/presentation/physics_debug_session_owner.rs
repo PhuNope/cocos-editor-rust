@@ -71,6 +71,21 @@ impl PhysicsDebugSessionOwner {
         Ok(())
     }
 
+    pub(crate) fn start_build_authored_preview(&mut self,
+        request: crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild,
+        project: std::path::PathBuf, snapshot: BuildSnapshot) -> Result<(), PreviewStartError>
+    {
+        if self.busy() { return Err(PreviewStartError::Busy); }
+        let identity = AuthoredSceneIdentity::from_build(&snapshot);
+        let worker = PhysicsDebugWorker::start_build_authored_preview(request, project, snapshot)
+            .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
+        self.model.clear();
+        self.stopping = false;
+        self.association = RuntimeSceneAssociation::PendingAuthoredSnapshot(Box::new(identity));
+        self.worker = Some(worker);
+        Ok(())
+    }
+
     pub fn busy(&self) -> bool { self.worker.is_some() }
     pub fn model(&self) -> &PhysicsDebuggerViewModel { &self.model }
     pub fn stopping(&self) -> bool { self.stopping }

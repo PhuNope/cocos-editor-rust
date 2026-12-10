@@ -6,6 +6,18 @@ pub mod ts_transform;
 mod output;
 mod physics_web;
 pub use physics_web::{configured_physics_backend, FsCollisionMatrixStore};
+
+/// Reuse the verified solver export without publishing an ordinary Web Build.
+pub(super) fn stage_authored_preview_solver(root: &Path, out: &Path, control: &BuildControl)
+    -> Result<(String, serde_json::Value), String>
+{
+    let opts = BuildOptions { native_scene: true, ..Default::default() };
+    let export = physics_web::PhysicsWebExport::prepare(root, &opts, control)?
+        .ok_or("No explicit Physics Web backend configured")?;
+    let expected = export.authored_preview_settings()?;
+    export.stage(out, control)?;
+    Ok(expected)
+}
 mod physics_capability;
 pub mod web_modules;
 pub mod shader_artifacts;
