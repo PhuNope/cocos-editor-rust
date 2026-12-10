@@ -154,7 +154,7 @@ impl EditorApp {
             }
             let playing = self.ctx.playing && target == "editor";
             let play = egui::Button::new(if playing { "⏹" } else { "▶" }).selected(playing);
-            if ui.add(play).on_hover_text("Preview (Ctrl+P)").clicked() {
+            if ui.add_enabled(!self.ctx.physics_preview_reserved(), play).on_hover_text("Preview (Ctrl+P)").clicked() {
                 self.ctx.post("preview", serde_json::json!({ "target": target }));
             }
             if ui.button("⚙ Build").on_hover_text("Build (Ctrl+Shift+B)").clicked() {
@@ -283,7 +283,7 @@ impl eframe::App for EditorApp {
                 if let Some(stage) = self.ctx.build_stage() { ui.label(stage.label()); }
             });
             let building = self.ctx.poll_build();
-            let debugging = self.physics_debugger.borrow_mut().poll();
+            let debugging = self.poll_physics_debug_session();
             if building || debugging {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             } else {
@@ -308,8 +308,29 @@ impl EditorApp {
     pub fn attach_physics_debug_worker(&mut self, worker: crate::infrastructure::physics_debug_worker::PhysicsDebugWorker)
         -> Result<(), crate::infrastructure::physics_debug_worker::PhysicsDebugWorker>
     {
-        if self.closing_after_cleanup || self.screenshot.is_some() { return Err(worker); }
-        self.physics_debugger.borrow_mut().attach(worker)
+        if self.check_physics_preview_admission().is_err() { return Err(worker); }
+        self.physics_debugger.borrow_mut().attach(worker)?;
+        self.ctx.set_physics_preview_reserved(true);
+        Ok(())
+    }
+
+    fn check_physics_preview_admission(&self) -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError> {
+        use crate::presentation::physics_debug_session_owner::PreviewStartError;
+        if self.closing_after_cleanup { return Err(PreviewStartError::Closing); }
+        if self.screenshot.is_some() { return Err(PreviewStartError::Screenshot); }
+        if self.ctx.build_busy() { return Err(PreviewStartError::BuildActive); }
+        if self.ctx.playing { return Err(PreviewStartError::PlayActive); }
+        if self.ctx.packages_busy() { return Err(PreviewStartError::PackageActive); }
+        if self.ctx.engine_job().is_some() { return Err(PreviewStartError::EngineActive); }
+        if self.physics_debugger.borrow().busy() { return Err(PreviewStartError::Busy); }
+        Ok(())
+    }
+
+    /// Release the application reservation only after worker cleanup/join.
+    fn poll_physics_debug_session(&mut self) -> bool {
+        let busy = self.physics_debugger.borrow_mut().poll();
+        self.ctx.set_physics_preview_reserved(busy);
+        busy
     }
 
     /// Trusted caller supplies a completed stable compiled preview and
@@ -318,19 +339,17 @@ impl EditorApp {
         request: crate::infrastructure::physics_debug_preview_launch::TrustedCompiledPreview)
         -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError>
     {
-        use crate::presentation::physics_debug_session_owner::PreviewStartError;
-        if self.closing_after_cleanup { return Err(PreviewStartError::Closing); }
-        if self.screenshot.is_some() { return Err(PreviewStartError::Screenshot); }
-        if self.ctx.build_busy() { return Err(PreviewStartError::BuildActive); }
-        if self.ctx.playing { return Err(PreviewStartError::PlayActive); }
-        self.physics_debugger.borrow_mut().start_trusted_preview(request)
+        self.check_physics_preview_admission()?;
+        self.physics_debugger.borrow_mut().start_trusted_preview(request)?;
+        self.ctx.set_physics_preview_reserved(true);
+        Ok(())
     }
 
     /// One frame of the whole editor (eframe calls it; UI tests drive it without a window).
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();
         self.drive_screenshot(&ectx);
-        if self.physics_debugger.borrow_mut().poll() {
+        if self.poll_physics_debug_session() {
             ectx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         let dirty = if self.ctx.history.is_dirty() { " *" } else { "" };
@@ -557,6 +576,56 @@ mod physics_debugger_ui_tests {
                 pressed, modifiers: Default::default() }]);
         }
         frame(gui, app, vec![]);
+    }
+
+    #[test]
+    fn debug_reservation_blocks_routed_preview_and_build_until_worker_join() {
+        use std::{thread, time::{Duration, Instant}};
+        use crate::presentation::physics_debug_session_owner::PreviewStartError;
+        let root = Root(std::env::temp_dir().join(format!("cocos-preview-admission-{}-{}",
+            std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
+        fs::create_dir(&root.0).unwrap();
+        fs::create_dir(root.0.join("assets")).unwrap();
+        let gui = egui::Context::default();
+        let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
+            LaunchOptions { project: Some(root.0.clone()), engine: None });
+        // No UI draw with screenshot disabled: exercise the app admission
+        // and real message router without writing IDE/layout files.
+        app.screenshot = None;
+        app.ctx.playing = true;
+        assert_eq!(app.check_physics_preview_admission(), Err(PreviewStartError::PlayActive));
+        app.ctx.playing = false;
+        let worker = crate::infrastructure::physics_debug_worker::single_frame_browser_worker_fixture();
+        assert!(app.attach_physics_debug_worker(worker).is_ok());
+        assert!(app.ctx.physics_preview_reserved());
+        assert_eq!(app.check_physics_preview_admission(), Err(PreviewStartError::Busy));
+        let assert_blocked = |app: &mut EditorApp| {
+            app.ctx.post("preview", serde_json::json!({"target":"editor"}));
+            app.ctx.post("preview", serde_json::json!({"target":"browser"}));
+            app.ctx.post("build", serde_json::Value::Null);
+            app.router.pump(&mut app.ctx);
+            assert!(!app.ctx.playing && !app.ctx.build_busy());
+            let opts = app.ctx.build_options.clone();
+            assert!(app.ctx.build(&opts).is_none());
+            assert!(app.ctx.console.entries().iter().any(|entry| entry.text.contains("Stop the physics debug session")));
+        };
+        assert_blocked(&mut app);
+        app.physics_debugger.borrow_mut().request_stop();
+        assert!(app.ctx.physics_preview_reserved());
+        assert_blocked(&mut app);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.poll_physics_debug_session() {
+            assert!(app.ctx.physics_preview_reserved() && Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!app.ctx.physics_preview_reserved());
+        assert_eq!(app.check_physics_preview_admission(), Ok(()));
+        app.ctx.post("preview", serde_json::json!({"target":"editor"}));
+        app.router.pump(&mut app.ctx);
+        assert!(app.ctx.playing);
+        app.ctx.post("stop-preview", serde_json::Value::Null);
+        app.router.pump(&mut app.ctx);
+        assert!(!app.ctx.playing);
     }
 
     #[test]

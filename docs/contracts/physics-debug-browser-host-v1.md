@@ -68,3 +68,6 @@ Headless egui Gizmos pointer test exercises opt-in Scene overlay, shared layer f
 
 ## Trusted compiled preview launch seam (2026-12-10)
 `TrustedCompiledPreview` accepts only explicit absolute paths and a browser mode. Worker validates file kinds and constructs the fixed Engine host CLI, then loads compiled inventory and uses managed stop. No inherited CI sandbox override or Node preload/module path flags. App rejects launch while closing, screenshotting, building or playing; owner rejects an existing worker. These are admission checks, not cross-system mutual exclusion or provenance verification. No default launch/production Play Mode wiring. Caller owns trust and staging stability; external scene identity unverified. CI pending.
+
+## Application runtime reservation (2026-12-10)
+The composition root reserves the debug runtime slot on successful attach/start until the worker has finished and joined. Built-in application build, preview, shader, package and engine mutation entry points reject conflicting operations throughout startup/stop. This is cooperative admission, not a process or filesystem lock. Ordinary BuildReport entry/out_dir do not certify compiled debug inventory or scene identity; a separate producer handoff is required. Stacked branch pending CI.
