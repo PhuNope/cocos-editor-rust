@@ -312,6 +312,20 @@ impl EditorApp {
         self.physics_debugger.borrow_mut().attach(worker)
     }
 
+    /// Trusted caller supplies a completed stable compiled preview and
+    /// explicit executables. No menu/message/CLI auto-launch yet.
+    pub fn start_trusted_physics_preview(&mut self,
+        request: crate::infrastructure::physics_debug_preview_launch::TrustedCompiledPreview)
+        -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError>
+    {
+        use crate::presentation::physics_debug_session_owner::PreviewStartError;
+        if self.closing_after_cleanup { return Err(PreviewStartError::Closing); }
+        if self.screenshot.is_some() { return Err(PreviewStartError::Screenshot); }
+        if self.ctx.build_busy() { return Err(PreviewStartError::BuildActive); }
+        if self.ctx.playing { return Err(PreviewStartError::PlayActive); }
+        self.physics_debugger.borrow_mut().start_trusted_preview(request)
+    }
+
     /// One frame of the whole editor (eframe calls it; UI tests drive it without a window).
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();
@@ -576,6 +590,12 @@ mod physics_debugger_ui_tests {
         app.ctx.post("open-panel", serde_json::json!({"panel": PANEL_ID}));
         frame(&gui, &mut app, vec![]);
         assert!(app.workbench.is_open(PANEL_ID));
+        assert!(!app.physics_debugger.borrow().busy());
+        let path = root.0.canonicalize().unwrap();
+        let request = crate::infrastructure::physics_debug_preview_launch::TrustedCompiledPreview::new(
+            path.clone(), path.clone(), path.clone(), path,
+            crate::infrastructure::physics_debug_preview_launch::PreviewBrowserMode::Headless).unwrap();
+        assert_eq!(app.start_trusted_physics_preview(request), Err(crate::presentation::physics_debug_session_owner::PreviewStartError::Screenshot));
         assert!(!app.physics_debugger.borrow().busy());
         assert_eq!(app.ctx.history.len(), before);
     }

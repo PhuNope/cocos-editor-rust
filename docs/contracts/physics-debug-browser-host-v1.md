@@ -65,3 +65,6 @@ Opt-in Scene Gizmos runtime overlay borrows the app-owned ViewModel, projects wi
 
 ## Overlay acceptance (2026-12-10)
 Headless egui Gizmos pointer test exercises opt-in Scene overlay, shared layer filtering and clear without scene/history mutation. Separate painter test checks clipping and invalid zoom; session owner regression uses real HTTP subprocess to verify stop clearing. Linux browser gates run with isolated D-Bus sessions as a startup diagnostic/mitigation, no deadline or gate relaxation. Acceptance pending CI.
+
+## Trusted compiled preview launch seam (2026-12-10)
+`TrustedCompiledPreview` accepts only explicit absolute paths and a browser mode. Worker validates file kinds and constructs the fixed Engine host CLI, then loads compiled inventory and uses managed stop. No inherited CI sandbox override or Node preload/module path flags. App rejects launch while closing, screenshotting, building or playing; owner rejects an existing worker. These are admission checks, not cross-system mutual exclusion or provenance verification. No default launch/production Play Mode wiring. Caller owns trust and staging stability; external scene identity unverified. CI pending.

@@ -1213,16 +1213,26 @@ mod runtime_overlay_tests {
     use crate::{
         application::{EditorContext, profile::EditorProfile, physics_debug_session::{DebugLine, DebugLineRole, DebugPoint}},
         extension::registry::Registries,
-        infrastructure::{fs_repos::{FsAssetRepository, FsSceneRepository, ProjectPaths}, host_process::RunDirectory,
+        infrastructure::{fs_repos::{FsAssetRepository, FsSceneRepository, ProjectPaths},
             physics_debug_worker::{DebugWorkerSnapshot, DebugWorkerStatus}},
         presentation::{physics_debug_session_owner::SharedPhysicsDebugger, physics_debugger::DebugLayer},
     };
     use egui::{Event, PointerButton, RawInput};
-    use std::sync::Arc;
+    use std::{fs, path::PathBuf, sync::Arc, time::{SystemTime, UNIX_EPOCH}};
+
+    // Presentation-local test fixture; keep infrastructure process helpers private.
+    struct Root(PathBuf);
+    impl Drop for Root {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
 
     #[test]
     fn actual_gizmos_pointer_toggle_shares_filters_and_never_edits_scene() {
-        let root = RunDirectory::create().unwrap();
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("cocos-runtime-overlay-{}-{stamp}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let root = Root(path);
+        fs::create_dir(root.0.join("assets")).unwrap();
         let paths = ProjectPaths { root: root.0.clone() };
         let mut ctx = EditorContext::new(EditorProfile::default(),
             Box::new(FsSceneRepository { paths: paths.clone() }),

@@ -9,7 +9,7 @@ use crate::{
         model::{DockHint, MenuItem},
         registry::{EditorExtension, ExtensionHost, ExtensionInfo},
     },
-    infrastructure::physics_debug_worker::PhysicsDebugWorker,
+    infrastructure::{physics_debug_worker::PhysicsDebugWorker, physics_debug_preview_launch::TrustedCompiledPreview},
     presentation::{
         panels::physics_debugger::PhysicsDebuggerWindow,
         physics_debugger::PhysicsDebuggerViewModel,
@@ -18,6 +18,9 @@ use crate::{
 
 pub const PANEL_ID: &str = "physics-debugger";
 pub type SharedPhysicsDebugger = Rc<RefCell<PhysicsDebugSessionOwner>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewStartError { Busy, Closing, Screenshot, BuildActive, PlayActive, WorkerSpawn(std::io::ErrorKind) }
 
 #[derive(Default)]
 pub struct PhysicsDebugSessionOwner {
@@ -31,6 +34,17 @@ impl PhysicsDebugSessionOwner {
     /// Return the incoming worker to its caller on rejection.
     pub fn attach(&mut self, worker: PhysicsDebugWorker) -> Result<(), PhysicsDebugWorker> {
         if self.worker.is_some() { return Err(worker); }
+        self.model.clear();
+        self.stopping = false;
+        self.worker = Some(worker);
+        Ok(())
+    }
+
+    /// Check ownership before creating the thread or touching the filesystem.
+    pub fn start_trusted_preview(&mut self, request: TrustedCompiledPreview) -> Result<(), PreviewStartError> {
+        if self.busy() { return Err(PreviewStartError::Busy); }
+        let worker = PhysicsDebugWorker::start_trusted_preview(request)
+            .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
         self.model.clear();
         self.stopping = false;
         self.worker = Some(worker);
@@ -124,6 +138,19 @@ mod tests {
     use super::*;
     use crate::infrastructure::physics_debug_worker::DebugWorkerStatus;
     use std::{process::Command, thread, time::{Duration, Instant}};
+
+    #[test]
+    fn trusted_preview_rejects_busy_owner_before_starting_another_worker() {
+        use crate::infrastructure::physics_debug_preview_launch::PreviewBrowserMode;
+        let mut owner = PhysicsDebugSessionOwner::default();
+        assert!(owner.attach(PhysicsDebugWorker::start(Command::new("")).unwrap()).is_ok());
+        let path = std::env::temp_dir().canonicalize().unwrap();
+        let request = TrustedCompiledPreview::new(path.clone(), path.clone(), path.clone(), path,
+            PreviewBrowserMode::Headless).unwrap();
+        assert_eq!(owner.start_trusted_preview(request), Err(PreviewStartError::Busy));
+        let worker = owner.worker.take().unwrap();
+        worker.stop_and_join().unwrap();
+    }
 
     #[test]
     fn unattached_owner_is_idle_and_stop_is_noop() {
