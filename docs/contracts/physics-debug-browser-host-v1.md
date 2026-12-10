@@ -62,3 +62,6 @@ Actual egui pointer events exercise layer controls and camera buttons, and the r
 
 ## Scene runtime overlay and asset diagnostic (2026-12-10)
 Opt-in Scene Gizmos runtime overlay borrows the app-owned ViewModel, projects with the existing scene camera and clips before f32 paint, shares debugger layer filters, labels external geometry, and never mutates scene data. Defaults off; runtime scene identity is not established. Stop suppresses old connected frames until terminal join. Independent credential-free asset gate now uses explicit private CDP navigation (no bootstrap), 8s observed readiness plus separate bounded cleanup; original marker and exact HTTP response requirements preserved. Acceptance pending CI.
+
+## Overlay acceptance (2026-12-10)
+Headless egui Gizmos pointer test exercises opt-in Scene overlay, shared layer filtering and clear without scene/history mutation. Separate painter test checks clipping and invalid zoom; session owner regression uses real HTTP subprocess to verify stop clearing. Linux browser gates run with isolated D-Bus sessions as a startup diagnostic/mitigation, no deadline or gate relaxation. Acceptance pending CI.

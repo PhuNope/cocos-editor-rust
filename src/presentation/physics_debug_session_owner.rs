@@ -41,6 +41,9 @@ impl PhysicsDebugSessionOwner {
     pub fn model(&self) -> &PhysicsDebuggerViewModel { &self.model }
     pub fn stopping(&self) -> bool { self.stopping }
 
+    #[cfg(test)]
+    pub(crate) fn test_model_mut(&mut self) -> &mut PhysicsDebuggerViewModel { &mut self.model }
+
     pub fn request_stop(&mut self) {
         if let Some(worker) = &self.worker {
             worker.request_stop();
@@ -129,6 +132,35 @@ mod tests {
         owner.request_stop();
         assert!(!owner.poll());
         assert_eq!(owner.model.status(), None);
+    }
+
+    #[test]
+    fn stop_clears_connected_geometry_immediately_and_never_republishes_it() {
+        let mut owner = PhysicsDebugSessionOwner::default();
+        let worker = crate::infrastructure::physics_debug_worker::single_frame_browser_worker_fixture();
+        assert!(owner.attach(worker).is_ok());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            assert!(owner.poll(), "Worker ended before connected geometry");
+            if owner.model().sequence() == Some(1) { break; }
+            assert!(Instant::now() < deadline, "Waiting for real HTTP fixture");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(owner.model().visible_count(), 3);
+        owner.request_stop();
+        assert!(owner.stopping());
+        assert_eq!(owner.model().visible_count(), 0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let busy = owner.poll();
+            assert_eq!(owner.model().visible_count(), 0);
+            assert_eq!(owner.model().sequence(), None);
+            if !busy { break; }
+            assert!(owner.stopping() && Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!owner.stopping());
+        assert_eq!(owner.model().status(), Some(&DebugWorkerStatus::Stopped));
     }
 
     #[test]

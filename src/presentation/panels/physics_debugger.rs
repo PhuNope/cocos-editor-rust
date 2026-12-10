@@ -110,18 +110,20 @@ impl PhysicsDebuggerWindow {
 /// Same role colors and filtered immutable geometry as the independent
 /// window. Scene origin/zoom are supplied by the existing scene camera.
 pub(super) fn draw_scene_runtime_overlay(painter: &egui::Painter, rect: egui::Rect,
-    model: &PhysicsDebuggerViewModel, origin: Pos2, zoom: f64) {
-    let Some(size) = ViewportSize::new(f64::from(rect.width()), f64::from(rect.height())) else { return; };
+    model: &PhysicsDebuggerViewModel, origin: Pos2, zoom: f64) -> usize {
+    let Some(size) = ViewportSize::new(f64::from(rect.width()), f64::from(rect.height())) else { return 0; };
     let local_origin = origin - rect.min;
     let project = |p: DebugPoint| DebugPoint {
         x: f64::from(local_origin.x) + p.x * zoom,
         y: f64::from(local_origin.y) - p.y * zoom,
     };
     let screen = |p: DebugPoint| pos2(rect.min.x + p.x as f32, rect.min.y + p.y as f32);
+    let mut drawn = 0;
     if zoom.is_finite() && zoom > 0. && origin.x.is_finite() && origin.y.is_finite() {
         for line in model.visible_lines() {
             if let Some([a,b]) = clip_segment(project(line.from), project(line.to), size) {
                 painter.line_segment([screen(a), screen(b)], Stroke::new(1.5, role_color(line.role)));
+                drawn += 1;
             }
         }
     }
@@ -131,6 +133,7 @@ pub(super) fn draw_scene_runtime_overlay(painter: &egui::Painter, rect: egui::Re
     };
     painter.text(rect.left_top() + vec2(8.,8.), Align2::LEFT_TOP, label,
         FontId::proportional(11.), Color32::from_rgb(100, 180, 255));
+    drawn
 }
 
 fn status_label(status: Option<&DebugWorkerStatus>) -> &'static str {
@@ -234,6 +237,29 @@ mod tests {
         assert_eq!(h.model.visible_count(), 0);
         h.click("fit");
         assert_eq!(h.window.camera.scale(), 1.);
+    }
+
+    #[test]
+    fn scene_overlay_clips_and_filters_using_shared_model() {
+        let mut h = Harness::new();
+        let render = |h: &Harness, origin: Pos2, zoom: f64| {
+            let mut count = 0;
+            let _ = h.gui.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 300.))), ..Default::default() }, |ui| {
+                let rect = Rect::from_min_size(pos2(20., 30.), vec2(200., 100.));
+                count = draw_scene_runtime_overlay(&ui.painter_at(rect), rect, &h.model, origin, zoom);
+            });
+            count
+        };
+        assert_eq!(render(&h, pos2(120., 80.), 1.), 2);
+        h.click("AABB");
+        assert_eq!(render(&h, pos2(120., 80.), 1.), 1);
+        assert_eq!(render(&h, pos2(-1000., 80.), 1.), 0);
+        assert_eq!(render(&h, pos2(120., 80.), f64::NAN), 0);
+        h.model.update(Some(DebugWorkerSnapshot { status: DebugWorkerStatus::Connected,
+            sequence: Some(2), lines: Arc::from([]) }));
+        assert_eq!(render(&h, pos2(120., 80.), 1.), 0);
+        h.model.clear();
+        assert_eq!(render(&h, pos2(120., 80.), 1.), 0);
     }
 
     #[test]

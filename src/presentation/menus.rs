@@ -55,7 +55,7 @@ impl<'a> MenuTree<'a> {
             }
             #[cfg(test)]
             ui.ctx().data_mut(|data| data.insert_temp(
-                egui::Id::new(("test-menu-item", it.path.as_str(), it.label.as_str())), r.rect));
+                egui::Id::unique(("test-menu-item", it.path.as_str(), it.label.as_str())), r.rect));
             if r.clicked() {
                 ctx.post(&it.message, it.args.clone());
                 ui.close();
@@ -98,7 +98,7 @@ pub fn menu_bar(ui: &mut Ui, ctx: &mut EditorContext, reg: &Registries) {
                 tops[&n].show(ui, ctx, reg);
             });
             #[cfg(test)]
-            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-menu-top", n.as_str())), _response.response.rect));
+            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(("test-menu-top", n.as_str())), _response.response.rect));
         }
     });
 }

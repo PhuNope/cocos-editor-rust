@@ -148,11 +148,21 @@ pub struct ScenePanel {
     physics_edit: PhysicsEdit,
     runtime_debugger: Option<crate::presentation::physics_debug_session_owner::SharedPhysicsDebugger>,
     runtime_overlay: bool,
+    #[cfg(test)]
+    runtime_drawn: usize,
+    #[cfg(test)]
+    runtime_menu_rect: Option<Rect>,
+    #[cfg(test)]
+    runtime_toggle_rect: Option<Rect>,
 }
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false }
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false,
+            #[cfg(test)] runtime_drawn: 0,
+            #[cfg(test)] runtime_menu_rect: None,
+            #[cfg(test)] runtime_toggle_rect: None,
+        }
     }
 }
 
@@ -247,12 +257,16 @@ impl Panel for ScenePanel {
         // Scene-only authoring overlay, above content and below handles.
         physics_gizmos::draw(&painter,&env.ctx.scene,&env.ctx.schemas,&order,
             |id|env.ctx.selection.is_node_selected(id),self.physics_gizmos,&to_screen,self.zoom);
+        #[cfg(test)]
+        { self.runtime_drawn = 0; }
         if self.runtime_overlay {
             if let Some(session) = &self.runtime_debugger {
                 let session = session.borrow();
                 let model = session.model();
-                super::physics_debugger::draw_scene_runtime_overlay(&painter, rect,
+                let _drawn = super::physics_debugger::draw_scene_runtime_overlay(&painter, rect,
                     model, view.center + view.pan, f64::from(view.zoom));
+                #[cfg(test)]
+                { self.runtime_drawn = _drawn; }
             }
         }
 
@@ -327,10 +341,14 @@ impl ScenePanel {
                 ui.label(egui::RichText::new("V: vertex snap").small().weak())
                     .on_hover_text("Hold V while moving to snap a vertex to another node");
             }
-            ui.menu_button("Gizmos", |ui| {
+            #[cfg(test)]
+            { self.runtime_toggle_rect = None; }
+            let _gizmos = ui.menu_button("Gizmos", |ui| {
                 if self.runtime_debugger.is_some() {
-                    ui.checkbox(&mut self.runtime_overlay, "Runtime physics overlay")
+                    let _toggle = ui.checkbox(&mut self.runtime_overlay, "Runtime physics overlay")
                         .on_hover_text("External runtime geometry in game units; not proof it matches this authored scene. Shares Debugger layer filters.");
+                    #[cfg(test)]
+                    { self.runtime_toggle_rect = Some(_toggle.rect); }
                     ui.separator();
                 }
                 ui.label("Physics authoring overlays");
@@ -357,6 +375,8 @@ impl ScenePanel {
                     }
                 }
             });
+            #[cfg(test)]
+            { self.runtime_menu_rect = Some(_gizmos.response.rect); }
             ui.separator();
             if ui.add_enabled(!self.physics_edit.dragging(),egui::Button::new("Frame")).on_hover_text("Frame selected (Alt+Shift+F)").clicked() {
                 env.ctx.ui_requests.push(UiRequest::FrameSelection);
@@ -1184,5 +1204,72 @@ mod transform_space_tests {
         let parent = Affine2::from_trs(Vec2::new(3.0, 5.0), 35.0, Vec2::new(2.0, 4.0));
         close(projected_local_scale(parent, parent.inverse().unwrap(), 23.0, Vec2::new(-2.0, 3.0),
               GizmoAxes::GLOBAL, Vec2::new(2.0, 2.0)), Vec2::new(-4.0, 6.0));
+    }
+}
+
+#[cfg(test)]
+mod runtime_overlay_tests {
+    use super::*;
+    use crate::{
+        application::{EditorContext, profile::EditorProfile, physics_debug_session::{DebugLine, DebugLineRole, DebugPoint}},
+        extension::registry::Registries,
+        infrastructure::{fs_repos::{FsAssetRepository, FsSceneRepository, ProjectPaths}, host_process::RunDirectory,
+            physics_debug_worker::{DebugWorkerSnapshot, DebugWorkerStatus}},
+        presentation::{physics_debug_session_owner::SharedPhysicsDebugger, physics_debugger::DebugLayer},
+    };
+    use egui::{Event, PointerButton, RawInput};
+    use std::sync::Arc;
+
+    #[test]
+    fn actual_gizmos_pointer_toggle_shares_filters_and_never_edits_scene() {
+        let root = RunDirectory::create().unwrap();
+        let paths = ProjectPaths { root: root.0.clone() };
+        let mut ctx = EditorContext::new(EditorProfile::default(),
+            Box::new(FsSceneRepository { paths: paths.clone() }),
+            Box::new(FsAssetRepository { paths, types: Default::default(), max_entries: 0 }));
+        let reg = Registries::default();
+        let session = SharedPhysicsDebugger::default();
+        session.borrow_mut().test_model_mut().update(Some(DebugWorkerSnapshot {
+            status: DebugWorkerStatus::Connected, sequence: Some(1),
+            lines: Arc::from([DebugLine { role: DebugLineRole::ColliderOutline,
+                from: DebugPoint { x: -5., y: 0. }, to: DebugPoint { x: 5., y: 0. } }]),
+        }));
+        let gui = egui::Context::default();
+        let mut scene = ScenePanel::with_runtime_debugger(Some(session.clone()));
+        let before = (ctx.scene.len(), ctx.history.len());
+        let frame = |scene: &mut ScenePanel, ctx: &mut EditorContext, events: Vec<Event>| {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.,1000.))),
+                events, focused: true, ..Default::default() };
+            let _ = gui.run_ui(input, |ui| scene.ui(ui, &mut PanelEnv { ctx, reg: &reg, focused: true }));
+        };
+        let click = |scene: &mut ScenePanel, ctx: &mut EditorContext, pos: Pos2| {
+            frame(scene, ctx, vec![Event::PointerMoved(pos)]);
+            for pressed in [true,false] {
+                frame(scene, ctx, vec![Event::PointerButton { pos, button: PointerButton::Primary,
+                    pressed, modifiers: Default::default() }]);
+            }
+            frame(scene, ctx, vec![]);
+        };
+        frame(&mut scene, &mut ctx, vec![]);
+        frame(&mut scene, &mut ctx, vec![]);
+        assert!(!scene.runtime_overlay);
+        assert_eq!(scene.runtime_drawn, 0);
+        let menu = scene.runtime_menu_rect.unwrap().center();
+        click(&mut scene, &mut ctx, menu);
+        let toggle = scene.runtime_toggle_rect.expect("Rendered runtime gizmo toggle").center();
+        click(&mut scene, &mut ctx, toggle);
+        assert!(scene.runtime_overlay);
+        assert_eq!(scene.runtime_drawn, 1);
+        session.borrow_mut().test_model_mut().settings_mut().set_visible(DebugLayer::Colliders, false);
+        frame(&mut scene, &mut ctx, vec![]);
+        assert_eq!(scene.runtime_drawn, 0);
+        session.borrow_mut().test_model_mut().settings_mut().set_visible(DebugLayer::Colliders, true);
+        frame(&mut scene, &mut ctx, vec![]);
+        assert_eq!(scene.runtime_drawn, 1);
+        session.borrow_mut().test_model_mut().clear();
+        frame(&mut scene, &mut ctx, vec![]);
+        assert_eq!(scene.runtime_drawn, 0);
+        assert_eq!((ctx.scene.len(), ctx.history.len()), before);
+        assert!(!session.borrow().busy());
     }
 }

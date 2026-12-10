@@ -308,6 +308,11 @@ fn transport_status(error: DebugTransportError, cancelled: bool) -> DebugWorkerS
 }
 
 #[cfg(test)]
+pub(crate) fn single_frame_browser_worker_fixture() -> PhysicsDebugWorker {
+    PhysicsDebugWorker::start_browser(tests::browser_probe_command("first"), tests::browser_assets()).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{io::{Read, Write}, net::{Ipv4Addr, TcpStream}, time::Instant};
@@ -502,14 +507,14 @@ mod tests {
         owner.0.take().unwrap().stop_and_join().expect("Join actual Engine worker");
     }
 
-    fn browser_assets() -> PreviewAssets {
+    pub(super) fn browser_assets() -> PreviewAssets {
         use crate::infrastructure::physics_debug_preview_assets::PreviewAssetKind;
         let mut assets = PreviewAssets::default();
         assets.insert("/", PreviewAssetKind::Html, b"<html>worker fixture</html>".to_vec()).unwrap();
         assets
     }
 
-    fn browser_probe_command(mode: &str) -> Command {
+    pub(super) fn browser_probe_command(mode: &str) -> Command {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.args(["--exact", "infrastructure::physics_debug_worker::tests::browser_worker_child_probe", "--ignored"])
             .env("COCOS_BROWSER_WORKER_PROBE", mode);
