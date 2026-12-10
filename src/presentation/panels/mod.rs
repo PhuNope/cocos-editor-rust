@@ -16,3 +16,5 @@ mod physics_gizmos;
 mod physics_edit;
 pub mod physics_matrix;
 pub mod physics_group_names;
+
+pub mod physics_debugger;

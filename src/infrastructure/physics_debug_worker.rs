@@ -16,6 +16,7 @@ use super::{
     physics_debug_http::BrowserDebugStatus,
     physics_debug_http_server::{BrowserDebugPoll, BrowserDebugServerError},
     physics_debug_preview_assets::{PreviewAssetError, PreviewAssets},
+    physics_debug_preview_launch::{PreviewLaunchError, TrustedCompiledPreview},
     physics_debug_transport::DebugTransportError,
 };
 
@@ -25,6 +26,7 @@ pub enum DebugWorkerFailure {
     Transport(DebugTransportError),
     MissingListener,
     BrowserAssets(PreviewAssetError),
+    PreviewLaunch(PreviewLaunchError),
     BrowserLaunch(BrowserDebugLaunchError),
     BrowserServer(BrowserDebugServerError),
     BrowserStop(BrowserDebugStopError),
@@ -119,15 +121,21 @@ impl PhysicsDebugWorker {
         Self::start_compiled(command, output, true)
     }
 
-    fn start_compiled(command: Command, output: PathBuf, managed: bool) -> std::io::Result<Self> {
+    /// Explicit trusted compiled preview; all filesystem checks, command
+    /// construction, asset loading and child launch happen off-thread.
+    pub fn start_trusted_preview(request: TrustedCompiledPreview) -> std::io::Result<Self> {
         Self::spawn(move |mailbox| {
             if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
-            match PreviewAssets::from_compiled_preview(&output) {
-                Ok(assets) => run_browser(command, assets, managed, mailbox),
+            match request.into_command() {
+                Ok((command, output)) => run_compiled(command, output, true, mailbox),
                 Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
-                Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserAssets(error)),
+                Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::PreviewLaunch(error)),
             }
         })
+    }
+
+    fn start_compiled(command: Command, output: PathBuf, managed: bool) -> std::io::Result<Self> {
+        Self::spawn(move |mailbox| run_compiled(command, output, managed, mailbox))
     }
 
     fn spawn(run: impl FnOnce(&Mailbox) -> DebugWorkerStatus + Send + 'static)
@@ -182,6 +190,15 @@ impl PhysicsDebugWorker {
 
 impl Drop for PhysicsDebugWorker {
     fn drop(&mut self) { self.request_stop(); }
+}
+
+fn run_compiled(command: Command, output: PathBuf, managed: bool, mailbox: &Mailbox) -> DebugWorkerStatus {
+    if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+    match PreviewAssets::from_compiled_preview(&output) {
+        Ok(assets) => run_browser(command, assets, managed, mailbox),
+        Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
+        Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserAssets(error)),
+    }
 }
 
 fn run(mut command: Command, mailbox: &Mailbox) -> DebugWorkerStatus {
@@ -305,6 +322,11 @@ fn transport_status(error: DebugTransportError, cancelled: bool) -> DebugWorkerS
     } else {
         DebugWorkerStatus::Failed(DebugWorkerFailure::Transport(error))
     }
+}
+
+#[cfg(test)]
+pub(crate) fn single_frame_browser_worker_fixture() -> PhysicsDebugWorker {
+    PhysicsDebugWorker::start_browser(tests::browser_probe_command("first"), tests::browser_assets()).unwrap()
 }
 
 #[cfg(test)]
@@ -502,14 +524,14 @@ mod tests {
         owner.0.take().unwrap().stop_and_join().expect("Join actual Engine worker");
     }
 
-    fn browser_assets() -> PreviewAssets {
+    pub(super) fn browser_assets() -> PreviewAssets {
         use crate::infrastructure::physics_debug_preview_assets::PreviewAssetKind;
         let mut assets = PreviewAssets::default();
         assets.insert("/", PreviewAssetKind::Html, b"<html>worker fixture</html>".to_vec()).unwrap();
         assets
     }
 
-    fn browser_probe_command(mode: &str) -> Command {
+    pub(super) fn browser_probe_command(mode: &str) -> Command {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.args(["--exact", "infrastructure::physics_debug_worker::tests::browser_worker_child_probe", "--ignored"])
             .env("COCOS_BROWSER_WORKER_PROBE", mode);
@@ -748,6 +770,22 @@ mod tests {
         if let Some(snapshot) = retained {
             assert_eq!(snapshot.lines.len(), 22);
         }
+    }
+
+    #[test]
+    fn trusted_preview_reports_missing_path_on_worker_and_clears_geometry() {
+        use crate::infrastructure::physics_debug_preview_launch::{PreviewBrowserMode, PreviewLaunchPath};
+        let directory = crate::infrastructure::host_process::RunDirectory::create().unwrap();
+        let root = directory.0.canonicalize().unwrap();
+        let request = TrustedCompiledPreview::new(root.join("missing-node"), root.clone(), root.clone(), root,
+            PreviewBrowserMode::Headless).unwrap();
+        let worker = PhysicsDebugWorker::start_trusted_preview(request).unwrap();
+        let terminal = wait_for(&worker, |s| s.status.terminal());
+        assert_eq!(terminal.status, DebugWorkerStatus::Failed(DebugWorkerFailure::PreviewLaunch(
+            PreviewLaunchError::Io(PreviewLaunchPath::Node, std::io::ErrorKind::NotFound))));
+        assert!(terminal.lines.is_empty());
+        assert_eq!(terminal.sequence, None);
+        worker.stop_and_join().unwrap();
     }
 
     #[test]

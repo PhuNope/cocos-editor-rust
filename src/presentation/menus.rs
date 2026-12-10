@@ -53,6 +53,9 @@ impl<'a> MenuTree<'a> {
             if !it.owner.is_empty() && it.owner != "builtin" {
                 r = r.on_hover_text(format!("from extension '{}'", it.owner));
             }
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| data.insert_temp(
+                egui::Id::unique(("test-menu-item", it.path.as_str(), it.label.as_str())), r.rect));
             if r.clicked() {
                 ctx.post(&it.message, it.args.clone());
                 ui.close();
@@ -86,7 +89,7 @@ pub fn menu_bar(ui: &mut Ui, ctx: &mut EditorContext, reg: &Registries) {
     names.sort_by_key(|n| TOP_ORDER.iter().position(|t| t == n).unwrap_or(TOP_ORDER.len()));
     egui::MenuBar::new().ui(ui, |ui| {
         for n in names {
-            ui.menu_button(&n, |ui| {
+            let _response = ui.menu_button(&n, |ui| {
                 ui.set_min_width(200.0);
                 if n == "Node" {
                     ui.menu_button("Create", |ui| create_node_menu(ui, ctx));
@@ -94,6 +97,8 @@ pub fn menu_bar(ui: &mut Ui, ctx: &mut EditorContext, reg: &Registries) {
                 }
                 tops[&n].show(ui, ctx, reg);
             });
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(("test-menu-top", n.as_str())), _response.response.rect));
         }
     });
 }

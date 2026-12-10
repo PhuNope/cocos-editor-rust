@@ -12,8 +12,9 @@ use crate::extension::data_driven::DataExtension;
 use crate::extension::registry::{EditorExtension, Registries, activate_all};
 use crate::infrastructure::fs_repos::{FsAssetRepository, FsSceneRepository, FsSettingsStore, ProjectPaths};
 use crate::infrastructure::loader;
-use crate::presentation::core_extension::CoreExtension;
+use crate::presentation::core_extension::CoreExtensionWithDebugger;
 use crate::presentation::workbench::Workbench;
+use crate::presentation::physics_debug_session_owner::{PhysicsDebuggerExtension, SharedPhysicsDebugger};
 use crate::presentation::{menus, shortcuts, theme};
 
 pub struct ScreenshotJob {
@@ -37,8 +38,9 @@ pub struct EditorApp {
     project_root: PathBuf,
     /// Script editors version last registered.
     script_editors_applied: u64,
-    /// Defer a normal window close until an active build releases its staging/locks.
-    closing_after_build: bool,
+    /// Defer normal close until build and debug worker cleanup finish.
+    closing_after_cleanup: bool,
+    physics_debugger: SharedPhysicsDebugger,
 }
 
 impl EditorApp {
@@ -76,7 +78,9 @@ impl EditorApp {
         let mut reg = Registries::default();
         let mut router = MessageRouter::default();
         register_builtin(&mut router);
-        let mut exts: Vec<Box<dyn EditorExtension>> = vec![Box::new(CoreExtension)];
+        let physics_debugger = SharedPhysicsDebugger::default();
+        let mut exts: Vec<Box<dyn EditorExtension>> = vec![Box::new(CoreExtensionWithDebugger(physics_debugger.clone())),
+            Box::new(PhysicsDebuggerExtension { session: physics_debugger.clone() })];
         exts.extend(manifests.into_iter().map(|m| Box::new(DataExtension { loaded: m }) as Box<dyn EditorExtension>));
         activate_all(&exts, &mut reg, &mut router, &mut ctx);
         // Saved preferences, project settings and shortcut overrides apply over the defaults.
@@ -114,7 +118,7 @@ impl EditorApp {
             workbench.restore(&saved);
         }
         let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
-        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_build: false }
+        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, physics_debugger }
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -263,22 +267,27 @@ impl EditorApp {
 impl eframe::App for EditorApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if ctx.input(|input| input.viewport().close_requested()) && self.ctx.build_busy() {
+        if ctx.input(|input| input.viewport().close_requested())
+            && (self.ctx.build_busy() || self.physics_debugger.borrow().busy())
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.closing_after_build = true;
+            self.closing_after_cleanup = true;
             self.ctx.request_build_shutdown();
+            self.physics_debugger.borrow_mut().request_stop();
         }
-        if self.closing_after_build {
+        if self.closing_after_cleanup {
             // Do not pump new commands or open new browser previews during shutdown.
             ui.vertical_centered(|ui| {
                 ui.add(egui::Spinner::new());
-                ui.label("Closing after build cleanup...");
+                ui.label("Closing after build/debug cleanup...");
                 if let Some(stage) = self.ctx.build_stage() { ui.label(stage.label()); }
             });
-            if self.ctx.poll_build() {
+            let building = self.ctx.poll_build();
+            let debugging = self.physics_debugger.borrow_mut().poll();
+            if building || debugging {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             } else {
-                self.closing_after_build = false;
+                self.closing_after_cleanup = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             return;
@@ -293,10 +302,37 @@ impl EditorApp {
         &self.ctx
     }
 
+    /// Explicit composition-root seam for a trusted runtime owner. No
+    /// launch from menus, persisted settings, screenshots or messages.
+    /// Reject while closing, screenshotting, or an old worker is owned.
+    pub fn attach_physics_debug_worker(&mut self, worker: crate::infrastructure::physics_debug_worker::PhysicsDebugWorker)
+        -> Result<(), crate::infrastructure::physics_debug_worker::PhysicsDebugWorker>
+    {
+        if self.closing_after_cleanup || self.screenshot.is_some() { return Err(worker); }
+        self.physics_debugger.borrow_mut().attach(worker)
+    }
+
+    /// Trusted caller supplies a completed stable compiled preview and
+    /// explicit executables. No menu/message/CLI auto-launch yet.
+    pub fn start_trusted_physics_preview(&mut self,
+        request: crate::infrastructure::physics_debug_preview_launch::TrustedCompiledPreview)
+        -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError>
+    {
+        use crate::presentation::physics_debug_session_owner::PreviewStartError;
+        if self.closing_after_cleanup { return Err(PreviewStartError::Closing); }
+        if self.screenshot.is_some() { return Err(PreviewStartError::Screenshot); }
+        if self.ctx.build_busy() { return Err(PreviewStartError::BuildActive); }
+        if self.ctx.playing { return Err(PreviewStartError::PlayActive); }
+        self.physics_debugger.borrow_mut().start_trusted_preview(request)
+    }
+
     /// One frame of the whole editor (eframe calls it; UI tests drive it without a window).
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();
         self.drive_screenshot(&ectx);
+        if self.physics_debugger.borrow_mut().poll() {
+            ectx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         let dirty = if self.ctx.history.is_dirty() { " *" } else { "" };
         ectx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{}{dirty}", self.title)));
 
@@ -485,5 +521,82 @@ impl eframe::App for GateApp {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod physics_debugger_ui_tests {
+    use super::*;
+    use crate::presentation::physics_debug_session_owner::PANEL_ID;
+    use egui::{Event, Id, PointerButton, Pos2, RawInput, Rect, vec2};
+    use std::{fs, sync::atomic::{AtomicU64, Ordering}};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Root(PathBuf);
+    impl Drop for Root {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    fn frame(gui: &egui::Context, app: &mut EditorApp, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.))),
+            events, focused: true, ..Default::default()
+        };
+        let mut output = gui.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+    }
+
+    fn click(gui: &egui::Context, app: &mut EditorApp, id: Id) {
+        frame(gui, app, vec![]);
+        frame(gui, app, vec![]);
+        let rect = gui.data(|data| data.get_temp::<Rect>(id)).expect("Rendered menu control");
+        let pos = rect.center();
+        frame(gui, app, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(gui, app, vec![Event::PointerButton { pos, button: PointerButton::Primary,
+                pressed, modifiers: Default::default() }]);
+        }
+        frame(gui, app, vec![]);
+    }
+
+    #[test]
+    fn actual_window_menu_opens_debugger_and_message_close_reopen_preserves_idle_owner() {
+        let root = Root(std::env::temp_dir().join(format!("cocos-debugger-ui-{}-{}",
+            std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
+        fs::create_dir(&root.0).unwrap();
+        fs::create_dir(root.0.join("assets")).unwrap();
+        let gui = egui::Context::default();
+        // Existing screenshot test mode suppresses IDE writes/layout saves.
+        // No actual screenshot is requested within this short test.
+        let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
+            LaunchOptions { project: Some(root.0.clone()), engine: None });
+        frame(&gui, &mut app, vec![]);
+        assert!(!app.workbench.is_open(PANEL_ID));
+        assert!(app.reg.panel(PANEL_ID).is_some());
+        let before = app.ctx.history.len();
+        click(&gui, &mut app, Id::unique(("test-menu-top", "Window")));
+        click(&gui, &mut app, Id::unique(("test-menu-item", "Window", "Physics Debugger")));
+        assert!(app.workbench.is_open(PANEL_ID));
+        assert!(!app.workbench.layout.contains_panel(PANEL_ID), "Initially floating");
+        assert!(!app.physics_debugger.borrow().busy());
+        // Reopen via the actual registered message (not a direct handler).
+        app.ctx.post("open-panel", serde_json::json!({"panel": PANEL_ID}));
+        frame(&gui, &mut app, vec![]);
+        assert!(app.workbench.is_open(PANEL_ID));
+        assert!(!app.workbench.layout.contains_panel(PANEL_ID), "No duplicate docked panel");
+        app.ctx.post("close-panel", serde_json::json!({"panel": PANEL_ID}));
+        frame(&gui, &mut app, vec![]);
+        assert!(!app.workbench.is_open(PANEL_ID));
+        app.ctx.post("open-panel", serde_json::json!({"panel": PANEL_ID}));
+        frame(&gui, &mut app, vec![]);
+        assert!(app.workbench.is_open(PANEL_ID));
+        assert!(!app.physics_debugger.borrow().busy());
+        let path = root.0.canonicalize().unwrap();
+        let request = crate::infrastructure::physics_debug_preview_launch::TrustedCompiledPreview::new(
+            path.clone(), path.clone(), path.clone(), path,
+            crate::infrastructure::physics_debug_preview_launch::PreviewBrowserMode::Headless).unwrap();
+        assert_eq!(app.start_trusted_physics_preview(request), Err(crate::presentation::physics_debug_session_owner::PreviewStartError::Screenshot));
+        assert!(!app.physics_debugger.borrow().busy());
+        assert_eq!(app.ctx.history.len(), before);
     }
 }

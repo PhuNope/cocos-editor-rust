@@ -146,7 +146,7 @@ jobs:
       - name: Install X11 and OpenGL headers
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libgl1-mesa-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libgl1-mesa-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev dbus-daemon
       - name: Install and record Rust
         run: |
           rustup toolchain install 1.100.1 --profile minimal
@@ -187,14 +187,17 @@ jobs:
           export COCOS_PHYSICS_DEBUG_ENGINE_ROOT="$GITHUB_WORKSPACE/.physics-debug-engine"
           export COCOS_TEST_CHROME="$(command -v google-chrome)"
           test -x "$COCOS_TEST_CHROME"
-          # Run both gates even if the credential-free asset smoke test fails.
-          # Preserve both exit statuses; neither is optional.
+          "$COCOS_TEST_CHROME" --version
+          command -v dbus-run-session
+          # Isolate the D-Bus session per gate. Previous headless startup
+          # emitted malformed D-Bus address diagnostics; causality unproven.
+          # Keep all three gates mandatory, with no retry/deadline change.
           asset_status=0
-          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_chromium_preview_assets -- --ignored --exact || asset_status=$?
+          dbus-run-session -- cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_chromium_preview_assets -- --ignored --exact || asset_status=$?
           roundtrip_status=0
-          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_engine_chromium_roundtrip -- --ignored --exact || roundtrip_status=$?
+          dbus-run-session -- cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_engine_chromium_roundtrip -- --ignored --exact || roundtrip_status=$?
           worker_status=0
-          cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_worker::tests::actual_browser_worker_managed_roundtrip -- --ignored --exact || worker_status=$?
+          dbus-run-session -- cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_worker::tests::actual_browser_worker_managed_roundtrip -- --ignored --exact || worker_status=$?
           test "$asset_status" -eq 0 && test "$roundtrip_status" -eq 0 && test "$worker_status" -eq 0
       - name: Install Vulkan shader host tools
         run: |

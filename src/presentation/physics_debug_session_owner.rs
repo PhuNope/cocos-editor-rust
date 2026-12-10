@@ -1,0 +1,214 @@
+//! App-owned debug session and registered presentation panel.
+//! A trusted caller may attach an already-started worker explicitly.
+//! The menu never launches a process or accepts a command/path.
+use std::{cell::RefCell, rc::Rc};
+use egui::Ui;
+use crate::{
+    extension::{
+        api::{Panel, PanelEnv},
+        model::{DockHint, MenuItem},
+        registry::{EditorExtension, ExtensionHost, ExtensionInfo},
+    },
+    infrastructure::{physics_debug_worker::PhysicsDebugWorker, physics_debug_preview_launch::TrustedCompiledPreview},
+    presentation::{
+        panels::physics_debugger::PhysicsDebuggerWindow,
+        physics_debugger::PhysicsDebuggerViewModel,
+    },
+};
+
+pub const PANEL_ID: &str = "physics-debugger";
+pub type SharedPhysicsDebugger = Rc<RefCell<PhysicsDebugSessionOwner>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewStartError { Busy, Closing, Screenshot, BuildActive, PlayActive, WorkerSpawn(std::io::ErrorKind) }
+
+#[derive(Default)]
+pub struct PhysicsDebugSessionOwner {
+    worker: Option<PhysicsDebugWorker>,
+    model: PhysicsDebuggerViewModel,
+    stopping: bool,
+}
+
+impl PhysicsDebugSessionOwner {
+    /// Never replace a worker that is still owned, including during stop.
+    /// Return the incoming worker to its caller on rejection.
+    pub fn attach(&mut self, worker: PhysicsDebugWorker) -> Result<(), PhysicsDebugWorker> {
+        if self.worker.is_some() { return Err(worker); }
+        self.model.clear();
+        self.stopping = false;
+        self.worker = Some(worker);
+        Ok(())
+    }
+
+    /// Check ownership before creating the thread or touching the filesystem.
+    pub fn start_trusted_preview(&mut self, request: TrustedCompiledPreview) -> Result<(), PreviewStartError> {
+        if self.busy() { return Err(PreviewStartError::Busy); }
+        let worker = PhysicsDebugWorker::start_trusted_preview(request)
+            .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
+        self.model.clear();
+        self.stopping = false;
+        self.worker = Some(worker);
+        Ok(())
+    }
+
+    pub fn busy(&self) -> bool { self.worker.is_some() }
+    pub fn model(&self) -> &PhysicsDebuggerViewModel { &self.model }
+    pub fn stopping(&self) -> bool { self.stopping }
+
+    #[cfg(test)]
+    pub(crate) fn test_model_mut(&mut self) -> &mut PhysicsDebuggerViewModel { &mut self.model }
+
+    pub fn request_stop(&mut self) {
+        if let Some(worker) = &self.worker {
+            worker.request_stop();
+            self.stopping = true;
+            self.model.clear();
+        }
+    }
+
+    /// UI tick, even when the panel is closed. Join only when already
+    /// finished. A terminal snapshot remains available after the join.
+    pub fn poll(&mut self) -> bool {
+        let Some(worker) = &self.worker else { return false; };
+        if !self.stopping { self.model.update(worker.try_snapshot()); }
+        if worker.is_finished() {
+            // A finished thread cannot be writing to the mailbox anymore.
+            self.model.update(worker.try_snapshot());
+            let worker = self.worker.take().expect("Owned finished worker");
+            let _ = worker.stop_and_join();
+            self.stopping = false;
+        }
+        self.busy()
+    }
+}
+
+pub struct PhysicsDebuggerExtension {
+    pub session: SharedPhysicsDebugger,
+}
+
+impl EditorExtension for PhysicsDebuggerExtension {
+    fn info(&self) -> ExtensionInfo {
+        ExtensionInfo {
+            name: "physics-debugger".into(),
+            title: "Physics Debugger".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            author: "built-in".into(),
+            description: "Read-only runtime physics debug view".into(),
+            origin: "compiled in".into(),
+            builtin: true,
+            ..Default::default()
+        }
+    }
+
+    fn activate(&self, host: &mut ExtensionHost) {
+        let session = self.session.clone();
+        host.register_panel(PANEL_ID, "Physics Debugger", DockHint::Float,
+            Rc::new(move || Box::new(PhysicsDebuggerPanel {
+                session: session.clone(), window: PhysicsDebuggerWindow::default(),
+            })));
+        host.add_menu(MenuItem {
+            path: "Window".into(), label: "Physics Debugger".into(),
+            message: "open-panel".into(), args: serde_json::json!({"panel": PANEL_ID}),
+            order: 85, separator: false, owner: String::new(),
+        });
+    }
+}
+
+struct PhysicsDebuggerPanel {
+    session: SharedPhysicsDebugger,
+    window: PhysicsDebuggerWindow,
+}
+
+impl Panel for PhysicsDebuggerPanel {
+    fn ui(&mut self, ui: &mut Ui, _env: &mut PanelEnv) {
+        let mut session = self.session.borrow_mut();
+        ui.label("Read-only runtime geometry. Opening or closing this panel does not start or stop a runtime.");
+        if session.busy() {
+            if ui.add_enabled(!session.stopping(), egui::Button::new("Stop debug session")).clicked() { session.request_stop(); }
+            if session.stopping() { ui.weak("Stopping runtime..."); }
+        } else {
+            ui.weak("No active debug worker. Production Play Mode is not connected yet.");
+        }
+        self.window.ui(ui, &mut session.model);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::physics_debug_worker::DebugWorkerStatus;
+    use std::{process::Command, thread, time::{Duration, Instant}};
+
+    #[test]
+    fn trusted_preview_rejects_busy_owner_before_starting_another_worker() {
+        use crate::infrastructure::physics_debug_preview_launch::PreviewBrowserMode;
+        let mut owner = PhysicsDebugSessionOwner::default();
+        assert!(owner.attach(PhysicsDebugWorker::start(Command::new("")).unwrap()).is_ok());
+        let path = std::env::temp_dir().canonicalize().unwrap();
+        let request = TrustedCompiledPreview::new(path.clone(), path.clone(), path.clone(), path,
+            PreviewBrowserMode::Headless).unwrap();
+        assert_eq!(owner.start_trusted_preview(request), Err(PreviewStartError::Busy));
+        let worker = owner.worker.take().unwrap();
+        worker.stop_and_join().unwrap();
+    }
+
+    #[test]
+    fn unattached_owner_is_idle_and_stop_is_noop() {
+        let mut owner = PhysicsDebugSessionOwner::default();
+        assert!(!owner.busy());
+        owner.request_stop();
+        assert!(!owner.poll());
+        assert_eq!(owner.model.status(), None);
+    }
+
+    #[test]
+    fn stop_clears_connected_geometry_immediately_and_never_republishes_it() {
+        let mut owner = PhysicsDebugSessionOwner::default();
+        let worker = crate::infrastructure::physics_debug_worker::single_frame_browser_worker_fixture();
+        assert!(owner.attach(worker).is_ok());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            assert!(owner.poll(), "Worker ended before connected geometry");
+            if owner.model().sequence() == Some(1) { break; }
+            assert!(Instant::now() < deadline, "Waiting for real HTTP fixture");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(owner.model().visible_count(), 3);
+        owner.request_stop();
+        assert!(owner.stopping());
+        assert_eq!(owner.model().visible_count(), 0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let busy = owner.poll();
+            assert_eq!(owner.model().visible_count(), 0);
+            assert_eq!(owner.model().sequence(), None);
+            if !busy { break; }
+            assert!(owner.stopping() && Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!owner.stopping());
+        assert_eq!(owner.model().status(), Some(&DebugWorkerStatus::Stopped));
+    }
+
+    #[test]
+    fn owner_rejects_replacement_until_finished_and_retains_terminal_snapshot() {
+        let mut owner = PhysicsDebugSessionOwner::default();
+        let worker = PhysicsDebugWorker::start(Command::new("")).unwrap();
+        assert!(owner.attach(worker).is_ok());
+        let other = PhysicsDebugWorker::start(Command::new("")).unwrap();
+        let rejected = match owner.attach(other) {
+            Ok(()) => panic!("Replaced an owned worker"),
+            Err(worker) => worker,
+        };
+        rejected.stop_and_join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while owner.poll() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(owner.model.status(), Some(DebugWorkerStatus::Failed(_))));
+        assert_eq!(owner.model.visible_count(), 0);
+        assert!(!owner.poll());
+        assert!(matches!(owner.model.status(), Some(DebugWorkerStatus::Failed(_))));
+    }
+}

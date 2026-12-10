@@ -47,3 +47,26 @@ The pinned Engine CLI now accepts the optional final absolute `stop` path. See `
 
 ## Managed compiled worker acceptance (2026-12-10)
 `actual_compiled_browser_worker_managed_roundtrip` uses the trusted Engine compiled inventory and actual Engine host CLI, with the same stop contract as the source-staged worker gate. Mandatory final connected sequence 3 empty frame, then successful managed stop and join. Earlier samples may be skipped by a latest-only observer; direct receiver qualification still checks every frame and real solver movement. Engine CI invokes this separately after the direct receiver gate. Acceptance pending CI.
+
+## Shared presentation projection (2026-12-10)
+`PhysicsDebuggerViewModel` consumes trusted worker snapshots, exposes five display layers and filtered borrowed lines, counts and visible game-unit bounds. Only Connected with a sequence renders; empty Connected remains distinct from no snapshot or terminal state. On unavailable snapshot, stop or switch, clear projection and retain preferences. No UI/process integration or physics backend dependency. Branch acceptance pending.
+
+## Debugger viewport (2026-12-10)
+The presentation branch adds a reusable egui window and independent f64 camera with cursor-anchored pan/zoom, fit, reset and segment clipping before f32 rendering. It consumes only ViewModel geometry, does not own worker or start a session. Not registered in the app yet. Branch/compiled worker gate acceptance pending.
+
+## Editor composition root (2026-12-10)
+Physics Debugger registers through the panel/menu extension API. App owns one worker and latest model, polls even while the panel is hidden, joins only after completion, and defers normal close during cleanup. Opening the panel never launches runtime; explicit trusted attachment accepts a pre-started worker, Stop requests cancellation. No production Play Mode wiring. Branch CI pending.
+
+## Headless UI acceptance (2026-12-10)
+Actual egui pointer events exercise layer controls and camera buttons, and the registered Window menu opens the debugger; routed open/close/reopen checks idle ownership and no duplicate dock. This does not qualify a real OS window or attached runtime UI stop. Credential-free asset probe records bounded stderr diagnostics on failure only, no gate relaxation. Branch CI pending.
+
+## Scene runtime overlay and asset diagnostic (2026-12-10)
+Opt-in Scene Gizmos runtime overlay borrows the app-owned ViewModel, projects with the existing scene camera and clips before f32 paint, shares debugger layer filters, labels external geometry, and never mutates scene data. Defaults off; runtime scene identity is not established. Stop suppresses old connected frames until terminal join. Independent credential-free asset gate now uses explicit private CDP navigation (no bootstrap), 8s observed readiness plus separate bounded cleanup; original marker and exact HTTP response requirements preserved. Acceptance pending CI.
+
+## Overlay acceptance (2026-12-10)
+Headless egui Gizmos pointer test exercises opt-in Scene overlay, shared layer filtering and clear without scene/history mutation. Separate painter test checks clipping and invalid zoom; session owner regression uses real HTTP subprocess to verify stop clearing. Linux browser gates run with isolated D-Bus sessions as a startup diagnostic/mitigation, no deadline or gate relaxation. Acceptance pending CI.
+
+## Trusted compiled preview launch seam (2026-12-10)
+`TrustedCompiledPreview` accepts only explicit absolute paths and a browser mode. Worker validates file kinds and constructs the fixed Engine host CLI, then loads compiled inventory and uses managed stop. No inherited CI sandbox override or Node preload/module path flags. App rejects launch while closing, screenshotting, building or playing; owner rejects an existing worker. These are admission checks, not cross-system mutual exclusion or provenance verification. No default launch/production Play Mode wiring. Caller owns trust and staging stability; external scene identity unverified. CI pending.
+
+Headless overlay tests intentionally discard `FullOutput.textures_delta` via `clear()` (no GPU renderer in these harnesses). Both earlier CI runs failed on the epaint drop assertion, before overlay acceptance completed. Retain all acceptance checks.

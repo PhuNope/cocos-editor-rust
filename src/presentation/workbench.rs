@@ -86,7 +86,10 @@ impl Workbench {
             match r {
                 UiRequest::OpenPanel(id) => match reg.panel(&id) {
                     Some(p) => {
-                        if self.floating.contains(&id) || self.layout.contains_panel(&id) {
+                        if self.floating.contains(&id) {
+                            // Reopening a floating panel must not create a
+                            // duplicate docked instance of the same panel.
+                        } else if self.layout.contains_panel(&id) {
                             self.layout.open(&id, p.dock);
                         } else if p.dock == DockHint::Float {
                             self.floating.push(id.clone());

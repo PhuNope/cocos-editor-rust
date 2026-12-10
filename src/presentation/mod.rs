@@ -11,3 +11,9 @@ pub mod ping;
 pub mod shortcuts;
 pub mod theme;
 pub mod workbench;
+
+pub mod physics_debugger;
+
+pub mod physics_debug_viewport;
+
+pub mod physics_debug_session_owner;
