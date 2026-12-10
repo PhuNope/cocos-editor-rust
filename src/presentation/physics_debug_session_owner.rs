@@ -20,7 +20,7 @@ pub const PANEL_ID: &str = "physics-debugger";
 pub type SharedPhysicsDebugger = Rc<RefCell<PhysicsDebugSessionOwner>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PreviewStartError { Busy, Closing, Screenshot, BuildActive, PlayActive, WorkerSpawn(std::io::ErrorKind) }
+pub enum PreviewStartError { Busy, Closing, Screenshot, BuildActive, PlayActive, PackageActive, EngineActive, WorkerSpawn(std::io::ErrorKind) }
 
 #[derive(Default)]
 pub struct PhysicsDebugSessionOwner {

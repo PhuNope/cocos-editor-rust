@@ -223,13 +223,7 @@ pub fn register_builtin(r: &mut MessageRouter) {
         if target == "browser" {
             c.preview_in_browser();
         } else {
-            c.playing = !c.playing;
-            if c.playing {
-                c.ui_requests.push(UiRequest::OpenPanel("game".into()));
-                c.console.info("Preview in editor started (Game panel)");
-            } else {
-                c.console.info("Preview in editor stopped");
-            }
+            c.toggle_editor_preview();
         }
     });
     r.on("stop-preview", O, |c, _| c.playing = false);

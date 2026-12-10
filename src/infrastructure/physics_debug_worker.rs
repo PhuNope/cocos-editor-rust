@@ -127,7 +127,14 @@ impl PhysicsDebugWorker {
         Self::spawn(move |mailbox| {
             if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
             match request.into_command() {
-                Ok((command, output)) => run_compiled(command, output, true, mailbox),
+                Ok((command, output)) => {
+                    if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+                    match PreviewAssets::from_receipted_preview(&output) {
+                        Ok(assets) => run_browser(command, assets, true, mailbox),
+                        Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
+                        Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserAssets(error)),
+                    }
+                }
                 Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
                 Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::PreviewLaunch(error)),
             }
@@ -701,7 +708,6 @@ mod tests {
     #[test]
     #[ignore = "requires trusted compiled Engine WASM preview and actual Chromium"]
     fn actual_compiled_browser_worker_managed_roundtrip() {
-        use crate::application::physics_debug_session::DebugLineRole;
         let root = required_browser_path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
         let node = required_browser_path("COCOS_PHYSICS_DEBUG_NODE");
         let chrome = required_browser_path("COCOS_TEST_CHROME");
@@ -709,10 +715,43 @@ mod tests {
         assert!(output.join("inventory.json").is_file());
         assert!(output.join("assets").is_dir());
         let command = managed_engine_command(root, node, chrome);
-        let mut owner = ManagedWorkerGuard(Some(
-            PhysicsDebugWorker::start_managed_compiled_browser(command, output)
-                .expect("Start actual compiled browser worker"),
-        ));
+        let worker = PhysicsDebugWorker::start_managed_compiled_browser(command, output)
+            .expect("Start actual compiled browser worker");
+        assert_compiled_worker_roundtrip(worker);
+    }
+
+    /// Same actual compiled solver bytes, but through the typed launch and
+    /// strict receipt verifier. Engine CI runs this separately; not a mock.
+    #[test]
+    #[ignore = "requires actual Engine receipt, compiled WASM and Chromium"]
+    fn actual_receipted_trusted_preview_worker_roundtrip() {
+        use crate::infrastructure::physics_debug_preview_launch::PreviewBrowserMode;
+        let root = required_browser_path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
+        let node = required_browser_path("COCOS_PHYSICS_DEBUG_NODE");
+        let chrome = required_browser_path("COCOS_TEST_CHROME");
+        let output = required_browser_path("COCOS_COMPILED_DEBUG_PREVIEW");
+        assert!(output.join("receipt.json").is_file());
+        assert!(output.join("inventory.json").is_file());
+        let receipt_contract = std::fs::read_to_string(root.join("docs/contracts/physics-debug-preview-receipt-v1.md")).unwrap();
+        assert_eq!(receipt_contract.replace("\r\n", "\n"),
+            include_str!("../../docs/contracts/physics-debug-preview-receipt-v1.md").replace("\r\n", "\n"),
+            "Cross-repository receipt contract drift");
+        let stop_contract = std::fs::read_to_string(root.join("docs/contracts/physics-debug-host-stop-v1.md")).unwrap();
+        assert_eq!(stop_contract.replace("\r\n", "\n"),
+            include_str!("../../docs/contracts/physics-debug-host-stop-v1.md").replace("\r\n", "\n"),
+            "Cross-repository stop contract drift");
+        let request = TrustedCompiledPreview::new(node, root, chrome, output, PreviewBrowserMode::Headless).unwrap();
+        // CI-only override is explicit and compiled out of production.
+        let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+            request.with_ci_no_sandbox()
+        } else { request };
+        let worker = PhysicsDebugWorker::start_trusted_preview(request).expect("Start actual receipt-qualified worker");
+        assert_compiled_worker_roundtrip(worker);
+    }
+
+    fn assert_compiled_worker_roundtrip(worker: PhysicsDebugWorker) {
+        use crate::application::physics_debug_session::DebugLineRole;
+        let mut owner = ManagedWorkerGuard(Some(worker));
         let worker = owner.0.as_ref().unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut last_sequence = 0u32;

@@ -130,6 +130,8 @@ pub struct EditorContext {
     shader_batch_receipt: Option<String>,
     /// In-editor preview running (Game panel shows the scene as the player sees it).
     pub playing: bool,
+    // App-owned session reservation, including startup and teardown.
+    physics_preview_reserved: bool,
     engine_tools: Option<Box<dyn super::engine::EngineTools>>,
     package_manager: Option<Box<dyn super::packages::PackageManager>>,
     pub package_status: Option<Result<super::packages::PackageStatus,String>>,
@@ -200,6 +202,7 @@ impl EditorContext {
             last_build: None,
             shader_batch_receipt: None,
             playing: false,
+            physics_preview_reserved: false,
             engine_tools: None,
             package_manager: None,
             package_status: None,
@@ -1871,6 +1874,33 @@ impl EditorContext {
 
     // ---- build & preview ------------------------------------------------------------------------
 
+    /// The composition root mirrors ownership, not the transient wire status.
+    pub(crate) fn set_physics_preview_reserved(&mut self, reserved: bool) {
+        self.physics_preview_reserved = reserved;
+    }
+
+    pub fn physics_preview_reserved(&self) -> bool { self.physics_preview_reserved }
+
+    fn allow_runtime_operation(&mut self) -> bool {
+        if self.physics_preview_reserved {
+            self.console.warn("Stop the physics debug session and wait for cleanup first");
+            false
+        } else { true }
+    }
+
+    /// Preserve the existing Game panel preview toggle, but do not start
+    /// it while a managed debug session owns the runtime slot.
+    pub fn toggle_editor_preview(&mut self) {
+        if !self.playing && !self.allow_runtime_operation() { return; }
+        self.playing = !self.playing;
+        if self.playing {
+            self.ui_requests.push(UiRequest::OpenPanel("game".into()));
+            self.console.info("Preview in editor started (Game panel)");
+        } else {
+            self.console.info("Preview in editor stopped");
+        }
+    }
+
     pub fn set_builder(
         &mut self,
         b: Box<dyn super::build::Builder>,
@@ -1911,6 +1941,7 @@ impl EditorContext {
         &mut self,
         opts: &super::build::BuildOptions,
     ) -> Option<super::build::BuildReport> {
+        if !self.allow_runtime_operation() { return None; }
         if self.build_busy() || self.packages_busy() {
             let error = "Wait for the active build or package operation to finish".to_owned();
             self.console.error(error.clone());
@@ -2042,6 +2073,7 @@ impl EditorContext {
     }
 
     pub fn start_shader_delivery_action(&mut self, action:super::shader_delivery::ShaderDeliveryAction) {
+        if !self.allow_runtime_operation() { return; }
         if self.build_busy() || self.packages_busy() {
             self.console.warn("Wait for the active build or package operation to finish");
             return;
@@ -2065,6 +2097,7 @@ impl EditorContext {
     }
 
     fn start_build_with_receipt(&mut self, opts: super::build::BuildOptions, open_browser: bool, receipt:Option<String>) {
+        if !self.allow_runtime_operation() { return; }
         if self.build_busy() || self.packages_busy() {
             self.console.warn("Wait for the active build or package operation to finish");
             return;
@@ -2134,6 +2167,7 @@ impl EditorContext {
     }
     pub fn packages_busy(&self)->bool { self.package_job.is_some() }
     pub fn start_package_action(&mut self, action:super::packages::PackageAction){
+        if !self.allow_runtime_operation() { return; }
         if self.packages_busy() || self.build_busy(){return;}
         let Some(manager)=&self.package_manager else {return};
         match manager.start(action){
@@ -2162,6 +2196,7 @@ impl EditorContext {
     /// Put the engine features into a custom engine (and its 'cc' exports) when they're missing
     /// or older than the editor's.
     pub fn sync_engine_features(&mut self) {
+        if !self.allow_runtime_operation() { return; }
         let (super::engine::EngineKind::Custom, Some(p)) =
             (self.engine_info.kind, self.engine_info.path.clone())
         else {
@@ -2264,6 +2299,7 @@ impl EditorContext {
 
     /// Developer > Compile Engine.
     pub fn compile_engine(&mut self) {
+        if !self.allow_runtime_operation() { return; }
         if self.engine_job.is_some() {
             self.console.warn("An engine job is already running");
             return;
@@ -2288,6 +2324,7 @@ impl EditorContext {
 
     /// Developer > Set Up Custom Engine: copy the engine into its own folder beside the editor.
     pub fn setup_custom_engine(&mut self) {
+        if !self.allow_runtime_operation() { return; }
         if self.engine_job.is_some() {
             return;
         }
