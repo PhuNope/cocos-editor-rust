@@ -43,3 +43,5 @@ pub mod shader_transfer;
 pub mod physics_inspection;
 
 pub mod physics_debug_session;
+
+pub mod runtime_scene_identity;

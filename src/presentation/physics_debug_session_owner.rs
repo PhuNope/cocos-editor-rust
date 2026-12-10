@@ -9,6 +9,7 @@ use crate::{
         model::{DockHint, MenuItem},
         registry::{EditorExtension, ExtensionHost, ExtensionInfo},
     },
+    application::{EditorContext, runtime_scene_identity::{RuntimeSceneAssociation, SceneOverlayAccess}},
     infrastructure::{physics_debug_worker::PhysicsDebugWorker, physics_debug_preview_launch::TrustedCompiledPreview},
     presentation::{
         panels::physics_debugger::PhysicsDebuggerWindow,
@@ -27,6 +28,7 @@ pub struct PhysicsDebugSessionOwner {
     worker: Option<PhysicsDebugWorker>,
     model: PhysicsDebuggerViewModel,
     stopping: bool,
+    association: RuntimeSceneAssociation,
 }
 
 impl PhysicsDebugSessionOwner {
@@ -36,6 +38,7 @@ impl PhysicsDebugSessionOwner {
         if self.worker.is_some() { return Err(worker); }
         self.model.clear();
         self.stopping = false;
+        self.association = RuntimeSceneAssociation::External;
         self.worker = Some(worker);
         Ok(())
     }
@@ -47,6 +50,7 @@ impl PhysicsDebugSessionOwner {
             .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
         self.model.clear();
         self.stopping = false;
+        self.association = RuntimeSceneAssociation::CompiledFixture;
         self.worker = Some(worker);
         Ok(())
     }
@@ -54,6 +58,17 @@ impl PhysicsDebugSessionOwner {
     pub fn busy(&self) -> bool { self.worker.is_some() }
     pub fn model(&self) -> &PhysicsDebuggerViewModel { &self.model }
     pub fn stopping(&self) -> bool { self.stopping }
+
+    pub fn scene_access(&self, ctx: &EditorContext) -> SceneOverlayAccess {
+        self.association.access(&ctx.profile.project.name, ctx.scene_url.as_deref(),
+            (ctx.profile.project.design_width, ctx.profile.project.design_height),
+            &ctx.scene, ctx.prefab_edit_url().is_some())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_association(&mut self, association: RuntimeSceneAssociation) {
+        self.association = association;
+    }
 
     #[cfg(test)]
     pub(crate) fn test_model_mut(&mut self) -> &mut PhysicsDebuggerViewModel { &mut self.model }
@@ -123,6 +138,7 @@ impl Panel for PhysicsDebuggerPanel {
     fn ui(&mut self, ui: &mut Ui, _env: &mut PanelEnv) {
         let mut session = self.session.borrow_mut();
         ui.label("Read-only runtime geometry. Opening or closing this panel does not start or stop a runtime.");
+        ui.weak(session.association.label());
         if session.busy() {
             if ui.add_enabled(!session.stopping(), egui::Button::new("Stop debug session")).clicked() { session.request_stop(); }
             if session.stopping() { ui.weak("Stopping runtime..."); }

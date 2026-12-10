@@ -262,9 +262,15 @@ impl Panel for ScenePanel {
         if self.runtime_overlay {
             if let Some(session) = &self.runtime_debugger {
                 let session = session.borrow();
-                let model = session.model();
-                let _drawn = super::physics_debugger::draw_scene_runtime_overlay(&painter, rect,
-                    model, view.center + view.pan, f64::from(view.zoom));
+                let access = session.scene_access(env.ctx);
+                let _drawn = if access.permits_geometry() {
+                    super::physics_debugger::draw_scene_runtime_overlay(&painter, rect,
+                        session.model(), view.center + view.pan, f64::from(view.zoom))
+                } else {
+                    painter.text(rect.left_top() + egui::vec2(8., 8.), egui::Align2::LEFT_TOP,
+                        access.label(), egui::FontId::proportional(11.), egui::Color32::from_rgb(240, 190, 80));
+                    0
+                };
                 #[cfg(test)]
                 { self.runtime_drawn = _drawn; }
             }
@@ -346,7 +352,7 @@ impl ScenePanel {
             let _gizmos = ui.menu_button("Gizmos", |ui| {
                 if self.runtime_debugger.is_some() {
                     let _toggle = ui.checkbox(&mut self.runtime_overlay, "Runtime physics overlay")
-                        .on_hover_text("External runtime geometry in game units; not proof it matches this authored scene. Shares Debugger layer filters.");
+                        .on_hover_text("Only associated matching authored snapshots render here. External runtimes and compiled fixtures remain in Physics Debugger. Shares layer filters.");
                     #[cfg(test)]
                     { self.runtime_toggle_rect = Some(_toggle.rect); }
                     ui.separator();
@@ -1211,7 +1217,8 @@ mod transform_space_tests {
 mod runtime_overlay_tests {
     use super::*;
     use crate::{
-        application::{EditorContext, profile::EditorProfile, physics_debug_session::{DebugLine, DebugLineRole, DebugPoint}},
+        application::{EditorContext, profile::EditorProfile, physics_debug_session::{DebugLine, DebugLineRole, DebugPoint},
+            runtime_scene_identity::{AuthoredSceneIdentity, RuntimeSceneAssociation}},
         extension::registry::Registries,
         infrastructure::{fs_repos::{FsAssetRepository, FsSceneRepository, ProjectPaths},
             physics_debug_worker::{DebugWorkerSnapshot, DebugWorkerStatus}},
@@ -1271,6 +1278,26 @@ mod runtime_overlay_tests {
         let toggle = scene.runtime_toggle_rect.expect("Rendered runtime gizmo toggle").center();
         click(&mut scene, &mut ctx, toggle);
         assert!(scene.runtime_overlay);
+        // The real current external and compiled fixture paths are denied.
+        assert_eq!(scene.runtime_drawn, 0);
+        assert_eq!(session.borrow().model().visible_count(), 1);
+        session.borrow_mut().test_set_association(RuntimeSceneAssociation::CompiledFixture);
+        frame(&mut scene, &mut ctx, vec![]);
+        assert_eq!(scene.runtime_drawn, 0);
+        // Only a synthetic matching authored association for this UI test.
+        // No current producer is allowed to create this association.
+        let identity = AuthoredSceneIdentity::capture(&ctx.profile.project.name, ctx.scene_url.as_deref(),
+            (ctx.profile.project.design_width, ctx.profile.project.design_height), &ctx.scene);
+        session.borrow_mut().test_set_association(RuntimeSceneAssociation::AuthoredSnapshot(Box::new(identity)));
+        frame(&mut scene, &mut ctx, vec![]);
+        assert_eq!(scene.runtime_drawn, 1);
+        let original_name = ctx.scene.name.clone();
+        ctx.scene.name.push_str(" edited");
+        frame(&mut scene, &mut ctx, vec![]);
+        assert_eq!(scene.runtime_drawn, 0);
+        assert_eq!(session.borrow().model().visible_count(), 1);
+        ctx.scene.name = original_name;
+        frame(&mut scene, &mut ctx, vec![]);
         assert_eq!(scene.runtime_drawn, 1);
         session.borrow_mut().test_model_mut().settings_mut().set_visible(DebugLayer::Colliders, false);
         frame(&mut scene, &mut ctx, vec![]);

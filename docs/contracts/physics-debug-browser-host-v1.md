@@ -75,3 +75,6 @@ The composition root reserves the debug runtime slot on successful attach/start 
 Headless overlay harness now clears texture deltas without weakening assertions (parent 54a5133). Typed trusted launch additionally requires the dedicated fixture receipt described in `physics-debug-preview-receipt-v1.md`; legacy inventory-only APIs remain explicit. No scene identity or automatic production handoff.
 
 Actual receipt-qualified Worker acceptance is separately required by Engine WASM CI. It uses `TrustedCompiledPreview` and shared compiled mailbox assertions, with explicit test-only Chromium no-sandbox opt-in (not present in production builds). Both mirrored contracts must match. New gate pending.
+
+## Scene association policy (2026-12-10)
+See `physics-debug-scene-association-v1.md`. External and compiled fixture sessions remain visible in standalone debugger only; Scene View fails closed until a matching authored snapshot association is established. Current authored positive path is test-only; receipt alone is insufficient. No wire change.

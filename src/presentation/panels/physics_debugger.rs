@@ -128,7 +128,7 @@ pub(super) fn draw_scene_runtime_overlay(painter: &egui::Painter, rect: egui::Re
         }
     }
     let label = match model.sequence() {
-        Some(sequence) => format!("Runtime physics · frame {sequence} · {} lines (external)", model.visible_count()),
+        Some(sequence) => format!("Runtime physics · frame {sequence} · {} lines (associated snapshot)", model.visible_count()),
         None => format!("Runtime physics · {}", status_label(model.status())),
     };
     painter.text(rect.left_top() + vec2(8.,8.), Align2::LEFT_TOP, label,
