@@ -27,3 +27,8 @@ Exactly one pending slot, queued or dispatched. Deadline 2 seconds from enqueue 
 ## Implementation status
 
 Rust application ledger and strict inbound codec implemented with unit regressions. HTTP route/authentication, browser peer, distinct control capability/receipt admission, worker integration, actual Chromium execution/ack and UI controls are pending. This document alone does not activate the protocol.
+
+
+## Rust HTTP adapter implementation
+
+Explicit trusted `bind_with_playback` now admits this route only after an authenticated geometry frame. Existing bind/launch paths do not enable it. Reuses frame header validation with separate 1 KiB body limit and independent token bucket (30 requests/s, burst 8); no extension of geometry expiry. Body/response deadline is the minimum of request, geometry and pending command expiry. The serialized server emits distinct control response outcomes, closes on uncertain success response write, and revokes geometry and ledger on deadline/invalid admitted exchange. Adapter is tested via receiver and actual loopback fixtures; browser and production worker capability admission remain pending.

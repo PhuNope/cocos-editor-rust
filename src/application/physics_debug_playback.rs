@@ -69,8 +69,9 @@ struct Pending {
     dispatched: bool,
 }
 
-/// Construct only after a continuous runtime's first authenticated frame
-/// establishes the session. Running/0 is the initial lower bound on steps,
+/// Construct for an explicitly admitted continuous runtime; the transport
+/// must not expose or exchange it before the first authenticated frame.
+/// Running/0 is the initial lower bound on steps,
 /// not telemetry of the current live world. The snapshot changes only on ack.
 pub struct PlaybackSession {
     session: String,
@@ -95,6 +96,10 @@ impl PlaybackSession {
 
     pub fn pending_command(&self) -> Option<PlaybackCommand> {
         self.pending.as_ref().map(|pending| pending.command)
+    }
+
+    pub fn pending_deadline(&self) -> Option<Instant> {
+        self.pending.as_ref().map(|pending| pending.deadline)
     }
 
     /// Stop, lost reply, disconnect, or transport failure revokes the ledger.
