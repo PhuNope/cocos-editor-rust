@@ -43,6 +43,9 @@ impl PhysicsDebuggerWindow {
             });
             ui.label(format!("{}/{} lines", model.visible_count(), model.stats().total()));
         });
+        if let Some(DebugWorkerStatus::Failed(error)) = model.status() {
+            ui.label(egui::RichText::new(format!("{error:?}")).color(Color32::LIGHT_RED));
+        }
         ui.horizontal_wrapped(|ui| {
             if self.record("show-all", ui.button("Show all")).clicked() { model.settings_mut().set_all(true); }
             if self.record("hide-all", ui.button("Hide all")).clicked() { model.settings_mut().set_all(false); }
@@ -140,6 +143,7 @@ fn status_label(status: Option<&DebugWorkerStatus>) -> &'static str {
     match status {
         None => "Snapshot unavailable",
         Some(DebugWorkerStatus::Starting) => "Starting",
+        Some(DebugWorkerStatus::Building) => "Building physics preview",
         Some(DebugWorkerStatus::AwaitingPeer) => "Awaiting peer",
         Some(DebugWorkerStatus::Connected) => "Connected",
         Some(DebugWorkerStatus::Stopping) => "Stopping",
@@ -267,6 +271,7 @@ mod tests {
     fn status_labels_distinguish_unavailable_and_empty_connected() {
         assert_eq!(status_label(None), "Snapshot unavailable");
         assert_eq!(status_label(Some(&DebugWorkerStatus::Connected)), "Connected");
+        assert_eq!(status_label(Some(&DebugWorkerStatus::Building)), "Building physics preview");
         assert_eq!(status_label(Some(&DebugWorkerStatus::Stopping)), "Stopping");
         assert_ne!(status_label(Some(&DebugWorkerStatus::Disconnected)), status_label(None));
     }

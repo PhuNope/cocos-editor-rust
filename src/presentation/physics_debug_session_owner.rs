@@ -1,6 +1,7 @@
 //! App-owned debug session and registered presentation panel.
 //! A trusted caller may attach an already-started worker explicitly.
-//! The menu never launches a process or accepts a command/path.
+//! Opening the panel never launches a process or accepts a command/path.
+ //! Explicit start is owned by the composition-root toolbar.
 use std::{cell::RefCell, rc::Rc};
 use egui::Ui;
 use crate::{
@@ -201,7 +202,7 @@ impl Panel for PhysicsDebuggerPanel {
             if ui.add_enabled(!session.stopping(), egui::Button::new("Stop debug session")).clicked() { session.request_stop(); }
             if session.stopping() { ui.weak("Stopping runtime..."); }
         } else {
-            ui.weak("No active debug worker. Production Play Mode is not connected yet.");
+            ui.weak("No active debug worker. Use Physics Preview in the toolbar when configured. Production Play Mode is not connected yet.");
         }
         self.window.ui(ui, &mut session.model);
     }

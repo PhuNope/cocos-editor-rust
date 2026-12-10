@@ -43,6 +43,7 @@ pub enum DebugWorkerFailure {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DebugWorkerStatus {
     Starting,
+    Building,
     AwaitingPeer,
     Connected,
     Stopping,
@@ -178,7 +179,7 @@ impl PhysicsDebugWorker {
     pub fn start_build_authored_preview(request: super::physics_debug_preview_build::TrustedAuthoredPreviewBuild,
         project: PathBuf, snapshot: crate::application::build::BuildSnapshot) -> std::io::Result<Self>
     {
-        Self::spawn(move |mailbox| {
+        Self::spawn_with_status(DebugWorkerStatus::Building, move |mailbox| {
             if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
             match request.prepare(&project, &snapshot, &mailbox.staging_control) {
                 Ok((command, assets)) => run_browser(command, assets, true, mailbox),
@@ -195,10 +196,17 @@ impl PhysicsDebugWorker {
     fn spawn(run: impl FnOnce(&Mailbox) -> DebugWorkerStatus + Send + 'static)
         -> std::io::Result<Self>
     {
+        Self::spawn_with_status(DebugWorkerStatus::Starting, run)
+    }
+
+    fn spawn_with_status(initial: DebugWorkerStatus,
+        run: impl FnOnce(&Mailbox) -> DebugWorkerStatus + Send + 'static)
+        -> std::io::Result<Self>
+    {
         let mailbox = Arc::new(Mailbox {
             cancelled: AtomicBool::new(false),
             staging_control: crate::application::build::BuildControl::default(),
-            latest: Mutex::new(DebugWorkerSnapshot::empty(DebugWorkerStatus::Starting)),
+            latest: Mutex::new(DebugWorkerSnapshot::empty(initial)),
         });
         let shared = mailbox.clone();
         let thread = thread::Builder::new().name("physics-debug".into()).spawn(move || {

@@ -13,6 +13,7 @@ use super::{
 const STAGE_TIMEOUT: Duration = Duration::from_secs(300);
 const LOG_LIMIT: u64 = 4 * 1024 * 1024;
 
+#[derive(Clone)]
 pub struct TrustedAuthoredPreviewBuild {
     node: PathBuf,
     engine: PathBuf,
@@ -30,6 +31,16 @@ impl TrustedAuthoredPreviewBuild {
         }
         Ok(Self { node, engine, browser, mode,
             #[cfg(test)] ci_no_sandbox: false })
+    }
+
+    /// Explicit opt-in from the trusted host environment, never project data.
+    /// No PATH lookup, filesystem probing or inherited CI sandbox override.
+    pub fn from_host_environment() -> Result<Self, String> {
+        let required = |key: &str| std::env::var_os(key).map(PathBuf::from)
+            .ok_or_else(|| format!("Configure {key} with an absolute trusted host path"));
+        Self::new(required("COCOS_PHYSICS_PREVIEW_NODE")?,
+            required("COCOS_PHYSICS_PREVIEW_ENGINE")?,
+            required("COCOS_PHYSICS_PREVIEW_CHROMIUM")?, PreviewBrowserMode::Headless)
     }
 
     #[cfg(test)]

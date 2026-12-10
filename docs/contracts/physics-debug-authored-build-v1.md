@@ -6,3 +6,8 @@ Explicit trusted Node, Engine and Chromium absolute paths plus mode; EditorApp s
 ## Actual owned build qualification
 
 The ignored EditorApp test `actual_owned_authored_preview_build_and_association` consumes explicit `COCOS_BOX2D_WASM_PACKAGE` and `COCOS_BOX2D_WASM_MANIFEST_SHA256`, plus trusted Node, Engine and Chromium paths. It creates a fresh project with the shared authored scene, starts the real owned build API, checks association and reservation through Stop/join, and verifies a previous build/web sentinel is unchanged. Required cross-repo CI invocation; no prebuilt preview supplied to this path. No OS GUI or production gameplay acceptance.
+
+
+## Explicit host-configured toolbar preview
+
+Set all three host environment variables before launching Editor: `COCOS_PHYSICS_PREVIEW_NODE`, `COCOS_PHYSICS_PREVIEW_ENGINE`, `COCOS_PHYSICS_PREVIEW_CHROMIUM` (absolute trusted paths). The toolbar is disabled for incomplete/relative configuration, screenshot mode, Prefab Edit or conflicting runtime operations. Start captures the current authored graph, uses headless mode and opens the debugger; Stop immediately revokes geometry and retains reservation through join. Opening the debugger is not a launch. No project setting, message argument or PATH fallback supplies executables. Build failure is visible in the debugger. Physics-only, finite fixture simulation; not production Play Mode.
