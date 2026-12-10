@@ -28,6 +28,8 @@ pub struct TrustedCompiledPreview {
     browser: PathBuf,
     output: PathBuf,
     mode: PreviewBrowserMode,
+    #[cfg(test)]
+    ci_no_sandbox: bool,
 }
 
 impl TrustedCompiledPreview {
@@ -40,7 +42,17 @@ impl TrustedCompiledPreview {
             (PreviewLaunchPath::CompiledOutput, &output)] {
             if !path.is_absolute() { return Err(PreviewLaunchError::RelativePath(kind)); }
         }
-        Ok(Self { node, engine, browser, output, mode })
+        Ok(Self { node, engine, browser, output, mode,
+            #[cfg(test)] ci_no_sandbox: false,
+        })
+    }
+
+    /// Explicit qualification-only override, absent from production builds.
+    /// Never inherit it from the environment on a normal launch.
+    #[cfg(test)]
+    pub(super) fn with_ci_no_sandbox(mut self) -> Self {
+        self.ci_no_sandbox = true;
+        self
     }
 
     /// Worker-only filesystem validation; a trusted caller supplies stable
@@ -61,6 +73,8 @@ impl TrustedCompiledPreview {
         // Production opt-in seam must not accidentally inherit the CI
         // sandbox override or Node preload flags from its environment.
         command.env_remove("COCOS_CHROMIUM_NO_SANDBOX").env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
+        #[cfg(test)]
+        if self.ci_no_sandbox { command.env("COCOS_CHROMIUM_NO_SANDBOX", "1"); }
         Ok((command, self.output))
     }
 }
@@ -111,8 +125,10 @@ mod tests {
         }
         let request = TrustedCompiledPreview::new(node, engine, browser, output,
             PreviewBrowserMode::Headless).unwrap();
-        let (command, _) = request.into_command().unwrap();
+        let (command, _) = request.with_ci_no_sandbox().into_command().unwrap();
         assert_eq!(command.get_args().last(), Some(OsStr::new("--headless")));
+        assert!(command.get_envs().any(|(key, value)| key == OsStr::new("COCOS_CHROMIUM_NO_SANDBOX") && value == Some(OsStr::new("1"))));
+        assert!(command.get_envs().any(|(key, value)| key == OsStr::new("NODE_OPTIONS") && value.is_none()));
     }
 
     #[test]
