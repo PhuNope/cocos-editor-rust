@@ -52,7 +52,7 @@ impl PreviewAssetKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, InvalidReceipt, ReceiptMismatch, Io(io::ErrorKind) }
+pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, InvalidReceipt, ReceiptMismatch, AuthoredSceneMismatch, Io(io::ErrorKind) }
 
 impl From<io::Error> for PreviewAssetError {
     fn from(error: io::Error) -> Self { Self::Io(error.kind()) }
@@ -82,11 +82,28 @@ impl PreviewAssets {
     /// exact inventory and immutable asset bytes, before binding/launch.
     /// This is consistency checking, NOT a signature or scene identity.
     pub fn from_receipted_preview(output: &Path) -> Result<Self, PreviewAssetError> {
+        Self::load_receipt(output, "physics-debug-2d-fixture")
+    }
+
+    /// Independently compare the exact native scene bytes regenerated
+    /// from the retained local snapshot with the immutable served buffer.
+    pub fn from_authored_preview(output: &Path, binding: &super::physics_debug_authored_binding::AuthoredPreviewBinding)
+        -> Result<Self, PreviewAssetError>
+    {
+        let assets = Self::load_receipt(output, "physics-debug-2d-authored-native")?;
+        let scene = assets.entries.get("/authored.scene").ok_or(PreviewAssetError::AuthoredSceneMismatch)?;
+        if scene.bytes.as_slice() != binding.native_scene() {
+            return Err(PreviewAssetError::AuthoredSceneMismatch);
+        }
+        Ok(assets)
+    }
+
+    fn load_receipt(output: &Path, expected_kind: &str) -> Result<Self, PreviewAssetError> {
         let (inventory, raw) = load_inventory(output)?;
         let raw_receipt = read_metadata_file(&output.join("receipt.json"), MAX_RECEIPT_BYTES)?;
         let receipt: PreviewReceipt = serde_json::from_slice(&raw_receipt)
             .map_err(|_| PreviewAssetError::InvalidReceipt)?;
-        if receipt.version != 1 || receipt.kind != "physics-debug-2d-fixture"
+        if receipt.version != 1 || receipt.kind != expected_kind
             || !valid_digest(&receipt.inventory_sha256) || receipt.assets.len() > MAX_PREVIEW_ASSETS {
             return Err(PreviewAssetError::InvalidReceipt);
         }
@@ -275,6 +292,38 @@ fn valid_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_receipt_must_match_independent_snapshot_even_when_rehashed() {
+        use crate::infrastructure::{host_process::RunDirectory, physics_debug_authored_binding::{AuthoredPreviewBinding, test_snapshot}};
+        use serde_json::json;
+        let dir = RunDirectory::create().unwrap();
+        let root = &dir.0;
+        let snapshot = test_snapshot();
+        let binding = AuthoredPreviewBinding::from_snapshot(&snapshot).unwrap();
+        fs::create_dir(root.join("assets")).unwrap();
+        fs::write(root.join("assets/index.html"), b"preview").unwrap();
+        let inventory = br#"{"version":1,"files":["index.html","authored.scene"]}"#;
+        fs::write(root.join("inventory.json"), inventory).unwrap();
+        let publish = |scene: &[u8], kind: &str| {
+            fs::write(root.join("assets/authored.scene"), scene).unwrap();
+            let receipt = json!({"version":1,"kind":kind,"inventory_sha256":digest(inventory),
+                "assets":[{"path":"index.html","sha256":digest(b"preview")},
+                    {"path":"authored.scene","sha256":digest(scene)}]});
+            fs::write(root.join("receipt.json"), serde_json::to_vec(&receipt).unwrap()).unwrap();
+        };
+        publish(binding.native_scene(), "physics-debug-2d-authored-native");
+        assert!(matches!(PreviewAssets::from_receipted_preview(root), Err(PreviewAssetError::InvalidReceipt)));
+        let assets = PreviewAssets::from_authored_preview(root, &binding).unwrap();
+        assert_eq!(assets.entries["/authored.scene"].bytes.as_slice(), binding.native_scene());
+        // A different scene with a perfectly consistent new receipt must
+        // still fail the independently regenerated snapshot comparison.
+        publish(b"[]", "physics-debug-2d-authored-native");
+        assert!(matches!(PreviewAssets::from_authored_preview(root, &binding), Err(PreviewAssetError::AuthoredSceneMismatch)));
+        assert_eq!(assets.entries["/authored.scene"].bytes.as_slice(), binding.native_scene());
+        publish(binding.native_scene(), "physics-debug-2d-fixture");
+        assert!(matches!(PreviewAssets::from_authored_preview(root, &binding), Err(PreviewAssetError::InvalidReceipt)));
+    }
 
     #[test]
     fn dedicated_receipt_verifies_exact_loaded_bytes_and_inventory() {

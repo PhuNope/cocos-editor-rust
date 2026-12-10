@@ -27,6 +27,7 @@ pub enum DebugWorkerFailure {
     MissingListener,
     BrowserAssets(PreviewAssetError),
     PreviewLaunch(PreviewLaunchError),
+    AuthoredBinding(super::physics_debug_authored_binding::AuthoredBindingError),
     BrowserLaunch(BrowserDebugLaunchError),
     BrowserServer(BrowserDebugServerError),
     BrowserStop(BrowserDebugStopError),
@@ -130,6 +131,35 @@ impl PhysicsDebugWorker {
                 Ok((command, output)) => {
                     if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
                     match PreviewAssets::from_receipted_preview(&output) {
+                        Ok(assets) => run_browser(command, assets, true, mailbox),
+                        Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
+                        Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserAssets(error)),
+                    }
+                }
+                Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
+                Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::PreviewLaunch(error)),
+            }
+        })
+    }
+
+    /// Dedicated authored native preview entry. Export comparison and all
+    /// filesystem/host work stay on the worker, before binding the server.
+    /// Does not assign a presentation association; caller handoff is separate.
+    pub fn start_trusted_authored_preview(request: TrustedCompiledPreview,
+        snapshot: crate::application::build::BuildSnapshot) -> std::io::Result<Self>
+    {
+        Self::spawn(move |mailbox| {
+            if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+            let binding = match super::physics_debug_authored_binding::AuthoredPreviewBinding::from_snapshot(&snapshot) {
+                Ok(binding) => binding,
+                Err(_) if mailbox.cancelled() => return DebugWorkerStatus::Stopped,
+                Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::AuthoredBinding(error)),
+            };
+            if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+            match request.into_command() {
+                Ok((command, output)) => {
+                    if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+                    match PreviewAssets::from_authored_preview(&output, &binding) {
                         Ok(assets) => run_browser(command, assets, true, mailbox),
                         Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
                         Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserAssets(error)),
@@ -809,6 +839,25 @@ mod tests {
         if let Some(snapshot) = retained {
             assert_eq!(snapshot.lines.len(), 22);
         }
+    }
+
+    #[test]
+    fn authored_worker_rejects_unsupported_scene_before_host_validation() {
+        use crate::infrastructure::{physics_debug_authored_binding::test_snapshot,
+            physics_debug_preview_launch::PreviewBrowserMode};
+        let mut snapshot = test_snapshot();
+        let node = snapshot.scene.nodes().find(|n| n.id != snapshot.scene.root).unwrap().id;
+        snapshot.scene.node_mut(node).unwrap().components[0].type_id = "game.Player".into();
+        let path = std::env::temp_dir().canonicalize().unwrap();
+        let request = TrustedCompiledPreview::new(path.join("missing-node"), path.clone(),
+            path.clone(), path, PreviewBrowserMode::Headless).unwrap();
+        let worker = PhysicsDebugWorker::start_trusted_authored_preview(request, snapshot).unwrap();
+        let terminal = wait_for(&worker, |s| s.status.terminal());
+        assert!(matches!(terminal.status, DebugWorkerStatus::Failed(DebugWorkerFailure::AuthoredBinding(
+            super::super::physics_debug_authored_binding::AuthoredBindingError::UnsupportedComponent(_)))));
+        assert!(terminal.lines.is_empty());
+        assert_eq!(terminal.sequence, None);
+        worker.stop_and_join().unwrap();
     }
 
     #[test]
