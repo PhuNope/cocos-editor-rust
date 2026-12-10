@@ -12,6 +12,7 @@ use crate::extension::data_driven::DataExtension;
 use crate::extension::registry::{EditorExtension, Registries, activate_all};
 use crate::infrastructure::fs_repos::{FsAssetRepository, FsSceneRepository, FsSettingsStore, ProjectPaths};
 use crate::infrastructure::loader;
+use crate::infrastructure::physics_debug_preview_assets::AuthoredPreviewMode;
 use crate::presentation::core_extension::CoreExtensionWithDebugger;
 use crate::presentation::workbench::Workbench;
 use crate::presentation::physics_debug_session_owner::{PhysicsDebuggerExtension, SharedPhysicsDebugger};
@@ -42,6 +43,7 @@ pub struct EditorApp {
     closing_after_cleanup: bool,
     physics_debugger: SharedPhysicsDebugger,
     physics_preview_tools: Result<crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild, String>,
+    physics_preview_mode: AuthoredPreviewMode,
 }
 
 impl EditorApp {
@@ -124,7 +126,8 @@ impl EditorApp {
             crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild::from_host_environment()
         };
         let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
-        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, physics_debugger, physics_preview_tools }
+        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, physics_debugger, physics_preview_tools,
+            physics_preview_mode: AuthoredPreviewMode::Finite }
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -180,20 +183,38 @@ impl EditorApp {
             let session = self.physics_debugger.borrow();
             (session.busy(), session.stopping())
         };
+        let admission = self.configured_physics_preview_admission();
+        let mut continuous = self.physics_preview_mode == AuthoredPreviewMode::Continuous;
+        let selection = ui.add_enabled(!busy && admission.is_ok(), egui::Checkbox::new(&mut continuous, "Continuous"))
+            .on_hover_text("Next Physics Preview: simulate continuously until Stop, failure or the 15-minute session limit. Unchecked: finite diagnostic fixture.")
+            .on_disabled_hover_text("Mode is locked while the runtime is reserved or preview is unavailable");
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(("test-physics-preview", "mode")), selection.rect));
+        if selection.changed() {
+            self.physics_preview_mode = if continuous { AuthoredPreviewMode::Continuous } else { AuthoredPreviewMode::Finite };
+        }
         if busy {
-            if ui.add_enabled(!stopping, egui::Button::new(if stopping { "Stopping physics…" } else { "Stop physics" }))
-                .on_hover_text("Stop the debug session; the runtime slot remains reserved until cleanup").clicked() {
+            let stop = ui.add_enabled(!stopping, egui::Button::new(if stopping { "Stopping physics…" } else { "Stop physics" }))
+                .on_hover_text("Stop the debug session; the runtime slot remains reserved until cleanup");
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(("test-physics-preview", "stop")), stop.rect));
+            if stop.clicked() {
                 self.physics_debugger.borrow_mut().request_stop();
             }
             return;
         }
-        let admission = self.configured_physics_preview_admission();
         let tip = match &admission {
-            Ok(()) => "Build the current physics-only scene in an isolated headless Engine preview. Not Play Mode.".into(),
+            Ok(()) => match self.physics_preview_mode {
+                AuthoredPreviewMode::Finite => "Build a finite physics-only diagnostic preview. Not Play Mode.".into(),
+                AuthoredPreviewMode::Continuous => "Build a continuous headless physics preview. Stop or 15-minute limit. Not Play Mode.".into(),
+            },
             Err(reason) => reason.clone(),
         };
-        if ui.add_enabled(admission.is_ok(), egui::Button::new("Physics Preview"))
-            .on_disabled_hover_text(tip.clone()).on_hover_text(tip).clicked() {
+        let start = ui.add_enabled(admission.is_ok(), egui::Button::new("Physics Preview"))
+            .on_disabled_hover_text(tip.clone()).on_hover_text(tip);
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(("test-physics-preview", "start")), start.rect));
+        if start.clicked() {
             match self.start_configured_physics_preview() {
                 Ok(()) => self.ctx.post("open-panel", serde_json::json!({"panel": "physics-debugger"})),
                 Err(error) => self.ctx.console.error(error),
@@ -369,7 +390,7 @@ impl EditorApp {
 
     fn start_configured_physics_preview(&mut self) -> Result<(), String> {
         self.configured_physics_preview_admission()?;
-        let request = self.physics_preview_tools.clone()?;
+        let request = self.physics_preview_tools.clone()?.with_simulation_mode(self.physics_preview_mode);
         let snapshot = self.ctx.capture_build_snapshot();
         self.start_build_authored_physics_preview(request, snapshot)
             .map_err(|e| format!("Start Physics Preview: {e:?}"))
@@ -655,6 +676,74 @@ mod physics_debugger_ui_tests {
         frame(gui, app, vec![]);
     }
 
+    // Exercise real pointer input on the same toolbar controls, without
+    // driving unrelated editor layout writes or hot reload in a test project.
+    fn preview_control_frame(gui: &egui::Context, app: &mut EditorApp, events: Vec<Event>) {
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 300.))),
+            events, focused: true, ..Default::default() };
+        let mut output = gui.run_ui(input, |ui| {
+            ui.horizontal(|ui| app.physics_preview_button(ui));
+        });
+        output.textures_delta.clear();
+    }
+
+    fn click_preview_control(gui: &egui::Context, app: &mut EditorApp, name: &str) {
+        preview_control_frame(gui, app, vec![]);
+        preview_control_frame(gui, app, vec![]);
+        let id = Id::unique(("test-physics-preview", name));
+        let pos = gui.data(|data| data.get_temp::<Rect>(id)).expect("Rendered preview control").center();
+        preview_control_frame(gui, app, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            preview_control_frame(gui, app, vec![Event::PointerButton { pos, button: PointerButton::Primary,
+                pressed, modifiers: Default::default() }]);
+        }
+        preview_control_frame(gui, app, vec![]);
+    }
+
+    #[test]
+    fn preview_mode_pointer_is_opt_in_and_locked_through_stop() {
+        use crate::infrastructure::{physics_debug_preview_build::TrustedAuthoredPreviewBuild,
+            physics_debug_preview_launch::PreviewBrowserMode};
+        use std::{thread, time::{Duration, Instant}};
+        let root = Root(std::env::temp_dir().join(format!("cocos-preview-mode-{}-{}",
+            std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
+        fs::create_dir(&root.0).unwrap();
+        fs::create_dir(root.0.join("assets")).unwrap();
+        let gui = egui::Context::default();
+        let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
+            LaunchOptions { project: Some(root.0.clone()), engine: None });
+        assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Finite);
+        click_preview_control(&gui, &mut app, "mode");
+        click_preview_control(&gui, &mut app, "start");
+        assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Finite);
+        assert!(!app.ctx.physics_preview_reserved());
+        app.screenshot = None;
+        let path = root.0.canonicalize().unwrap();
+        app.physics_preview_tools = Ok(TrustedAuthoredPreviewBuild::new(path.join("missing-node"),
+            path.clone(), path.join("missing-browser"), PreviewBrowserMode::Headless).unwrap());
+        click_preview_control(&gui, &mut app, "mode");
+        assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Continuous);
+        assert!(!app.physics_debugger.borrow().busy());
+        let worker = crate::infrastructure::physics_debug_worker::single_frame_browser_worker_fixture();
+        assert!(app.attach_physics_debug_worker(worker).is_ok());
+        click_preview_control(&gui, &mut app, "mode");
+        assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Continuous);
+        click_preview_control(&gui, &mut app, "stop");
+        assert!(app.physics_debugger.borrow().stopping());
+        assert!(app.ctx.physics_preview_reserved());
+        click_preview_control(&gui, &mut app, "mode");
+        assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Continuous);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.poll_physics_debug_session() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!app.ctx.physics_preview_reserved());
+        click_preview_control(&gui, &mut app, "mode");
+        assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Finite);
+        assert!(!app.physics_debugger.borrow().busy());
+    }
+
     #[test]
     fn debug_reservation_blocks_routed_preview_and_build_until_worker_join() {
         use std::{thread, time::{Duration, Instant}};
@@ -784,9 +873,18 @@ mod physics_debugger_ui_tests {
             } else { request };
             // Exercise the same trusted configuration and snapshot capture
             // as the toolbar, without relying on process-global test env.
-            let request = if continuous { request.with_continuous_simulation() } else { request };
             app.physics_preview_tools = Ok(request);
-            app.start_configured_physics_preview().unwrap();
+            if continuous {
+                assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Finite);
+                click_preview_control(&gui, &mut app, "mode");
+                assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Continuous);
+                click_preview_control(&gui, &mut app, "start");
+                app.router.pump(&mut app.ctx);
+                app.workbench.handle_requests(&mut app.ctx, &app.reg);
+                assert!(app.workbench.is_open(PANEL_ID));
+            } else {
+                app.start_configured_physics_preview().unwrap();
+            }
         } else {
             let request = TrustedCompiledPreview::new(path("COCOS_PHYSICS_DEBUG_NODE"),
                 path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT"), path("COCOS_TEST_CHROME"),
@@ -855,7 +953,13 @@ mod physics_debugger_ui_tests {
         assert!(app.physics_debugger.borrow().model().visible_count() > 0);
         app.ctx.scene.name = original_name;
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::MatchingSnapshot);
-        app.physics_debugger.borrow_mut().request_stop();
+        if continuous {
+            click_preview_control(&gui, &mut app, "mode");
+            assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Continuous);
+            click_preview_control(&gui, &mut app, "stop");
+        } else {
+            app.physics_debugger.borrow_mut().request_stop();
+        }
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::Inactive);
         assert_eq!(app.physics_debugger.borrow().model().visible_count(), 0);
         assert!(app.ctx.physics_preview_reserved());

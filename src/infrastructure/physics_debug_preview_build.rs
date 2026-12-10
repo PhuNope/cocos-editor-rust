@@ -34,10 +34,14 @@ impl TrustedAuthoredPreviewBuild {
             #[cfg(test)] ci_no_sandbox: false })
     }
 
-    /// Explicit trusted caller opt-in. The toolbar's environment constructor
-    /// remains finite until the continuous path is independently qualified.
-    pub fn with_continuous_simulation(mut self) -> Self {
-        self.simulation = AuthoredPreviewMode::Continuous;
+    /// Explicit trusted caller opt-in. Host tools are still independent
+    /// of the session's non-persisted UI mode selection.
+    pub fn with_continuous_simulation(self) -> Self {
+        self.with_simulation_mode(AuthoredPreviewMode::Continuous)
+    }
+
+    pub fn with_simulation_mode(mut self, mode: AuthoredPreviewMode) -> Self {
+        self.simulation = mode;
         self
     }
 

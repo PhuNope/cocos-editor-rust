@@ -19,3 +19,6 @@ A trusted caller may opt in through `with_continuous_simulation()`. Default and 
 
 
 Lifetime regression: local subprocess fixture exercises the same worker deadline with a 100ms cap before first frame; requires typed lifetime expiry, empty terminal snapshot and join. Production cap remains 15 minutes; actual long-session and in-page teardown qualification pending.
+
+
+Toolbar opt-in: the non-persisted Continuous checkbox starts unchecked per app launch; it controls the next explicitly clicked Physics Preview, not an active runtime. It is disabled during admission conflicts and until Stop/join completes. Start applies the selected typed mode to trusted host tools and captures the current authored graph; opens the debugger through the existing panel message. No project-provided executable/mode or automatic launch. Continuous actual qualification now drives these controls using egui pointer events (not an OS window).
