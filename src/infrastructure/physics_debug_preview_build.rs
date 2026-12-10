@@ -6,7 +6,7 @@ use super::{
     build::stage_authored_preview_solver,
     host_process::{RunDirectory, diagnostics, wait_controlled_checked},
     physics_debug_authored_binding::AuthoredPreviewBinding,
-    physics_debug_preview_assets::PreviewAssets,
+    physics_debug_preview_assets::{AuthoredPreviewMode, PreviewAssets},
     physics_debug_preview_launch::{PreviewBrowserMode, TrustedCompiledPreview},
 };
 
@@ -19,6 +19,7 @@ pub struct TrustedAuthoredPreviewBuild {
     engine: PathBuf,
     browser: PathBuf,
     mode: PreviewBrowserMode,
+    simulation: AuthoredPreviewMode,
     #[cfg(test)]
     ci_no_sandbox: bool,
 }
@@ -29,9 +30,18 @@ impl TrustedAuthoredPreviewBuild {
         if [&node, &engine, &browser].iter().any(|p| !p.is_absolute()) {
             return Err("Authored preview requires absolute executable and Engine paths".into());
         }
-        Ok(Self { node, engine, browser, mode,
+        Ok(Self { node, engine, browser, mode, simulation: AuthoredPreviewMode::Finite,
             #[cfg(test)] ci_no_sandbox: false })
     }
+
+    /// Explicit trusted caller opt-in. The toolbar's environment constructor
+    /// remains finite until the continuous path is independently qualified.
+    pub fn with_continuous_simulation(mut self) -> Self {
+        self.simulation = AuthoredPreviewMode::Continuous;
+        self
+    }
+
+    pub(super) fn simulation(&self) -> AuthoredPreviewMode { self.simulation }
 
     /// Explicit opt-in from the trusted host environment, never project data.
     /// No PATH lookup, filesystem probing or inherited CI sandbox override.
@@ -79,6 +89,7 @@ impl TrustedAuthoredPreviewBuild {
             .stdout(File::create(&stdout).map_err(|e| e.to_string())?)
             .stderr(File::create(&stderr).map_err(|e| e.to_string())?)
             .env_remove("NODE_OPTIONS").env_remove("NODE_PATH").env_remove("COCOS_CHROMIUM_NO_SANDBOX");
+        if self.simulation == AuthoredPreviewMode::Continuous { command.arg("--continuous"); }
         let mut child = command.spawn().map_err(|e| format!("Start authored preview stage: {e}"))?;
         let result = wait_controlled_checked(&mut child, Some(control), STAGE_TIMEOUT, "Authored preview stage", || {
             for path in [&stdout, &stderr] {
@@ -91,8 +102,10 @@ impl TrustedAuthoredPreviewBuild {
         let status = result.map_err(|e| format!("{e}; {}", diagnostics(&stderr)))?;
         if !status.success() { return Err(format!("Authored preview stage failed: {}", diagnostics(&stderr))); }
         control.checkpoint()?;
-        let assets = PreviewAssets::from_authored_preview(&output, &binding).map_err(|e| format!("Authored receipt: {e:?}"))?;
-        assets.verify_authored_settings(&expected_physics, &digest).map_err(|e| format!("Authored settings: {e:?}"))?;
+        let assets = PreviewAssets::from_authored_preview_mode(&output, &binding, self.simulation)
+            .map_err(|e| format!("Authored receipt: {e:?}"))?;
+        assets.verify_authored_settings(&expected_physics, &digest, self.simulation)
+            .map_err(|e| format!("Authored settings: {e:?}"))?;
         control.checkpoint()?;
         let request = TrustedCompiledPreview::new(self.node, self.engine, self.browser, output, self.mode)
             .map_err(|e| format!("Authored launch: {e:?}"))?;
@@ -111,6 +124,14 @@ mod tests {
     fn request_rejects_relative_tool_paths() {
         let path = std::env::temp_dir().canonicalize().unwrap();
         assert!(TrustedAuthoredPreviewBuild::new("node".into(), path.clone(), path, PreviewBrowserMode::Headless).is_err());
+    }
+
+    #[test]
+    fn continuous_is_explicit_and_not_default() {
+        let path = std::env::temp_dir().canonicalize().unwrap();
+        let request = TrustedAuthoredPreviewBuild::new(path.clone(), path.clone(), path, PreviewBrowserMode::Headless).unwrap();
+        assert_eq!(request.simulation(), AuthoredPreviewMode::Finite);
+        assert_eq!(request.with_continuous_simulation().simulation(), AuthoredPreviewMode::Continuous);
     }
 
     #[test]

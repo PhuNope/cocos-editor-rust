@@ -6,7 +6,7 @@ use std::{
     process::Command,
     sync::{Arc, Mutex, TryLockError, atomic::{AtomicBool, Ordering}},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::application::physics_debug_session::DebugLine;
@@ -15,7 +15,7 @@ use super::{
     physics_debug_browser_launcher::{BrowserDebugLaunchError, BrowserDebugStopError, LaunchedBrowserDebugHost, PreparedBrowserDebugLaunch},
     physics_debug_http::BrowserDebugStatus,
     physics_debug_http_server::{BrowserDebugPoll, BrowserDebugServerError},
-    physics_debug_preview_assets::{PreviewAssetError, PreviewAssets},
+    physics_debug_preview_assets::{AuthoredPreviewMode, PreviewAssetError, PreviewAssets},
     physics_debug_preview_launch::{PreviewLaunchError, TrustedCompiledPreview},
     physics_debug_transport::DebugTransportError,
 };
@@ -35,6 +35,7 @@ pub enum DebugWorkerFailure {
     BrowserResponseLost,
     BrowserClosed,
     BrowserExpiredBeforeFrame,
+    SessionLifetimeExpired,
     ChildExit,
     ChildWait(std::io::ErrorKind),
     Panicked,
@@ -181,8 +182,10 @@ impl PhysicsDebugWorker {
     {
         Self::spawn_with_status(DebugWorkerStatus::Building, move |mailbox| {
             if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+            let continuous = request.simulation() == AuthoredPreviewMode::Continuous;
             match request.prepare(&project, &snapshot, &mailbox.staging_control) {
-                Ok((command, assets)) => run_browser(command, assets, true, mailbox),
+                Ok((command, assets)) => run_browser_with_lifetime(command, assets, true, mailbox,
+                    continuous.then_some(Duration::from_secs(15 * 60))),
                 Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
                 Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::AuthoredBuild(error)),
             }
@@ -306,7 +309,12 @@ fn run(mut command: Command, mailbox: &Mailbox) -> DebugWorkerStatus {
     // before the outer worker publishes its terminal snapshot.
 }
 
-fn run_browser(mut command: Command, assets: PreviewAssets, managed: bool, mailbox: &Mailbox) -> DebugWorkerStatus {
+fn run_browser(command: Command, assets: PreviewAssets, managed: bool, mailbox: &Mailbox) -> DebugWorkerStatus {
+    run_browser_with_lifetime(command, assets, managed, mailbox, None)
+}
+
+fn run_browser_with_lifetime(mut command: Command, assets: PreviewAssets, managed: bool,
+    mailbox: &Mailbox, lifetime: Option<Duration>) -> DebugWorkerStatus {
     let cancelled = || mailbox.cancelled();
     if cancelled() { return DebugWorkerStatus::Stopped; }
     let prepared = match PreparedBrowserDebugLaunch::prepare(assets) {
@@ -320,7 +328,8 @@ fn run_browser(mut command: Command, assets: PreviewAssets, managed: bool, mailb
         Ok(value) => value,
         Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
     };
-    let status = poll_browser(&mut host, mailbox);
+    let deadline = lifetime.map(|duration| Instant::now() + duration);
+    let status = poll_browser(&mut host, mailbox, deadline);
     // A terminal snapshot is not published until graceful shutdown and
     // direct-child fallback have completed. Hide geometry while stopping.
     mailbox.publish(DebugWorkerSnapshot::empty(DebugWorkerStatus::Stopping));
@@ -330,13 +339,15 @@ fn run_browser(mut command: Command, assets: PreviewAssets, managed: bool, mailb
     }
 }
 
-fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox) -> DebugWorkerStatus {
-    let cancelled = || mailbox.cancelled();
+fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox, deadline: Option<Instant>) -> DebugWorkerStatus {
+    let expired = || deadline.is_some_and(|at| Instant::now() >= at);
+    let cancelled = || mailbox.cancelled() || expired();
     mailbox.publish(DebugWorkerSnapshot::empty(DebugWorkerStatus::AwaitingPeer));
     let mut received = false;
     loop {
         let result = host.server().poll_once(&cancelled);
-        if cancelled() { return DebugWorkerStatus::Stopped; }
+        if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+        if expired() { return DebugWorkerStatus::Failed(DebugWorkerFailure::SessionLifetimeExpired); }
         match result {
             Ok(BrowserDebugPoll::Responded(204)) => {
                 // A successful local response write is required before

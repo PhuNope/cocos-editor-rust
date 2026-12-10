@@ -713,16 +713,22 @@ mod physics_debugger_ui_tests {
     #[test]
     #[ignore = "requires actual Engine authored stage, Node and Chromium"]
     fn actual_authored_preview_app_association_and_reservation() {
-        qualify_authored_app(false);
+        qualify_authored_app(false, false);
     }
 
     #[test]
     #[ignore = "requires real Engine build tools, verified solver package, Node and Chromium"]
     fn actual_owned_authored_preview_build_and_association() {
-        qualify_authored_app(true);
+        qualify_authored_app(true, false);
     }
 
-    fn qualify_authored_app(owned_build: bool) {
+    #[test]
+    #[ignore = "requires real Engine continuous producer, verified solver, Node and Chromium"]
+    fn actual_owned_continuous_physics_preview() {
+        qualify_authored_app(true, true);
+    }
+
+    fn qualify_authored_app(owned_build: bool, continuous: bool) {
         use crate::application::{build::BuildSnapshot, runtime_scene_identity::SceneOverlayAccess};
         use crate::infrastructure::{physics_debug_preview_launch::{TrustedCompiledPreview, PreviewBrowserMode},
             physics_debug_worker::DebugWorkerStatus};
@@ -778,6 +784,7 @@ mod physics_debugger_ui_tests {
             } else { request };
             // Exercise the same trusted configuration and snapshot capture
             // as the toolbar, without relying on process-global test env.
+            let request = if continuous { request.with_continuous_simulation() } else { request };
             app.physics_preview_tools = Ok(request);
             app.start_configured_physics_preview().unwrap();
         } else {
@@ -807,6 +814,39 @@ mod physics_debugger_ui_tests {
             }
             assert!(Instant::now() < deadline, "Authored geometry deadline");
             thread::sleep(Duration::from_millis(5));
+        }
+        if continuous {
+            // The finite producer ends at sequence 3. Require actual later
+            // nonempty geometry, monotonic sequences and motion across samples.
+            use crate::application::physics_debug_session::DebugLineRole;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut last_sequence = 0;
+            let mut initial_x: Option<f64> = None;
+            let mut moved = false;
+            loop {
+                assert!(app.poll_physics_debug_session(), "Continuous worker ended");
+                assert!(app.ctx.physics_preview_reserved());
+                {
+                    let session = app.physics_debugger.borrow();
+                    let model = session.model();
+                    assert!(!model.status().is_some_and(DebugWorkerStatus::terminal), "{:?}", model.status());
+                    if let Some(sequence) = model.sequence() {
+                        assert!(sequence >= last_sequence);
+                        assert_eq!(session.scene_access(&app.ctx), SceneOverlayAccess::MatchingSnapshot);
+                        assert!(model.visible_count() > 0);
+                        let origin = model.visible_lines().find(|line| line.role == DebugLineRole::DynamicOrigin)
+                            .expect("Continuous dynamic body origin");
+                        let x = (origin.from.x + origin.to.x) / 2.;
+                        assert!(x.is_finite());
+                        let first = *initial_x.get_or_insert(x);
+                        moved |= (x - first).abs() > 1e-5;
+                        last_sequence = sequence;
+                        if sequence >= 8 && moved { break; }
+                    }
+                }
+                assert!(Instant::now() < deadline, "Continuous frame/motion deadline");
+                thread::sleep(Duration::from_millis(5));
+            }
         }
         // Compare against the same currently observed frame before the next poll.
         let original_name = app.ctx.scene.name.clone();

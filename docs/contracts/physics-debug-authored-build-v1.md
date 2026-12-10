@@ -11,3 +11,8 @@ The ignored EditorApp test `actual_owned_authored_preview_build_and_association`
 ## Explicit host-configured toolbar preview
 
 Set all three host environment variables before launching Editor: `COCOS_PHYSICS_PREVIEW_NODE`, `COCOS_PHYSICS_PREVIEW_ENGINE`, `COCOS_PHYSICS_PREVIEW_CHROMIUM` (absolute trusted paths). The toolbar is disabled for incomplete/relative configuration, screenshot mode, Prefab Edit or conflicting runtime operations. Start captures the current authored graph, uses headless mode and opens the debugger; Stop immediately revokes geometry and retains reservation through join. Opening the debugger is not a launch. No project setting, message argument or PATH fallback supplies executables. Build failure is visible in the debugger. Physics-only, finite fixture simulation; not production Play Mode.
+
+
+## Explicit continuous owned mode
+
+A trusted caller may opt in through `with_continuous_simulation()`. Default and host-configured toolbar remain finite. The owned stage supplies `--continuous`, requires the distinct receipt kind and receipted nonempty clock, verifies exact native scene, normalized settings, config mode and independently trusted solver manifest. Runtime worker limits continuous sessions to 15 minutes cooperatively after launch, returns typed lifetime failure and performs managed cleanup. Stop immediately clears Editor geometry; no acknowledged browser clear frame. See mirrored continuous candidate contract. Required actual owned continuous gate remains pending Engine CI wiring; no automatic mode promotion.
