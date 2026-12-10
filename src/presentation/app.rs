@@ -664,6 +664,16 @@ mod physics_debugger_ui_tests {
     #[test]
     #[ignore = "requires actual Engine authored stage, Node and Chromium"]
     fn actual_authored_preview_app_association_and_reservation() {
+        qualify_authored_app(false);
+    }
+
+    #[test]
+    #[ignore = "requires real Engine build tools, verified solver package, Node and Chromium"]
+    fn actual_owned_authored_preview_build_and_association() {
+        qualify_authored_app(true);
+    }
+
+    fn qualify_authored_app(owned_build: bool) {
         use crate::application::{build::BuildSnapshot, runtime_scene_identity::SceneOverlayAccess};
         use crate::infrastructure::{physics_debug_preview_launch::{TrustedCompiledPreview, PreviewBrowserMode},
             physics_debug_worker::DebugWorkerStatus};
@@ -692,18 +702,47 @@ mod physics_debugger_ui_tests {
             scene_url: None, design: (640., 480.),
             interfaces: Default::default(), implementations: Default::default(),
         };
-        let request = TrustedCompiledPreview::new(path("COCOS_PHYSICS_DEBUG_NODE"),
-            path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT"), path("COCOS_TEST_CHROME"),
-            path("COCOS_AUTHORED_DEBUG_PREVIEW"), PreviewBrowserMode::Headless).unwrap();
-        let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
-            request.with_ci_no_sandbox()
-        } else { request };
         let history = app.ctx.history.len();
-        app.start_trusted_authored_physics_preview(request, snapshot).unwrap();
+        let sentinel = root.0.join("build/web/previous-output.txt");
+        if owned_build {
+            use crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild;
+            let package = path("COCOS_BOX2D_WASM_PACKAGE");
+            let digest = std::env::var("COCOS_BOX2D_WASM_MANIFEST_SHA256").expect("Missing trusted solver digest");
+            let input_package = root.0.join("settings/physics-package");
+            fs::create_dir_all(&input_package).unwrap();
+            for entry in fs::read_dir(package).unwrap() {
+                let entry = entry.unwrap();
+                assert!(entry.file_type().unwrap().is_file());
+                fs::copy(entry.path(), input_package.join(entry.file_name())).unwrap();
+            }
+            fs::write(root.0.join("settings/physics-web.json"), serde_json::to_vec_pretty(&serde_json::json!({
+                "expectedManifestSha256": digest, "capacity": 48, "solverSubsteps": 4, "timeoutMs": 30000,
+                "collisionMatrix":{"0":1,"1":-2147483648i64,"2":0,"31":2}
+            })).unwrap()).unwrap();
+            fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+            fs::write(&sentinel, b"previous published output").unwrap();
+            let request = TrustedAuthoredPreviewBuild::new(path("COCOS_PHYSICS_DEBUG_NODE"),
+                path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT"), path("COCOS_TEST_CHROME"),
+                PreviewBrowserMode::Headless).unwrap();
+            let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+                request.with_ci_no_sandbox()
+            } else { request };
+            app.start_build_authored_physics_preview(request, snapshot).unwrap();
+        } else {
+            let request = TrustedCompiledPreview::new(path("COCOS_PHYSICS_DEBUG_NODE"),
+                path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT"), path("COCOS_TEST_CHROME"),
+                path("COCOS_AUTHORED_DEBUG_PREVIEW"), PreviewBrowserMode::Headless).unwrap();
+            let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+                request.with_ci_no_sandbox()
+            } else { request };
+            app.start_trusted_authored_physics_preview(request, snapshot).unwrap();
+        }
         assert!(app.ctx.physics_preview_reserved());
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::AwaitingAuthoredFrame);
-        let deadline = Instant::now() + Duration::from_secs(15);
+        // The owned stage compiles Engine with its own 300s deadline.
+        let deadline = Instant::now() + Duration::from_secs(if owned_build { 330 } else { 15 });
         loop {
+            assert!(app.ctx.physics_preview_reserved());
             assert!(app.poll_physics_debug_session(), "Authored worker finished before geometry");
             {
                 let session = app.physics_debugger.borrow();
@@ -738,6 +777,10 @@ mod physics_debugger_ui_tests {
         assert!(!app.ctx.physics_preview_reserved());
         assert_eq!(app.physics_debugger.borrow().model().status(), Some(&DebugWorkerStatus::Stopped));
         assert_eq!(app.ctx.history.len(), history);
+        if owned_build {
+            assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
+            assert_eq!(fs::read_dir(sentinel.parent().unwrap()).unwrap().count(), 1);
+        }
     }
 
     #[test]
