@@ -82,6 +82,14 @@ impl AuthoredPreviewMode {
     }
 }
 
+/// Capability proof created only by the verified authored receipt + settings
+/// path. Raw assets or an untrusted config cannot enable the control server.
+pub(super) struct VerifiedPlaybackAssets(PreviewAssets);
+
+impl VerifiedPlaybackAssets {
+    pub(super) fn into_assets(self) -> PreviewAssets { self.0 }
+}
+
 #[derive(Default)]
 pub struct PreviewAssets {
     entries: BTreeMap<String, PreviewAsset>,
@@ -131,6 +139,15 @@ impl PreviewAssets {
             return Err(PreviewAssetError::AuthoredSceneMismatch);
         }
         Ok(assets)
+    }
+
+    pub(super) fn from_verified_playback(output: &Path,
+        binding: &super::physics_debug_authored_binding::AuthoredPreviewBinding,
+        expected: &serde_json::Value, manifest_digest: &str) -> Result<VerifiedPlaybackAssets, PreviewAssetError>
+    {
+        let assets = Self::from_authored_preview_mode(output, binding, AuthoredPreviewMode::Playback)?;
+        assets.verify_authored_settings(expected, manifest_digest, AuthoredPreviewMode::Playback)?;
+        Ok(VerifiedPlaybackAssets(assets))
     }
 
     /// For the owned build path, bind normalized runtime settings and
@@ -475,6 +492,9 @@ mod tests {
         let module = Some(b"export {};".as_slice());
         publish(mode.receipt_kind(),binding.native_scene(),module,module,"continuous-playback");
         let assets = PreviewAssets::from_authored_preview_mode(root,&binding,mode).unwrap();
+        assert!(PreviewAssets::from_verified_playback(root,&binding,&expected,&digest(b"manifest")).is_ok());
+        assert!(PreviewAssets::from_verified_playback(root,&binding,&expected,&digest(b"wrong")).is_err());
+        assert!(PreviewAssets::from_verified_playback(root,&binding,&json!({"different":true}),&digest(b"manifest")).is_err());
         assert!(assets.verify_authored_settings(&expected,&digest(b"manifest"),mode).is_ok());
         assert!(assets.verify_authored_settings(&expected,&digest(b"wrong"),mode).is_err());
         assert!(assets.verify_authored_settings(&json!({"different":true}),&digest(b"manifest"),mode).is_err());

@@ -9,7 +9,7 @@ use super::host_process::RunDirectory;
 use super::{
     physics_debug_http_server::{BrowserDebugHttpServer, BrowserDebugServerError},
     physics_debug_launcher::{DebugLaunchCredentials, DebugLaunchError, PrivateDebugChild, BOOTSTRAP_BYTES},
-    physics_debug_preview_assets::{PreviewAssetError, PreviewAssets},
+    physics_debug_preview_assets::{PreviewAssetError, PreviewAssets, VerifiedPlaybackAssets},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,10 +37,21 @@ pub struct PreparedBrowserDebugLaunch {
 
 impl PreparedBrowserDebugLaunch {
     pub fn prepare(assets: PreviewAssets) -> Result<Self, BrowserDebugLaunchError> {
+        Self::prepare_inner(assets, false)
+    }
+
+    pub(super) fn prepare_verified_playback(verified: VerifiedPlaybackAssets) -> Result<Self, BrowserDebugLaunchError> {
+        Self::prepare_inner(verified.into_assets(), true)
+    }
+
+    fn prepare_inner(assets: PreviewAssets, playback: bool) -> Result<Self, BrowserDebugLaunchError> {
         assets.require_page().map_err(BrowserDebugLaunchError::Assets)?;
         let credentials = DebugLaunchCredentials::generate().map_err(BrowserDebugLaunchError::Launch)?;
-        let server = BrowserDebugHttpServer::bind_with_assets(&credentials.session, credentials.token(), assets)
-            .map_err(BrowserDebugLaunchError::Server)?;
+        let server = if playback {
+            BrowserDebugHttpServer::bind_with_playback(&credentials.session, credentials.token(), assets)
+        } else {
+            BrowserDebugHttpServer::bind_with_assets(&credentials.session, credentials.token(), assets)
+        }.map_err(BrowserDebugLaunchError::Server)?;
         let bootstrap = credentials.bootstrap(server.address().port());
         Ok(Self { server, bootstrap })
     }
@@ -166,6 +177,127 @@ mod tests {
             }
             // Outer RAII still owns the direct child on timeout.
         }
+    }
+
+    mod authored_fixture {
+        use crate::domain::{Scene, Component, ComponentId, NodeId, Value, Vec2, Vec3};
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/physics/authored_scene.rs"));
+    }
+
+    /// Direct Rust adapter + actual Engine/Chromium solver. This test does
+    /// not expose a command mailbox or bypass the disabled production mode.
+    #[test]
+    #[ignore = "requires receipted controlled preview, real solver and Chromium"]
+    fn actual_verified_playback_chromium_roundtrip() {
+        use crate::application::{build::{BuildControl, BuildSnapshot}, physics_debug_playback::{PlaybackCommand, PlaybackState},
+            physics_debug_session::DebugLineRole};
+        use crate::infrastructure::{build::stage_authored_preview_solver,
+            physics_debug_authored_binding::AuthoredPreviewBinding,
+            physics_debug_preview_launch::{PreviewBrowserMode, TrustedCompiledPreview}};
+        let path = |key: &str| {
+            let path = std::path::PathBuf::from(std::env::var_os(key).expect("Missing playback qualification input"));
+            assert!(path.is_absolute());
+            path
+        };
+        let snapshot = BuildSnapshot {
+            project_name: "PhysicsPlayerExport".into(), scene: authored_fixture::authored_scene().unwrap(),
+            scene_url: None, design: (640.,480.), interfaces: Default::default(), implementations: Default::default(),
+        };
+        let binding = AuthoredPreviewBinding::from_snapshot(&snapshot).unwrap();
+        let output = path("COCOS_PLAYBACK_DEBUG_PREVIEW");
+        let project = path("COCOS_PLAYBACK_PROJECT");
+        let stage = RunDirectory::create().unwrap();
+        let (digest, expected) = stage_authored_preview_solver(&project, &stage.0, &BuildControl::default()).unwrap();
+        assert_eq!(digest, std::env::var("COCOS_BOX2D_WASM_MANIFEST_SHA256").unwrap());
+        let verified = PreviewAssets::from_verified_playback(&output, &binding, &expected, &digest).unwrap();
+        let request = TrustedCompiledPreview::new(path("COCOS_PHYSICS_DEBUG_NODE"), path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT"),
+            path("COCOS_TEST_CHROME"), output, PreviewBrowserMode::Headless).unwrap();
+        let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+            request.with_ci_no_sandbox()
+        } else { request };
+        let (mut command, _) = request.into_command().unwrap();
+        let mut host = PreparedBrowserDebugLaunch::prepare_verified_playback(verified).unwrap()
+            .launch_with_stop_marker(&mut command).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut phase = 0;
+        let mut pause_steps = 0;
+        let mut paused = Vec::new();
+        let mut stepped = Vec::new();
+        let mut resumed = Vec::new();
+        let mut last_sequence = 0;
+        loop {
+            assert!(Instant::now() < deadline, "Playback phase {phase} deadline; frame {last_sequence}");
+            assert!(host.try_wait().unwrap().is_none(), "Playback host exited at phase {phase}");
+            match host.server().poll_once(&|| false).unwrap() {
+                BrowserDebugPoll::Finished(status) => panic!("Playback session ended: {status:?}, phase {phase}"),
+                BrowserDebugPoll::PlaybackResponded(code) => assert!([200,204].contains(&code), "Control response {code}"),
+                BrowserDebugPoll::ResponseLost => panic!("Playback response lost"),
+                BrowserDebugPoll::Responded(204) => {
+                    let session = host.server().session();
+                    let sequence = session.sequence().unwrap();
+                    assert_eq!(sequence, last_sequence + 1);
+                    last_sequence = sequence;
+                    let lines = session.lines();
+                    assert!(lines.len() > 22 && lines.len() <= 8192);
+                    assert_eq!(lines.iter().filter(|line| line.role == DebugLineRole::JointLink).count(), 1);
+                    let origins: Vec<_> = lines.iter().filter(|line| line.role == DebugLineRole::DynamicOrigin).collect();
+                    assert_eq!(origins.len(), 2);
+                    let x = (origins[0].from.x + origins[0].to.x) / 2.;
+                    assert!(x.is_finite());
+                    match phase {
+                        0 if sequence >= 2 => {
+                            assert_eq!(host.server().enqueue_playback(PlaybackCommand::Pause), Ok(1));
+                            phase = 1;
+                        }
+                        2 => paused.push(x),
+                        4 => stepped.push(x),
+                        6 => resumed.push(x),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            if let Some(confirmed) = host.server().playback_snapshot() {
+                match phase {
+                    1 if confirmed.acknowledged_sequence == 1 => {
+                        assert_eq!(confirmed.state, PlaybackState::Paused);
+                        pause_steps = confirmed.completed_steps;
+                        phase = 2;
+                    }
+                    2 if paused.len() >= 3 => {
+                        assert!(paused.iter().all(|x| (x-paused[0]).abs() < 1e-6));
+                        assert_eq!(host.server().enqueue_playback(PlaybackCommand::Step), Ok(2));
+                        phase = 3;
+                    }
+                    3 if confirmed.acknowledged_sequence == 2 => {
+                        assert_eq!(confirmed.state, PlaybackState::Paused);
+                        assert_eq!(confirmed.completed_steps, pause_steps + 1);
+                        phase = 4;
+                    }
+                    4 if stepped.len() >= 3 => {
+                        assert!(stepped.iter().all(|x| (x-stepped[0]).abs() < 1e-6));
+                        assert!((stepped[0]-paused[0]).abs() > 1e-6);
+                        assert_eq!(host.server().enqueue_playback(PlaybackCommand::Resume), Ok(3));
+                        phase = 5;
+                    }
+                    5 if confirmed.acknowledged_sequence == 3 => {
+                        assert_eq!(confirmed.state, PlaybackState::Running);
+                        assert_eq!(confirmed.completed_steps, pause_steps + 1);
+                        phase = 6;
+                    }
+                    6 if resumed.len() >= 3 => {
+                        assert!(resumed.iter().any(|x| (x-stepped[0]).abs() > 1e-5));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        host.server().close();
+        assert!(host.server().playback_snapshot().is_none());
+        assert!(host.server().session().lines().is_empty());
+        host.shutdown().unwrap();
     }
 
     const PAGE: &[u8] = b"<!doctype html><title>Trusted debug probe</title><script type=\"module\" src=\"/runtime.mjs\"></script>";
