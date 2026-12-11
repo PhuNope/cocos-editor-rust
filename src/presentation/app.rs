@@ -200,6 +200,24 @@ impl EditorApp {
             ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(("test-physics-preview", "stop")), stop.rect));
             if stop.clicked() {
                 self.physics_debugger.borrow_mut().request_stop();
+                return;
+            }
+            let result = {
+                let session = self.physics_debugger.borrow();
+                if session.playback_requested() {
+                    let view = session.playback_view(&self.ctx);
+                    let access = session.scene_access(&self.ctx);
+                    let unavailable = if session.stopping() { "Stopping runtime" }
+                        else if !access.permits_geometry() { access.label() }
+                        else { "Waiting for confirmed playback state" };
+                    super::physics_playback_controls::draw(ui, view, unavailable)
+                        .map(|command| session.request_playback(&self.ctx, command))
+                } else { None }
+            };
+            // A click submits at most one intent. On contention or a stale
+            // scene, report rejection; never resend from a UI frame.
+            if let Some(Err(error)) = result {
+                self.ctx.console.error(format!("Physics playback command not queued: {error:?}"));
             }
             return;
         }
@@ -910,6 +928,7 @@ mod physics_debugger_ui_tests {
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::AwaitingAuthoredFrame);
         use crate::application::physics_debug_playback::PlaybackCommand;
         use crate::infrastructure::physics_debug_worker::PlaybackRequestError;
+        assert_eq!(app.physics_debugger.borrow().playback_requested(), playback);
         assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
         assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Pause),
             Err(PlaybackRequestError::Unavailable));
@@ -1000,6 +1019,7 @@ mod physics_debugger_ui_tests {
         assert!(!app.ctx.physics_preview_reserved());
         assert_eq!(app.physics_debugger.borrow().model().status(), Some(&DebugWorkerStatus::Stopped));
         assert_eq!(app.ctx.history.len(), history);
+        assert!(!app.physics_debugger.borrow().playback_requested());
         assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
         if owned_build {
             assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");

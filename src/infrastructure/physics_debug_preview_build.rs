@@ -56,7 +56,7 @@ impl TrustedAuthoredPreviewBuild {
         self.with_simulation_mode(AuthoredPreviewMode::Playback)
     }
 
-    pub(super) fn simulation(&self) -> AuthoredPreviewMode { self.simulation }
+    pub(crate) fn simulation(&self) -> AuthoredPreviewMode { self.simulation }
 
     /// Explicit opt-in from the trusted host environment, never project data.
     /// No PATH lookup, filesystem probing or inherited CI sandbox override.

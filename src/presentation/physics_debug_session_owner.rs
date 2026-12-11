@@ -31,6 +31,8 @@ pub struct PhysicsDebugSessionOwner {
     worker: Option<PhysicsDebugWorker>,
     model: PhysicsDebuggerViewModel,
     stopping: bool,
+    // Presentation intent only, not proof of an admitted capability.
+    playback_requested: bool,
     association: RuntimeSceneAssociation,
 }
 
@@ -41,6 +43,7 @@ impl PhysicsDebugSessionOwner {
         if self.worker.is_some() { return Err(worker); }
         self.model.clear();
         self.stopping = false;
+        self.playback_requested = false;
         self.association = RuntimeSceneAssociation::External;
         self.worker = Some(worker);
         Ok(())
@@ -53,6 +56,7 @@ impl PhysicsDebugSessionOwner {
             .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
         self.model.clear();
         self.stopping = false;
+        self.playback_requested = false;
         self.association = RuntimeSceneAssociation::CompiledFixture;
         self.worker = Some(worker);
         Ok(())
@@ -69,6 +73,7 @@ impl PhysicsDebugSessionOwner {
             .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
         self.model.clear();
         self.stopping = false;
+        self.playback_requested = false;
         self.association = RuntimeSceneAssociation::PendingAuthoredSnapshot(Box::new(identity));
         self.worker = Some(worker);
         Ok(())
@@ -80,10 +85,13 @@ impl PhysicsDebugSessionOwner {
     {
         if self.busy() { return Err(PreviewStartError::Busy); }
         let identity = AuthoredSceneIdentity::from_build(&snapshot);
+        let playback_requested = request.simulation() ==
+            crate::infrastructure::physics_debug_preview_assets::AuthoredPreviewMode::Playback;
         let worker = PhysicsDebugWorker::start_build_authored_preview(request, project, snapshot)
             .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
         self.model.clear();
         self.stopping = false;
+        self.playback_requested = playback_requested;
         self.association = RuntimeSceneAssociation::PendingAuthoredSnapshot(Box::new(identity));
         self.worker = Some(worker);
         Ok(())
@@ -92,6 +100,10 @@ impl PhysicsDebugSessionOwner {
     pub fn busy(&self) -> bool { self.worker.is_some() }
     pub fn model(&self) -> &PhysicsDebuggerViewModel { &self.model }
     pub fn stopping(&self) -> bool { self.stopping }
+
+    /// Keep the control layout visible during startup, temporary misses
+    /// and cleanup. Only playback_view/request_playback grant admission.
+    pub fn playback_requested(&self) -> bool { self.busy() && self.playback_requested }
 
     pub fn scene_access(&self, ctx: &EditorContext) -> SceneOverlayAccess {
         self.association.access(&ctx.profile.project.name, ctx.scene_url.as_deref(),
@@ -103,7 +115,7 @@ impl PhysicsDebugSessionOwner {
     /// observed connected geometry. A pending or external association is
     /// never eligible, even if a worker happens to expose a control view.
     fn playback_allowed(&self, ctx: &EditorContext) -> bool {
-        !self.stopping && self.model.sequence().is_some()
+        self.playback_requested() && !self.stopping && self.model.sequence().is_some()
             && self.scene_access(ctx) == SceneOverlayAccess::MatchingSnapshot
             && ctx.physics_preview_reserved()
     }
@@ -177,6 +189,7 @@ impl PhysicsDebugSessionOwner {
                     sequence: None, lines: std::sync::Arc::from([]) })
             });
             self.association = RuntimeSceneAssociation::Inactive;
+            self.playback_requested = false;
             self.stopping = false;
         }
         self.busy()
