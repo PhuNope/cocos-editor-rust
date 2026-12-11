@@ -11,6 +11,7 @@ use std::{
 
 use crate::application::{physics_debug_session::DebugLine, physics_debug_playback::{PlaybackCommand, PlaybackError}};
 pub use super::physics_debug_playback_mailbox::{PlaybackRequestError, PlaybackWorkerView};
+pub use super::physics_debug_browser_launcher::BrowserDebugShutdownOutcome;
 use super::physics_debug_playback_mailbox::PlaybackMailbox;
 use super::{
     physics_debug_launcher::{DebugLaunchError, PreparedDebugLaunch},
@@ -83,6 +84,7 @@ struct Mailbox {
     staging_control: crate::application::build::BuildControl,
     latest: Mutex<DebugWorkerSnapshot>,
     playback: Mutex<PlaybackMailbox>,
+    shutdown_outcome: Mutex<Option<BrowserDebugShutdownOutcome>>,
 }
 
 impl Mailbox {
@@ -90,6 +92,15 @@ impl Mailbox {
 
     fn revoke_playback(&self) {
         self.playback.lock().unwrap_or_else(|p| p.into_inner()).close();
+    }
+
+    // Atomically inspect and revoke. A queued, dispatching or awaiting
+    // command is conservatively ineligible for cooperative drain.
+    fn revoke_playback_for_shutdown(&self) -> bool {
+        let mut playback = self.playback.lock().unwrap_or_else(|p| p.into_inner());
+        let idle = playback.view().is_some_and(|view| view.pending.is_none());
+        playback.close();
+        idle
     }
 
     fn publish(&self, snapshot: DebugWorkerSnapshot) {
@@ -211,6 +222,16 @@ impl PhysicsDebugWorker {
         Self::spawn(move |mailbox| run_verified_playback(command, verified, mailbox))
     }
 
+    // Candidate opt-in only: ordinary owned builds and toolbar continue
+    // using the legacy stop contract until the actual gates qualify it.
+    #[cfg(test)]
+    fn start_verified_cooperative_playback(command: Command, verified: VerifiedPlaybackAssets)
+        -> std::io::Result<Self>
+    {
+        Self::spawn(move |mailbox| run_verified_playback_with_shutdown(command, verified, mailbox,
+            BrowserShutdownPolicy::CooperativeCandidate))
+    }
+
     fn start_compiled(command: Command, output: PathBuf, managed: bool) -> std::io::Result<Self> {
         Self::spawn(move |mailbox| run_compiled(command, output, managed, mailbox))
     }
@@ -230,6 +251,7 @@ impl PhysicsDebugWorker {
             staging_control: crate::application::build::BuildControl::default(),
             latest: Mutex::new(DebugWorkerSnapshot::empty(initial)),
             playback: Mutex::new(PlaybackMailbox::default()),
+            shutdown_outcome: Mutex::new(None),
         });
         let shared = mailbox.clone();
         let thread = thread::Builder::new().name("physics-debug".into()).spawn(move || {
@@ -280,6 +302,13 @@ impl PhysicsDebugWorker {
         } else {
             Some(snapshot)
         }
+    }
+
+    /// Nonblocking, available only after the terminal snapshot. A missing
+    /// outcome is not confirmation (native worker, early failure, or contention).
+    pub fn try_shutdown_outcome(&self) -> Option<BrowserDebugShutdownOutcome> {
+        if !self.try_snapshot()?.status.terminal() { return None; }
+        *self.mailbox.shutdown_outcome.try_lock().ok()?
     }
 
     pub fn is_finished(&self) -> bool {
@@ -359,42 +388,70 @@ fn run_browser_with_lifetime(command: Command, assets: PreviewAssets, managed: b
         Ok(value) => value,
         Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
     };
-    run_prepared_browser(command, prepared, managed, mailbox, lifetime, false)
+    run_prepared_browser(command, prepared, managed, mailbox, lifetime, false, BrowserShutdownPolicy::Legacy)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BrowserShutdownPolicy { Legacy, CooperativeCandidate }
+
+impl BrowserShutdownPolicy {
+    fn cooperative(self) -> bool { self == Self::CooperativeCandidate }
+
+    fn admit(self, stopped: bool, idle_playback: bool, active_receiver: bool, lifetime_valid: bool) -> bool {
+        self.cooperative() && stopped && idle_playback && active_receiver && lifetime_valid
+    }
+
+    fn cancel_http(self, received: bool, cancelled: bool, expired: bool) -> bool {
+        expired || (cancelled && !(self.cooperative() && received))
+    }
 }
 
 fn run_verified_playback(command: Command, verified: VerifiedPlaybackAssets, mailbox: &Mailbox) -> DebugWorkerStatus {
+    run_verified_playback_with_shutdown(command, verified, mailbox, BrowserShutdownPolicy::Legacy)
+}
+
+fn run_verified_playback_with_shutdown(command: Command, verified: VerifiedPlaybackAssets, mailbox: &Mailbox,
+    policy: BrowserShutdownPolicy) -> DebugWorkerStatus {
     if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
     let prepared = match PreparedBrowserDebugLaunch::prepare_verified_playback(verified) {
         Ok(value) => value,
         Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
     };
-    run_prepared_browser(command, prepared, true, mailbox, Some(Duration::from_secs(15 * 60)), true)
+    run_prepared_browser(command, prepared, true, mailbox, Some(Duration::from_secs(15 * 60)), true, policy)
 }
 
 fn run_prepared_browser(mut command: Command, prepared: PreparedBrowserDebugLaunch, managed: bool,
-    mailbox: &Mailbox, lifetime: Option<Duration>, playback: bool) -> DebugWorkerStatus {
+    mailbox: &Mailbox, lifetime: Option<Duration>, playback: bool, policy: BrowserShutdownPolicy) -> DebugWorkerStatus {
     if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
-    let launch = if managed { prepared.launch_with_stop_marker(&mut command) }
+    let launch = if policy.cooperative() { prepared.launch_with_shutdown_marker(&mut command) }
+        else if managed { prepared.launch_with_stop_marker(&mut command) }
         else { prepared.launch(&mut command) };
     let mut host = match launch {
         Ok(value) => value,
         Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
     };
     let deadline = lifetime.map(|duration| Instant::now() + duration);
-    let status = poll_browser(&mut host, mailbox, deadline, playback);
-    mailbox.revoke_playback();
-    // A terminal snapshot is not published until graceful shutdown and
-    // direct-child fallback have completed. Hide geometry while stopping.
+    let status = poll_browser(&mut host, mailbox, deadline, playback, policy);
+    let idle_playback = mailbox.revoke_playback_for_shutdown();
+    // A terminal snapshot is not published until shutdown and direct-child
+    // fallback have completed. No geometry or control view survives Stop.
     mailbox.publish(DebugWorkerSnapshot::empty(DebugWorkerStatus::Stopping));
-    match host.shutdown() {
-        Ok(_) => status,
+    let cooperative = policy.admit(status == DebugWorkerStatus::Stopped, idle_playback,
+        host.server().status() == BrowserDebugStatus::Active,
+        deadline.is_none_or(|at| Instant::now() < at));
+    let result = if cooperative { host.shutdown_cooperatively() } else { host.shutdown() };
+    match result {
+        Ok(outcome) => {
+            *mailbox.shutdown_outcome.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
+            status
+        }
         Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserStop(error)),
     }
 }
 
-fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox, deadline: Option<Instant>, playback: bool) -> DebugWorkerStatus {
+fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox, deadline: Option<Instant>, playback: bool,
+    policy: BrowserShutdownPolicy) -> DebugWorkerStatus {
     let expired = || deadline.is_some_and(|at| Instant::now() >= at);
-    let cancelled = || mailbox.cancelled() || expired();
     mailbox.publish(DebugWorkerSnapshot::empty(DebugWorkerStatus::AwaitingPeer));
     let mut received = false;
     loop {
@@ -418,8 +475,17 @@ fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox, deadline
                 }
             }
         }
-        let result = host.server().poll_once(&cancelled);
-        if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+        // After an acknowledged frame, candidate Stop lets the current
+        // bounded HTTP poll settle. The lifetime deadline still cancels it.
+        // No subsequent owner command or frame is published on cancellation.
+        let result = host.server().poll_once(&|| policy.cancel_http(received, mailbox.cancelled(), expired()));
+        if mailbox.cancelled() {
+            if policy.cooperative() && matches!(&result, Err(_) | Ok(BrowserDebugPoll::ResponseLost | BrowserDebugPoll::Finished(_))) {
+                // An ambiguous/lost exchange cannot qualify for drain.
+                host.server().close();
+            }
+            return DebugWorkerStatus::Stopped;
+        }
         if expired() { return DebugWorkerStatus::Failed(DebugWorkerFailure::SessionLifetimeExpired); }
         match result {
             Ok(BrowserDebugPoll::Responded(204)) => {
@@ -813,6 +879,22 @@ mod tests {
     }
 
     #[test]
+    fn cooperative_worker_stop_policy_fails_closed() {
+        use BrowserShutdownPolicy::*;
+        assert!(CooperativeCandidate.admit(true, true, true, true));
+        assert!(!Legacy.admit(true, true, true, true));
+        for (stopped, idle, active, valid) in [(false,true,true,true), (true,false,true,true),
+            (true,true,false,true), (true,true,true,false)] {
+            assert!(!CooperativeCandidate.admit(stopped, idle, active, valid));
+        }
+        assert!(Legacy.cancel_http(true, true, false));
+        assert!(CooperativeCandidate.cancel_http(false, true, false));
+        assert!(!CooperativeCandidate.cancel_http(true, true, false));
+        assert!(CooperativeCandidate.cancel_http(true, false, true));
+        assert!(CooperativeCandidate.cancel_http(true, true, true));
+    }
+
+    #[test]
     fn browser_worker_failure_snapshot_clones_typed_errors() {
         for failure in [
             DebugWorkerFailure::BrowserAssets(PreviewAssetError::InvalidInventory),
@@ -948,6 +1030,16 @@ mod tests {
     #[test]
     #[ignore = "requires receipted controlled preview, real solver and Chromium"]
     fn actual_verified_playback_worker_roundtrip() {
+        qualify_prebuilt_playback_worker(false);
+    }
+
+    #[test]
+    #[ignore = "requires pinned cooperative Engine CLI, verified preview and real Chromium"]
+    fn actual_verified_cooperative_playback_worker_roundtrip() {
+        qualify_prebuilt_playback_worker(true);
+    }
+
+    fn qualify_prebuilt_playback_worker(cooperative: bool) {
         use crate::application::build::{BuildControl, BuildSnapshot};
         use crate::infrastructure::{build::stage_authored_preview_solver,
             host_process::RunDirectory, physics_debug_authored_binding::AuthoredPreviewBinding,
@@ -970,8 +1062,12 @@ mod tests {
             request.with_ci_no_sandbox()
         } else { request };
         let (command, _) = request.into_command().unwrap();
-        let owner = ManagedWorkerGuard(Some(PhysicsDebugWorker::start_verified_playback(command, verified).unwrap()));
-        qualify_playback_worker(owner);
+        let worker = if cooperative {
+            PhysicsDebugWorker::start_verified_cooperative_playback(command, verified)
+        } else {
+            PhysicsDebugWorker::start_verified_playback(command, verified)
+        }.unwrap();
+        qualify_playback_worker(ManagedWorkerGuard(Some(worker)), cooperative);
     }
 
     /// Actual owned stage, not prebuilt artifact admission. Use a fresh
@@ -1023,13 +1119,13 @@ mod tests {
             assert!(Instant::now() < startup, "Owned playback startup deadline");
             thread::sleep(Duration::from_millis(5));
         }
-        qualify_playback_worker(owner);
+        qualify_playback_worker(owner, false);
         assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
         assert_eq!(fs::read_dir(sentinel.parent().unwrap()).unwrap().count(), 1);
         assert_eq!(fs::read(project.join("settings/physics-web.json")).unwrap(), config);
     }
 
-    fn qualify_playback_worker(mut owner: ManagedWorkerGuard) {
+    fn qualify_playback_worker(mut owner: ManagedWorkerGuard, cooperative: bool) {
         use crate::application::{physics_debug_playback::{PlaybackSnapshot, PlaybackState},
             physics_debug_session::DebugLineRole};
         let worker = owner.0.as_ref().unwrap();
@@ -1136,6 +1232,9 @@ mod tests {
         assert!(terminal.lines.is_empty());
         assert!(!retained.lines.is_empty());
         assert!(worker.try_playback_view().is_none());
+        if cooperative {
+            assert_eq!(worker.try_shutdown_outcome(), Some(BrowserDebugShutdownOutcome::CooperativeConfirmed));
+        }
         owner.0.take().unwrap().stop_and_join().unwrap();
     }
 
