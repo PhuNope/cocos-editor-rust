@@ -169,6 +169,23 @@ mod tests {
     }
 
     #[test]
+    fn pending_command_is_not_idle_in_any_dispatch_phase() {
+        let now = Instant::now();
+        for phase in 0..3 {
+            let mut mailbox = PlaybackMailbox::default();
+            mailbox.observe(snapshot(PlaybackState::Running, 0, 0)).unwrap();
+            mailbox.submit(PlaybackCommand::Pause, now).unwrap();
+            if phase >= 1 { mailbox.take(now).unwrap().unwrap(); }
+            if phase >= 2 { mailbox.dispatched(1).unwrap(); }
+            assert_eq!(mailbox.view().unwrap().pending, Some(PlaybackCommand::Pause));
+            mailbox.close();
+            assert!(mailbox.view().is_none());
+            assert_eq!(mailbox.submit(PlaybackCommand::Pause, now), Err(PlaybackRequestError::Unavailable));
+            assert_eq!(mailbox.observe(snapshot(PlaybackState::Paused, 1, 1)), Err(PlaybackError::Closed));
+        }
+    }
+
+    #[test]
     fn unsolicited_ack_or_close_cannot_reopen_mailbox() {
         let mut mailbox = PlaybackMailbox::default();
         let running = snapshot(PlaybackState::Running,0,0);

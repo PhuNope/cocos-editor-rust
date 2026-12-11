@@ -1040,6 +1040,18 @@ mod tests {
     }
 
     fn qualify_prebuilt_playback_worker(cooperative: bool) {
+        let (command, verified) = verified_playback_fixture();
+        let worker = if cooperative {
+            PhysicsDebugWorker::start_verified_cooperative_playback(command, verified)
+        } else {
+            PhysicsDebugWorker::start_verified_playback(command, verified)
+        }.unwrap();
+        qualify_playback_worker(ManagedWorkerGuard(Some(worker)), cooperative);
+    }
+
+    // Same independent authored binding, solver digest and receipted
+    // compiled assets as the ordinary actual playback qualification.
+    fn verified_playback_fixture() -> (Command, VerifiedPlaybackAssets) {
         use crate::application::build::{BuildControl, BuildSnapshot};
         use crate::infrastructure::{build::stage_authored_preview_solver,
             host_process::RunDirectory, physics_debug_authored_binding::AuthoredPreviewBinding,
@@ -1062,12 +1074,66 @@ mod tests {
             request.with_ci_no_sandbox()
         } else { request };
         let (command, _) = request.into_command().unwrap();
-        let worker = if cooperative {
-            PhysicsDebugWorker::start_verified_cooperative_playback(command, verified)
-        } else {
-            PhysicsDebugWorker::start_verified_playback(command, verified)
-        }.unwrap();
-        qualify_playback_worker(ManagedWorkerGuard(Some(worker)), cooperative);
+        (command, verified)
+    }
+
+    /// Real CLI, before any Rust HTTP poll: startup cannot complete its
+    /// initial acknowledged frame. The sibling immediate marker must
+    /// terminate the host without claiming cooperative scene cleanup.
+    #[test]
+    #[ignore = "requires pinned cooperative Engine CLI and verified preview"]
+    fn actual_cooperative_host_early_stop_fallback() {
+        let (mut command, verified) = verified_playback_fixture();
+        let prepared = PreparedBrowserDebugLaunch::prepare_verified_playback(verified).unwrap();
+        let mut host = prepared.launch_with_shutdown_marker(&mut command).unwrap();
+        assert_eq!(host.server().status(), BrowserDebugStatus::AwaitingFrame);
+        assert!(host.server().session().sequence().is_none());
+        assert_eq!(host.shutdown(), Ok(BrowserDebugShutdownOutcome::ImmediateStopped));
+    }
+
+    /// Force the queued-before-dispatch ordering without sleeps or retries
+    /// of an accepted command. This is a test-only scheduling seam; the
+    /// real worker, HTTP receiver, solver and CLI handle the subsequent Stop.
+    #[test]
+    #[ignore = "requires pinned cooperative Engine CLI, verified preview and real Chromium"]
+    fn actual_cooperative_worker_pending_stop_fallback() {
+        use crate::application::physics_debug_playback::PlaybackState;
+        let (command, verified) = verified_playback_fixture();
+        let mut owner = ManagedWorkerGuard(Some(
+            PhysicsDebugWorker::start_verified_cooperative_playback(command, verified).unwrap()));
+        let worker = owner.0.as_ref().unwrap();
+        let retained = wait_for(worker, |frame| frame.status == DebugWorkerStatus::Connected
+            && frame.sequence.is_some() && !frame.lines.is_empty());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(view) = worker.try_playback_view() {
+                assert_eq!(view.confirmed.state, PlaybackState::Running);
+                assert_eq!(view.confirmed.acknowledged_sequence, 0);
+                assert!(view.pending.is_none());
+                break;
+            }
+            if let Some(frame) = worker.try_snapshot() {
+                assert!(!frame.status.terminal(), "Worker ended before pending Stop: {:?}", frame.status);
+            }
+            assert!(Instant::now() < deadline, "Pending Stop admission deadline");
+            thread::sleep(Duration::from_millis(5));
+        }
+        {
+            // Hold only the short mailbox mutex, not a socket/process
+            // lock. Submit and cancel before the worker can take the slot.
+            let mut playback = worker.mailbox.playback.lock().unwrap();
+            playback.submit(PlaybackCommand::Pause, Instant::now()).unwrap();
+            assert_eq!(playback.view().unwrap().pending, Some(PlaybackCommand::Pause));
+            worker.request_stop();
+        }
+        assert!(worker.try_playback_view().is_none());
+        assert_eq!(worker.request_playback(PlaybackCommand::Pause), Err(PlaybackRequestError::Unavailable));
+        let terminal = wait_for(worker, |s| s.status.terminal());
+        assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
+        assert!(terminal.sequence.is_none() && terminal.lines.is_empty());
+        assert_eq!(worker.try_shutdown_outcome(), Some(BrowserDebugShutdownOutcome::ImmediateStopped));
+        assert!(!retained.lines.is_empty());
+        owner.0.take().unwrap().stop_and_join().unwrap();
     }
 
     /// Actual owned stage, not prebuilt artifact admission. Use a fresh
