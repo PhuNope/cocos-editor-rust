@@ -18,6 +18,7 @@ use super::{
     physics_debug_http::BrowserDebugStatus,
     physics_debug_http_server::{BrowserDebugPoll, BrowserDebugServerError},
     physics_debug_preview_assets::{AuthoredPreviewMode, PreviewAssetError, PreviewAssets, VerifiedPlaybackAssets},
+    physics_debug_preview_build::PreparedAuthoredAssets,
     physics_debug_preview_launch::{PreviewLaunchError, TrustedCompiledPreview},
     physics_debug_transport::DebugTransportError,
 };
@@ -192,27 +193,22 @@ impl PhysicsDebugWorker {
             if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
             let continuous = request.simulation() == AuthoredPreviewMode::Continuous;
             match request.prepare(&project, &snapshot, &mailbox.staging_control) {
-                Ok((command, assets)) => run_browser_with_lifetime(command, assets, true, mailbox,
+                Ok((command, PreparedAuthoredAssets::Frames(assets))) => run_browser_with_lifetime(command, assets, true, mailbox,
                     continuous.then_some(Duration::from_secs(15 * 60))),
+                Ok((command, PreparedAuthoredAssets::Playback(verified))) => run_verified_playback(command, verified, mailbox),
                 Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
                 Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::AuthoredBuild(error)),
             }
         })
     }
 
-    /// Explicit verified controlled artifact seam; production authored
-    /// build and toolbar remain disabled until actual qualification.
+    /// Explicit verified prebuilt qualification seam. The owned build
+    /// path uses the same launch function, not a second runtime.
+    #[cfg(test)]
     pub(super) fn start_verified_playback(command: Command, verified: VerifiedPlaybackAssets)
         -> std::io::Result<Self>
     {
-        Self::spawn(move |mailbox| {
-            if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
-            let prepared = match PreparedBrowserDebugLaunch::prepare_verified_playback(verified) {
-                Ok(value) => value,
-                Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
-            };
-            run_prepared_browser(command, prepared, true, mailbox, Some(Duration::from_secs(15 * 60)), true)
-        })
+        Self::spawn(move |mailbox| run_verified_playback(command, verified, mailbox))
     }
 
     fn start_compiled(command: Command, output: PathBuf, managed: bool) -> std::io::Result<Self> {
@@ -364,6 +360,15 @@ fn run_browser_with_lifetime(command: Command, assets: PreviewAssets, managed: b
         Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
     };
     run_prepared_browser(command, prepared, managed, mailbox, lifetime, false)
+}
+
+fn run_verified_playback(command: Command, verified: VerifiedPlaybackAssets, mailbox: &Mailbox) -> DebugWorkerStatus {
+    if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+    let prepared = match PreparedBrowserDebugLaunch::prepare_verified_playback(verified) {
+        Ok(value) => value,
+        Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
+    };
+    run_prepared_browser(command, prepared, true, mailbox, Some(Duration::from_secs(15 * 60)), true)
 }
 
 fn run_prepared_browser(mut command: Command, prepared: PreparedBrowserDebugLaunch, managed: bool,
@@ -943,8 +948,7 @@ mod tests {
     #[test]
     #[ignore = "requires receipted controlled preview, real solver and Chromium"]
     fn actual_verified_playback_worker_roundtrip() {
-        use crate::application::{build::{BuildControl, BuildSnapshot},
-            physics_debug_playback::{PlaybackSnapshot, PlaybackState}, physics_debug_session::DebugLineRole};
+        use crate::application::build::{BuildControl, BuildSnapshot};
         use crate::infrastructure::{build::stage_authored_preview_solver,
             host_process::RunDirectory, physics_debug_authored_binding::AuthoredPreviewBinding,
             physics_debug_preview_launch::PreviewBrowserMode};
@@ -966,7 +970,68 @@ mod tests {
             request.with_ci_no_sandbox()
         } else { request };
         let (command, _) = request.into_command().unwrap();
-        let mut owner = ManagedWorkerGuard(Some(PhysicsDebugWorker::start_verified_playback(command, verified).unwrap()));
+        let owner = ManagedWorkerGuard(Some(PhysicsDebugWorker::start_verified_playback(command, verified).unwrap()));
+        qualify_playback_worker(owner);
+    }
+
+    /// Actual owned stage, not prebuilt artifact admission. Use a fresh
+    /// project with the verified solver inputs and a previous output sentinel.
+    #[test]
+    #[ignore = "requires Engine build tools, actual solver and Chromium"]
+    fn actual_owned_playback_worker_roundtrip() {
+        use crate::application::build::BuildSnapshot;
+        use crate::infrastructure::{host_process::RunDirectory,
+            physics_debug_preview_build::TrustedAuthoredPreviewBuild,
+            physics_debug_preview_launch::PreviewBrowserMode};
+        use std::fs;
+        let directory = RunDirectory::create().unwrap();
+        let project = directory.0.canonicalize().unwrap();
+        let source = required_browser_path("COCOS_PLAYBACK_PROJECT");
+        let package = project.join("settings/physics-package");
+        fs::create_dir_all(&package).unwrap();
+        fs::create_dir(project.join("assets")).unwrap();
+        for entry in fs::read_dir(source.join("settings/physics-package")).unwrap() {
+            let entry = entry.unwrap();
+            assert!(entry.file_type().unwrap().is_file());
+            fs::copy(entry.path(), package.join(entry.file_name())).unwrap();
+        }
+        let config = fs::read(source.join("settings/physics-web.json")).unwrap();
+        fs::write(project.join("settings/physics-web.json"), &config).unwrap();
+        let sentinel = project.join("build/web/previous-output.txt");
+        fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+        fs::write(&sentinel, b"previous published output").unwrap();
+        let snapshot = BuildSnapshot {
+            project_name: "PhysicsPlayerExport".into(), scene: authored_fixture::authored_scene().unwrap(),
+            scene_url: None, design: (640.,480.), interfaces: Default::default(), implementations: Default::default(),
+        };
+        let request = TrustedAuthoredPreviewBuild::new(required_browser_path("COCOS_PHYSICS_DEBUG_NODE"),
+            required_browser_path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT"), required_browser_path("COCOS_TEST_CHROME"),
+            PreviewBrowserMode::Headless).unwrap().with_playback();
+        let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+            request.with_ci_no_sandbox()
+        } else { request };
+        let owner = ManagedWorkerGuard(Some(PhysicsDebugWorker::start_build_authored_preview(request, project.clone(), snapshot).unwrap()));
+        let worker = owner.0.as_ref().unwrap();
+        // The owned stage has a separate bounded compile deadline. Wait
+        // for capability publication before starting the existing 15s oracle.
+        let startup = Instant::now() + Duration::from_secs(330);
+        loop {
+            if let Some(frame) = worker.try_snapshot() {
+                assert!(!frame.status.terminal(), "Owned playback failed: {:?}", frame.status);
+            }
+            if worker.try_playback_view().is_some() { break; }
+            assert!(Instant::now() < startup, "Owned playback startup deadline");
+            thread::sleep(Duration::from_millis(5));
+        }
+        qualify_playback_worker(owner);
+        assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
+        assert_eq!(fs::read_dir(sentinel.parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(fs::read(project.join("settings/physics-web.json")).unwrap(), config);
+    }
+
+    fn qualify_playback_worker(mut owner: ManagedWorkerGuard) {
+        use crate::application::{physics_debug_playback::{PlaybackSnapshot, PlaybackState},
+            physics_debug_session::DebugLineRole};
         let worker = owner.0.as_ref().unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);
         let check_live = || {

@@ -6,12 +6,19 @@ use super::{
     build::stage_authored_preview_solver,
     host_process::{RunDirectory, diagnostics, wait_controlled_checked},
     physics_debug_authored_binding::AuthoredPreviewBinding,
-    physics_debug_preview_assets::{AuthoredPreviewMode, PreviewAssets},
+    physics_debug_preview_assets::{AuthoredPreviewMode, PreviewAssets, VerifiedPlaybackAssets},
     physics_debug_preview_launch::{PreviewBrowserMode, TrustedCompiledPreview},
 };
 
 const STAGE_TIMEOUT: Duration = Duration::from_secs(300);
 const LOG_LIMIT: u64 = 4 * 1024 * 1024;
+
+/// Keep the verified control capability intact across the owned build
+/// boundary. A frame-only artifact cannot be promoted by a launch flag.
+pub(super) enum PreparedAuthoredAssets {
+    Frames(PreviewAssets),
+    Playback(VerifiedPlaybackAssets),
+}
 
 #[derive(Clone)]
 pub struct TrustedAuthoredPreviewBuild {
@@ -45,6 +52,10 @@ impl TrustedAuthoredPreviewBuild {
         self
     }
 
+    pub fn with_playback(self) -> Self {
+        self.with_simulation_mode(AuthoredPreviewMode::Playback)
+    }
+
     pub(super) fn simulation(&self) -> AuthoredPreviewMode { self.simulation }
 
     /// Explicit opt-in from the trusted host environment, never project data.
@@ -67,14 +78,9 @@ impl TrustedAuthoredPreviewBuild {
     /// outlive the directory, not the other way around. Cancellation is
     /// cooperative for filesystem work and bounded for the direct stage child.
     pub(super) fn prepare(self, project: &Path, snapshot: &BuildSnapshot,
-        control: &BuildControl) -> Result<(Command, PreviewAssets), String>
+        control: &BuildControl) -> Result<(Command, PreparedAuthoredAssets), String>
     {
         control.checkpoint()?;
-        // Admission and artifact verification are available, but no runtime
-        // may be started until the controlled worker is wired and qualified.
-        if self.simulation == AuthoredPreviewMode::Playback {
-            return Err("Playback preview worker is not enabled".into());
-        }
         let binding = AuthoredPreviewBinding::from_snapshot(snapshot).map_err(|e| format!("Authored export: {e:?}"))?;
         let stage_script = self.engine.join("scripts/physics/debug-preview/stage.mjs");
         if !self.node.is_file() || !self.browser.is_file() || !self.engine.is_dir()
@@ -98,7 +104,11 @@ impl TrustedAuthoredPreviewBuild {
             .stdout(File::create(&stdout).map_err(|e| e.to_string())?)
             .stderr(File::create(&stderr).map_err(|e| e.to_string())?)
             .env_remove("NODE_OPTIONS").env_remove("NODE_PATH").env_remove("COCOS_CHROMIUM_NO_SANDBOX");
-        if self.simulation == AuthoredPreviewMode::Continuous { command.arg("--continuous"); }
+        match self.simulation {
+            AuthoredPreviewMode::Finite => {}
+            AuthoredPreviewMode::Continuous => { command.arg("--continuous"); }
+            AuthoredPreviewMode::Playback => { command.arg("--playback"); }
+        }
         let mut child = command.spawn().map_err(|e| format!("Start authored preview stage: {e}"))?;
         let result = wait_controlled_checked(&mut child, Some(control), STAGE_TIMEOUT, "Authored preview stage", || {
             for path in [&stdout, &stderr] {
@@ -111,10 +121,18 @@ impl TrustedAuthoredPreviewBuild {
         let status = result.map_err(|e| format!("{e}; {}", diagnostics(&stderr)))?;
         if !status.success() { return Err(format!("Authored preview stage failed: {}", diagnostics(&stderr))); }
         control.checkpoint()?;
-        let assets = PreviewAssets::from_authored_preview_mode(&output, &binding, self.simulation)
-            .map_err(|e| format!("Authored receipt: {e:?}"))?;
-        assets.verify_authored_settings(&expected_physics, &digest, self.simulation)
-            .map_err(|e| format!("Authored settings: {e:?}"))?;
+        let assets = match self.simulation {
+            AuthoredPreviewMode::Playback => PreparedAuthoredAssets::Playback(
+                PreviewAssets::from_verified_playback(&output, &binding, &expected_physics, &digest)
+                    .map_err(|e| format!("Authored playback verification: {e:?}"))?),
+            mode => {
+                let assets = PreviewAssets::from_authored_preview_mode(&output, &binding, mode)
+                    .map_err(|e| format!("Authored receipt: {e:?}"))?;
+                assets.verify_authored_settings(&expected_physics, &digest, mode)
+                    .map_err(|e| format!("Authored settings: {e:?}"))?;
+                PreparedAuthoredAssets::Frames(assets)
+            }
+        };
         control.checkpoint()?;
         let request = TrustedCompiledPreview::new(self.node, self.engine, self.browser, output, self.mode)
             .map_err(|e| format!("Authored launch: {e:?}"))?;
@@ -144,16 +162,20 @@ mod tests {
     }
 
     #[test]
-    fn playback_request_fails_before_stage_or_launch_until_worker_enabled() {
-        let path = std::env::temp_dir().canonicalize().unwrap();
-        let request = TrustedAuthoredPreviewBuild::new(path.join("missing-node"), path.clone(), path.clone(), PreviewBrowserMode::Headless).unwrap()
-            .with_simulation_mode(AuthoredPreviewMode::Playback);
+    fn playback_request_is_explicit_and_requires_trusted_tools() {
+        let directory = RunDirectory::create().unwrap();
+        let path = directory.0.canonicalize().unwrap();
+        let request = TrustedAuthoredPreviewBuild::new(path.join("missing-node"), path.clone(), path.clone(), PreviewBrowserMode::Headless).unwrap();
+        assert_eq!(request.simulation(), AuthoredPreviewMode::Finite);
+        let request = request.with_playback();
+        assert_eq!(request.simulation(), AuthoredPreviewMode::Playback);
         let snapshot = super::super::physics_debug_authored_binding::test_snapshot();
         let error = match request.prepare(&path, &snapshot, &BuildControl::default()) {
-            Ok(_) => panic!("Unqualified playback launched"),
+            Ok(_) => panic!("Missing tools admitted"),
             Err(error) => error,
         };
-        assert_eq!(error, "Playback preview worker is not enabled");
+        assert_eq!(error, "Missing trusted Node, Chromium, Engine or preview stage script");
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
     }
 
     #[test]
