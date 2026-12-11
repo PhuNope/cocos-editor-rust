@@ -207,6 +207,7 @@ impl EditorApp {
             Ok(()) => match self.physics_preview_mode {
                 AuthoredPreviewMode::Finite => "Build a finite physics-only diagnostic preview. Not Play Mode.".into(),
                 AuthoredPreviewMode::Continuous => "Build a continuous headless physics preview. Stop or 15-minute limit. Not Play Mode.".into(),
+                AuthoredPreviewMode::Playback => "Playback worker not enabled.".into(),
             },
             Err(reason) => reason.clone(),
         };

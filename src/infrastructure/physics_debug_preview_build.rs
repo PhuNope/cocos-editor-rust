@@ -70,6 +70,11 @@ impl TrustedAuthoredPreviewBuild {
         control: &BuildControl) -> Result<(Command, PreviewAssets), String>
     {
         control.checkpoint()?;
+        // Admission and artifact verification are available, but no runtime
+        // may be started until the controlled worker is wired and qualified.
+        if self.simulation == AuthoredPreviewMode::Playback {
+            return Err("Playback preview worker is not enabled".into());
+        }
         let binding = AuthoredPreviewBinding::from_snapshot(snapshot).map_err(|e| format!("Authored export: {e:?}"))?;
         let stage_script = self.engine.join("scripts/physics/debug-preview/stage.mjs");
         if !self.node.is_file() || !self.browser.is_file() || !self.engine.is_dir()
@@ -136,6 +141,19 @@ mod tests {
         let request = TrustedAuthoredPreviewBuild::new(path.clone(), path.clone(), path, PreviewBrowserMode::Headless).unwrap();
         assert_eq!(request.simulation(), AuthoredPreviewMode::Finite);
         assert_eq!(request.with_continuous_simulation().simulation(), AuthoredPreviewMode::Continuous);
+    }
+
+    #[test]
+    fn playback_request_fails_before_stage_or_launch_until_worker_enabled() {
+        let path = std::env::temp_dir().canonicalize().unwrap();
+        let request = TrustedAuthoredPreviewBuild::new(path.join("missing-node"), path.clone(), path.clone(), PreviewBrowserMode::Headless).unwrap()
+            .with_simulation_mode(AuthoredPreviewMode::Playback);
+        let snapshot = super::super::physics_debug_authored_binding::test_snapshot();
+        let error = match request.prepare(&path, &snapshot, &BuildControl::default()) {
+            Ok(_) => panic!("Unqualified playback launched"),
+            Err(error) => error,
+        };
+        assert_eq!(error, "Playback preview worker is not enabled");
     }
 
     #[test]
