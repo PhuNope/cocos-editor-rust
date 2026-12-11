@@ -9,13 +9,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::application::physics_debug_session::DebugLine;
+use crate::application::{physics_debug_session::DebugLine, physics_debug_playback::{PlaybackCommand, PlaybackError}};
+pub use super::physics_debug_playback_mailbox::{PlaybackRequestError, PlaybackWorkerView};
+use super::physics_debug_playback_mailbox::PlaybackMailbox;
 use super::{
     physics_debug_launcher::{DebugLaunchError, PreparedDebugLaunch},
     physics_debug_browser_launcher::{BrowserDebugLaunchError, BrowserDebugStopError, LaunchedBrowserDebugHost, PreparedBrowserDebugLaunch},
     physics_debug_http::BrowserDebugStatus,
     physics_debug_http_server::{BrowserDebugPoll, BrowserDebugServerError},
-    physics_debug_preview_assets::{AuthoredPreviewMode, PreviewAssetError, PreviewAssets},
+    physics_debug_preview_assets::{AuthoredPreviewMode, PreviewAssetError, PreviewAssets, VerifiedPlaybackAssets},
     physics_debug_preview_launch::{PreviewLaunchError, TrustedCompiledPreview},
     physics_debug_transport::DebugTransportError,
 };
@@ -36,6 +38,7 @@ pub enum DebugWorkerFailure {
     BrowserClosed,
     BrowserExpiredBeforeFrame,
     SessionLifetimeExpired,
+    Playback(PlaybackError),
     ChildExit,
     ChildWait(std::io::ErrorKind),
     Panicked,
@@ -78,10 +81,15 @@ struct Mailbox {
     cancelled: AtomicBool,
     staging_control: crate::application::build::BuildControl,
     latest: Mutex<DebugWorkerSnapshot>,
+    playback: Mutex<PlaybackMailbox>,
 }
 
 impl Mailbox {
     fn cancelled(&self) -> bool { self.cancelled.load(Ordering::Acquire) }
+
+    fn revoke_playback(&self) {
+        self.playback.lock().unwrap_or_else(|p| p.into_inner()).close();
+    }
 
     fn publish(&self, snapshot: DebugWorkerSnapshot) {
         *self.latest.lock().unwrap_or_else(|poison| poison.into_inner()) = snapshot;
@@ -192,6 +200,21 @@ impl PhysicsDebugWorker {
         })
     }
 
+    /// Explicit verified controlled artifact seam; production authored
+    /// build and toolbar remain disabled until actual qualification.
+    pub(super) fn start_verified_playback(command: Command, verified: VerifiedPlaybackAssets)
+        -> std::io::Result<Self>
+    {
+        Self::spawn(move |mailbox| {
+            if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+            let prepared = match PreparedBrowserDebugLaunch::prepare_verified_playback(verified) {
+                Ok(value) => value,
+                Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
+            };
+            run_prepared_browser(command, prepared, true, mailbox, Some(Duration::from_secs(15 * 60)), true)
+        })
+    }
+
     fn start_compiled(command: Command, output: PathBuf, managed: bool) -> std::io::Result<Self> {
         Self::spawn(move |mailbox| run_compiled(command, output, managed, mailbox))
     }
@@ -210,6 +233,7 @@ impl PhysicsDebugWorker {
             cancelled: AtomicBool::new(false),
             staging_control: crate::application::build::BuildControl::default(),
             latest: Mutex::new(DebugWorkerSnapshot::empty(initial)),
+            playback: Mutex::new(PlaybackMailbox::default()),
         });
         let shared = mailbox.clone();
         let thread = thread::Builder::new().name("physics-debug".into()).spawn(move || {
@@ -219,6 +243,7 @@ impl PhysicsDebugWorker {
                 Ok(status) => status,
                 Err(_) => DebugWorkerStatus::Failed(DebugWorkerFailure::Panicked),
             };
+            shared.revoke_playback();
             shared.publish(DebugWorkerSnapshot::empty(status));
         })?;
         Ok(Self { mailbox, thread: Some(thread) })
@@ -227,6 +252,23 @@ impl PhysicsDebugWorker {
     pub fn request_stop(&self) {
         self.mailbox.cancelled.store(true, Ordering::Release);
         self.mailbox.staging_control.cancel();
+    }
+
+    /// Nonblocking UI handoff; success means queued, not executed.
+    pub fn request_playback(&self, command: PlaybackCommand) -> Result<(), PlaybackRequestError> {
+        if self.mailbox.cancelled() { return Err(PlaybackRequestError::Unavailable); }
+        let mut playback = self.mailbox.playback.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => PlaybackRequestError::Contended,
+            TryLockError::Poisoned(_) => PlaybackRequestError::Unavailable,
+        })?;
+        if self.mailbox.cancelled() { return Err(PlaybackRequestError::Unavailable); }
+        playback.submit(command, Instant::now())
+    }
+
+    pub fn try_playback_view(&self) -> Option<PlaybackWorkerView> {
+        if self.mailbox.cancelled() { return None; }
+        let view = self.mailbox.playback.try_lock().ok()?.view();
+        if self.mailbox.cancelled() { None } else { view }
     }
 
     /// Never waits for the writer. None means retry on a later UI tick.
@@ -313,7 +355,7 @@ fn run_browser(command: Command, assets: PreviewAssets, managed: bool, mailbox: 
     run_browser_with_lifetime(command, assets, managed, mailbox, None)
 }
 
-fn run_browser_with_lifetime(mut command: Command, assets: PreviewAssets, managed: bool,
+fn run_browser_with_lifetime(command: Command, assets: PreviewAssets, managed: bool,
     mailbox: &Mailbox, lifetime: Option<Duration>) -> DebugWorkerStatus {
     let cancelled = || mailbox.cancelled();
     if cancelled() { return DebugWorkerStatus::Stopped; }
@@ -321,7 +363,12 @@ fn run_browser_with_lifetime(mut command: Command, assets: PreviewAssets, manage
         Ok(value) => value,
         Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
     };
-    if cancelled() { return DebugWorkerStatus::Stopped; }
+    run_prepared_browser(command, prepared, managed, mailbox, lifetime, false)
+}
+
+fn run_prepared_browser(mut command: Command, prepared: PreparedBrowserDebugLaunch, managed: bool,
+    mailbox: &Mailbox, lifetime: Option<Duration>, playback: bool) -> DebugWorkerStatus {
+    if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
     let launch = if managed { prepared.launch_with_stop_marker(&mut command) }
         else { prepared.launch(&mut command) };
     let mut host = match launch {
@@ -329,7 +376,8 @@ fn run_browser_with_lifetime(mut command: Command, assets: PreviewAssets, manage
         Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserLaunch(error)),
     };
     let deadline = lifetime.map(|duration| Instant::now() + duration);
-    let status = poll_browser(&mut host, mailbox, deadline);
+    let status = poll_browser(&mut host, mailbox, deadline, playback);
+    mailbox.revoke_playback();
     // A terminal snapshot is not published until graceful shutdown and
     // direct-child fallback have completed. Hide geometry while stopping.
     mailbox.publish(DebugWorkerSnapshot::empty(DebugWorkerStatus::Stopping));
@@ -339,12 +387,32 @@ fn run_browser_with_lifetime(mut command: Command, assets: PreviewAssets, manage
     }
 }
 
-fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox, deadline: Option<Instant>) -> DebugWorkerStatus {
+fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox, deadline: Option<Instant>, playback: bool) -> DebugWorkerStatus {
     let expired = || deadline.is_some_and(|at| Instant::now() >= at);
     let cancelled = || mailbox.cancelled() || expired();
     mailbox.publish(DebugWorkerSnapshot::empty(DebugWorkerStatus::AwaitingPeer));
     let mut received = false;
     loop {
+        if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+        if expired() { return DebugWorkerStatus::Failed(DebugWorkerFailure::SessionLifetimeExpired); }
+        if playback && received {
+            // No network or server calls while holding the mailbox mutex.
+            let queued = mailbox.playback.lock().unwrap_or_else(|p| p.into_inner()).take(Instant::now());
+            let command = match queued {
+                Ok(command) => command,
+                Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::Playback(error)),
+            };
+            if let Some(command) = command {
+                if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
+                let sequence = match host.server().enqueue_playback_at(command.command, command.submitted) {
+                    Ok(sequence) => sequence,
+                    Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::Playback(error)),
+                };
+                if let Err(error) = mailbox.playback.lock().unwrap_or_else(|p| p.into_inner()).dispatched(sequence) {
+                    return DebugWorkerStatus::Failed(DebugWorkerFailure::Playback(error));
+                }
+            }
+        }
         let result = host.server().poll_once(&cancelled);
         if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
         if expired() { return DebugWorkerStatus::Failed(DebugWorkerFailure::SessionLifetimeExpired); }
@@ -379,6 +447,17 @@ fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox, deadline
             }
             Ok(_) => {}
             Err(error) => return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserServer(error)),
+        }
+        // poll_once has finished writing any ACK response. Only now can
+        // the UI observe the new confirmed state; failed/expired sessions
+        // return no snapshot and are revoked before cleanup.
+        if playback && received {
+            let Some(confirmed) = host.server().playback_snapshot() else {
+                return DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserClosed);
+            };
+            if let Err(error) = mailbox.playback.lock().unwrap_or_else(|p| p.into_inner()).observe(confirmed) {
+                return DebugWorkerStatus::Failed(DebugWorkerFailure::Playback(error));
+            }
         }
         match host.try_wait() {
             Ok(None) => {}

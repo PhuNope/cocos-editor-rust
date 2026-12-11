@@ -168,9 +168,15 @@ impl BrowserDebugReceiver {
     }
 
     pub(super) fn enqueue_playback(&mut self, command: PlaybackCommand) -> Result<u32, PlaybackError> {
+        self.enqueue_playback_at(command, Instant::now())
+    }
+
+    pub(super) fn enqueue_playback_at(&mut self, command: PlaybackCommand, submitted: Instant) -> Result<u32, PlaybackError> {
         if self.status() != BrowserDebugStatus::Active { return Err(PlaybackError::Closed); }
+        let now = Instant::now();
         let ledger = self.playback.as_mut().ok_or(PlaybackError::Closed)?;
-        let result = ledger.enqueue(command, Instant::now());
+        let result = ledger.check_deadline(now).and_then(|_| ledger.enqueue(command, submitted))
+            .and_then(|sequence| { ledger.check_deadline(now)?; Ok(sequence) });
         if ledger.confirmed().is_none() { self.close(); }
         result
     }

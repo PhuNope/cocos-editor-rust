@@ -44,3 +44,5 @@ pub mod physics_debug_preview_launch;
 pub mod physics_debug_authored_binding;
 
 pub mod physics_debug_preview_build;
+
+mod physics_debug_playback_mailbox;

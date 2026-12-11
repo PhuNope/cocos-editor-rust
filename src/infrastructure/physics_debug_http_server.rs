@@ -90,6 +90,10 @@ impl BrowserDebugHttpServer {
         self.receiver.enqueue_playback(command)
     }
 
+    pub(super) fn enqueue_playback_at(&mut self, command: PlaybackCommand, submitted: Instant) -> Result<u32, PlaybackError> {
+        self.receiver.enqueue_playback_at(command, submitted)
+    }
+
     pub(super) fn playback_snapshot(&mut self) -> Option<PlaybackSnapshot> {
         self.receiver.playback_snapshot()
     }
