@@ -387,7 +387,7 @@ fn run_prepared_browser(mut command: Command, prepared: PreparedBrowserDebugLaun
     // direct-child fallback have completed. Hide geometry while stopping.
     mailbox.publish(DebugWorkerSnapshot::empty(DebugWorkerStatus::Stopping));
     match host.shutdown() {
-        Ok(()) => status,
+        Ok(_) => status,
         Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserStop(error)),
     }
 }

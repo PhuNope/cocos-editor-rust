@@ -89,3 +89,6 @@ Actual authored worker acceptance is provided by a separate ignored integration 
 
 ## Owned build-to-preview seam (2026-12-10)
 `start_build_authored_physics_preview` uses the open project's verified local solver settings and retained snapshot. One worker owns private staging, fixed Engine compiler invocation, receipt/scene/settings/manifest checks and browser lifecycle; reserve through cleanup. No ordinary Web Build publication or automatic launch. See authored-build contract. Acceptance pending.
+
+## Typed cooperative adapter candidate (PH2d.5.3c.4g.14b.2)
+Only independently verified controlled preview may launch with absolute shutdown marker. Exact Engine contract mirrored in physics-debug-preview-shutdown-v1.md. Immediate stop still supported; ordinary exit and direct child stop are not cooperative confirmation. Consuming cooperative adapter polls existing HTTP receiver under the original request bounds and a 6s host deadline, with no new owner command or published frame; on failure it closes the receiver and attempts the sibling immediate marker once, then direct child RAII. Caller must have revoked command submission and not have an outstanding queued command. Production worker not yet using the cooperative adapter; separate ignored actual solver qualification must be pinned and required before worker admission changes.
