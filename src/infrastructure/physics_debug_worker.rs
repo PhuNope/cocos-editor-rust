@@ -741,6 +741,28 @@ mod tests {
     }
 
     #[test]
+    fn playback_handle_is_nonblocking_and_stop_revokes_even_under_contention() {
+        let worker = PhysicsDebugWorker::spawn(|mailbox| {
+            while !mailbox.cancelled() { thread::sleep(Duration::from_millis(5)); }
+            DebugWorkerStatus::Stopped
+        }).unwrap();
+        {
+            let mut mailbox = worker.mailbox.playback.lock().unwrap();
+            use crate::application::physics_debug_playback::{PlaybackSnapshot, PlaybackState};
+            mailbox.observe(PlaybackSnapshot { state: PlaybackState::Running, completed_steps: 0, acknowledged_sequence: 0 }).unwrap();
+            assert!(worker.try_playback_view().is_none());
+            assert_eq!(worker.request_playback(PlaybackCommand::Pause), Err(PlaybackRequestError::Contended));
+            worker.request_stop();
+            assert!(worker.try_playback_view().is_none());
+            assert_eq!(worker.request_playback(PlaybackCommand::Pause), Err(PlaybackRequestError::Unavailable));
+        }
+        let terminal = wait_for(&worker, |s| s.status.terminal());
+        assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
+        assert!(worker.try_playback_view().is_none());
+        worker.stop_and_join().unwrap();
+    }
+
+    #[test]
     fn bounded_browser_lifetime_expires_before_first_frame() {
         let worker = PhysicsDebugWorker::spawn(move |mailbox| {
             run_browser_with_lifetime(browser_probe_command("wait"), browser_assets(), false,
@@ -757,6 +779,8 @@ mod tests {
     fn browser_worker_stops_and_preserves_detached_snapshot() {
         let worker = PhysicsDebugWorker::start_browser(browser_probe_command("first"), browser_assets()).unwrap();
         let frame = wait_for(&worker, |s| s.sequence == Some(1));
+        assert!(worker.try_playback_view().is_none());
+        assert_eq!(worker.request_playback(PlaybackCommand::Pause), Err(PlaybackRequestError::Unavailable));
         assert_eq!(frame.lines.len(), 3);
         let again = worker.try_snapshot().unwrap();
         assert!(Arc::ptr_eq(&frame.lines, &again.lines));
@@ -912,6 +936,142 @@ mod tests {
     mod authored_fixture {
         use crate::domain::{Scene, Component, ComponentId, NodeId, Value, Vec2, Vec3};
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/physics/authored_scene.rs"));
+    }
+
+    /// Real managed Chromium, authenticated HTTP receiver and the same
+    /// nonblocking request/view APIs intended for the Editor owner.
+    #[test]
+    #[ignore = "requires receipted controlled preview, real solver and Chromium"]
+    fn actual_verified_playback_worker_roundtrip() {
+        use crate::application::{build::{BuildControl, BuildSnapshot},
+            physics_debug_playback::{PlaybackSnapshot, PlaybackState}, physics_debug_session::DebugLineRole};
+        use crate::infrastructure::{build::stage_authored_preview_solver,
+            host_process::RunDirectory, physics_debug_authored_binding::AuthoredPreviewBinding,
+            physics_debug_preview_launch::PreviewBrowserMode};
+        let snapshot = BuildSnapshot {
+            project_name: "PhysicsPlayerExport".into(), scene: authored_fixture::authored_scene().unwrap(),
+            scene_url: None, design: (640.,480.), interfaces: Default::default(), implementations: Default::default(),
+        };
+        let binding = AuthoredPreviewBinding::from_snapshot(&snapshot).unwrap();
+        let output = required_browser_path("COCOS_PLAYBACK_DEBUG_PREVIEW");
+        let project = required_browser_path("COCOS_PLAYBACK_PROJECT");
+        let stage = RunDirectory::create().unwrap();
+        let (digest, expected) = stage_authored_preview_solver(&project, &stage.0, &BuildControl::default()).unwrap();
+        assert_eq!(digest, std::env::var("COCOS_BOX2D_WASM_MANIFEST_SHA256").unwrap());
+        let verified = PreviewAssets::from_verified_playback(&output, &binding, &expected, &digest).unwrap();
+        let request = TrustedCompiledPreview::new(required_browser_path("COCOS_PHYSICS_DEBUG_NODE"),
+            required_browser_path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT"), required_browser_path("COCOS_TEST_CHROME"),
+            output, PreviewBrowserMode::Headless).unwrap();
+        let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+            request.with_ci_no_sandbox()
+        } else { request };
+        let (command, _) = request.into_command().unwrap();
+        let mut owner = ManagedWorkerGuard(Some(PhysicsDebugWorker::start_verified_playback(command, verified).unwrap()));
+        let worker = owner.0.as_ref().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let check_live = || {
+            assert!(Instant::now() < deadline, "Controlled worker qualification deadline");
+            if let Some(frame) = worker.try_snapshot() {
+                assert!(!frame.status.terminal(), "Controlled worker ended: {:?}", frame.status);
+            }
+        };
+        let await_ack = |sequence: u32, state: PlaybackState| -> PlaybackSnapshot {
+            loop {
+                check_live();
+                if let Some(view) = worker.try_playback_view() {
+                    assert!(view.confirmed.acknowledged_sequence <= sequence);
+                    if view.confirmed.acknowledged_sequence == sequence {
+                        assert_eq!(view.confirmed.state, state);
+                        assert_eq!(view.pending, None);
+                        return view.confirmed;
+                    }
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let submit = |command| {
+            loop {
+                check_live();
+                match worker.request_playback(command) {
+                    Ok(()) => break,
+                    // Lock contention means the command was never queued.
+                    // Do not resend anything accepted by the mailbox.
+                    Err(PlaybackRequestError::Contended) => thread::sleep(Duration::from_millis(5)),
+                    Err(error) => panic!("Controlled command rejected: {error:?}"),
+                }
+            }
+        };
+        let next_frame = |after: u32| -> DebugWorkerSnapshot {
+            loop {
+                check_live();
+                if let Some(frame) = worker.try_snapshot() {
+                    if let Some(sequence) = frame.sequence {
+                        assert_eq!(frame.status, DebugWorkerStatus::Connected);
+                        assert!(sequence >= after);
+                        if sequence > after { return frame; }
+                    }
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let dynamic_x = |frame: &DebugWorkerSnapshot| {
+            assert!(frame.lines.len() > 22 && frame.lines.len() <= 8192);
+            assert_eq!(frame.lines.iter().filter(|line| line.role == DebugLineRole::JointLink).count(), 1);
+            let origins: Vec<_> = frame.lines.iter().filter(|line| line.role == DebugLineRole::DynamicOrigin).collect();
+            assert_eq!(origins.len(), 2);
+            let x = (origins[0].from.x + origins[0].to.x) / 2.;
+            assert!(x.is_finite());
+            x
+        };
+        // The geometry and control views are independently latest-only.
+        // After an ACK, discard the currently retained geometry and sample
+        // strictly newer sequences; a renderer frame is not an ACK.
+        let samples_after_ack = |prior: u32| -> (u32, Vec<f64>) {
+            let barrier = next_frame(prior);
+            let mut sequence = barrier.sequence.unwrap();
+            let mut samples = Vec::with_capacity(3);
+            for _ in 0..3 {
+                let frame = next_frame(sequence);
+                sequence = frame.sequence.unwrap();
+                samples.push(dynamic_x(&frame));
+            }
+            (sequence, samples)
+        };
+        let initial = await_ack(0, PlaybackState::Running);
+        assert_eq!(initial.completed_steps, 0); // lower bound, not live telemetry
+        let first = next_frame(0);
+        let moving = next_frame(first.sequence.unwrap());
+        let mut sequence = moving.sequence.unwrap();
+        assert!(sequence >= 2);
+        dynamic_x(&moving);
+        submit(PlaybackCommand::Pause);
+        let pause = await_ack(1, PlaybackState::Paused);
+        let (last, paused) = samples_after_ack(sequence);
+        sequence = last;
+        assert!(paused.iter().all(|x| (x-paused[0]).abs() < 1e-6), "Paused geometry moved");
+        submit(PlaybackCommand::Step);
+        let step = await_ack(2, PlaybackState::Paused);
+        assert_eq!(step.completed_steps, pause.completed_steps + 1);
+        let (last, stepped) = samples_after_ack(sequence);
+        sequence = last;
+        assert!(stepped.iter().all(|x| (x-stepped[0]).abs() < 1e-6), "Step did not stay paused");
+        assert!((stepped[0]-paused[0]).abs() > 1e-6, "Step did not move geometry");
+        submit(PlaybackCommand::Resume);
+        let resume = await_ack(3, PlaybackState::Running);
+        assert_eq!(resume.completed_steps, step.completed_steps);
+        let (last, resumed) = samples_after_ack(sequence);
+        assert!(resumed.iter().any(|x| (x-stepped[0]).abs() > 1e-5), "Resume did not move geometry");
+        let retained = next_frame(last);
+        worker.request_stop();
+        assert!(worker.try_playback_view().is_none());
+        assert_eq!(worker.request_playback(PlaybackCommand::Pause), Err(PlaybackRequestError::Unavailable));
+        let terminal = wait_for(worker, |s| s.status.terminal());
+        assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
+        assert_eq!(terminal.sequence, None);
+        assert!(terminal.lines.is_empty());
+        assert!(!retained.lines.is_empty());
+        assert!(worker.try_playback_view().is_none());
+        owner.0.take().unwrap().stop_and_join().unwrap();
     }
 
     /// Actual Rust-exported SceneAsset, Engine compiled ESM + solver WASM,
