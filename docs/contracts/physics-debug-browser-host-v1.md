@@ -75,3 +75,26 @@ The composition root reserves the debug runtime slot on successful attach/start 
 Headless overlay harness now clears texture deltas without weakening assertions (parent 54a5133). Typed trusted launch additionally requires the dedicated fixture receipt described in `physics-debug-preview-receipt-v1.md`; legacy inventory-only APIs remain explicit. No scene identity or automatic production handoff.
 
 Actual receipt-qualified Worker acceptance is separately required by Engine WASM CI. It uses `TrustedCompiledPreview` and shared compiled mailbox assertions, with explicit test-only Chromium no-sandbox opt-in (not present in production builds). Both mirrored contracts must match. New gate pending.
+
+## Scene association policy (2026-12-10)
+See `physics-debug-scene-association-v1.md`. External and compiled fixture sessions remain visible in standalone debugger only; Scene View fails closed until a matching authored snapshot association is established. Current authored positive path is test-only; receipt alone is insufficient. No wire change.
+
+## Authored native binding (2026-12-10)
+Dedicated worker regenerates exact native SceneAsset from retained BuildSnapshot, verifies authored receipt and compares immutable served bytes. Fixture receipt cannot be used. See `physics-debug-authored-binding-v1.md`. No presentation association yet; raw attach remains External until verified composition-root handoff. New CI pending.
+
+Actual authored worker acceptance is provided by a separate ignored integration test run in Engine WASM CI with the exact authored stage and production Rust export. It requires at least one observed geometry frame, clear and stop/join; the Node oracle verifies both nonempty frames. This does not establish production scene association.
+
+## Explicit authored EditorApp association (2026-12-10)
+`start_trusted_authored_physics_preview` retains pending snapshot association and reserves runtime slot, promotes only on a connected sequenced frame from the dedicated independently verified worker. Raw attach/fixture never promote. Stop, terminal status and join revoke association; mismatch and Prefab Edit remain fail-closed. Actual authored App owner/reservation qualification pending. No automatic staging or production Play Mode.
+
+## Owned build-to-preview seam (2026-12-10)
+`start_build_authored_physics_preview` uses the open project's verified local solver settings and retained snapshot. One worker owns private staging, fixed Engine compiler invocation, receipt/scene/settings/manifest checks and browser lifecycle; reserve through cleanup. No ordinary Web Build publication or automatic launch. See authored-build contract. Acceptance pending.
+
+## Typed cooperative adapter candidate (PH2d.5.3c.4g.14b.2)
+Only independently verified controlled preview may launch with absolute shutdown marker. Exact Engine contract mirrored in physics-debug-preview-shutdown-v1.md. Immediate stop still supported; ordinary exit and direct child stop are not cooperative confirmation. Consuming cooperative adapter polls existing HTTP receiver under the original request bounds and a 6s host deadline, with no new owner command or published frame; on failure it closes the receiver and attempts the sibling immediate marker once, then direct child RAII. Caller must have revoked command submission and not have an outstanding queued command. Production worker not yet using the cooperative adapter; separate ignored actual solver qualification must be pinned and required before worker admission changes.
+
+## Candidate Worker shutdown admission (PH2d.5.3c.4g.14b.3b.1)
+Test-only verified Worker entry opts into cooperative CLI. After a received frame the current bounded HTTP poll may settle on local Stop; lifetime expiry still cancels. Atomically revoke control mailbox, require explicit Stop plus confirmed idle playback and active receiver before cooperative drain; ambiguous/lost exchange closes receiver, pending commands and early cancellation use immediate stop. No new owner commands or frame publication after cancellation. Nonblocking typed shutdown outcome is visible only with terminal snapshot, after host cleanup/fallback; failures are not confirmation. Production owned/toolbar paths still use legacy stop until actual direct and Worker gates pass.
+
+## Fallback qualification candidates (PH2d.5.3c.4g.14b.3b.3a)
+The explicit actual early-stop test launches the real cooperative CLI without any Rust HTTP poll or initial frame acknowledgement and requires ImmediateStopped. The actual queued-stop test uses a test-only short mailbox lock to submit Pause and cancel before dispatch on a real candidate worker; it requires control revocation, empty terminal frame and ImmediateStopped, not cooperative confirmation. Mailbox unit coverage checks queued, dispatching and awaiting phases. Actual in-flight/awaiting cancellation and UI pointer Stop remain separate gates; production stop policy unchanged.

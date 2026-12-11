@@ -10,10 +10,11 @@ use std::{
 };
 
 use crate::application::physics_debug_session::PhysicsDebugSession;
+use crate::application::physics_debug_playback::{PlaybackCommand, PlaybackError, PlaybackSnapshot};
 use super::physics_debug_preview_assets::PreviewAssets;
 use super::{
     physics_debug_http::{BrowserDebugBodyError, BrowserDebugError, BrowserDebugReceiver,
-        BrowserDebugRequest, BrowserDebugStatus, MAX_HEADERS, MAX_HEADER_BYTES, REQUEST_TIMEOUT},
+        BrowserDebugRequest, BrowserDebugStatus, BROWSER_PLAYBACK_PATH, MAX_HEADERS, MAX_HEADER_BYTES, REQUEST_TIMEOUT},
     physics_debug_transport::{DebugTransportError, read_complete_controlled},
 };
 
@@ -34,6 +35,8 @@ impl From<io::Error> for BrowserDebugServerError {
 pub enum BrowserDebugPoll {
     Idle,
     Responded(u16),
+    /// Control responses are not geometry acknowledgements.
+    PlaybackResponded(u16),
     ResponseLost,
     Finished(BrowserDebugStatus),
 }
@@ -66,22 +69,44 @@ impl BrowserDebugHttpServer {
     /// must serve trusted page assets on this same address (or reuse the
     /// connection handler on its own bounded listener). No page is served here.
     pub fn bind(session: &str, token: [u8; 32]) -> Result<Self, BrowserDebugServerError> {
-        Self::bind_inner(session, token, None)
+        Self::bind_inner(session, token, None, false)
     }
 
     pub(super) fn bind_with_assets(session: &str, token: [u8; 32], assets: PreviewAssets)
         -> Result<Self, BrowserDebugServerError>
     {
-        Self::bind_inner(session, token, Some(assets))
+        Self::bind_inner(session, token, Some(assets), false)
     }
 
-    fn bind_inner(session: &str, token: [u8; 32], assets: Option<PreviewAssets>)
+    /// Explicit trusted capability entry, not used by existing runtime
+    /// launchers until control-capable artifact admission is implemented.
+    pub(super) fn bind_with_playback(session: &str, token: [u8; 32], assets: PreviewAssets)
+        -> Result<Self, BrowserDebugServerError>
+    {
+        Self::bind_inner(session, token, Some(assets), true)
+    }
+
+    pub(super) fn enqueue_playback(&mut self, command: PlaybackCommand) -> Result<u32, PlaybackError> {
+        self.receiver.enqueue_playback(command)
+    }
+
+    pub(super) fn enqueue_playback_at(&mut self, command: PlaybackCommand, submitted: Instant) -> Result<u32, PlaybackError> {
+        self.receiver.enqueue_playback_at(command, submitted)
+    }
+
+    pub(super) fn playback_snapshot(&mut self) -> Option<PlaybackSnapshot> {
+        self.receiver.playback_snapshot()
+    }
+
+    fn bind_inner(session: &str, token: [u8; 32], assets: Option<PreviewAssets>, playback: bool)
         -> Result<Self, BrowserDebugServerError>
     {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
         listener.set_nonblocking(true)?;
-        let receiver = BrowserDebugReceiver::new(address, session, token)
+        let receiver = if playback {
+            BrowserDebugReceiver::new_with_playback(address, session, token)
+        } else { BrowserDebugReceiver::new(address, session, token) }
             .map_err(BrowserDebugServerError::Receiver)?;
         Ok(Self { listener: Some(listener), receiver, address, assets, pending: VecDeque::new(), stats: BrowserDebugConnectionStats::default() })
     }
@@ -245,6 +270,9 @@ fn handle_connection(receiver: &mut BrowserDebugReceiver, assets: Option<&Previe
                     Err(status) => status,
                 }
             }
+            Ok(parsed) if parsed.target == BROWSER_PLAYBACK_PATH => {
+                return handle_playback(receiver, &parsed.request(), stream, deadline, cancelled);
+            }
             Ok(parsed) => match receiver.receive(&parsed.request(), deadline, |body, limit| {
                 match read_complete_controlled(stream, body, limit, cancelled) {
                     Ok(true) => Ok(()),
@@ -265,6 +293,41 @@ fn handle_connection(receiver: &mut BrowserDebugReceiver, assets: Option<&Previe
         if status == 204 { receiver.close(); }
         BrowserDebugPoll::ResponseLost
     }
+}
+
+fn handle_playback(receiver: &mut BrowserDebugReceiver, request: &BrowserDebugRequest<'_>,
+    stream: &mut TcpStream, deadline: Instant, cancelled: &impl Fn() -> bool) -> BrowserDebugPoll
+{
+    let reply = receiver.receive_playback(request, deadline, |body, limit| {
+        match read_complete_controlled(stream, body, limit, cancelled) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(BrowserDebugBodyError::Truncated),
+            Err(error) => Err(body_error(error)),
+        }
+    });
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(error) => {
+            let status = error.http_status();
+            return if write_response(stream, status, deadline, cancelled).is_ok() {
+                BrowserDebugPoll::PlaybackResponded(status)
+            } else { BrowserDebugPoll::ResponseLost };
+        }
+    };
+    let (status, written) = match reply.body {
+        Some(bytes) => {
+            let header = format!("HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {}\r\n\r\n", bytes.len());
+            (200, write_bounded(stream, header.as_bytes(), reply.deadline, cancelled)
+                .and_then(|_| write_bounded(stream, &bytes, reply.deadline, cancelled)))
+        }
+        None => (204, write_response(stream, 204, reply.deadline, cancelled)),
+    };
+    // Serialized worker: no observer sees a provisional ledger result
+    // until this write succeeds and poll_once returns. Ambiguity revokes it.
+    if written.is_err() {
+        receiver.close();
+        BrowserDebugPoll::ResponseLost
+    } else { BrowserDebugPoll::PlaybackResponded(status) }
 }
 
 /// Only incomplete request heads are retained. Dropping a head closes
@@ -427,6 +490,77 @@ mod tests {
         assert!(response.contains("Connection: close\r\n"));
         assert!(!response.contains("Access-Control"));
         response
+    }
+
+    fn playback_server() -> BrowserDebugHttpServer {
+        use crate::infrastructure::physics_debug_preview_assets::PreviewAssetKind;
+        let mut assets = PreviewAssets::default();
+        assets.insert("/", PreviewAssetKind::Html, b"playback fixture".to_vec()).unwrap();
+        BrowserDebugHttpServer::bind_with_playback(ID, TOKEN, assets).unwrap()
+    }
+
+    fn control(server: &mut BrowserDebugHttpServer, packet: &Value, token: &str, status: u16) -> String {
+        let bytes = serde_json::to_vec(packet).unwrap();
+        let request = head(server.address(), bytes.len(), token).replace("/v1/frame", "/v1/playback");
+        let mut client = TcpStream::connect(server.address()).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        client.write_all(request.as_bytes()).unwrap();
+        // Header-admission rejections must not consume a body. On Windows,
+        // closing a socket with unread bytes can reset the connection before
+        // the client observes EOF. Prove header-only rejection without
+        // supplying a body; admitted protocol failures still send it.
+        if !matches!(status, 403 | 404) {
+            client.write_all(&bytes).unwrap();
+        }
+        assert_eq!(server.poll_once(&|| false).unwrap(), BrowserDebugPoll::PlaybackResponded(status));
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with(&format!("HTTP/1.1 {status} ")));
+        assert!(response.contains("Cache-Control: no-store"));
+        assert!(!response.contains("Access-Control"));
+        response
+    }
+
+    #[test]
+    fn actual_loopback_playback_is_opt_in_and_acknowledged_separately() {
+        use crate::application::physics_debug_playback::PlaybackState;
+        let token = "ab".repeat(32);
+        let poll = json!({"version":1,"kind":"physics-playback-poll","session":ID});
+        let mut disabled = server();
+        let request = head(disabled.address(), FIXTURE.len(), &token);
+        exchange(&mut disabled, &request, FIXTURE, 204);
+        control(&mut disabled, &poll, &token, 404);
+        assert!(disabled.playback_snapshot().is_none());
+        assert_eq!(disabled.session().sequence(), Some(1));
+        let mut server = playback_server();
+        control(&mut server, &poll, &token, 404);
+        assert!(server.playback_snapshot().is_none());
+        let request = head(server.address(), FIXTURE.len(), &token);
+        exchange(&mut server, &request, FIXTURE, 204);
+        assert_eq!(server.enqueue_playback(PlaybackCommand::Pause), Ok(1));
+        control(&mut server, &poll, &"cd".repeat(32), 403);
+        assert_eq!(server.playback_snapshot().unwrap().state, PlaybackState::Running);
+        let response = control(&mut server, &poll, &token, 200);
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(headers.contains("Content-Type: application/json"));
+        assert!(headers.contains(&format!("Content-Length: {}", body.len())));
+        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), json!({
+            "version":1,"kind":"physics-playback-command","session":ID,"sequence":1,"command":"pause"
+        }));
+        assert_eq!(server.playback_snapshot().unwrap().state, PlaybackState::Running);
+        let ack = json!({"version":1,"kind":"physics-playback-ack","session":ID,"sequence":1,"state":"paused","completedSteps":42});
+        let response = control(&mut server, &ack, &token, 204);
+        assert!(!response.contains("Content-Length"));
+        assert_eq!(server.playback_snapshot().unwrap().state, PlaybackState::Paused);
+        assert_eq!(server.session().sequence(), Some(1));
+        assert_eq!(server.enqueue_playback(PlaybackCommand::Step), Ok(2));
+        control(&mut server, &poll, &token, 200);
+        let bad = json!({"version":1,"kind":"physics-playback-ack","session":ID,"sequence":2,"state":"paused","completedSteps":44});
+        control(&mut server, &bad, &token, 400);
+        assert_eq!(server.status(), BrowserDebugStatus::Closed);
+        assert!(server.playback_snapshot().is_none());
+        assert!(server.session().lines().is_empty());
+        assert!(!server.has_open_resources());
     }
 
     #[test]

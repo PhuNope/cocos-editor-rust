@@ -52,7 +52,7 @@ impl PreviewAssetKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, InvalidReceipt, ReceiptMismatch, Io(io::ErrorKind) }
+pub enum PreviewAssetError { InvalidPath, DuplicatePath, Budget, MissingPage, InvalidStagedFile, InvalidInventory, InvalidReceipt, ReceiptMismatch, AuthoredSceneMismatch, AuthoredSettingsMismatch, Io(io::ErrorKind) }
 
 impl From<io::Error> for PreviewAssetError {
     fn from(error: io::Error) -> Self { Self::Io(error.kind()) }
@@ -61,6 +61,33 @@ impl From<io::Error> for PreviewAssetError {
 pub(super) struct PreviewAsset {
     pub(super) kind: PreviewAssetKind,
     pub(super) bytes: Vec<u8>,
+}
+
+/// Explicit producer/consumer mode; never derive it from untrusted metadata.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AuthoredPreviewMode {
+    #[default]
+    Finite,
+    Continuous,
+    Playback,
+}
+
+impl AuthoredPreviewMode {
+    fn receipt_kind(self) -> &'static str {
+        match self {
+            Self::Finite => "physics-debug-2d-authored-native",
+            Self::Continuous => "physics-debug-2d-authored-continuous",
+            Self::Playback => "physics-debug-2d-authored-playback",
+        }
+    }
+}
+
+/// Capability proof created only by the verified authored receipt + settings
+/// path. Raw assets or an untrusted config cannot enable the control server.
+pub(super) struct VerifiedPlaybackAssets(PreviewAssets);
+
+impl VerifiedPlaybackAssets {
+    pub(super) fn into_assets(self) -> PreviewAssets { self.0 }
 }
 
 #[derive(Default)]
@@ -82,11 +109,82 @@ impl PreviewAssets {
     /// exact inventory and immutable asset bytes, before binding/launch.
     /// This is consistency checking, NOT a signature or scene identity.
     pub fn from_receipted_preview(output: &Path) -> Result<Self, PreviewAssetError> {
+        Self::load_receipt(output, "physics-debug-2d-fixture")
+    }
+
+    /// Independently compare the exact native scene bytes regenerated
+    /// from the retained local snapshot with the immutable served buffer.
+    pub fn from_authored_preview(output: &Path, binding: &super::physics_debug_authored_binding::AuthoredPreviewBinding)
+        -> Result<Self, PreviewAssetError>
+    {
+        Self::from_authored_preview_mode(output, binding, AuthoredPreviewMode::Finite)
+    }
+
+    pub(super) fn from_authored_preview_mode(output: &Path,
+        binding: &super::physics_debug_authored_binding::AuthoredPreviewBinding,
+        mode: AuthoredPreviewMode) -> Result<Self, PreviewAssetError>
+    {
+        let assets = Self::load_receipt(output, mode.receipt_kind())?;
+        let nonempty_module = |route: &str| assets.entries.get(route).is_some_and(|asset|
+            asset.kind == PreviewAssetKind::JavaScript && !asset.bytes.is_empty());
+        if mode != AuthoredPreviewMode::Finite && !nonempty_module("/preview-clock.mjs") {
+            return Err(PreviewAssetError::InvalidReceipt);
+        }
+        if mode == AuthoredPreviewMode::Playback && (!nonempty_module("/playback-peer.mjs")
+            || !assets.entries.contains_key("/config.json")) {
+            return Err(PreviewAssetError::InvalidReceipt);
+        }
+        let scene = assets.entries.get("/authored.scene").ok_or(PreviewAssetError::AuthoredSceneMismatch)?;
+        if scene.bytes.as_slice() != binding.native_scene() {
+            return Err(PreviewAssetError::AuthoredSceneMismatch);
+        }
+        Ok(assets)
+    }
+
+    pub(super) fn from_verified_playback(output: &Path,
+        binding: &super::physics_debug_authored_binding::AuthoredPreviewBinding,
+        expected: &serde_json::Value, manifest_digest: &str) -> Result<VerifiedPlaybackAssets, PreviewAssetError>
+    {
+        let assets = Self::from_authored_preview_mode(output, binding, AuthoredPreviewMode::Playback)?;
+        assets.verify_authored_settings(expected, manifest_digest, AuthoredPreviewMode::Playback)?;
+        Ok(VerifiedPlaybackAssets(assets))
+    }
+
+    /// For the owned build path, bind normalized runtime settings and
+    /// solver manifest to the independently verified project inputs.
+    pub(super) fn verify_authored_settings(&self, expected: &serde_json::Value, manifest_digest: &str,
+        mode: AuthoredPreviewMode) -> Result<(), PreviewAssetError>
+    {
+        let config = self.entries.get("/config.json").ok_or(PreviewAssetError::AuthoredSettingsMismatch)?;
+        if config.bytes.len() > 65536 { return Err(PreviewAssetError::Budget); }
+        let value: serde_json::Value = serde_json::from_slice(&config.bytes)
+            .map_err(|_| PreviewAssetError::AuthoredSettingsMismatch)?;
+        let valid_mode = match mode {
+            AuthoredPreviewMode::Finite => value.as_object().is_some_and(|obj| obj.len() == 2)
+                && value.get("mode").is_none(),
+            AuthoredPreviewMode::Continuous => value.as_object().is_some_and(|obj| obj.len() == 3)
+                && value.get("mode").and_then(serde_json::Value::as_str) == Some("continuous"),
+            AuthoredPreviewMode::Playback => value.as_object().is_some_and(|obj| obj.len() == 3)
+                && value.get("mode").and_then(serde_json::Value::as_str) == Some("continuous-playback"),
+        };
+        if !valid_mode
+            || value.get("entry").and_then(serde_json::Value::as_str).is_none()
+            || value.get("physics") != Some(expected) {
+            return Err(PreviewAssetError::AuthoredSettingsMismatch);
+        }
+        let manifest = self.entries.get("/solver/manifest.json").ok_or(PreviewAssetError::AuthoredSettingsMismatch)?;
+        if digest(&manifest.bytes) != manifest_digest {
+            return Err(PreviewAssetError::AuthoredSettingsMismatch);
+        }
+        Ok(())
+    }
+
+    fn load_receipt(output: &Path, expected_kind: &str) -> Result<Self, PreviewAssetError> {
         let (inventory, raw) = load_inventory(output)?;
         let raw_receipt = read_metadata_file(&output.join("receipt.json"), MAX_RECEIPT_BYTES)?;
         let receipt: PreviewReceipt = serde_json::from_slice(&raw_receipt)
             .map_err(|_| PreviewAssetError::InvalidReceipt)?;
-        if receipt.version != 1 || receipt.kind != "physics-debug-2d-fixture"
+        if receipt.version != 1 || receipt.kind != expected_kind
             || !valid_digest(&receipt.inventory_sha256) || receipt.assets.len() > MAX_PREVIEW_ASSETS {
             return Err(PreviewAssetError::InvalidReceipt);
         }
@@ -105,6 +203,10 @@ impl PreviewAssets {
             return Err(PreviewAssetError::ReceiptMismatch);
         }
         let assets = Self::from_staged_directory(&output.join("assets"), &names)?;
+        if expected_kind != AuthoredPreviewMode::Playback.receipt_kind()
+            && assets.entries.contains_key("/playback-peer.mjs") {
+            return Err(PreviewAssetError::InvalidReceipt);
+        }
         for name in names {
             let route = if name == "index.html" { "/".to_owned() } else { format!("/{name}") };
             let actual = assets.entries.get(&route).ok_or(PreviewAssetError::ReceiptMismatch)?;
@@ -275,6 +377,143 @@ fn valid_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_settings_check_rejects_different_settings_or_solver_manifest() {
+        use serde_json::json;
+        let expected = json!({"backend2D":"cocos.box2d-v3-components","box2DWasm":{"capacity":48}});
+        let mut assets = PreviewAssets::default();
+        assets.insert("/config.json", PreviewAssetKind::Json,
+            serde_json::to_vec(&json!({"entry":"/engine/cc.js","physics":expected})).unwrap()).unwrap();
+        assets.insert("/solver/manifest.json", PreviewAssetKind::Json, b"manifest".to_vec()).unwrap();
+        let finite = AuthoredPreviewMode::Finite;
+        let continuous = AuthoredPreviewMode::Continuous;
+        assert!(assets.verify_authored_settings(&expected, &digest(b"manifest"), finite).is_ok());
+        assert_eq!(assets.verify_authored_settings(&json!({"different":true}), &digest(b"manifest"), finite),
+            Err(PreviewAssetError::AuthoredSettingsMismatch));
+        assert_eq!(assets.verify_authored_settings(&expected, &digest(b"other"), finite),
+            Err(PreviewAssetError::AuthoredSettingsMismatch));
+        assert_eq!(assets.verify_authored_settings(&expected, &digest(b"manifest"), continuous),
+            Err(PreviewAssetError::AuthoredSettingsMismatch));
+        assets.entries.get_mut("/config.json").unwrap().bytes =
+            serde_json::to_vec(&json!({"entry":"/engine/cc.js","physics":expected,"mode":"continuous"})).unwrap();
+        assert!(assets.verify_authored_settings(&expected, &digest(b"manifest"), continuous).is_ok());
+        assert_eq!(assets.verify_authored_settings(&expected, &digest(b"manifest"), finite),
+            Err(PreviewAssetError::AuthoredSettingsMismatch));
+    }
+
+    #[test]
+    fn authored_receipt_must_match_independent_snapshot_even_when_rehashed() {
+        use crate::infrastructure::{host_process::RunDirectory, physics_debug_authored_binding::{AuthoredPreviewBinding, test_snapshot}};
+        use serde_json::json;
+        let dir = RunDirectory::create().unwrap();
+        let root = &dir.0;
+        let snapshot = test_snapshot();
+        let binding = AuthoredPreviewBinding::from_snapshot(&snapshot).unwrap();
+        fs::create_dir(root.join("assets")).unwrap();
+        fs::write(root.join("assets/index.html"), b"preview").unwrap();
+        let inventory = br#"{"version":1,"files":["index.html","authored.scene"]}"#;
+        fs::write(root.join("inventory.json"), inventory).unwrap();
+        let publish = |scene: &[u8], kind: &str| {
+            fs::write(root.join("assets/authored.scene"), scene).unwrap();
+            let receipt = json!({"version":1,"kind":kind,"inventory_sha256":digest(inventory),
+                "assets":[{"path":"index.html","sha256":digest(b"preview")},
+                    {"path":"authored.scene","sha256":digest(scene)}]});
+            fs::write(root.join("receipt.json"), serde_json::to_vec(&receipt).unwrap()).unwrap();
+        };
+        publish(binding.native_scene(), "physics-debug-2d-authored-native");
+        assert!(matches!(PreviewAssets::from_receipted_preview(root), Err(PreviewAssetError::InvalidReceipt)));
+        let assets = PreviewAssets::from_authored_preview(root, &binding).unwrap();
+        assert_eq!(assets.entries["/authored.scene"].bytes.as_slice(), binding.native_scene());
+        // A different scene with a perfectly consistent new receipt must
+        // still fail the independently regenerated snapshot comparison.
+        publish(b"[]", "physics-debug-2d-authored-native");
+        assert!(matches!(PreviewAssets::from_authored_preview(root, &binding), Err(PreviewAssetError::AuthoredSceneMismatch)));
+        assert_eq!(assets.entries["/authored.scene"].bytes.as_slice(), binding.native_scene());
+        publish(binding.native_scene(), "physics-debug-2d-fixture");
+        assert!(matches!(PreviewAssets::from_authored_preview(root, &binding), Err(PreviewAssetError::InvalidReceipt)));
+    }
+
+    #[test]
+    fn continuous_receipt_requires_explicit_mode_clock_and_exact_scene() {
+        use crate::infrastructure::{host_process::RunDirectory, physics_debug_authored_binding::{AuthoredPreviewBinding, test_snapshot}};
+        use serde_json::json;
+        let dir = RunDirectory::create().unwrap();
+        let root = &dir.0;
+        let binding = AuthoredPreviewBinding::from_snapshot(&test_snapshot()).unwrap();
+        fs::create_dir(root.join("assets")).unwrap();
+        let mode = AuthoredPreviewMode::Continuous;
+        let publish = |scene: &[u8], clock: bool, kind: &str| {
+            let mut files = vec![("index.html", b"preview".as_slice()), ("authored.scene", scene)];
+            if clock { files.push(("preview-clock.mjs", b"export {};".as_slice())); }
+            for (name, bytes) in &files { fs::write(root.join("assets").join(name), bytes).unwrap(); }
+            let inventory = serde_json::to_vec(&json!({"version":1,"files":files.iter().map(|(n,_)| *n).collect::<Vec<_>>() })).unwrap();
+            fs::write(root.join("inventory.json"), &inventory).unwrap();
+            let receipt = json!({"version":1,"kind":kind,"inventory_sha256":digest(&inventory),
+                "assets":files.iter().map(|(name,bytes)| json!({"path":name,"sha256":digest(bytes)})).collect::<Vec<_>>()});
+            fs::write(root.join("receipt.json"), serde_json::to_vec(&receipt).unwrap()).unwrap();
+        };
+        publish(binding.native_scene(), true, mode.receipt_kind());
+        assert!(PreviewAssets::from_authored_preview_mode(root, &binding, mode).is_ok());
+        assert!(matches!(PreviewAssets::from_authored_preview(root, &binding), Err(PreviewAssetError::InvalidReceipt)));
+        assert!(matches!(PreviewAssets::from_receipted_preview(root), Err(PreviewAssetError::InvalidReceipt)));
+        publish(binding.native_scene(), true, AuthoredPreviewMode::Finite.receipt_kind());
+        assert!(matches!(PreviewAssets::from_authored_preview_mode(root, &binding, mode), Err(PreviewAssetError::InvalidReceipt)));
+        publish(binding.native_scene(), false, mode.receipt_kind());
+        assert!(matches!(PreviewAssets::from_authored_preview_mode(root, &binding, mode), Err(PreviewAssetError::InvalidReceipt)));
+        publish(b"[]", true, mode.receipt_kind());
+        assert!(matches!(PreviewAssets::from_authored_preview_mode(root, &binding, mode), Err(PreviewAssetError::AuthoredSceneMismatch)));
+    }
+
+    #[test]
+    fn playback_receipt_requires_distinct_mode_modules_and_independent_inputs() {
+        use crate::infrastructure::{host_process::RunDirectory, physics_debug_authored_binding::{AuthoredPreviewBinding, test_snapshot}};
+        use serde_json::json;
+        let dir = RunDirectory::create().unwrap();
+        let root = &dir.0;
+        let binding = AuthoredPreviewBinding::from_snapshot(&test_snapshot()).unwrap();
+        fs::create_dir(root.join("assets")).unwrap();
+        fs::create_dir(root.join("assets/solver")).unwrap();
+        let expected = json!({"backend2D":"fixture","capacity":48});
+        let mode = AuthoredPreviewMode::Playback;
+        let publish = |kind: &str, scene: &[u8], clock: Option<&[u8]>, peer: Option<&[u8]>, config_mode: &str| {
+            let config = serde_json::to_vec(&json!({"entry":"/engine/cc.js","physics":expected,"mode":config_mode})).unwrap();
+            let mut files = vec![("index.html", b"preview".as_slice()), ("authored.scene",scene),
+                ("config.json",config.as_slice()), ("solver/manifest.json",b"manifest".as_slice())];
+            if let Some(bytes) = clock { files.push(("preview-clock.mjs",bytes)); }
+            if let Some(bytes) = peer { files.push(("playback-peer.mjs",bytes)); }
+            for (name, bytes) in &files { fs::write(root.join("assets").join(name), bytes).unwrap(); }
+            let inventory = serde_json::to_vec(&json!({"version":1,"files":files.iter().map(|(n,_)| *n).collect::<Vec<_>>() })).unwrap();
+            fs::write(root.join("inventory.json"), &inventory).unwrap();
+            let receipt = json!({"version":1,"kind":kind,"inventory_sha256":digest(&inventory),
+                "assets":files.iter().map(|(name,bytes)| json!({"path":name,"sha256":digest(bytes)})).collect::<Vec<_>>()});
+            fs::write(root.join("receipt.json"), serde_json::to_vec(&receipt).unwrap()).unwrap();
+        };
+        let module = Some(b"export {};".as_slice());
+        publish(mode.receipt_kind(),binding.native_scene(),module,module,"continuous-playback");
+        let assets = PreviewAssets::from_authored_preview_mode(root,&binding,mode).unwrap();
+        assert!(PreviewAssets::from_verified_playback(root,&binding,&expected,&digest(b"manifest")).is_ok());
+        assert!(PreviewAssets::from_verified_playback(root,&binding,&expected,&digest(b"wrong")).is_err());
+        assert!(PreviewAssets::from_verified_playback(root,&binding,&json!({"different":true}),&digest(b"manifest")).is_err());
+        assert!(assets.verify_authored_settings(&expected,&digest(b"manifest"),mode).is_ok());
+        assert!(assets.verify_authored_settings(&expected,&digest(b"wrong"),mode).is_err());
+        assert!(assets.verify_authored_settings(&json!({"different":true}),&digest(b"manifest"),mode).is_err());
+        assert!(PreviewAssets::from_authored_preview_mode(root,&binding,AuthoredPreviewMode::Continuous).is_err());
+        for kind in [AuthoredPreviewMode::Finite.receipt_kind(), AuthoredPreviewMode::Continuous.receipt_kind(), "physics-debug-2d-fixture"] {
+            publish(kind,binding.native_scene(),module,module,"continuous-playback");
+            assert!(PreviewAssets::load_receipt(root,kind).is_err());
+            assert!(PreviewAssets::from_authored_preview_mode(root,&binding,mode).is_err());
+        }
+        for (clock,peer) in [(None,module),(module,None),(Some(b"".as_slice()),module),(module,Some(b"".as_slice()))] {
+            publish(mode.receipt_kind(),binding.native_scene(),clock,peer,"continuous-playback");
+            assert!(matches!(PreviewAssets::from_authored_preview_mode(root,&binding,mode),Err(PreviewAssetError::InvalidReceipt)));
+        }
+        publish(mode.receipt_kind(),b"[]",module,module,"continuous-playback");
+        assert!(matches!(PreviewAssets::from_authored_preview_mode(root,&binding,mode),Err(PreviewAssetError::AuthoredSceneMismatch)));
+        publish(mode.receipt_kind(),binding.native_scene(),module,module,"continuous");
+        let assets = PreviewAssets::from_authored_preview_mode(root,&binding,mode).unwrap();
+        assert_eq!(assets.verify_authored_settings(&expected,&digest(b"manifest"),mode),Err(PreviewAssetError::AuthoredSettingsMismatch));
+    }
 
     #[test]
     fn dedicated_receipt_verifies_exact_loaded_bytes_and_inventory() {

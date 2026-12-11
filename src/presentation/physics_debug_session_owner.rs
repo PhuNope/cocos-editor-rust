@@ -1,6 +1,7 @@
 //! App-owned debug session and registered presentation panel.
 //! A trusted caller may attach an already-started worker explicitly.
-//! The menu never launches a process or accepts a command/path.
+//! Opening the panel never launches a process or accepts a command/path.
+ //! Explicit start is owned by the composition-root toolbar.
 use std::{cell::RefCell, rc::Rc};
 use egui::Ui;
 use crate::{
@@ -9,7 +10,10 @@ use crate::{
         model::{DockHint, MenuItem},
         registry::{EditorExtension, ExtensionHost, ExtensionInfo},
     },
-    infrastructure::{physics_debug_worker::PhysicsDebugWorker, physics_debug_preview_launch::TrustedCompiledPreview},
+    application::{EditorContext, build::BuildSnapshot, physics_debug_playback::PlaybackCommand,
+        runtime_scene_identity::{AuthoredSceneIdentity, RuntimeSceneAssociation, SceneOverlayAccess}},
+    infrastructure::{physics_debug_worker::{DebugWorkerFailure, DebugWorkerSnapshot, DebugWorkerStatus,
+        PhysicsDebugWorker, PlaybackRequestError, PlaybackWorkerView}, physics_debug_preview_launch::TrustedCompiledPreview},
     presentation::{
         panels::physics_debugger::PhysicsDebuggerWindow,
         physics_debugger::PhysicsDebuggerViewModel,
@@ -27,6 +31,9 @@ pub struct PhysicsDebugSessionOwner {
     worker: Option<PhysicsDebugWorker>,
     model: PhysicsDebuggerViewModel,
     stopping: bool,
+    // Presentation intent only, not proof of an admitted capability.
+    playback_requested: bool,
+    association: RuntimeSceneAssociation,
 }
 
 impl PhysicsDebugSessionOwner {
@@ -36,6 +43,8 @@ impl PhysicsDebugSessionOwner {
         if self.worker.is_some() { return Err(worker); }
         self.model.clear();
         self.stopping = false;
+        self.playback_requested = false;
+        self.association = RuntimeSceneAssociation::External;
         self.worker = Some(worker);
         Ok(())
     }
@@ -47,6 +56,43 @@ impl PhysicsDebugSessionOwner {
             .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
         self.model.clear();
         self.stopping = false;
+        self.playback_requested = false;
+        self.association = RuntimeSceneAssociation::CompiledFixture;
+        self.worker = Some(worker);
+        Ok(())
+    }
+
+    /// Only this owned, typed launch may create a pending association.
+    /// Retain the exact submitted graph, not the mutable current scene.
+    pub(crate) fn start_trusted_authored_preview(&mut self, request: TrustedCompiledPreview,
+        snapshot: BuildSnapshot) -> Result<(), PreviewStartError>
+    {
+        if self.busy() { return Err(PreviewStartError::Busy); }
+        let identity = AuthoredSceneIdentity::from_build(&snapshot);
+        let worker = PhysicsDebugWorker::start_trusted_authored_preview(request, snapshot)
+            .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
+        self.model.clear();
+        self.stopping = false;
+        self.playback_requested = false;
+        self.association = RuntimeSceneAssociation::PendingAuthoredSnapshot(Box::new(identity));
+        self.worker = Some(worker);
+        Ok(())
+    }
+
+    pub(crate) fn start_build_authored_preview(&mut self,
+        request: crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild,
+        project: std::path::PathBuf, snapshot: BuildSnapshot) -> Result<(), PreviewStartError>
+    {
+        if self.busy() { return Err(PreviewStartError::Busy); }
+        let identity = AuthoredSceneIdentity::from_build(&snapshot);
+        let playback_requested = request.simulation() ==
+            crate::infrastructure::physics_debug_preview_assets::AuthoredPreviewMode::Playback;
+        let worker = PhysicsDebugWorker::start_build_authored_preview(request, project, snapshot)
+            .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
+        self.model.clear();
+        self.stopping = false;
+        self.playback_requested = playback_requested;
+        self.association = RuntimeSceneAssociation::PendingAuthoredSnapshot(Box::new(identity));
         self.worker = Some(worker);
         Ok(())
     }
@@ -55,6 +101,46 @@ impl PhysicsDebugSessionOwner {
     pub fn model(&self) -> &PhysicsDebuggerViewModel { &self.model }
     pub fn stopping(&self) -> bool { self.stopping }
 
+    /// Keep the control layout visible during startup, temporary misses
+    /// and cleanup. Only playback_view/request_playback grant admission.
+    pub fn playback_requested(&self) -> bool { self.busy() && self.playback_requested }
+
+    pub fn scene_access(&self, ctx: &EditorContext) -> SceneOverlayAccess {
+        self.association.access(&ctx.profile.project.name, ctx.scene_url.as_deref(),
+            (ctx.profile.project.design_width, ctx.profile.project.design_height),
+            &ctx.scene, ctx.prefab_edit_url().is_some())
+    }
+
+    /// Controls apply only to a currently matching authored snapshot with
+    /// observed connected geometry. A pending or external association is
+    /// never eligible, even if a worker happens to expose a control view.
+    fn playback_allowed(&self, ctx: &EditorContext) -> bool {
+        self.playback_requested() && !self.stopping && self.model.sequence().is_some()
+            && self.scene_access(ctx) == SceneOverlayAccess::MatchingSnapshot
+            && ctx.physics_preview_reserved()
+    }
+
+    /// No cached optimistic playback state. A missed try_lock, Stop, or
+    /// revoked worker capability suppresses controls for this UI tick.
+    pub fn playback_view(&self, ctx: &EditorContext) -> Option<PlaybackWorkerView> {
+        if !self.playback_allowed(ctx) { return None; }
+        self.worker.as_ref()?.try_playback_view()
+    }
+
+    /// Recheck association at the click boundary. Worker owns transition,
+    /// single-slot and deadline policy; success only means queued.
+    pub fn request_playback(&self, ctx: &EditorContext, command: PlaybackCommand)
+        -> Result<(), PlaybackRequestError>
+    {
+        if !self.playback_allowed(ctx) { return Err(PlaybackRequestError::Unavailable); }
+        self.worker.as_ref().ok_or(PlaybackRequestError::Unavailable)?.request_playback(command)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_association(&mut self, association: RuntimeSceneAssociation) {
+        self.association = association;
+    }
+
     #[cfg(test)]
     pub(crate) fn test_model_mut(&mut self) -> &mut PhysicsDebuggerViewModel { &mut self.model }
 
@@ -62,6 +148,7 @@ impl PhysicsDebugSessionOwner {
         if let Some(worker) = &self.worker {
             worker.request_stop();
             self.stopping = true;
+            self.association = RuntimeSceneAssociation::Inactive;
             self.model.clear();
         }
     }
@@ -70,12 +157,39 @@ impl PhysicsDebugSessionOwner {
     /// finished. A terminal snapshot remains available after the join.
     pub fn poll(&mut self) -> bool {
         let Some(worker) = &self.worker else { return false; };
-        if !self.stopping { self.model.update(worker.try_snapshot()); }
+        if !self.stopping {
+            self.model.update(worker.try_snapshot());
+            // The dedicated authored worker can only publish Connected
+            // after export/receipt/immutable-byte validation and authenticated
+            // frame acceptance. No raw attach or fixture creates Pending.
+            if self.model.sequence().is_some()
+                && matches!(self.association, RuntimeSceneAssociation::PendingAuthoredSnapshot(_))
+            {
+                if let RuntimeSceneAssociation::PendingAuthoredSnapshot(identity) =
+                    std::mem::take(&mut self.association)
+                {
+                    self.association = RuntimeSceneAssociation::AuthoredSnapshot(identity);
+                }
+            }
+            if self.model.status().is_some_and(DebugWorkerStatus::terminal) {
+                self.association = RuntimeSceneAssociation::Inactive;
+            }
+        }
         if worker.is_finished() {
             // A finished thread cannot be writing to the mailbox anymore.
-            self.model.update(worker.try_snapshot());
+            let final_snapshot = worker.try_snapshot().filter(|s| s.status.terminal());
             let worker = self.worker.take().expect("Owned finished worker");
-            let _ = worker.stop_and_join();
+            let joined = worker.stop_and_join();
+            // Do not retain Connected geometry on an unexpected join or
+            // terminal mailbox failure.
+            self.model.update(if joined.is_ok() && final_snapshot.is_some() {
+                final_snapshot
+            } else {
+                Some(DebugWorkerSnapshot { status: DebugWorkerStatus::Failed(DebugWorkerFailure::Panicked),
+                    sequence: None, lines: std::sync::Arc::from([]) })
+            });
+            self.association = RuntimeSceneAssociation::Inactive;
+            self.playback_requested = false;
             self.stopping = false;
         }
         self.busy()
@@ -123,11 +237,12 @@ impl Panel for PhysicsDebuggerPanel {
     fn ui(&mut self, ui: &mut Ui, _env: &mut PanelEnv) {
         let mut session = self.session.borrow_mut();
         ui.label("Read-only runtime geometry. Opening or closing this panel does not start or stop a runtime.");
+        ui.weak(session.association.label());
         if session.busy() {
             if ui.add_enabled(!session.stopping(), egui::Button::new("Stop debug session")).clicked() { session.request_stop(); }
             if session.stopping() { ui.weak("Stopping runtime..."); }
         } else {
-            ui.weak("No active debug worker. Production Play Mode is not connected yet.");
+            ui.weak("No active debug worker. Use Physics Preview in the toolbar when configured. Production Play Mode is not connected yet.");
         }
         self.window.ui(ui, &mut session.model);
     }
@@ -136,7 +251,6 @@ impl Panel for PhysicsDebuggerPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::physics_debug_worker::DebugWorkerStatus;
     use std::{process::Command, thread, time::{Duration, Instant}};
 
     #[test]
@@ -150,6 +264,29 @@ mod tests {
         assert_eq!(owner.start_trusted_preview(request), Err(PreviewStartError::Busy));
         let worker = owner.worker.take().unwrap();
         worker.stop_and_join().unwrap();
+    }
+
+    #[test]
+    fn failed_authored_launch_never_promotes_pending_association() {
+        use crate::infrastructure::{physics_debug_authored_binding::test_snapshot,
+            physics_debug_preview_launch::PreviewBrowserMode};
+        let path = std::env::temp_dir().canonicalize().unwrap();
+        let request = TrustedCompiledPreview::new(path.join("missing-node"), path.clone(), path.clone(),
+            path, PreviewBrowserMode::Headless).unwrap();
+        let mut owner = PhysicsDebugSessionOwner::default();
+        owner.start_trusted_authored_preview(request, test_snapshot()).unwrap();
+        assert!(matches!(owner.association, RuntimeSceneAssociation::PendingAuthoredSnapshot(_)));
+        assert_eq!(owner.model().sequence(), None);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while owner.poll() {
+            assert!(!matches!(owner.association, RuntimeSceneAssociation::AuthoredSnapshot(_)));
+            assert_eq!(owner.model().visible_count(), 0);
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(owner.association, RuntimeSceneAssociation::Inactive));
+        assert!(matches!(owner.model().status(), Some(DebugWorkerStatus::Failed(_))));
+        assert_eq!(owner.model().visible_count(), 0);
     }
 
     #[test]
@@ -174,7 +311,9 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(owner.model().visible_count(), 3);
+        assert!(matches!(owner.association, RuntimeSceneAssociation::External));
         owner.request_stop();
+        assert!(matches!(owner.association, RuntimeSceneAssociation::Inactive));
         assert!(owner.stopping());
         assert_eq!(owner.model().visible_count(), 0);
         let deadline = Instant::now() + Duration::from_secs(5);

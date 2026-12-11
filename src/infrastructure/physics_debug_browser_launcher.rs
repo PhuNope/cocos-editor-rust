@@ -7,9 +7,9 @@ use std::{fs, net::SocketAddr, process::Command, thread, time::{Duration, Instan
 use super::host_process::RunDirectory;
 
 use super::{
-    physics_debug_http_server::{BrowserDebugHttpServer, BrowserDebugServerError},
+    physics_debug_http_server::{BrowserDebugHttpServer, BrowserDebugServerError, BrowserDebugPoll},
     physics_debug_launcher::{DebugLaunchCredentials, DebugLaunchError, PrivateDebugChild, BOOTSTRAP_BYTES},
-    physics_debug_preview_assets::{PreviewAssetError, PreviewAssets},
+    physics_debug_preview_assets::{PreviewAssetError, PreviewAssets, VerifiedPlaybackAssets},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +18,7 @@ pub enum BrowserDebugLaunchError {
     Launch(DebugLaunchError),
     Server(BrowserDebugServerError),
     StopDirectory,
+    CooperativeRequiresPlayback,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +26,38 @@ pub enum BrowserDebugStopError {
     Signal(std::io::ErrorKind),
     Wait(std::io::ErrorKind),
     UnsuccessfulExit,
+    UnconfirmedCooperativeExit,
+    CooperativeNotEnabled,
+    Drain(BrowserDebugServerError),
     Deadline,
+}
+
+/// Exit proof describes the trusted direct host only; it is not evidence
+/// that every native module or descendant process was disposed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserDebugShutdownOutcome {
+    Unmanaged,
+    HostExited,
+    ImmediateStopped,
+    CooperativeConfirmed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StopIntent { None, Immediate, Cooperative }
+
+const CONFIRMED_SHUTDOWN_EXIT: i32 = 10;
+
+fn classify_exit(code: Option<i32>, success: bool, intent: StopIntent)
+    -> Result<BrowserDebugShutdownOutcome, BrowserDebugStopError>
+{
+    use BrowserDebugShutdownOutcome::*;
+    match intent {
+        StopIntent::Cooperative if code == Some(CONFIRMED_SHUTDOWN_EXIT) => Ok(CooperativeConfirmed),
+        StopIntent::Cooperative => Err(BrowserDebugStopError::UnconfirmedCooperativeExit),
+        StopIntent::Immediate if success => Ok(ImmediateStopped),
+        StopIntent::None if success => Ok(HostExited),
+        _ => Err(BrowserDebugStopError::UnsuccessfulExit),
+    }
 }
 
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(6);
@@ -33,37 +65,68 @@ const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(6);
 pub struct PreparedBrowserDebugLaunch {
     server: BrowserDebugHttpServer,
     bootstrap: [u8; BOOTSTRAP_BYTES],
+    verified_playback: bool,
 }
 
 impl PreparedBrowserDebugLaunch {
     pub fn prepare(assets: PreviewAssets) -> Result<Self, BrowserDebugLaunchError> {
+        Self::prepare_inner(assets, false)
+    }
+
+    pub(super) fn prepare_verified_playback(verified: VerifiedPlaybackAssets) -> Result<Self, BrowserDebugLaunchError> {
+        Self::prepare_inner(verified.into_assets(), true)
+    }
+
+    fn prepare_inner(assets: PreviewAssets, playback: bool) -> Result<Self, BrowserDebugLaunchError> {
         assets.require_page().map_err(BrowserDebugLaunchError::Assets)?;
         let credentials = DebugLaunchCredentials::generate().map_err(BrowserDebugLaunchError::Launch)?;
-        let server = BrowserDebugHttpServer::bind_with_assets(&credentials.session, credentials.token(), assets)
-            .map_err(BrowserDebugLaunchError::Server)?;
+        let server = if playback {
+            BrowserDebugHttpServer::bind_with_playback(&credentials.session, credentials.token(), assets)
+        } else {
+            BrowserDebugHttpServer::bind_with_assets(&credentials.session, credentials.token(), assets)
+        }.map_err(BrowserDebugLaunchError::Server)?;
         let bootstrap = credentials.bootstrap(server.address().port());
-        Ok(Self { server, bootstrap })
+        Ok(Self { server, bootstrap, verified_playback: playback })
     }
 
     /// Call promptly and off the UI thread; initial receiver expiry starts
     /// at prepare. Executable/arguments must be trusted, never peer supplied.
     pub fn launch(mut self, command: &mut Command) -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError> {
         let child = self.launch_child(command)?;
-        Ok(LaunchedBrowserDebugHost { server: self.server, child, stop_directory: None, stop_attempted: false })
+        Ok(LaunchedBrowserDebugHost { server: self.server, child, stop_directory: None,
+            cooperative: false, stop_attempted: false })
     }
 
     /// Opt-in contract for a trusted host that accepts a final stop-marker
     /// path argument. The path contains no secret; the child watches for
     /// creation and performs its own graceful shutdown. This is not an
     /// authentication boundary against another local process.
-    pub fn launch_with_stop_marker(mut self, command: &mut Command)
+    pub fn launch_with_stop_marker(self, command: &mut Command)
+        -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError>
+    {
+        self.launch_managed(command, false)
+    }
+
+    /// Explicit candidate transport; only the independently verified
+    /// controlled preview can opt in. No promotion from raw assets.
+    pub(super) fn launch_with_shutdown_marker(self, command: &mut Command)
+        -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError>
+    {
+        if !self.verified_playback {
+            return Err(BrowserDebugLaunchError::CooperativeRequiresPlayback);
+        }
+        self.launch_managed(command, true)
+    }
+
+    fn launch_managed(mut self, command: &mut Command, cooperative: bool)
         -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError>
     {
         let directory = RunDirectory::create().map_err(|_| BrowserDebugLaunchError::StopDirectory)?;
         let directory_path = directory.0.canonicalize().map_err(|_| BrowserDebugLaunchError::StopDirectory)?;
-        command.arg(directory_path.join("stop"));
+        command.arg(directory_path.join(if cooperative { "shutdown" } else { "stop" }));
         let child = self.launch_child(command)?;
-        Ok(LaunchedBrowserDebugHost { server: self.server, child, stop_directory: Some(directory), stop_attempted: false })
+        Ok(LaunchedBrowserDebugHost { server: self.server, child, stop_directory: Some(directory),
+            cooperative, stop_attempted: false })
     }
 
     // Keep failure cleanup explicit and testable while the server is still
@@ -83,6 +146,7 @@ pub struct LaunchedBrowserDebugHost {
     child: PrivateDebugChild,
     // Drop after the child, so the marker survives fallback direct-child reap.
     stop_directory: Option<RunDirectory>,
+    cooperative: bool,
     stop_attempted: bool,
 }
 
@@ -98,30 +162,78 @@ impl LaunchedBrowserDebugHost {
     /// Consume on the worker thread. Close admission first, signal a
     /// cooperating host, then wait for its exit. RAII reaps the direct
     /// child on any failure; a successful exit is not process-tree proof.
-    pub fn shutdown(mut self) -> Result<(), BrowserDebugStopError> {
+    pub fn shutdown(mut self) -> Result<BrowserDebugShutdownOutcome, BrowserDebugStopError> {
         self.server.close();
-        self.graceful_stop()
+        self.immediate_stop()
     }
 
-    fn graceful_stop(&mut self) -> Result<(), BrowserDebugStopError> {
-        let Some(directory) = &self.stop_directory else { return Ok(()); };
-        // Signal once, including on unwind. Retain the owned directory
-        // until direct-child fallback completes; do not retry in Drop.
-        let marker = directory.0.join("stop");
-        let result = self.wait_for_stop(&marker);
-        self.stop_attempted = true;
+    /// Qualification seam: caller must revoke command submission and frame
+    /// publication before consuming the host, and must not have a queued
+    /// new command. Keep HTTP alive briefly for an already-started exchange.
+    /// On failure Drop sends only the sibling immediate marker, never a
+    /// second cooperative request; direct-child RAII remains the last resort.
+    pub(super) fn shutdown_cooperatively(mut self)
+        -> Result<BrowserDebugShutdownOutcome, BrowserDebugStopError>
+    {
+        let result = self.wait_for_cooperative_shutdown();
+        self.server.close();
+        if result == Ok(BrowserDebugShutdownOutcome::CooperativeConfirmed) {
+            self.stop_attempted = true;
+        }
         result
     }
 
-    fn wait_for_stop(&mut self, marker: &std::path::Path) -> Result<(), BrowserDebugStopError> {
+    fn wait_for_cooperative_shutdown(&mut self)
+        -> Result<BrowserDebugShutdownOutcome, BrowserDebugStopError>
+    {
+        if !self.cooperative { return Err(BrowserDebugStopError::CooperativeNotEnabled); }
+        let marker = self.stop_directory.as_ref()
+            .ok_or(BrowserDebugStopError::CooperativeNotEnabled)?.0.join("shutdown");
+        // Even an exit 10 observed before our request is not confirmation.
+        if self.child.try_wait().map_err(|e| BrowserDebugStopError::Wait(e.kind()))?.is_some() {
+            return Err(BrowserDebugStopError::UnconfirmedCooperativeExit);
+        }
+        fs::write(marker, []).map_err(|e| BrowserDebugStopError::Signal(e.kind()))?;
+        let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
+        let mut receiver_finished = false;
+        loop {
+            if Instant::now() >= deadline { return Err(BrowserDebugStopError::Deadline); }
+            if let Some(status) = self.child.try_wait().map_err(|e| BrowserDebugStopError::Wait(e.kind()))? {
+                return classify_exit(status.code(), status.success(), StopIntent::Cooperative);
+            }
+            if !receiver_finished {
+                let poll = self.server.poll_once(&|| Instant::now() >= deadline);
+                match poll {
+                    Ok(BrowserDebugPoll::Finished(_)) => receiver_finished = true,
+                    Ok(_) => {}
+                    Err(_) if Instant::now() >= deadline => return Err(BrowserDebugStopError::Deadline),
+                    Err(error) => return Err(BrowserDebugStopError::Drain(error)),
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn immediate_stop(&mut self) -> Result<BrowserDebugShutdownOutcome, BrowserDebugStopError> {
+        let Some(directory) = &self.stop_directory else { return Ok(BrowserDebugShutdownOutcome::Unmanaged); };
+        // Mark before signaling, so unwinding cannot send the same intent
+        // twice. Retain the directory until direct-child fallback completes.
+        let marker = directory.0.join("stop");
+        self.stop_attempted = true;
+        self.wait_for_stop(&marker)
+    }
+
+    fn wait_for_stop(&mut self, marker: &std::path::Path)
+        -> Result<BrowserDebugShutdownOutcome, BrowserDebugStopError>
+    {
         if let Some(status) = self.child.try_wait().map_err(|e| BrowserDebugStopError::Wait(e.kind()))? {
-            return if status.success() { Ok(()) } else { Err(BrowserDebugStopError::UnsuccessfulExit) };
+            return classify_exit(status.code(), status.success(), StopIntent::None);
         }
         fs::write(marker, []).map_err(|e| BrowserDebugStopError::Signal(e.kind()))?;
         let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
         loop {
             if let Some(status) = self.child.try_wait().map_err(|e| BrowserDebugStopError::Wait(e.kind()))? {
-                return if status.success() { Ok(()) } else { Err(BrowserDebugStopError::UnsuccessfulExit) };
+                return classify_exit(status.code(), status.success(), StopIntent::Immediate);
             }
             if Instant::now() >= deadline { return Err(BrowserDebugStopError::Deadline); }
             thread::sleep(Duration::from_millis(25));
@@ -132,7 +244,7 @@ impl LaunchedBrowserDebugHost {
 impl Drop for LaunchedBrowserDebugHost {
     fn drop(&mut self) {
         self.server.close();
-        if !self.stop_attempted { let _ = self.graceful_stop(); }
+        if !self.stop_attempted { let _ = self.immediate_stop(); }
     }
 }
 
@@ -165,6 +277,151 @@ mod tests {
                 }
             }
             // Outer RAII still owns the direct child on timeout.
+        }
+    }
+
+    mod authored_fixture {
+        use crate::domain::{Scene, Component, ComponentId, NodeId, Value, Vec2, Vec3};
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/physics/authored_scene.rs"));
+    }
+
+    /// Direct Rust adapter + actual Engine/Chromium solver. This test does
+    /// not expose a command mailbox or bypass the disabled production mode.
+    #[test]
+    #[ignore = "requires receipted controlled preview, real solver and Chromium"]
+    fn actual_verified_playback_chromium_roundtrip() {
+        qualify_verified_playback(false);
+    }
+
+    #[test]
+    #[ignore = "requires pinned cooperative Engine CLI, controlled preview, real solver and Chromium"]
+    fn actual_verified_playback_cooperative_shutdown() {
+        qualify_verified_playback(true);
+    }
+
+    fn qualify_verified_playback(cooperative: bool) {
+        use crate::application::{build::{BuildControl, BuildSnapshot}, physics_debug_playback::{PlaybackCommand, PlaybackState},
+            physics_debug_session::DebugLineRole};
+        use crate::infrastructure::{build::stage_authored_preview_solver,
+            physics_debug_authored_binding::AuthoredPreviewBinding,
+            physics_debug_preview_launch::{PreviewBrowserMode, TrustedCompiledPreview}};
+        let path = |key: &str| {
+            let path = std::path::PathBuf::from(std::env::var_os(key).expect("Missing playback qualification input"));
+            assert!(path.is_absolute());
+            path
+        };
+        let snapshot = BuildSnapshot {
+            project_name: "PhysicsPlayerExport".into(), scene: authored_fixture::authored_scene().unwrap(),
+            scene_url: None, design: (640.,480.), interfaces: Default::default(), implementations: Default::default(),
+        };
+        let binding = AuthoredPreviewBinding::from_snapshot(&snapshot).unwrap();
+        let output = path("COCOS_PLAYBACK_DEBUG_PREVIEW");
+        let project = path("COCOS_PLAYBACK_PROJECT");
+        let stage = RunDirectory::create().unwrap();
+        let (digest, expected) = stage_authored_preview_solver(&project, &stage.0, &BuildControl::default()).unwrap();
+        assert_eq!(digest, std::env::var("COCOS_BOX2D_WASM_MANIFEST_SHA256").unwrap());
+        let verified = PreviewAssets::from_verified_playback(&output, &binding, &expected, &digest).unwrap();
+        let root = path("COCOS_PHYSICS_DEBUG_ENGINE_ROOT");
+        if cooperative {
+            let contract = fs::read_to_string(root.join("docs/contracts/physics-debug-preview-shutdown-v1.md")).unwrap();
+            assert_eq!(contract.replace("\r\n", "\n"),
+                include_str!("../../docs/contracts/physics-debug-preview-shutdown-v1.md").replace("\r\n", "\n"),
+                "Cross-repository cooperative shutdown contract drift");
+        }
+        let request = TrustedCompiledPreview::new(path("COCOS_PHYSICS_DEBUG_NODE"), root,
+            path("COCOS_TEST_CHROME"), output, PreviewBrowserMode::Headless).unwrap();
+        let request = if std::env::var("COCOS_CHROMIUM_NO_SANDBOX").as_deref() == Ok("1") {
+            request.with_ci_no_sandbox()
+        } else { request };
+        let (mut command, _) = request.into_command().unwrap();
+        let prepared = PreparedBrowserDebugLaunch::prepare_verified_playback(verified).unwrap();
+        let mut host = if cooperative { prepared.launch_with_shutdown_marker(&mut command) }
+            else { prepared.launch_with_stop_marker(&mut command) }.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut phase = 0;
+        let mut pause_steps = 0;
+        let mut paused = Vec::new();
+        let mut stepped = Vec::new();
+        let mut resumed = Vec::new();
+        let mut last_sequence = 0;
+        loop {
+            assert!(Instant::now() < deadline, "Playback phase {phase} deadline; frame {last_sequence}");
+            assert!(host.try_wait().unwrap().is_none(), "Playback host exited at phase {phase}");
+            match host.server().poll_once(&|| false).unwrap() {
+                BrowserDebugPoll::Finished(status) => panic!("Playback session ended: {status:?}, phase {phase}"),
+                BrowserDebugPoll::PlaybackResponded(code) => assert!([200,204].contains(&code), "Control response {code}"),
+                BrowserDebugPoll::ResponseLost => panic!("Playback response lost"),
+                BrowserDebugPoll::Responded(204) => {
+                    let session = host.server().session();
+                    let sequence = session.sequence().unwrap();
+                    assert_eq!(sequence, last_sequence + 1);
+                    last_sequence = sequence;
+                    let lines = session.lines();
+                    assert!(lines.len() > 22 && lines.len() <= 8192);
+                    assert_eq!(lines.iter().filter(|line| line.role == DebugLineRole::JointLink).count(), 1);
+                    let origins: Vec<_> = lines.iter().filter(|line| line.role == DebugLineRole::DynamicOrigin).collect();
+                    assert_eq!(origins.len(), 2);
+                    let x = (origins[0].from.x + origins[0].to.x) / 2.;
+                    assert!(x.is_finite());
+                    match phase {
+                        0 if sequence >= 2 => {
+                            assert_eq!(host.server().enqueue_playback(PlaybackCommand::Pause), Ok(1));
+                            phase = 1;
+                        }
+                        2 => paused.push(x),
+                        4 => stepped.push(x),
+                        6 => resumed.push(x),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            if let Some(confirmed) = host.server().playback_snapshot() {
+                match phase {
+                    1 if confirmed.acknowledged_sequence == 1 => {
+                        assert_eq!(confirmed.state, PlaybackState::Paused);
+                        pause_steps = confirmed.completed_steps;
+                        phase = 2;
+                    }
+                    2 if paused.len() >= 3 => {
+                        assert!(paused.iter().all(|x| (x-paused[0]).abs() < 1e-6));
+                        assert_eq!(host.server().enqueue_playback(PlaybackCommand::Step), Ok(2));
+                        phase = 3;
+                    }
+                    3 if confirmed.acknowledged_sequence == 2 => {
+                        assert_eq!(confirmed.state, PlaybackState::Paused);
+                        assert_eq!(confirmed.completed_steps, pause_steps + 1);
+                        phase = 4;
+                    }
+                    4 if stepped.len() >= 3 => {
+                        assert!(stepped.iter().all(|x| (x-stepped[0]).abs() < 1e-6));
+                        assert!((stepped[0]-paused[0]).abs() > 1e-6);
+                        assert_eq!(host.server().enqueue_playback(PlaybackCommand::Resume), Ok(3));
+                        phase = 5;
+                    }
+                    5 if confirmed.acknowledged_sequence == 3 => {
+                        assert_eq!(confirmed.state, PlaybackState::Running);
+                        assert_eq!(confirmed.completed_steps, pause_steps + 1);
+                        phase = 6;
+                    }
+                    6 if resumed.len() >= 3 => {
+                        assert!(resumed.iter().any(|x| (x-stepped[0]).abs() > 1e-5));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        if cooperative {
+            // All three commands are confirmed; no new commands or frames
+            // escape the consumed host during the bounded drain.
+            assert_eq!(host.shutdown_cooperatively(), Ok(BrowserDebugShutdownOutcome::CooperativeConfirmed));
+        } else {
+            host.server().close();
+            assert!(host.server().playback_snapshot().is_none());
+            assert!(host.server().session().lines().is_empty());
+            host.shutdown().unwrap();
         }
     }
 
@@ -337,16 +594,26 @@ mod tests {
         loop {
             match server.poll_once(&|| false).expect("Poll asset server") {
                 BrowserDebugPoll::Responded(200) => served += 1,
+                BrowserDebugPoll::Responded(204) => panic!("Credential-free asset probe accepted a debug frame"),
                 BrowserDebugPoll::ResponseLost => lost += 1,
                 _ => {}
             }
             let stats = server.connection_stats();
+            // Check throughout the probe, not only after expiry could have
+            // cleared a previously admitted frame.
+            assert!(server.session().sequence().is_none());
+            assert!(server.session().lines().is_empty());
+            assert!(matches!(server.status(), BrowserDebugStatus::AwaitingFrame | BrowserDebugStatus::Expired));
             assert!(fs::metadata(&output_path).unwrap().len() <= 64 * 1024, "Asset probe output budget");
             assert!(fs::metadata(&stderr_path).unwrap().len() <= 1024 * 1024, "Asset probe stderr budget");
             if !ready_in_time && Instant::now() <= deadline && served == 3 {
                 let dom = fs::read(&output_path).unwrap();
-                ready_in_time = dom.windows(b"<body>COCOS_PREVIEW_MODULE_READY</body>".len())
-                    .any(|bytes| bytes == b"<body>COCOS_PREVIEW_MODULE_READY</body>");
+                if dom.windows(b"<body>COCOS_PREVIEW_MODULE_READY</body>".len())
+                    .any(|bytes| bytes == b"<body>COCOS_PREVIEW_MODULE_READY</body>") {
+                    assert_eq!(server.status(), BrowserDebugStatus::AwaitingFrame,
+                        "Module readiness must precede receiver expiry");
+                    ready_in_time = true;
+                }
             }
             if let Some(status) = child.0.try_wait().unwrap() {
                 assert!(status.success(), "Asset browser exited unsuccessfully; served={served}; lost={lost}; {stats:?}; Chromium stderr (bounded): {}", diagnostics());
@@ -363,7 +630,11 @@ mod tests {
         assert!(ready_in_time, "Asset module readiness exceeded 8s; served={served}; lost={lost}; {:?}; Chromium stderr (bounded): {}", server.connection_stats(), diagnostics());
         assert_eq!(served, 3, "Expected exact root and two module responses");
         assert_eq!(lost, 0);
-        assert_eq!(server.status(), BrowserDebugStatus::AwaitingFrame);
+        // Readiness was proved within 8s while AwaitingFrame. The separate
+        // cleanup allowance may cross the unchanged 10s idle deadline.
+        // Expired is valid only here, after successful readiness and exit.
+        assert!(matches!(server.status(), BrowserDebugStatus::AwaitingFrame | BrowserDebugStatus::Expired));
+        assert_eq!(server.session().sequence(), None);
         assert!(server.session().lines().is_empty());
     }
 
@@ -577,6 +848,30 @@ mod tests {
             assert!(Instant::now() < shutdown, "Compiled host stop deadline");
             thread::sleep(Duration::from_millis(25));
         }
+    }
+
+    #[test]
+    fn typed_shutdown_requires_requested_cooperative_exit() {
+        use BrowserDebugShutdownOutcome::*;
+        use BrowserDebugStopError::*;
+        assert_eq!(classify_exit(Some(10), false, StopIntent::Cooperative), Ok(CooperativeConfirmed));
+        for code in [Some(0), Some(1), None] {
+            assert_eq!(classify_exit(code, code == Some(0), StopIntent::Cooperative), Err(UnconfirmedCooperativeExit));
+        }
+        for intent in [StopIntent::None, StopIntent::Immediate] {
+            assert_eq!(classify_exit(Some(10), false, intent), Err(UnsuccessfulExit));
+        }
+        assert_eq!(classify_exit(Some(0), true, StopIntent::None), Ok(HostExited));
+        assert_eq!(classify_exit(Some(0), true, StopIntent::Immediate), Ok(ImmediateStopped));
+    }
+
+    #[test]
+    fn raw_preview_cannot_launch_cooperative_host() {
+        let prepared = PreparedBrowserDebugLaunch::prepare(assets()).unwrap();
+        let mut command = Command::new("not-a-trusted-host");
+        assert!(matches!(prepared.launch_with_shutdown_marker(&mut command),
+            Err(BrowserDebugLaunchError::CooperativeRequiresPlayback)));
+        assert_eq!(command.get_args().count(), 0);
     }
 
     #[test]

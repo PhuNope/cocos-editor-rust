@@ -251,6 +251,21 @@ impl PhysicsWebExport {
         Ok(Some(Self { manifest, files, settings, collision_matrix }))
     }
 
+    /// The bounded authored fixture producer requires explicit collision
+    /// matrix and stricter solver limits than ordinary Web export.
+    pub(super) fn authored_preview_settings(&self) -> Result<(String, Value), String> {
+        if self.collision_matrix.is_none() { return Err("Authored preview requires an explicit collision matrix".into()); }
+        let mut expected = self.settings.clone();
+        let solver = expected["box2DWasm"].as_object_mut().ok_or("Missing solver settings")?;
+        if !solver.get("capacity").and_then(Value::as_u64).is_some_and(|n| (1..=48).contains(&n))
+            || !solver.get("timeoutMs").and_then(Value::as_u64).is_some_and(|n| (1..=30000).contains(&n)) {
+            return Err("Authored preview solver capacity or timeout exceeds supported bounds".into());
+        }
+        let digest = solver.get("expectedManifestSha256").and_then(Value::as_str).ok_or("Missing manifest digest")?.to_owned();
+        solver.remove("baseUrl");
+        Ok((digest, expected))
+    }
+
     pub(super) fn stage(self, out: &Path, control: &BuildControl) -> Result<(), String> {
         let dir = out.join("physics");
         fs::create_dir(&dir).map_err(|e| e.to_string())?;

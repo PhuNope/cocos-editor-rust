@@ -256,3 +256,7 @@ Tests: pre-cancelled generator regular test and explicit real_generator_cancella
 
 ## TS7 — Latest stable TypeScript toolchain migration (2026-12-08)
 See [TYPESCRIPT_TOOLCHAIN_ROADMAP.md](TYPESCRIPT_TOOLCHAIN_ROADMAP.md). Coordinated with Engine TS7 roadmap. Verified npm latest 7.0.2; 7.1 RC announced 2026-12-04, not stable. Editor semantic tool currently pins 5.8.3; no dependency or compiler change in this plan commit. TS7.0 CLI/LSP and legacy compiler API must be separate toolchain roles until API parity is qualified. Start TS7.0 inventory and baseline, then side-by-side CLI/LSP and semantic adapter parity; preserve serialized IDs and generated output contracts. Do not silently bump game JS target, enable standard decorators or change runtime backend. No tag/release.
+
+
+## Serialized Events V2 — ExtEvents-inspired replacement (2026-12-11)
+Owner requests a first-class replacement of authored Cocos event handlers in Engine and Editor. [SERIALIZED_EVENTS_V2_ROADMAP.md](SERIALIZED_EVENTS_V2_ROADMAP.md) defines EV0–EV9: typed event core, persistent/dynamic bindings, generated method identity and converters, native serialization, Inspector picker, built-in migration, clipping/bundles, offline conversion and removal of old authored EventHandler/cc.ClickEvent runtime after parity. Preserve Node/input/internal event dispatch semantics. Shared source remains Editor cocos-shared/engine-features, synchronized to Engine. Independent track; current physics gate still active. No event runtime code or deletion in this commit.
