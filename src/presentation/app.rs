@@ -803,22 +803,29 @@ mod physics_debugger_ui_tests {
     #[test]
     #[ignore = "requires actual Engine authored stage, Node and Chromium"]
     fn actual_authored_preview_app_association_and_reservation() {
-        qualify_authored_app(false, false);
+        qualify_authored_app(false, false, false);
     }
 
     #[test]
     #[ignore = "requires real Engine build tools, verified solver package, Node and Chromium"]
     fn actual_owned_authored_preview_build_and_association() {
-        qualify_authored_app(true, false);
+        qualify_authored_app(true, false, false);
     }
 
     #[test]
     #[ignore = "requires real Engine continuous producer, verified solver, Node and Chromium"]
     fn actual_owned_continuous_physics_preview() {
-        qualify_authored_app(true, true);
+        qualify_authored_app(true, true, false);
     }
 
-    fn qualify_authored_app(owned_build: bool, continuous: bool) {
+    #[test]
+    #[ignore = "requires owned Engine playback build, actual solver and Chromium"]
+    fn actual_owned_playback_owner_association_and_controls() {
+        qualify_authored_app(true, false, true);
+    }
+
+    fn qualify_authored_app(owned_build: bool, continuous: bool, playback: bool) {
+        assert!(!playback || (owned_build && !continuous));
         use crate::application::{build::BuildSnapshot, runtime_scene_identity::SceneOverlayAccess};
         use crate::infrastructure::{physics_debug_preview_launch::{TrustedCompiledPreview, PreviewBrowserMode},
             physics_debug_worker::DebugWorkerStatus};
@@ -874,8 +881,12 @@ mod physics_debugger_ui_tests {
             } else { request };
             // Exercise the same trusted configuration and snapshot capture
             // as the toolbar, without relying on process-global test env.
-            app.physics_preview_tools = Ok(request);
-            if continuous {
+            app.physics_preview_tools = Ok(request.clone());
+            if playback {
+                // Explicit typed owner entry; the toolbar does not select
+                // Playback until the actual owner gate is qualified.
+                app.start_build_authored_physics_preview(request.with_playback(), snapshot).unwrap();
+            } else if continuous {
                 assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Finite);
                 click_preview_control(&gui, &mut app, "mode");
                 assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Continuous);
@@ -897,6 +908,11 @@ mod physics_debugger_ui_tests {
         }
         assert!(app.ctx.physics_preview_reserved());
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::AwaitingAuthoredFrame);
+        use crate::application::physics_debug_playback::PlaybackCommand;
+        use crate::infrastructure::physics_debug_worker::PlaybackRequestError;
+        assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
+        assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Pause),
+            Err(PlaybackRequestError::Unavailable));
         // The owned stage compiles Engine with its own 300s deadline.
         let deadline = Instant::now() + Duration::from_secs(if owned_build { 330 } else { 15 });
         loop {
@@ -947,6 +963,13 @@ mod physics_debugger_ui_tests {
                 thread::sleep(Duration::from_millis(5));
             }
         }
+        if playback {
+            qualify_owner_playback(&mut app);
+        } else {
+            assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
+            assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Pause),
+                Err(PlaybackRequestError::Unavailable));
+        }
         // Compare against the same currently observed frame before the next poll.
         let original_name = app.ctx.scene.name.clone();
         app.ctx.scene.name.push_str(" changed");
@@ -963,6 +986,9 @@ mod physics_debugger_ui_tests {
         }
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::Inactive);
         assert_eq!(app.physics_debugger.borrow().model().visible_count(), 0);
+        assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
+        assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Pause),
+            Err(PlaybackRequestError::Unavailable));
         assert!(app.ctx.physics_preview_reserved());
         let deadline = Instant::now() + Duration::from_secs(8);
         while app.poll_physics_debug_session() {
@@ -974,10 +1000,78 @@ mod physics_debugger_ui_tests {
         assert!(!app.ctx.physics_preview_reserved());
         assert_eq!(app.physics_debugger.borrow().model().status(), Some(&DebugWorkerStatus::Stopped));
         assert_eq!(app.ctx.history.len(), history);
+        assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
         if owned_build {
             assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
             assert_eq!(fs::read_dir(sentinel.parent().unwrap()).unwrap().count(), 1);
         }
+    }
+
+    // Exercise the real owner without granting UI code direct worker access.
+    // The worker-level gate independently proves geometry/step semantics.
+    fn qualify_owner_playback(app: &mut EditorApp) {
+        use crate::application::physics_debug_playback::{PlaybackCommand, PlaybackSnapshot, PlaybackState};
+        use crate::infrastructure::physics_debug_worker::{DebugWorkerStatus, PlaybackRequestError};
+        use std::{thread, time::{Duration, Instant}};
+        let deadline = Instant::now() + Duration::from_secs(10);
+        fn wait_view(app: &mut EditorApp, deadline: Instant, sequence: u32, state: PlaybackState) -> PlaybackSnapshot {
+            loop {
+                assert!(Instant::now() < deadline, "Owner playback ACK {sequence} deadline");
+                assert!(app.poll_physics_debug_session());
+                assert!(app.ctx.physics_preview_reserved());
+                {
+                    let owner = app.physics_debugger.borrow();
+                    assert!(!owner.model().status().is_some_and(DebugWorkerStatus::terminal));
+                    if let Some(view) = owner.playback_view(&app.ctx) {
+                        assert!(view.confirmed.acknowledged_sequence <= sequence);
+                        if view.confirmed.acknowledged_sequence == sequence && view.pending.is_none() {
+                            assert_eq!(view.confirmed.state, state);
+                            return view.confirmed;
+                        }
+                    }
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        fn submit(app: &mut EditorApp, deadline: Instant, command: PlaybackCommand) {
+            loop {
+                assert!(Instant::now() < deadline);
+                assert!(app.poll_physics_debug_session());
+                let result = app.physics_debugger.borrow().request_playback(&app.ctx, command);
+                match result {
+                    Ok(()) => break,
+                    // Neither error accepted the command. A temporarily
+                    // missed geometry/view lock may suppress the owner.
+                    Err(PlaybackRequestError::Contended | PlaybackRequestError::Unavailable) =>
+                        thread::sleep(Duration::from_millis(5)),
+                    Err(error) => panic!("Owner rejected command: {error:?}"),
+                }
+            }
+        }
+        assert_eq!(wait_view(app, deadline, 0, PlaybackState::Running).completed_steps, 0);
+        // Scene identity is rechecked on each request, not only on launch.
+        let name = app.ctx.scene.name.clone();
+        app.ctx.scene.name.push_str(" changed");
+        assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
+        assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Pause),
+            Err(PlaybackRequestError::Unavailable));
+        app.ctx.scene.name = name;
+        submit(app, deadline, PlaybackCommand::Pause);
+        let pause = wait_view(app, deadline, 1, PlaybackState::Paused);
+        // Alter design identity too. A stale rendered control must not
+        // enqueue a Step against a different authored snapshot.
+        let width = app.ctx.profile.project.design_width;
+        app.ctx.profile.project.design_width = width + 1.;
+        assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
+        assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Step),
+            Err(PlaybackRequestError::Unavailable));
+        app.ctx.profile.project.design_width = width;
+        submit(app, deadline, PlaybackCommand::Step);
+        let step = wait_view(app, deadline, 2, PlaybackState::Paused);
+        assert_eq!(step.completed_steps, pause.completed_steps + 1);
+        submit(app, deadline, PlaybackCommand::Resume);
+        let resume = wait_view(app, deadline, 3, PlaybackState::Running);
+        assert_eq!(resume.completed_steps, step.completed_steps);
     }
 
     #[test]

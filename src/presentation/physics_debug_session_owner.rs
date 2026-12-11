@@ -10,8 +10,10 @@ use crate::{
         model::{DockHint, MenuItem},
         registry::{EditorExtension, ExtensionHost, ExtensionInfo},
     },
-    application::{EditorContext, build::BuildSnapshot, runtime_scene_identity::{AuthoredSceneIdentity, RuntimeSceneAssociation, SceneOverlayAccess}},
-    infrastructure::{physics_debug_worker::{DebugWorkerFailure, DebugWorkerSnapshot, DebugWorkerStatus, PhysicsDebugWorker}, physics_debug_preview_launch::TrustedCompiledPreview},
+    application::{EditorContext, build::BuildSnapshot, physics_debug_playback::PlaybackCommand,
+        runtime_scene_identity::{AuthoredSceneIdentity, RuntimeSceneAssociation, SceneOverlayAccess}},
+    infrastructure::{physics_debug_worker::{DebugWorkerFailure, DebugWorkerSnapshot, DebugWorkerStatus,
+        PhysicsDebugWorker, PlaybackRequestError, PlaybackWorkerView}, physics_debug_preview_launch::TrustedCompiledPreview},
     presentation::{
         panels::physics_debugger::PhysicsDebuggerWindow,
         physics_debugger::PhysicsDebuggerViewModel,
@@ -95,6 +97,31 @@ impl PhysicsDebugSessionOwner {
         self.association.access(&ctx.profile.project.name, ctx.scene_url.as_deref(),
             (ctx.profile.project.design_width, ctx.profile.project.design_height),
             &ctx.scene, ctx.prefab_edit_url().is_some())
+    }
+
+    /// Controls apply only to a currently matching authored snapshot with
+    /// observed connected geometry. A pending or external association is
+    /// never eligible, even if a worker happens to expose a control view.
+    fn playback_allowed(&self, ctx: &EditorContext) -> bool {
+        !self.stopping && self.model.sequence().is_some()
+            && self.scene_access(ctx) == SceneOverlayAccess::MatchingSnapshot
+            && ctx.physics_preview_reserved()
+    }
+
+    /// No cached optimistic playback state. A missed try_lock, Stop, or
+    /// revoked worker capability suppresses controls for this UI tick.
+    pub fn playback_view(&self, ctx: &EditorContext) -> Option<PlaybackWorkerView> {
+        if !self.playback_allowed(ctx) { return None; }
+        self.worker.as_ref()?.try_playback_view()
+    }
+
+    /// Recheck association at the click boundary. Worker owns transition,
+    /// single-slot and deadline policy; success only means queued.
+    pub fn request_playback(&self, ctx: &EditorContext, command: PlaybackCommand)
+        -> Result<(), PlaybackRequestError>
+    {
+        if !self.playback_allowed(ctx) { return Err(PlaybackRequestError::Unavailable); }
+        self.worker.as_ref().ok_or(PlaybackRequestError::Unavailable)?.request_playback(command)
     }
 
     #[cfg(test)]
