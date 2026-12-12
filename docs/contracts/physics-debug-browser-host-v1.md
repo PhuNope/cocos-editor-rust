@@ -110,3 +110,6 @@ Owner captures terminal snapshot and typed outcome only for finished worker, ret
 
 ## Actual toolbar paint qualification (PH2d.5.3c.4g.14c.3)
 Actual pointer gate now inspects real egui FullOutput text shapes for stopping during reservation and confirmed cleanup only after join, with confirmation retained across mode selection. Raw fixture pointer regression requires unconfirmed termination, never cooperative proof. This is paint-output evidence, not desktop screenshot/pixel acceptance. No runtime policy change.
+
+## Owned settings provenance (PH2d.5.3c.4g.14d.1)
+After exact receipt, independent authored scene and settings/manifest validation, retain immutable mode, scene/config/manifest SHA-256 and normalized physics settings. Owned Worker publishes a detached read-only Arc only with authenticated Connected geometry; raw/prebuilt/fixture paths do not publish it, cancellation and terminal state revoke view. No file reads on UI thread or claim of live solver attestation. Current settings drift and owner projection are separate follow-up work.

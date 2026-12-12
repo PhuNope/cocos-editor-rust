@@ -82,18 +82,42 @@ impl AuthoredPreviewMode {
     }
 }
 
+/// Immutable provenance of independently compared staged inputs, not a
+/// runtime self-report, signature, or evidence of live solver internals.
+/// No project paths, credentials, or raw asset bytes are retained here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewSettingsProvenance {
+    mode: AuthoredPreviewMode,
+    scene_sha256: String,
+    config_sha256: String,
+    solver_manifest_sha256: String,
+    physics: serde_json::Value,
+}
+
+impl PreviewSettingsProvenance {
+    pub fn mode(&self) -> AuthoredPreviewMode { self.mode }
+    pub fn scene_sha256(&self) -> &str { &self.scene_sha256 }
+    pub fn config_sha256(&self) -> &str { &self.config_sha256 }
+    pub fn solver_manifest_sha256(&self) -> &str { &self.solver_manifest_sha256 }
+    pub fn physics(&self) -> &serde_json::Value { &self.physics }
+}
+
 /// Capability proof created only by the verified authored receipt + settings
 /// path. Raw assets or an untrusted config cannot enable the control server.
 pub(super) struct VerifiedPlaybackAssets(PreviewAssets);
 
 impl VerifiedPlaybackAssets {
     pub(super) fn into_assets(self) -> PreviewAssets { self.0 }
+    pub(super) fn settings_provenance(&self) -> Option<&PreviewSettingsProvenance> {
+        self.0.settings_provenance()
+    }
 }
 
 #[derive(Default)]
 pub struct PreviewAssets {
     entries: BTreeMap<String, PreviewAsset>,
     total: usize,
+    settings_provenance: Option<PreviewSettingsProvenance>,
 }
 
 impl PreviewAssets {
@@ -145,9 +169,31 @@ impl PreviewAssets {
         binding: &super::physics_debug_authored_binding::AuthoredPreviewBinding,
         expected: &serde_json::Value, manifest_digest: &str) -> Result<VerifiedPlaybackAssets, PreviewAssetError>
     {
-        let assets = Self::from_authored_preview_mode(output, binding, AuthoredPreviewMode::Playback)?;
-        assets.verify_authored_settings(expected, manifest_digest, AuthoredPreviewMode::Playback)?;
-        Ok(VerifiedPlaybackAssets(assets))
+        Ok(VerifiedPlaybackAssets(Self::from_verified_authored_settings(
+            output, binding, expected, manifest_digest, AuthoredPreviewMode::Playback)?))
+    }
+
+    pub(super) fn from_verified_authored_settings(output: &Path,
+        binding: &super::physics_debug_authored_binding::AuthoredPreviewBinding,
+        expected: &serde_json::Value, manifest_digest: &str, mode: AuthoredPreviewMode)
+        -> Result<Self, PreviewAssetError>
+    {
+        let mut assets = Self::from_authored_preview_mode(output, binding, mode)?;
+        assets.verify_authored_settings(expected, manifest_digest, mode)?;
+        // All three immutable buffers are checked by the preceding receipt,
+        // independent scene comparison and settings/manifest validation.
+        assets.settings_provenance = Some(PreviewSettingsProvenance {
+            mode,
+            scene_sha256: digest(binding.native_scene()),
+            config_sha256: digest(&assets.entries["/config.json"].bytes),
+            solver_manifest_sha256: manifest_digest.to_owned(),
+            physics: expected.clone(),
+        });
+        Ok(assets)
+    }
+
+    pub(super) fn settings_provenance(&self) -> Option<&PreviewSettingsProvenance> {
+        self.settings_provenance.as_ref()
     }
 
     /// For the owned build path, bind normalized runtime settings and
@@ -492,7 +538,19 @@ mod tests {
         let module = Some(b"export {};".as_slice());
         publish(mode.receipt_kind(),binding.native_scene(),module,module,"continuous-playback");
         let assets = PreviewAssets::from_authored_preview_mode(root,&binding,mode).unwrap();
-        assert!(PreviewAssets::from_verified_playback(root,&binding,&expected,&digest(b"manifest")).is_ok());
+        assert!(assets.settings_provenance().is_none());
+        let verified = PreviewAssets::from_verified_playback(root,&binding,&expected,&digest(b"manifest")).unwrap();
+        let proof = verified.settings_provenance().unwrap();
+        assert_eq!(proof.mode(), mode);
+        assert_eq!(proof.scene_sha256(), digest(binding.native_scene()));
+        assert_eq!(proof.config_sha256(), digest(&assets.entries["/config.json"].bytes));
+        assert_eq!(proof.solver_manifest_sha256(), digest(b"manifest"));
+        assert_eq!(proof.physics(), &expected);
+        fs::write(root.join("assets/config.json"), b"changed after verification").unwrap();
+        assert_eq!(proof.physics(), &expected);
+        assert_eq!(proof.config_sha256(), digest(&assets.entries["/config.json"].bytes));
+        // Restore the independent fixture before the rejection cases.
+        publish(mode.receipt_kind(),binding.native_scene(),module,module,"continuous-playback");
         assert!(PreviewAssets::from_verified_playback(root,&binding,&expected,&digest(b"wrong")).is_err());
         assert!(PreviewAssets::from_verified_playback(root,&binding,&json!({"different":true}),&digest(b"manifest")).is_err());
         assert!(assets.verify_authored_settings(&expected,&digest(b"manifest"),mode).is_ok());

@@ -12,6 +12,7 @@ use std::{
 use crate::application::{physics_debug_session::DebugLine, physics_debug_playback::{PlaybackCommand, PlaybackError}};
 pub use super::physics_debug_playback_mailbox::{PlaybackRequestError, PlaybackWorkerView};
 pub use super::physics_debug_browser_launcher::BrowserDebugShutdownOutcome;
+pub use super::physics_debug_preview_assets::PreviewSettingsProvenance;
 use super::physics_debug_playback_mailbox::PlaybackMailbox;
 use super::{
     physics_debug_launcher::{DebugLaunchError, PreparedDebugLaunch},
@@ -85,6 +86,7 @@ struct Mailbox {
     latest: Mutex<DebugWorkerSnapshot>,
     playback: Mutex<PlaybackMailbox>,
     shutdown_outcome: Mutex<Option<BrowserDebugShutdownOutcome>>,
+    settings_provenance: Mutex<Option<Arc<PreviewSettingsProvenance>>>,
     #[cfg(test)]
     pause_after_command_write: AtomicBool,
     #[cfg(test)]
@@ -222,10 +224,18 @@ impl PhysicsDebugWorker {
             if mailbox.cancelled() { return DebugWorkerStatus::Stopped; }
             let continuous = request.simulation() == AuthoredPreviewMode::Continuous;
             match request.prepare(&project, &snapshot, &mailbox.staging_control) {
-                Ok((command, PreparedAuthoredAssets::Frames(assets))) => run_browser_with_lifetime(command, assets, true, mailbox,
-                    continuous.then_some(Duration::from_secs(15 * 60))),
-                Ok((command, PreparedAuthoredAssets::Playback(verified))) =>
-                    run_verified_playback_with_shutdown(command, verified, mailbox, BrowserShutdownPolicy::Cooperative),
+                Ok((command, assets)) => {
+                    // Owned build is the only entry that publishes provenance.
+                    // This is still hidden until an authenticated frame.
+                    let provenance = assets.settings_provenance().cloned().map(Arc::new);
+                    *mailbox.settings_provenance.lock().unwrap_or_else(|p| p.into_inner()) = provenance;
+                    match assets {
+                        PreparedAuthoredAssets::Frames(assets) => run_browser_with_lifetime(command, assets, true, mailbox,
+                            continuous.then_some(Duration::from_secs(15 * 60))),
+                        PreparedAuthoredAssets::Playback(verified) =>
+                            run_verified_playback_with_shutdown(command, verified, mailbox, BrowserShutdownPolicy::Cooperative),
+                    }
+                }
                 Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
                 Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::AuthoredBuild(error)),
             }
@@ -271,6 +281,7 @@ impl PhysicsDebugWorker {
             latest: Mutex::new(DebugWorkerSnapshot::empty(initial)),
             playback: Mutex::new(PlaybackMailbox::default()),
             shutdown_outcome: Mutex::new(None),
+            settings_provenance: Mutex::new(None),
             #[cfg(test)]
             pause_after_command_write: AtomicBool::new(false),
             #[cfg(test)]
@@ -285,6 +296,7 @@ impl PhysicsDebugWorker {
                 Err(_) => DebugWorkerStatus::Failed(DebugWorkerFailure::Panicked),
             };
             shared.revoke_playback();
+            *shared.settings_provenance.lock().unwrap_or_else(|p| p.into_inner()) = None;
             shared.publish(DebugWorkerSnapshot::empty(status));
         })?;
         Ok(Self { mailbox, thread: Some(thread) })
@@ -325,6 +337,17 @@ impl PhysicsDebugWorker {
         } else {
             Some(snapshot)
         }
+    }
+
+    /// Detached, immutable provenance of the owned build's staged inputs.
+    /// Never read project files on the UI thread or report an unconnected
+    /// worker's config as active. Stop and terminal state revoke the view.
+    pub fn try_settings_provenance(&self) -> Option<Arc<PreviewSettingsProvenance>> {
+        let connected = || self.try_snapshot().is_some_and(|frame|
+            frame.status == DebugWorkerStatus::Connected && frame.sequence.is_some());
+        if self.mailbox.cancelled() || !connected() { return None; }
+        let proof = self.mailbox.settings_provenance.try_lock().ok()?.clone();
+        if self.mailbox.cancelled() || !connected() { None } else { proof }
     }
 
     /// Nonblocking, available only after the terminal snapshot. A missing
@@ -1274,7 +1297,17 @@ mod tests {
             assert!(Instant::now() < startup, "Owned playback startup deadline");
             thread::sleep(Duration::from_millis(5));
         }
+        let proof = worker.try_settings_provenance().expect("Verified owned settings provenance");
+        assert_eq!(proof.mode(), AuthoredPreviewMode::Playback);
+        assert_eq!(proof.solver_manifest_sha256(), std::env::var("COCOS_BOX2D_WASM_MANIFEST_SHA256").unwrap());
+        let staged_settings = proof.physics().clone();
+        let mut changed: serde_json::Value = serde_json::from_slice(&config).unwrap();
+        changed["capacity"] = serde_json::json!(1);
+        fs::write(project.join("settings/physics-web.json"), serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert_eq!(worker.try_settings_provenance().unwrap().as_ref(), proof.as_ref());
+        fs::write(project.join("settings/physics-web.json"), &config).unwrap();
         qualify_playback_worker(owner, true);
+        assert_eq!(proof.physics(), &staged_settings);
         assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
         assert_eq!(fs::read_dir(sentinel.parent().unwrap()).unwrap().count(), 1);
         assert_eq!(fs::read(project.join("settings/physics-web.json")).unwrap(), config);
@@ -1380,9 +1413,11 @@ mod tests {
         let retained = next_frame(last);
         worker.request_stop();
         assert!(worker.try_playback_view().is_none());
+        assert!(worker.try_settings_provenance().is_none());
         assert_eq!(worker.request_playback(PlaybackCommand::Pause), Err(PlaybackRequestError::Unavailable));
         let terminal = wait_for(worker, |s| s.status.terminal());
         assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
+        assert!(worker.try_settings_provenance().is_none());
         assert_eq!(terminal.sequence, None);
         assert!(terminal.lines.is_empty());
         assert!(!retained.lines.is_empty());

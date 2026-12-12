@@ -6,7 +6,7 @@ use super::{
     build::stage_authored_preview_solver,
     host_process::{RunDirectory, diagnostics, wait_controlled_checked},
     physics_debug_authored_binding::AuthoredPreviewBinding,
-    physics_debug_preview_assets::{AuthoredPreviewMode, PreviewAssets, VerifiedPlaybackAssets},
+    physics_debug_preview_assets::{AuthoredPreviewMode, PreviewAssets, VerifiedPlaybackAssets, PreviewSettingsProvenance},
     physics_debug_preview_launch::{PreviewBrowserMode, TrustedCompiledPreview},
 };
 
@@ -38,6 +38,15 @@ fn require_cooperative_shutdown_contract(engine: &Path) -> Result<(), String> {
 pub(super) enum PreparedAuthoredAssets {
     Frames(PreviewAssets),
     Playback(VerifiedPlaybackAssets),
+}
+
+impl PreparedAuthoredAssets {
+    pub(super) fn settings_provenance(&self) -> Option<&PreviewSettingsProvenance> {
+        match self {
+            Self::Frames(assets) => assets.settings_provenance(),
+            Self::Playback(assets) => assets.settings_provenance(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -150,10 +159,9 @@ impl TrustedAuthoredPreviewBuild {
                 PreviewAssets::from_verified_playback(&output, &binding, &expected_physics, &digest)
                     .map_err(|e| format!("Authored playback verification: {e:?}"))?),
             mode => {
-                let assets = PreviewAssets::from_authored_preview_mode(&output, &binding, mode)
-                    .map_err(|e| format!("Authored receipt: {e:?}"))?;
-                assets.verify_authored_settings(&expected_physics, &digest, mode)
-                    .map_err(|e| format!("Authored settings: {e:?}"))?;
+                let assets = PreviewAssets::from_verified_authored_settings(
+                    &output, &binding, &expected_physics, &digest, mode)
+                    .map_err(|e| format!("Authored receipt/settings: {e:?}"))?;
                 PreparedAuthoredAssets::Frames(assets)
             }
         };
