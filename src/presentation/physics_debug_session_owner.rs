@@ -13,7 +13,7 @@ use crate::{
     application::{EditorContext, build::BuildSnapshot, physics_debug_playback::PlaybackCommand,
         runtime_scene_identity::{AuthoredSceneIdentity, RuntimeSceneAssociation, SceneOverlayAccess}},
     infrastructure::{physics_debug_worker::{DebugWorkerFailure, DebugWorkerSnapshot, DebugWorkerStatus,
-        PhysicsDebugWorker, PlaybackRequestError, PlaybackWorkerView}, physics_debug_preview_launch::TrustedCompiledPreview},
+        PhysicsDebugWorker, PlaybackRequestError, PlaybackWorkerView, BrowserDebugShutdownOutcome}, physics_debug_preview_launch::TrustedCompiledPreview},
     presentation::{
         panels::physics_debugger::PhysicsDebuggerWindow,
         physics_debugger::PhysicsDebuggerViewModel,
@@ -34,6 +34,8 @@ pub struct PhysicsDebugSessionOwner {
     // Presentation intent only, not proof of an admitted capability.
     playback_requested: bool,
     association: RuntimeSceneAssociation,
+    // Last successfully joined worker only.
+    shutdown_outcome: Option<BrowserDebugShutdownOutcome>,
 }
 
 impl PhysicsDebugSessionOwner {
@@ -42,6 +44,7 @@ impl PhysicsDebugSessionOwner {
     pub fn attach(&mut self, worker: PhysicsDebugWorker) -> Result<(), PhysicsDebugWorker> {
         if self.worker.is_some() { return Err(worker); }
         self.model.clear();
+        self.shutdown_outcome = None;
         self.stopping = false;
         self.playback_requested = false;
         self.association = RuntimeSceneAssociation::External;
@@ -55,6 +58,7 @@ impl PhysicsDebugSessionOwner {
         let worker = PhysicsDebugWorker::start_trusted_preview(request)
             .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
         self.model.clear();
+        self.shutdown_outcome = None;
         self.stopping = false;
         self.playback_requested = false;
         self.association = RuntimeSceneAssociation::CompiledFixture;
@@ -72,6 +76,7 @@ impl PhysicsDebugSessionOwner {
         let worker = PhysicsDebugWorker::start_trusted_authored_preview(request, snapshot)
             .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
         self.model.clear();
+        self.shutdown_outcome = None;
         self.stopping = false;
         self.playback_requested = false;
         self.association = RuntimeSceneAssociation::PendingAuthoredSnapshot(Box::new(identity));
@@ -90,6 +95,7 @@ impl PhysicsDebugSessionOwner {
         let worker = PhysicsDebugWorker::start_build_authored_preview(request, project, snapshot)
             .map_err(|e| PreviewStartError::WorkerSpawn(e.kind()))?;
         self.model.clear();
+        self.shutdown_outcome = None;
         self.stopping = false;
         self.playback_requested = playback_requested;
         self.association = RuntimeSceneAssociation::PendingAuthoredSnapshot(Box::new(identity));
@@ -100,6 +106,15 @@ impl PhysicsDebugSessionOwner {
     pub fn busy(&self) -> bool { self.worker.is_some() }
     pub fn model(&self) -> &PhysicsDebuggerViewModel { &self.model }
     pub fn stopping(&self) -> bool { self.stopping }
+
+    pub fn shutdown_outcome(&self) -> Option<BrowserDebugShutdownOutcome> {
+        if self.busy() { None } else { self.shutdown_outcome }
+    }
+
+    pub fn shutdown_label(&self) -> Option<&'static str> {
+        if self.busy() { return None; }
+        shutdown_label(self.model.status()?, self.shutdown_outcome())
+    }
 
     /// Keep the control layout visible during startup, temporary misses
     /// and cleanup. Only playback_view/request_playback grant admission.
@@ -178,8 +193,10 @@ impl PhysicsDebugSessionOwner {
         if worker.is_finished() {
             // A finished thread cannot be writing to the mailbox anymore.
             let final_snapshot = worker.try_snapshot().filter(|s| s.status.terminal());
+            let outcome = worker.try_shutdown_outcome();
             let worker = self.worker.take().expect("Owned finished worker");
             let joined = worker.stop_and_join();
+            self.shutdown_outcome = if joined.is_ok() && final_snapshot.is_some() { outcome } else { None };
             // Do not retain Connected geometry on an unexpected join or
             // terminal mailbox failure.
             self.model.update(if joined.is_ok() && final_snapshot.is_some() {
@@ -193,6 +210,22 @@ impl PhysicsDebugSessionOwner {
             self.stopping = false;
         }
         self.busy()
+    }
+}
+
+// Failed terminal status takes precedence over any fallback result.
+fn shutdown_label(status: &DebugWorkerStatus, outcome: Option<BrowserDebugShutdownOutcome>) -> Option<&'static str> {
+    use BrowserDebugShutdownOutcome::*;
+    match status {
+        DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserStop(_)) => Some("Physics shutdown failed"),
+        DebugWorkerStatus::Failed(_) => Some("Physics preview failed"),
+        DebugWorkerStatus::Stopped | DebugWorkerStatus::Disconnected => Some(match outcome {
+            Some(CooperativeConfirmed) => "Physics cleanup confirmed",
+            Some(ImmediateStopped) => "Physics stopped (immediate)",
+            Some(HostExited) => "Physics host exited",
+            Some(Unmanaged) | None => "Physics ended (cleanup unconfirmed)",
+        }),
+        _ => None,
     }
 }
 
@@ -244,6 +277,7 @@ impl Panel for PhysicsDebuggerPanel {
         } else {
             ui.weak("No active debug worker. Use Physics Preview in the toolbar when configured. Production Play Mode is not connected yet.");
         }
+        if let Some(label) = session.shutdown_label() { ui.label(label); }
         self.window.ui(ui, &mut session.model);
     }
 }
@@ -252,6 +286,36 @@ impl Panel for PhysicsDebuggerPanel {
 mod tests {
     use super::*;
     use std::{process::Command, thread, time::{Duration, Instant}};
+
+    #[test]
+    fn shutdown_label_does_not_promote_missing_or_failed_confirmation() {
+        use BrowserDebugShutdownOutcome::*;
+        let stopped = DebugWorkerStatus::Stopped;
+        assert_eq!(shutdown_label(&stopped, Some(CooperativeConfirmed)), Some("Physics cleanup confirmed"));
+        assert_eq!(shutdown_label(&stopped, Some(ImmediateStopped)), Some("Physics stopped (immediate)"));
+        assert_eq!(shutdown_label(&stopped, Some(HostExited)), Some("Physics host exited"));
+        assert_eq!(shutdown_label(&stopped, None), Some("Physics ended (cleanup unconfirmed)"));
+        assert_eq!(shutdown_label(&stopped, Some(Unmanaged)), Some("Physics ended (cleanup unconfirmed)"));
+        assert_eq!(shutdown_label(&DebugWorkerStatus::Stopping, Some(CooperativeConfirmed)), None);
+        assert_eq!(shutdown_label(&DebugWorkerStatus::Failed(DebugWorkerFailure::Panicked),
+            Some(CooperativeConfirmed)), Some("Physics preview failed"));
+        assert_eq!(shutdown_label(&DebugWorkerStatus::Failed(DebugWorkerFailure::BrowserStop(
+            crate::infrastructure::physics_debug_browser_launcher::BrowserDebugStopError::Deadline)),
+            Some(ImmediateStopped)), Some("Physics shutdown failed"));
+    }
+
+    #[test]
+    fn accepted_replacement_resets_last_joined_outcome() {
+        let mut owner = PhysicsDebugSessionOwner::default();
+        owner.shutdown_outcome = Some(BrowserDebugShutdownOutcome::CooperativeConfirmed);
+        owner.model.update(Some(DebugWorkerSnapshot { status: DebugWorkerStatus::Stopped,
+            sequence: None, lines: std::sync::Arc::from([]) }));
+        assert_eq!(owner.shutdown_label(), Some("Physics cleanup confirmed"));
+        assert!(owner.attach(PhysicsDebugWorker::start(Command::new("")).unwrap()).is_ok());
+        assert_eq!(owner.shutdown_outcome, None);
+        assert_eq!(owner.shutdown_label(), None);
+        owner.worker.take().unwrap().stop_and_join().unwrap();
+    }
 
     #[test]
     fn trusted_preview_rejects_busy_owner_before_starting_another_worker() {

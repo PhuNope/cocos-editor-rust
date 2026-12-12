@@ -215,7 +215,7 @@ mod tests {
         assert!(require_cooperative_shutdown_contract(root).is_err());
         fs::write(&path, SHUTDOWN_CONTRACT).unwrap();
         assert!(require_cooperative_shutdown_contract(root).is_ok());
-        fs::write(&path, SHUTDOWN_CONTRACT.replace("\n", "\r\n")).unwrap();
+        fs::write(&path, SHUTDOWN_CONTRACT.replace("\r\n", "\n").replace("\n", "\r\n")).unwrap();
         assert!(require_cooperative_shutdown_contract(root).is_ok());
     }
 

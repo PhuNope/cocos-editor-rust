@@ -229,6 +229,9 @@ impl EditorApp {
             }
             return;
         }
+        if let Some(label) = self.physics_debugger.borrow().shutdown_label() {
+            ui.label(label);
+        }
         let tip = match &admission {
             Ok(()) => match self.physics_preview_mode {
                 AuthoredPreviewMode::Finite => "Build a finite physics-only diagnostic preview. Not Play Mode.".into(),
@@ -1032,6 +1035,8 @@ mod physics_debugger_ui_tests {
         assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Pause),
             Err(PlaybackRequestError::Unavailable));
         assert!(app.ctx.physics_preview_reserved());
+        assert_eq!(app.physics_debugger.borrow().shutdown_outcome(), None);
+        assert_eq!(app.physics_debugger.borrow().shutdown_label(), None);
         if playback {
             click_preview_widget(&gui, &mut app, "test-playback-control", "Pause");
             click_preview_control(&gui, &mut app, "Finite");
@@ -1042,6 +1047,8 @@ mod physics_debugger_ui_tests {
             assert!(app.ctx.physics_preview_reserved() && Instant::now() < deadline);
             assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::Inactive);
             assert_eq!(app.physics_debugger.borrow().model().visible_count(), 0);
+            assert_eq!(app.physics_debugger.borrow().shutdown_outcome(), None);
+            assert_eq!(app.physics_debugger.borrow().shutdown_label(), None);
             thread::sleep(Duration::from_millis(5));
         }
         assert!(!app.ctx.physics_preview_reserved());
@@ -1050,9 +1057,14 @@ mod physics_debugger_ui_tests {
         assert!(!app.physics_debugger.borrow().playback_requested());
         assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
         if playback {
+            use crate::infrastructure::physics_debug_worker::BrowserDebugShutdownOutcome;
+            assert_eq!(app.physics_debugger.borrow().shutdown_outcome(),
+                Some(BrowserDebugShutdownOutcome::CooperativeConfirmed));
+            assert_eq!(app.physics_debugger.borrow().shutdown_label(), Some("Physics cleanup confirmed"));
             click_preview_control(&gui, &mut app, "Finite");
             assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Finite);
             assert!(!app.ctx.physics_preview_reserved());
+            assert_eq!(app.physics_debugger.borrow().shutdown_label(), Some("Physics cleanup confirmed"));
         }
         if owned_build {
             assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
