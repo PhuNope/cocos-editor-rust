@@ -107,7 +107,7 @@ impl PreparedBrowserDebugLaunch {
         self.launch_managed(command, false)
     }
 
-    /// Explicit candidate transport; only the independently verified
+    /// Explicit cooperative transport; only the independently verified
     /// controlled preview can opt in. No promotion from raw assets.
     pub(super) fn launch_with_shutdown_marker(self, command: &mut Command)
         -> Result<LaunchedBrowserDebugHost, BrowserDebugLaunchError>
@@ -167,7 +167,7 @@ impl LaunchedBrowserDebugHost {
         self.immediate_stop()
     }
 
-    /// Qualification seam: caller must revoke command submission and frame
+    /// Cooperative stop: caller must revoke command submission and frame
     /// publication before consuming the host, and must not have a queued
     /// new command. Keep HTTP alive briefly for an already-started exchange.
     /// On failure Drop sends only the sibling immediate marker, never a

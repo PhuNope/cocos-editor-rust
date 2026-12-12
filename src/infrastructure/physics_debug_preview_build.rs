@@ -1,6 +1,6 @@
 //! Explicit trusted, physics-only build-to-preview request. All I/O and
 //! compilation run on the debug worker; no publication into project build/.
-use std::{fs::{self, File}, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
+use std::{fs::{self, File}, io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
 use crate::application::build::{BuildControl, BuildSnapshot};
 use super::{
     build::stage_authored_preview_solver,
@@ -12,6 +12,26 @@ use super::{
 
 const STAGE_TIMEOUT: Duration = Duration::from_secs(300);
 const LOG_LIMIT: u64 = 4 * 1024 * 1024;
+const SHUTDOWN_CONTRACT: &str = include_str!("../../docs/contracts/physics-debug-preview-shutdown-v1.md");
+const SHUTDOWN_CONTRACT_LIMIT: u64 = 16 * 1024;
+
+/// Trusted checkout compatibility declaration, not executable attestation.
+/// Bound reads and normalize only checkout line endings. Old or unknown
+/// Playback hosts must fail before staging, not silently downgrade Stop.
+fn require_cooperative_shutdown_contract(engine: &Path) -> Result<(), String> {
+    let path = engine.join("docs/contracts/physics-debug-preview-shutdown-v1.md");
+    let error = || "Playback requires a compatible Engine cooperative shutdown contract".to_owned();
+    let metadata = fs::metadata(&path).map_err(|_| error())?;
+    if !metadata.is_file() || metadata.len() > SHUTDOWN_CONTRACT_LIMIT { return Err(error()); }
+    let mut actual = String::new();
+    File::open(path).map_err(|_| error())?.take(SHUTDOWN_CONTRACT_LIMIT + 1)
+        .read_to_string(&mut actual).map_err(|_| error())?;
+    if actual.len() as u64 > SHUTDOWN_CONTRACT_LIMIT
+        || actual.replace("\r\n", "\n") != SHUTDOWN_CONTRACT.replace("\r\n", "\n") {
+        return Err(error());
+    }
+    Ok(())
+}
 
 /// Keep the verified control capability intact across the owned build
 /// boundary. A frame-only artifact cannot be promoted by a launch flag.
@@ -87,6 +107,10 @@ impl TrustedAuthoredPreviewBuild {
             || !stage_script.is_file() {
             return Err("Missing trusted Node, Chromium, Engine or preview stage script".into());
         }
+        if self.simulation == AuthoredPreviewMode::Playback {
+            require_cooperative_shutdown_contract(&self.engine)?;
+        }
+        control.checkpoint()?;
         let run = RunDirectory::create()?;
         let root = run.0.canonicalize().map_err(|e| e.to_string())?;
         let input = root.join("native-export");
@@ -176,6 +200,43 @@ mod tests {
         };
         assert_eq!(error, "Missing trusted Node, Chromium, Engine or preview stage script");
         assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn playback_shutdown_contract_requires_exact_bounded_declaration() {
+        let directory = RunDirectory::create().unwrap();
+        let root = &directory.0;
+        let path = root.join("docs/contracts/physics-debug-preview-shutdown-v1.md");
+        assert!(require_cooperative_shutdown_contract(root).is_err());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"old contract").unwrap();
+        assert!(require_cooperative_shutdown_contract(root).is_err());
+        fs::write(&path, vec![b'x'; SHUTDOWN_CONTRACT_LIMIT as usize + 1]).unwrap();
+        assert!(require_cooperative_shutdown_contract(root).is_err());
+        fs::write(&path, SHUTDOWN_CONTRACT).unwrap();
+        assert!(require_cooperative_shutdown_contract(root).is_ok());
+        fs::write(&path, SHUTDOWN_CONTRACT.replace("\n", "\r\n")).unwrap();
+        assert!(require_cooperative_shutdown_contract(root).is_ok());
+    }
+
+    #[test]
+    fn playback_rejects_incompatible_engine_before_stage() {
+        let directory = RunDirectory::create().unwrap();
+        let root = directory.0.canonicalize().unwrap();
+        let node = root.join("node");
+        let browser = root.join("browser");
+        let stage = root.join("scripts/physics/debug-preview/stage.mjs");
+        fs::create_dir_all(stage.parent().unwrap()).unwrap();
+        for file in [&node, &browser, &stage] { fs::write(file, []).unwrap(); }
+        let request = TrustedAuthoredPreviewBuild::new(node, root.clone(), browser,
+            PreviewBrowserMode::Headless).unwrap().with_playback();
+        let snapshot = super::super::physics_debug_authored_binding::test_snapshot();
+        let error = match request.prepare(&root, &snapshot, &BuildControl::default()) {
+            Ok(_) => panic!("Incompatible Engine admitted"),
+            Err(error) => error,
+        };
+        assert_eq!(error, "Playback requires a compatible Engine cooperative shutdown contract");
+        assert!(!root.join("build").exists());
     }
 
     #[test]

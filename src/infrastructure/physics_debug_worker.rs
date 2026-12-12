@@ -224,15 +224,16 @@ impl PhysicsDebugWorker {
             match request.prepare(&project, &snapshot, &mailbox.staging_control) {
                 Ok((command, PreparedAuthoredAssets::Frames(assets))) => run_browser_with_lifetime(command, assets, true, mailbox,
                     continuous.then_some(Duration::from_secs(15 * 60))),
-                Ok((command, PreparedAuthoredAssets::Playback(verified))) => run_verified_playback(command, verified, mailbox),
+                Ok((command, PreparedAuthoredAssets::Playback(verified))) =>
+                    run_verified_playback_with_shutdown(command, verified, mailbox, BrowserShutdownPolicy::Cooperative),
                 Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
                 Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::AuthoredBuild(error)),
             }
         })
     }
 
-    /// Explicit verified prebuilt qualification seam. The owned build
-    /// path uses the same launch function, not a second runtime.
+    /// Legacy verified prebuilt regression; deliberately keep the old
+    /// stop-marker path independently qualified after production opt-in.
     #[cfg(test)]
     pub(super) fn start_verified_playback(command: Command, verified: VerifiedPlaybackAssets)
         -> std::io::Result<Self>
@@ -240,14 +241,14 @@ impl PhysicsDebugWorker {
         Self::spawn(move |mailbox| run_verified_playback(command, verified, mailbox))
     }
 
-    // Candidate opt-in only: ordinary owned builds and toolbar continue
-    // using the legacy stop contract until the actual gates qualify it.
+    // Prebuilt qualification uses the same cooperative policy as the
+    // owned Playback build, without skipping its independent asset proof.
     #[cfg(test)]
     fn start_verified_cooperative_playback(command: Command, verified: VerifiedPlaybackAssets)
         -> std::io::Result<Self>
     {
         Self::spawn(move |mailbox| run_verified_playback_with_shutdown(command, verified, mailbox,
-            BrowserShutdownPolicy::CooperativeCandidate))
+            BrowserShutdownPolicy::Cooperative))
     }
 
     fn start_compiled(command: Command, output: PathBuf, managed: bool) -> std::io::Result<Self> {
@@ -414,10 +415,10 @@ fn run_browser_with_lifetime(command: Command, assets: PreviewAssets, managed: b
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BrowserShutdownPolicy { Legacy, CooperativeCandidate }
+enum BrowserShutdownPolicy { Legacy, Cooperative }
 
 impl BrowserShutdownPolicy {
-    fn cooperative(self) -> bool { self == Self::CooperativeCandidate }
+    fn cooperative(self) -> bool { self == Self::Cooperative }
 
     fn admit(self, stopped: bool, idle_playback: bool, active_receiver: bool, lifetime_valid: bool) -> bool {
         self.cooperative() && stopped && idle_playback && active_receiver && lifetime_valid
@@ -428,6 +429,7 @@ impl BrowserShutdownPolicy {
     }
 }
 
+#[cfg(test)]
 fn run_verified_playback(command: Command, verified: VerifiedPlaybackAssets, mailbox: &Mailbox) -> DebugWorkerStatus {
     run_verified_playback_with_shutdown(command, verified, mailbox, BrowserShutdownPolicy::Legacy)
 }
@@ -497,7 +499,7 @@ fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox, deadline
                 }
             }
         }
-        // After an acknowledged frame, candidate Stop lets the current
+        // After an acknowledged frame, cooperative Stop lets the current
         // bounded HTTP poll settle. The lifetime deadline still cancels it.
         // No subsequent owner command or frame is published on cancellation.
         let result = host.server().poll_once(&|| policy.cancel_http(received, mailbox.cancelled(), expired()));
@@ -907,17 +909,17 @@ mod tests {
     #[test]
     fn cooperative_worker_stop_policy_fails_closed() {
         use BrowserShutdownPolicy::*;
-        assert!(CooperativeCandidate.admit(true, true, true, true));
+        assert!(Cooperative.admit(true, true, true, true));
         assert!(!Legacy.admit(true, true, true, true));
         for (stopped, idle, active, valid) in [(false,true,true,true), (true,false,true,true),
             (true,true,false,true), (true,true,true,false)] {
-            assert!(!CooperativeCandidate.admit(stopped, idle, active, valid));
+            assert!(!Cooperative.admit(stopped, idle, active, valid));
         }
         assert!(Legacy.cancel_http(true, true, false));
-        assert!(CooperativeCandidate.cancel_http(false, true, false));
-        assert!(!CooperativeCandidate.cancel_http(true, true, false));
-        assert!(CooperativeCandidate.cancel_http(true, false, true));
-        assert!(CooperativeCandidate.cancel_http(true, true, true));
+        assert!(Cooperative.cancel_http(false, true, false));
+        assert!(!Cooperative.cancel_http(true, true, false));
+        assert!(Cooperative.cancel_http(true, false, true));
+        assert!(Cooperative.cancel_http(true, true, true));
     }
 
     #[test]
@@ -1272,7 +1274,7 @@ mod tests {
             assert!(Instant::now() < startup, "Owned playback startup deadline");
             thread::sleep(Duration::from_millis(5));
         }
-        qualify_playback_worker(owner, false);
+        qualify_playback_worker(owner, true);
         assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
         assert_eq!(fs::read_dir(sentinel.parent().unwrap()).unwrap().count(), 1);
         assert_eq!(fs::read(project.join("settings/physics-web.json")).unwrap(), config);
