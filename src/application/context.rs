@@ -128,8 +128,10 @@ pub struct EditorContext {
     pub last_build: Option<Result<super::build::BuildReport, String>>,
     /// Last successful shader batch publication for this builder, including a restored machine-local receipt.
     shader_batch_receipt: Option<String>,
-    /// In-editor preview running (Game panel shows the scene as the player sees it).
+    /// Legacy visual preview intent; not proof of a running Engine.
     pub playing: bool,
+    visual_preview: Option<EditorVisualPreview>,
+    visual_preview_generation: u64,
     // App-owned session reservation, including startup and teardown.
     physics_preview_reserved: bool,
     engine_tools: Option<Box<dyn super::engine::EngineTools>>,
@@ -151,6 +153,22 @@ pub struct EditorContext {
 pub enum EngineJob {
     Compile,
     Setup,
+}
+
+/// Session-local, detached authored graph and design layout for the
+/// legacy Game panel. No runtime scripts, solver, asset freeze or writeback.
+pub struct EditorVisualPreview {
+    scene: Scene,
+    design: (f64, f64),
+    fit: (bool, bool),
+    generation: u64,
+}
+
+impl EditorVisualPreview {
+    pub fn scene(&self) -> &Scene { &self.scene }
+    pub fn design(&self) -> (f64, f64) { self.design }
+    pub fn fit(&self) -> (bool, bool) { self.fit }
+    pub fn generation(&self) -> u64 { self.generation }
 }
 
 struct PrefabEditSession {
@@ -202,6 +220,8 @@ impl EditorContext {
             last_build: None,
             shader_batch_receipt: None,
             playing: false,
+            visual_preview: None,
+            visual_preview_generation: 0,
             physics_preview_reserved: false,
             engine_tools: None,
             package_manager: None,
@@ -1888,17 +1908,36 @@ impl EditorContext {
         } else { true }
     }
 
-    /// Preserve the existing Game panel preview toggle, but do not start
-    /// it while a managed debug session owns the runtime slot.
+    /// Visual preview only. Capture once at admission and never apply
+    /// preview state back to the authored graph or history on Stop.
     pub fn toggle_editor_preview(&mut self) {
-        if !self.playing && !self.allow_runtime_operation() { return; }
-        self.playing = !self.playing;
         if self.playing {
-            self.ui_requests.push(UiRequest::OpenPanel("game".into()));
-            self.console.info("Preview in editor started (Game panel)");
-        } else {
-            self.console.info("Preview in editor stopped");
+            self.stop_editor_preview();
+            return;
         }
+        if !self.allow_runtime_operation() { return; }
+        self.visual_preview_generation = self.visual_preview_generation.wrapping_add(1);
+        let project = &self.profile.project;
+        self.visual_preview = Some(EditorVisualPreview {
+            scene: self.scene.clone(),
+            design: (project.design_width, project.design_height),
+            fit: (project.fit_width, project.fit_height),
+            generation: self.visual_preview_generation,
+        });
+        self.playing = true;
+        self.ui_requests.push(UiRequest::OpenPanel("game".into()));
+        self.console.info("Visual preview in editor started (Game panel; no Engine runtime)");
+    }
+
+    pub fn stop_editor_preview(&mut self) {
+        let was_playing = self.playing;
+        self.playing = false;
+        self.visual_preview = None;
+        if was_playing { self.console.info("Preview in editor stopped"); }
+    }
+
+    pub fn visual_preview(&self) -> Option<&EditorVisualPreview> {
+        if self.playing { self.visual_preview.as_ref() } else { None }
     }
 
     pub fn set_builder(

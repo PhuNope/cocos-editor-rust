@@ -226,7 +226,7 @@ pub fn register_builtin(r: &mut MessageRouter) {
             c.toggle_editor_preview();
         }
     });
-    r.on("stop-preview", O, |c, _| c.playing = false);
+    r.on("stop-preview", O, |c, _| c.stop_editor_preview());
     r.on("open-project-in-ide", O, |c, a| {
         let file = str_arg(a, "file").map(str::to_owned);
         c.open_in_ide(file.as_deref());
