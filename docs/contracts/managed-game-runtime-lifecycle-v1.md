@@ -39,3 +39,6 @@ No process-tree, runtime attestation, hard real-time shutdown or rendering guara
 4. Game view rendering/input, production Play/Stop routing and explicit Pause/Step
    semantics; no simulation state writeback to authored scene. Keep legacy visual
    mode explicit. No auto-promotion before mandatory real-runtime tests.
+
+## Artifact handoff (PH2e.3a)
+See [managed game artifact receipt v1](managed-game-artifact-receipt-v1.md). Rust private-stage consistency adapter implemented; actual compiler and authenticated runtime evidence remain pending.
