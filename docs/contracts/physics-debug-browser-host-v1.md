@@ -98,3 +98,6 @@ Test-only verified Worker entry opts into cooperative CLI. After a received fram
 
 ## Fallback qualification candidates (PH2d.5.3c.4g.14b.3b.3a)
 The explicit actual early-stop test launches the real cooperative CLI without any Rust HTTP poll or initial frame acknowledgement and requires ImmediateStopped. The actual queued-stop test uses a test-only short mailbox lock to submit Pause and cancel before dispatch on a real candidate worker; it requires control revocation, empty terminal frame and ImmediateStopped, not cooperative confirmation. Mailbox unit coverage checks queued, dispatching and awaiting phases. Actual in-flight/awaiting cancellation and UI pointer Stop remain separate gates; production stop policy unchanged.
+
+## Actual awaiting-ACK fallback candidate (PH2d.5.3c.4g.14b.3b.3b)
+Test-only bounded rendezvous after the real authenticated HTTP 200 command response write and before the next poll, with no held mailbox lock. Public Stop must revoke pending command view and yield ImmediateStopped; last confirmed state cannot advance without execution ACK. Browser execution/ACK transmission may already have happened; no guarantee of nonexecution or partial HTTP body interruption. Test seam absent from production. Require actual CI before production opt-in.

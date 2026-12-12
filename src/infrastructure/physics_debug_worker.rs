@@ -85,6 +85,10 @@ struct Mailbox {
     latest: Mutex<DebugWorkerSnapshot>,
     playback: Mutex<PlaybackMailbox>,
     shutdown_outcome: Mutex<Option<BrowserDebugShutdownOutcome>>,
+    #[cfg(test)]
+    pause_after_command_write: AtomicBool,
+    #[cfg(test)]
+    command_write_observed: AtomicBool,
 }
 
 impl Mailbox {
@@ -101,6 +105,20 @@ impl Mailbox {
         let idle = playback.view().is_some_and(|view| view.pending.is_none());
         playback.close();
         idle
+    }
+
+    // Test-only rendezvous after the real HTTP 200 command response write,
+    // before another poll can consume its execution ACK. No locks or I/O
+    // are held; an assertion failure or owner drop cancels the wait.
+    #[cfg(test)]
+    fn await_stop_after_command_write(&self) {
+        if !self.pause_after_command_write.swap(false, Ordering::AcqRel) { return; }
+        self.command_write_observed.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !self.cancelled() {
+            assert!(Instant::now() < deadline, "Test did not request Stop after command write");
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn publish(&self, snapshot: DebugWorkerSnapshot) {
@@ -252,6 +270,10 @@ impl PhysicsDebugWorker {
             latest: Mutex::new(DebugWorkerSnapshot::empty(initial)),
             playback: Mutex::new(PlaybackMailbox::default()),
             shutdown_outcome: Mutex::new(None),
+            #[cfg(test)]
+            pause_after_command_write: AtomicBool::new(false),
+            #[cfg(test)]
+            command_write_observed: AtomicBool::new(false),
         });
         let shared = mailbox.clone();
         let thread = thread::Builder::new().name("physics-debug".into()).spawn(move || {
@@ -479,6 +501,10 @@ fn poll_browser(host: &mut LaunchedBrowserDebugHost, mailbox: &Mailbox, deadline
         // bounded HTTP poll settle. The lifetime deadline still cancels it.
         // No subsequent owner command or frame is published on cancellation.
         let result = host.server().poll_once(&|| policy.cancel_http(received, mailbox.cancelled(), expired()));
+        #[cfg(test)]
+        if policy.cooperative() && matches!(&result, Ok(BrowserDebugPoll::PlaybackResponded(200))) {
+            mailbox.await_stop_after_command_write();
+        }
         if mailbox.cancelled() {
             if policy.cooperative() && matches!(&result, Err(_) | Ok(BrowserDebugPoll::ResponseLost | BrowserDebugPoll::Finished(_))) {
                 // An ambiguous/lost exchange cannot qualify for drain.
@@ -1126,6 +1152,67 @@ mod tests {
             assert_eq!(playback.view().unwrap().pending, Some(PlaybackCommand::Pause));
             worker.request_stop();
         }
+        assert!(worker.try_playback_view().is_none());
+        assert_eq!(worker.request_playback(PlaybackCommand::Pause), Err(PlaybackRequestError::Unavailable));
+        let terminal = wait_for(worker, |s| s.status.terminal());
+        assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
+        assert!(terminal.sequence.is_none() && terminal.lines.is_empty());
+        assert_eq!(worker.try_shutdown_outcome(), Some(BrowserDebugShutdownOutcome::ImmediateStopped));
+        assert!(!retained.lines.is_empty());
+        owner.0.take().unwrap().stop_and_join().unwrap();
+    }
+
+    /// Stop after the actual authenticated HTTP command response was
+    /// written, before the worker can poll/accept its execution ACK.
+    /// The browser may already have executed the command; do not infer
+    /// nonexecution or promote the last confirmed state.
+    #[test]
+    #[ignore = "requires pinned cooperative Engine CLI, verified preview and real Chromium"]
+    fn actual_cooperative_worker_awaiting_ack_stop_fallback() {
+        use crate::application::physics_debug_playback::PlaybackState;
+        let (command, verified) = verified_playback_fixture();
+        let mut owner = ManagedWorkerGuard(Some(
+            PhysicsDebugWorker::start_verified_cooperative_playback(command, verified).unwrap()));
+        let worker = owner.0.as_ref().unwrap();
+        let retained = wait_for(worker, |frame| frame.status == DebugWorkerStatus::Connected
+            && frame.sequence.is_some() && !frame.lines.is_empty());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(view) = worker.try_playback_view() {
+                assert_eq!(view.confirmed.state, PlaybackState::Running);
+                assert_eq!(view.confirmed.acknowledged_sequence, 0);
+                assert!(view.pending.is_none());
+                break;
+            }
+            if let Some(frame) = worker.try_snapshot() {
+                assert!(!frame.status.terminal(), "Worker ended before ACK Stop: {:?}", frame.status);
+            }
+            assert!(Instant::now() < deadline, "ACK Stop admission deadline");
+            thread::sleep(Duration::from_millis(5));
+        }
+        worker.mailbox.pause_after_command_write.store(true, Ordering::Release);
+        loop {
+            match worker.request_playback(PlaybackCommand::Pause) {
+                Ok(()) => break,
+                Err(PlaybackRequestError::Contended) => {},
+                Err(error) => panic!("Pause rejected: {error:?}"),
+            }
+            assert!(Instant::now() < deadline, "Pause submission deadline");
+            thread::sleep(Duration::from_millis(1));
+        }
+        while !worker.mailbox.command_write_observed.load(Ordering::Acquire) {
+            if let Some(frame) = worker.try_snapshot() {
+                assert!(!frame.status.terminal(), "Worker ended before command write: {:?}", frame.status);
+            }
+            assert!(Instant::now() < deadline, "Actual HTTP command write deadline");
+            thread::sleep(Duration::from_millis(1));
+        }
+        let view = worker.try_playback_view().expect("Awaiting ACK view");
+        assert_eq!(view.pending, Some(PlaybackCommand::Pause));
+        assert_eq!(view.confirmed.state, PlaybackState::Running);
+        assert_eq!(view.confirmed.acknowledged_sequence, 0);
+        assert_eq!(worker.try_shutdown_outcome(), None);
+        worker.request_stop();
         assert!(worker.try_playback_view().is_none());
         assert_eq!(worker.request_playback(PlaybackCommand::Pause), Err(PlaybackRequestError::Unavailable));
         let terminal = wait_for(worker, |s| s.status.terminal());
