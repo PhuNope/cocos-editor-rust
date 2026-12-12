@@ -752,11 +752,12 @@ mod physics_debugger_ui_tests {
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 300.))),
             focused: true, ..Default::default() };
         let view = app.physics_debugger.borrow().settings_view(&app.ctx);
-        let output = gui.run_ui(input, |ui| {
+        let mut output = gui.run_ui(input, |ui| {
             crate::presentation::panels::physics_debugger::draw_preview_settings(ui, view.as_ref());
         });
         let mut labels = Vec::new();
         for clipped in &output.shapes { collect(&clipped.shape, &mut labels); }
+        output.textures_delta.clear();
         labels
     }
 

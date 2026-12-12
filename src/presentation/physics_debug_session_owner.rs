@@ -149,7 +149,12 @@ impl PhysicsDebugSessionOwner {
             || self.scene_access(ctx) != SceneOverlayAccess::MatchingSnapshot {
             return None;
         }
-        self.worker.as_ref()?.try_settings_provenance().map(PreviewSettingsView::new)
+        let worker = self.worker.as_ref()?;
+        let proof = worker.try_settings_provenance()?;
+        let drift = worker.try_settings_drift();
+        // Recheck before returning the detached view.
+        worker.try_settings_provenance()?;
+        Some(PreviewSettingsView::new(proof, drift))
     }
 
     /// Recheck association at the click boundary. Worker owns transition,

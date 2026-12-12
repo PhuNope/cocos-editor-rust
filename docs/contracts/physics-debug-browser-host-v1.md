@@ -116,3 +116,6 @@ After exact receipt, independent authored scene and settings/manifest validation
 
 ## Read-only staged settings inspector (PH2d.5.3c.4g.14d.2)
 Owner only projects verified staged settings when reservation and matching connected authored scene remain active and Stop has not been requested. Inspector uses detached Arc projection; no file reads, cached stale state or live solver attestation. Shows mode, backend, capacity/substeps/timeout and expandable SHA-256 fingerprints/collision matrix. Missing proof or mismatched scene shows unavailable. Actual owned Playback oracle checks fixture values and real widget paint output, revocation before start/after mismatch/Stop/join. Drift against current project configuration is separate follow-up.
+
+## Current project config comparison (PH2d.5.3c.4g.14d.3)
+A scoped off-thread monitor compares bounded normalized current config (same parser and authored limits as stage) with verified inputs every second, retaining only latest observation. Freshness limit 3s; unavailable/stale/contended never match. Compare declared manifest digest, not current package bytes. Stop revokes view; monitor joins on Worker before terminal. Filesystem calls not hard real-time bounded. Inspector shows last-check match, changed/restart advice, or unavailable. No runtime mutation, automatic restart, or live solver attestation.

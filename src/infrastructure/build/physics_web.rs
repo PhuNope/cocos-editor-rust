@@ -100,6 +100,41 @@ impl Config {
     fn matrix(&self)->Result<Option<CollisionMatrix>,String>{
         self.collision_matrix.as_ref().map(CollisionMatrix::parse).transpose()
     }
+
+    fn runtime_settings(&self, collision_matrix: Option<&CollisionMatrix>) -> Value {
+        let mut settings = json!({
+            "backend2D": crate::domain::physics::BOX2D_WEB.id,
+            "box2DWasm": {
+                "baseUrl": "./physics/",
+                "expectedManifestSha256": self.expected_manifest_sha256,
+                "capacity": self.capacity,
+                "solverSubsteps": self.solver_substeps,
+                "timeoutMs": self.timeout_ms.unwrap_or(30000)
+            }
+        });
+        if let Some(matrix)=collision_matrix {settings["collisionMatrix"]=matrix.engine_settings();}
+        settings
+    }
+}
+
+/// Configuration-only comparison input. Uses the same parser, normalization
+/// and authored limits as staging; never reads or revalidates package bytes.
+pub(super) fn current_authored_preview_settings(root: &Path) -> Result<(String, Value), String> {
+    let config = read_config(root)?.ok_or("No explicit Physics Web backend configured")?;
+    let matrix = config.matrix()?;
+    normalize_authored_preview_settings(config.runtime_settings(matrix.as_ref()), matrix.is_some())
+}
+
+fn normalize_authored_preview_settings(mut expected: Value, explicit_matrix: bool) -> Result<(String, Value), String> {
+    if !explicit_matrix { return Err("Authored preview requires an explicit collision matrix".into()); }
+    let solver = expected["box2DWasm"].as_object_mut().ok_or("Missing solver settings")?;
+    if !solver.get("capacity").and_then(Value::as_u64).is_some_and(|n| (1..=48).contains(&n))
+        || !solver.get("timeoutMs").and_then(Value::as_u64).is_some_and(|n| (1..=30000).contains(&n)) {
+        return Err("Authored preview solver capacity or timeout exceeds supported bounds".into());
+    }
+    let digest = solver.get("expectedManifestSha256").and_then(Value::as_str).ok_or("Missing manifest digest")?.to_owned();
+    solver.remove("baseUrl");
+    Ok((digest, expected))
 }
 
 /// Read only bounded configuration for authoring diagnostics, not package
@@ -237,33 +272,14 @@ impl PhysicsWebExport {
             files.push((name, bytes));
         }
         let collision_matrix=config.matrix()?;
-        let mut settings = json!({
-            "backend2D": crate::domain::physics::BOX2D_WEB.id,
-            "box2DWasm": {
-                "baseUrl": "./physics/",
-                "expectedManifestSha256": config.expected_manifest_sha256,
-                "capacity": config.capacity,
-                "solverSubsteps": config.solver_substeps,
-                "timeoutMs": config.timeout_ms.unwrap_or(30000)
-            }
-        });
-        if let Some(matrix)=&collision_matrix {settings["collisionMatrix"]=matrix.engine_settings();}
+        let settings = config.runtime_settings(collision_matrix.as_ref());
         Ok(Some(Self { manifest, files, settings, collision_matrix }))
     }
 
     /// The bounded authored fixture producer requires explicit collision
     /// matrix and stricter solver limits than ordinary Web export.
     pub(super) fn authored_preview_settings(&self) -> Result<(String, Value), String> {
-        if self.collision_matrix.is_none() { return Err("Authored preview requires an explicit collision matrix".into()); }
-        let mut expected = self.settings.clone();
-        let solver = expected["box2DWasm"].as_object_mut().ok_or("Missing solver settings")?;
-        if !solver.get("capacity").and_then(Value::as_u64).is_some_and(|n| (1..=48).contains(&n))
-            || !solver.get("timeoutMs").and_then(Value::as_u64).is_some_and(|n| (1..=30000).contains(&n)) {
-            return Err("Authored preview solver capacity or timeout exceeds supported bounds".into());
-        }
-        let digest = solver.get("expectedManifestSha256").and_then(Value::as_str).ok_or("Missing manifest digest")?.to_owned();
-        solver.remove("baseUrl");
-        Ok((digest, expected))
+        normalize_authored_preview_settings(self.settings.clone(), self.collision_matrix.is_some())
     }
 
     pub(super) fn stage(self, out: &Path, control: &BuildControl) -> Result<(), String> {

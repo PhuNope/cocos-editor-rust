@@ -2,7 +2,7 @@
 //! scene overlay. No egui, process launch, socket I/O or scene mutation.
 use crate::{
     application::physics_debug_session::{DebugLine, DebugLineRole, DebugPoint},
-    infrastructure::{physics_debug_worker::{DebugWorkerSnapshot, DebugWorkerStatus, PreviewSettingsProvenance},
+    infrastructure::{physics_debug_worker::{DebugWorkerSnapshot, DebugWorkerStatus, PreviewSettingsProvenance, SettingsDrift},
         physics_debug_preview_assets::AuthoredPreviewMode},
 };
 
@@ -85,10 +85,14 @@ pub struct DebugBounds {
 /// Arc detached from the worker; no project settings read or solver claim.
 pub struct PreviewSettingsView {
     proof: std::sync::Arc<PreviewSettingsProvenance>,
+    drift: Option<SettingsDrift>,
 }
 
 impl PreviewSettingsView {
-    pub(crate) fn new(proof: std::sync::Arc<PreviewSettingsProvenance>) -> Self { Self { proof } }
+    pub(crate) fn new(proof: std::sync::Arc<PreviewSettingsProvenance>, drift: Option<SettingsDrift>) -> Self {
+        Self { proof, drift }
+    }
+    pub fn drift(&self) -> Option<SettingsDrift> { self.drift }
     pub fn proof(&self) -> &PreviewSettingsProvenance { &self.proof }
     pub fn mode_label(&self) -> &'static str {
         match self.proof.mode() {

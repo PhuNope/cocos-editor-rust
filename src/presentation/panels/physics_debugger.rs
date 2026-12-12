@@ -118,7 +118,15 @@ pub(crate) fn draw_preview_settings(ui: &mut Ui, settings: Option<&PreviewSettin
         return;
     };
     ui.strong("Verified staged physics settings");
-    ui.weak("Preview inputs only; current project settings and live solver state are not checked.");
+    ui.weak("Preview inputs only; live solver state and current package bytes are not checked.");
+    use crate::infrastructure::physics_debug_worker::SettingsDrift;
+    match view.drift() {
+        Some(SettingsDrift::Matching) => { ui.label("Project config matched at last check"); }
+        Some(SettingsDrift::Changed) => {
+            ui.label(egui::RichText::new("Project config changed; restart Preview to apply").color(Color32::YELLOW));
+        }
+        Some(SettingsDrift::Unavailable) | None => { ui.weak("Current project config comparison unavailable"); }
+    }
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("Mode: {}", view.mode_label()));
         ui.label(format!("Backend: {}", view.backend().unwrap_or("Unavailable")));

@@ -80,6 +80,48 @@ impl DebugWorkerSnapshot {
     }
 }
 
+/// Last observed normalized project configuration, not current package
+/// integrity or live solver attestation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsDrift { Matching, Changed, Unavailable }
+
+#[derive(Clone, Copy)]
+struct SettingsObservation {
+    drift: SettingsDrift,
+    checked_at: Instant,
+}
+
+const SETTINGS_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const SETTINGS_MAX_AGE: Duration = Duration::from_secs(3);
+
+fn observe_settings(project: &std::path::Path, proof: &PreviewSettingsProvenance) -> SettingsDrift {
+    match super::build::current_authored_preview_settings(project) {
+        Ok((digest, settings)) if digest == proof.solver_manifest_sha256()
+            && &settings == proof.physics() => SettingsDrift::Matching,
+        Ok(_) => SettingsDrift::Changed,
+        Err(_) => SettingsDrift::Unavailable,
+    }
+}
+
+// The scoped helper is separate from HTTP polling. Dropping the sender
+// wakes it promptly between reads; join runs on the worker, never UI.
+// Individual filesystem calls are not hard real-time bounded.
+fn monitor_settings(project: &std::path::Path, proof: &PreviewSettingsProvenance, mailbox: &Mailbox,
+    stop: std::sync::mpsc::Receiver<()>)
+{
+    while !mailbox.cancelled() {
+        let checked_at = Instant::now();
+        let drift = observe_settings(project, proof);
+        if mailbox.cancelled() { break; }
+        *mailbox.settings_observation.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some(SettingsObservation { drift, checked_at });
+        match stop.recv_timeout(SETTINGS_CHECK_INTERVAL) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {},
+            _ => break,
+        }
+    }
+}
+
 struct Mailbox {
     cancelled: AtomicBool,
     staging_control: crate::application::build::BuildControl,
@@ -87,6 +129,7 @@ struct Mailbox {
     playback: Mutex<PlaybackMailbox>,
     shutdown_outcome: Mutex<Option<BrowserDebugShutdownOutcome>>,
     settings_provenance: Mutex<Option<Arc<PreviewSettingsProvenance>>>,
+    settings_observation: Mutex<Option<SettingsObservation>>,
     #[cfg(test)]
     pause_after_command_write: AtomicBool,
     #[cfg(test)]
@@ -228,13 +271,24 @@ impl PhysicsDebugWorker {
                     // Owned build is the only entry that publishes provenance.
                     // This is still hidden until an authenticated frame.
                     let provenance = assets.settings_provenance().cloned().map(Arc::new);
-                    *mailbox.settings_provenance.lock().unwrap_or_else(|p| p.into_inner()) = provenance;
-                    match assets {
-                        PreparedAuthoredAssets::Frames(assets) => run_browser_with_lifetime(command, assets, true, mailbox,
-                            continuous.then_some(Duration::from_secs(15 * 60))),
-                        PreparedAuthoredAssets::Playback(verified) =>
-                            run_verified_playback_with_shutdown(command, verified, mailbox, BrowserShutdownPolicy::Cooperative),
-                    }
+                    *mailbox.settings_provenance.lock().unwrap_or_else(|p| p.into_inner()) = provenance.clone();
+                    thread::scope(|scope| {
+                        let (stop, receive) = std::sync::mpsc::channel();
+                        if let Some(proof) = provenance {
+                            let project = &project;
+                            // Failure to spawn only leaves the comparison unavailable.
+                            let _ = thread::Builder::new().name("physics-settings".into())
+                                .spawn_scoped(scope, move || monitor_settings(project, &proof, mailbox, receive));
+                        }
+                        let status = match assets {
+                            PreparedAuthoredAssets::Frames(assets) => run_browser_with_lifetime(command, assets, true, mailbox,
+                                continuous.then_some(Duration::from_secs(15 * 60))),
+                            PreparedAuthoredAssets::Playback(verified) =>
+                                run_verified_playback_with_shutdown(command, verified, mailbox, BrowserShutdownPolicy::Cooperative),
+                        };
+                        drop(stop);
+                        status
+                    })
                 }
                 Err(_) if mailbox.cancelled() => DebugWorkerStatus::Stopped,
                 Err(error) => DebugWorkerStatus::Failed(DebugWorkerFailure::AuthoredBuild(error)),
@@ -282,6 +336,7 @@ impl PhysicsDebugWorker {
             playback: Mutex::new(PlaybackMailbox::default()),
             shutdown_outcome: Mutex::new(None),
             settings_provenance: Mutex::new(None),
+            settings_observation: Mutex::new(None),
             #[cfg(test)]
             pause_after_command_write: AtomicBool::new(false),
             #[cfg(test)]
@@ -297,6 +352,7 @@ impl PhysicsDebugWorker {
             };
             shared.revoke_playback();
             *shared.settings_provenance.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            *shared.settings_observation.lock().unwrap_or_else(|p| p.into_inner()) = None;
             shared.publish(DebugWorkerSnapshot::empty(status));
         })?;
         Ok(Self { mailbox, thread: Some(thread) })
@@ -348,6 +404,16 @@ impl PhysicsDebugWorker {
         if self.mailbox.cancelled() || !connected() { return None; }
         let proof = self.mailbox.settings_provenance.try_lock().ok()?.clone();
         if self.mailbox.cancelled() || !connected() { None } else { proof }
+    }
+
+    /// Only expose fresh observations for the still-connected owned session.
+    /// Missing, stale or contended observations never imply matching.
+    pub fn try_settings_drift(&self) -> Option<SettingsDrift> {
+        self.try_settings_provenance()?;
+        let observed = (*self.mailbox.settings_observation.try_lock().ok()?)?;
+        if observed.checked_at.elapsed() > SETTINGS_MAX_AGE { return None; }
+        self.try_settings_provenance()?;
+        Some(observed.drift)
     }
 
     /// Nonblocking, available only after the terminal snapshot. A missing
@@ -1301,11 +1367,28 @@ mod tests {
         assert_eq!(proof.mode(), AuthoredPreviewMode::Playback);
         assert_eq!(proof.solver_manifest_sha256(), std::env::var("COCOS_BOX2D_WASM_MANIFEST_SHA256").unwrap());
         let staged_settings = proof.physics().clone();
+        let await_drift = |expected| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if worker.try_settings_drift() == Some(expected) { break; }
+                if let Some(frame) = worker.try_snapshot() {
+                    assert!(!frame.status.terminal(), "Worker ended during settings comparison");
+                }
+                assert!(Instant::now() < deadline, "Settings observation deadline: {expected:?}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        await_drift(SettingsDrift::Matching);
+        let settings_path = project.join("settings/physics-web.json");
         let mut changed: serde_json::Value = serde_json::from_slice(&config).unwrap();
         changed["capacity"] = serde_json::json!(1);
-        fs::write(project.join("settings/physics-web.json"), serde_json::to_vec(&changed).unwrap()).unwrap();
+        fs::write(&settings_path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        await_drift(SettingsDrift::Changed);
         assert_eq!(worker.try_settings_provenance().unwrap().as_ref(), proof.as_ref());
-        fs::write(project.join("settings/physics-web.json"), &config).unwrap();
+        fs::write(&settings_path, b"invalid JSON").unwrap();
+        await_drift(SettingsDrift::Unavailable);
+        fs::write(&settings_path, &config).unwrap();
+        await_drift(SettingsDrift::Matching);
         qualify_playback_worker(owner, true);
         assert_eq!(proof.physics(), &staged_settings);
         assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
@@ -1414,6 +1497,7 @@ mod tests {
         worker.request_stop();
         assert!(worker.try_playback_view().is_none());
         assert!(worker.try_settings_provenance().is_none());
+        assert!(worker.try_settings_drift().is_none());
         assert_eq!(worker.request_playback(PlaybackCommand::Pause), Err(PlaybackRequestError::Unavailable));
         let terminal = wait_for(worker, |s| s.status.terminal());
         assert_eq!(terminal.status, DebugWorkerStatus::Stopped);
