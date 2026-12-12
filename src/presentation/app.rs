@@ -1083,6 +1083,7 @@ mod physics_debugger_ui_tests {
                 assert!(Instant::now() < deadline, "Settings provenance paint deadline");
                 thread::sleep(Duration::from_millis(5));
             }
+            qualify_owner_settings_drift(&gui, &mut app, &root.0);
         } else {
             assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
             assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Pause),
@@ -1157,6 +1158,52 @@ mod physics_debugger_ui_tests {
             assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
             assert_eq!(fs::read_dir(sentinel.parent().unwrap()).unwrap().count(), 1);
         }
+    }
+
+    // Exercise real project config changes while the same owned runtime is
+    // alive. Inspect the actual inspector widget, not a fabricated view.
+    fn qualify_owner_settings_drift(gui: &egui::Context, app: &mut EditorApp, root: &std::path::Path) {
+        use crate::infrastructure::physics_debug_worker::{DebugWorkerStatus, SettingsDrift};
+        use std::{thread, time::{Duration, Instant}};
+        const MATCHED: &str = "Project config matched at last check";
+        const CHANGED: &str = "Project config changed; restart Preview to apply";
+        const UNAVAILABLE: &str = "Current project config comparison unavailable";
+        fn wait_for_paint(gui: &egui::Context, app: &mut EditorApp, drift: SettingsDrift, expected: &str) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                assert!(app.poll_physics_debug_session());
+                assert!(app.ctx.physics_preview_reserved());
+                let observed = {
+                    let owner = app.physics_debugger.borrow();
+                    assert!(!owner.model().status().is_some_and(DebugWorkerStatus::terminal));
+                    owner.settings_view(&app.ctx).and_then(|view| view.drift())
+                };
+                let labels = settings_paint_labels(gui, app);
+                if observed == Some(drift) && labels.iter().any(|label| label == expected) {
+                    assert!(labels.iter().any(|label| label == "Verified staged physics settings"));
+                    assert!(labels.iter().any(|label| label == "Body capacity: 48"));
+                    assert!(!labels.iter().any(|label| label == "Body capacity: 32"));
+                    for other in [MATCHED, CHANGED, UNAVAILABLE] {
+                        if other != expected { assert!(!labels.iter().any(|label| label == other)); }
+                    }
+                    break;
+                }
+                assert!(Instant::now() < deadline, "Settings drift paint deadline: {drift:?}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let path = root.join("settings/physics-web.json");
+        let original = fs::read(&path).unwrap();
+        wait_for_paint(gui, app, SettingsDrift::Matching, MATCHED);
+        let mut changed: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        changed["capacity"] = serde_json::json!(32);
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        wait_for_paint(gui, app, SettingsDrift::Changed, CHANGED);
+        fs::write(&path, b"invalid JSON").unwrap();
+        wait_for_paint(gui, app, SettingsDrift::Unavailable, UNAVAILABLE);
+        fs::write(&path, &original).unwrap();
+        wait_for_paint(gui, app, SettingsDrift::Matching, MATCHED);
+        assert_eq!(fs::read(&path).unwrap(), original);
     }
 
     // Exercise the actual toolbar through egui pointer events; owner API

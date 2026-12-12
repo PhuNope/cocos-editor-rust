@@ -323,6 +323,60 @@ mod matrix_store_tests {
     fn write(root: &Root, value: &Value) { fs::write(root.path(), serde_json::to_vec(value).unwrap()).unwrap(); }
 
     #[test]
+    fn authored_config_normalizes_equivalent_runtime_values_without_package_io() {
+        let root = Root::new();
+        let mut original = config();
+        original["timeoutMs"] = json!(30000);
+        original["collisionMatrix"] = json!({"0":1,"1":-2147483648i64,"2":0,"31":2});
+        write(&root, &original);
+        let baseline = current_authored_preview_settings(&root.0).unwrap();
+        assert_eq!(baseline.0, "a".repeat(64));
+        assert_eq!(baseline.1["box2DWasm"]["timeoutMs"], json!(30000));
+        assert!(baseline.1["box2DWasm"].get("baseUrl").is_none());
+        assert_eq!(baseline.1["collisionMatrix"]["1"], json!(2147483648u64));
+        assert_eq!(baseline.1["collisionMatrix"].as_object().unwrap().len(), 32);
+        let mut equivalent = original.clone();
+        equivalent.as_object_mut().unwrap().remove("timeoutMs");
+        equivalent["collisionMatrix"] = json!({"31":2,"1":2147483648u64,"0":1});
+        fs::write(root.path(), serde_json::to_vec_pretty(&equivalent).unwrap()).unwrap();
+        assert_eq!(current_authored_preview_settings(&root.0).unwrap(), baseline);
+        for (key, value) in [("capacity", json!(32)), ("solverSubsteps", json!(8)),
+            ("timeoutMs", json!(1000)), ("expectedManifestSha256", json!("b".repeat(64))),
+            ("collisionMatrix", json!({"0":1,"1":0,"31":0}))] {
+            let mut changed = original.clone();
+            changed[key] = value;
+            write(&root, &changed);
+            assert_ne!(current_authored_preview_settings(&root.0).unwrap(), baseline, "{key}");
+        }
+        assert!(!root.0.join("settings/physics-package").exists());
+    }
+
+    #[test]
+    fn authored_config_comparison_rejects_missing_invalid_and_unsupported_inputs() {
+        let root = Root::new();
+        assert!(current_authored_preview_settings(&root.0).is_err());
+        let mut valid = config();
+        valid["collisionMatrix"] = json!({"0":1});
+        write(&root, &valid);
+        assert!(current_authored_preview_settings(&root.0).is_ok());
+        for (key, value) in [("capacity", json!(49)), ("solverSubsteps", json!(17)),
+            ("timeoutMs", json!(30001)), ("expectedManifestSha256", json!("invalid")),
+            ("collisionMatrix", json!({"0":2,"1":0})), ("collisionMatrix", Value::Null),
+            ("unexpectedField", json!(true))] {
+            let mut invalid = valid.clone();
+            invalid[key] = value;
+            write(&root, &invalid);
+            assert!(current_authored_preview_settings(&root.0).is_err(), "{key}");
+        }
+        fs::write(root.path(), b"invalid JSON").unwrap();
+        assert!(current_authored_preview_settings(&root.0).is_err());
+        fs::write(root.path(), vec![b' '; MAX_MANIFEST as usize + 1]).unwrap();
+        assert!(current_authored_preview_settings(&root.0).is_err());
+        fs::remove_file(root.path()).unwrap();
+        assert!(current_authored_preview_settings(&root.0).is_err());
+    }
+
+    #[test]
     fn matrix_save_preserves_other_fields_and_inheritance() {
         let root = Root::new();
         let original = config();

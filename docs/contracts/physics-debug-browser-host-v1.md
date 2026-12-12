@@ -119,3 +119,6 @@ Owner only projects verified staged settings when reservation and matching conne
 
 ## Current project config comparison (PH2d.5.3c.4g.14d.3)
 A scoped off-thread monitor compares bounded normalized current config (same parser and authored limits as stage) with verified inputs every second, retaining only latest observation. Freshness limit 3s; unavailable/stale/contended never match. Compare declared manifest digest, not current package bytes. Stop revokes view; monitor joins on Worker before terminal. Filesystem calls not hard real-time bounded. Inspector shows last-check match, changed/restart advice, or unavailable. No runtime mutation, automatic restart, or live solver attestation.
+
+## Actual drift Inspector qualification (PH2d.5.3c.4g.14d.4)
+After the monitor and previous Inspector gate passed, extend actual owned Playback oracle to edit current config, observe matching/changed/unavailable/restored and inspect real widget text with immutable staged capacity retained. Normalization tests distinguish equivalent signed/unsigned masks/default timeout/zero rows/formatting from changed settings and invalid inputs. Freshness helper rejects stale and future samples. Existing runtime/owner/Stop gates unchanged; no live solver or package attestation.

@@ -94,6 +94,13 @@ struct SettingsObservation {
 const SETTINGS_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const SETTINGS_MAX_AGE: Duration = Duration::from_secs(3);
 
+impl SettingsObservation {
+    fn fresh_drift(self, now: Instant) -> Option<SettingsDrift> {
+        let age = now.checked_duration_since(self.checked_at)?;
+        (age <= SETTINGS_MAX_AGE).then_some(self.drift)
+    }
+}
+
 fn observe_settings(project: &std::path::Path, proof: &PreviewSettingsProvenance) -> SettingsDrift {
     match super::build::current_authored_preview_settings(project) {
         Ok((digest, settings)) if digest == proof.solver_manifest_sha256()
@@ -411,9 +418,9 @@ impl PhysicsDebugWorker {
     pub fn try_settings_drift(&self) -> Option<SettingsDrift> {
         self.try_settings_provenance()?;
         let observed = (*self.mailbox.settings_observation.try_lock().ok()?)?;
-        if observed.checked_at.elapsed() > SETTINGS_MAX_AGE { return None; }
+        let drift = observed.fresh_drift(Instant::now())?;
         self.try_settings_provenance()?;
-        Some(observed.drift)
+        Some(drift)
     }
 
     /// Nonblocking, available only after the terminal snapshot. A missing
@@ -993,6 +1000,19 @@ mod tests {
         assert_eq!(terminal.status, DebugWorkerStatus::Failed(DebugWorkerFailure::ChildExit));
         assert!(terminal.lines.is_empty());
         worker.stop_and_join().unwrap();
+    }
+
+    #[test]
+    fn settings_observation_never_promotes_stale_or_future_samples() {
+        let checked_at = Instant::now();
+        for drift in [SettingsDrift::Matching, SettingsDrift::Changed, SettingsDrift::Unavailable] {
+            let observed = SettingsObservation { drift, checked_at };
+            assert_eq!(observed.fresh_drift(checked_at), Some(drift));
+            assert_eq!(observed.fresh_drift(checked_at + SETTINGS_MAX_AGE), Some(drift));
+            assert_eq!(observed.fresh_drift(checked_at + SETTINGS_MAX_AGE + Duration::from_nanos(1)), None);
+            let future = SettingsObservation { drift, checked_at: checked_at + Duration::from_secs(1) };
+            assert_eq!(future.fresh_drift(checked_at), None);
+        }
     }
 
     #[test]
