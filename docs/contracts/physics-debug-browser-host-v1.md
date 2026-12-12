@@ -113,3 +113,6 @@ Actual pointer gate now inspects real egui FullOutput text shapes for stopping d
 
 ## Owned settings provenance (PH2d.5.3c.4g.14d.1)
 After exact receipt, independent authored scene and settings/manifest validation, retain immutable mode, scene/config/manifest SHA-256 and normalized physics settings. Owned Worker publishes a detached read-only Arc only with authenticated Connected geometry; raw/prebuilt/fixture paths do not publish it, cancellation and terminal state revoke view. No file reads on UI thread or claim of live solver attestation. Current settings drift and owner projection are separate follow-up work.
+
+## Read-only staged settings inspector (PH2d.5.3c.4g.14d.2)
+Owner only projects verified staged settings when reservation and matching connected authored scene remain active and Stop has not been requested. Inspector uses detached Arc projection; no file reads, cached stale state or live solver attestation. Shows mode, backend, capacity/substeps/timeout and expandable SHA-256 fingerprints/collision matrix. Missing proof or mismatched scene shows unavailable. Actual owned Playback oracle checks fixture values and real widget paint output, revocation before start/after mismatch/Stop/join. Drift against current project configuration is separate follow-up.

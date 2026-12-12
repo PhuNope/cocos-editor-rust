@@ -737,6 +737,29 @@ mod physics_debugger_ui_tests {
         found
     }
 
+    // Render the registered panel's actual settings widget with the owner
+    // projection, without driving unrelated editor file/layout writes.
+    fn settings_paint_labels(gui: &egui::Context, app: &EditorApp) -> Vec<String> {
+        fn collect(shape: &egui::epaint::Shape, labels: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => labels.push(text.galley.job.text.clone()),
+                egui::epaint::Shape::Vec(shapes) => {
+                    for shape in shapes { collect(shape, labels); }
+                }
+                _ => {}
+            }
+        }
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 300.))),
+            focused: true, ..Default::default() };
+        let view = app.physics_debugger.borrow().settings_view(&app.ctx);
+        let output = gui.run_ui(input, |ui| {
+            crate::presentation::panels::physics_debugger::draw_preview_settings(ui, view.as_ref());
+        });
+        let mut labels = Vec::new();
+        for clipped in &output.shapes { collect(&clipped.shape, &mut labels); }
+        labels
+    }
+
     fn click_preview_control(gui: &egui::Context, app: &mut EditorApp, name: &str) {
         click_preview_widget(gui, app, "test-physics-preview", name);
     }
@@ -969,6 +992,7 @@ mod physics_debugger_ui_tests {
         }
         assert!(app.ctx.physics_preview_reserved());
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::AwaitingAuthoredFrame);
+        assert!(app.physics_debugger.borrow().settings_view(&app.ctx).is_none());
         use crate::application::physics_debug_playback::PlaybackCommand;
         use crate::infrastructure::physics_debug_worker::PlaybackRequestError;
         assert_eq!(app.physics_debugger.borrow().playback_requested(), playback);
@@ -1035,6 +1059,29 @@ mod physics_debugger_ui_tests {
         }
         if playback {
             qualify_owner_playback(&gui, &mut app);
+            // The live owner view is independently checked against the
+            // authored fixture, not inferred from the selected toolbar mode.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                assert!(app.poll_physics_debug_session());
+                if let Some(view) = app.physics_debugger.borrow().settings_view(&app.ctx) {
+                    assert_eq!(view.mode_label(), "Playback");
+                    assert_eq!(view.backend(), Some(crate::domain::physics::BOX2D_WEB.id));
+                    assert_eq!(view.solver_setting("capacity"), Some(48));
+                    assert_eq!(view.solver_setting("solverSubsteps"), Some(4));
+                    assert_eq!(view.solver_setting("timeoutMs"), Some(30000));
+                    assert!(view.collision_matrix().is_some());
+                    assert_eq!(view.proof().solver_manifest_sha256(), std::env::var("COCOS_BOX2D_WASM_MANIFEST_SHA256").unwrap());
+                }
+                let labels = settings_paint_labels(&gui, &app);
+                if labels.iter().any(|label| label == "Verified staged physics settings") {
+                    assert!(labels.iter().any(|label| label == "Body capacity: 48"));
+                    assert!(labels.iter().any(|label| label == "Solver substeps: 4"));
+                    break;
+                }
+                assert!(Instant::now() < deadline, "Settings provenance paint deadline");
+                thread::sleep(Duration::from_millis(5));
+            }
         } else {
             assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
             assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Pause),
@@ -1044,6 +1091,7 @@ mod physics_debugger_ui_tests {
         let original_name = app.ctx.scene.name.clone();
         app.ctx.scene.name.push_str(" changed");
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::SceneChanged);
+        assert!(app.physics_debugger.borrow().settings_view(&app.ctx).is_none());
         assert!(app.physics_debugger.borrow().model().visible_count() > 0);
         app.ctx.scene.name = original_name;
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::MatchingSnapshot);
@@ -1056,6 +1104,12 @@ mod physics_debugger_ui_tests {
         }
         assert_eq!(app.physics_debugger.borrow().scene_access(&app.ctx), SceneOverlayAccess::Inactive);
         assert_eq!(app.physics_debugger.borrow().model().visible_count(), 0);
+        assert!(app.physics_debugger.borrow().settings_view(&app.ctx).is_none());
+        if playback {
+            let labels = settings_paint_labels(&gui, &app);
+            assert!(labels.iter().any(|label| label == "Verified staged physics settings unavailable"));
+            assert!(!labels.iter().any(|label| label == "Body capacity: 48"));
+        }
         assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());
         assert_eq!(app.physics_debugger.borrow().request_playback(&app.ctx, PlaybackCommand::Pause),
             Err(PlaybackRequestError::Unavailable));
@@ -1080,6 +1134,7 @@ mod physics_debugger_ui_tests {
         }
         assert!(!app.ctx.physics_preview_reserved());
         assert_eq!(app.physics_debugger.borrow().model().status(), Some(&DebugWorkerStatus::Stopped));
+        assert!(app.physics_debugger.borrow().settings_view(&app.ctx).is_none());
         assert_eq!(app.ctx.history.len(), history);
         assert!(!app.physics_debugger.borrow().playback_requested());
         assert!(app.physics_debugger.borrow().playback_view(&app.ctx).is_none());

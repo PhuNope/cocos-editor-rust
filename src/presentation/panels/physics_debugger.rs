@@ -5,7 +5,7 @@ use crate::{
     application::physics_debug_session::{DebugLineRole, DebugPoint},
     infrastructure::physics_debug_worker::DebugWorkerStatus,
     presentation::{
-        physics_debugger::{DebugLayer, PhysicsDebuggerViewModel},
+        physics_debugger::{DebugLayer, PhysicsDebuggerViewModel, PreviewSettingsView},
         physics_debug_viewport::{DebugViewport, ViewportSize, clip_segment},
     },
 };
@@ -108,6 +108,40 @@ impl PhysicsDebuggerWindow {
                 FontId::proportional(13.), Color32::LIGHT_GRAY);
         }
     }
+}
+
+/// The registered debugger panel and the actual owned-session oracle use
+/// this same read-only widget. Never label staged inputs as live solver state.
+pub(crate) fn draw_preview_settings(ui: &mut Ui, settings: Option<&PreviewSettingsView>) {
+    let Some(view) = settings else {
+        ui.weak("Verified staged physics settings unavailable");
+        return;
+    };
+    ui.strong("Verified staged physics settings");
+    ui.weak("Preview inputs only; current project settings and live solver state are not checked.");
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("Mode: {}", view.mode_label()));
+        ui.label(format!("Backend: {}", view.backend().unwrap_or("Unavailable")));
+        for (key, label) in [("capacity", "Body capacity"), ("solverSubsteps", "Solver substeps"), ("timeoutMs", "Timeout (ms)")] {
+            ui.label(format!("{label}: {}", view.solver_setting(key).map(|n| n.to_string())
+                .unwrap_or_else(|| "Unavailable".into())));
+        }
+    });
+    egui::CollapsingHeader::new("Staged input fingerprints and collision matrix")
+        .id_salt("physics-preview-settings-provenance").show(ui, |ui| {
+            let proof = view.proof();
+            for (label, digest) in [("Scene SHA-256", proof.scene_sha256()),
+                ("Config SHA-256", proof.config_sha256()),
+                ("Solver manifest SHA-256", proof.solver_manifest_sha256())] {
+                ui.label(label);
+                ui.monospace(digest);
+            }
+            ui.label("Collision matrix (staged)");
+            match view.collision_matrix() {
+                Some(value) => { ui.monospace(value.to_string()); }
+                None => { ui.weak("Unavailable"); }
+            }
+        });
 }
 
 /// Same role colors and filtered immutable geometry as the independent

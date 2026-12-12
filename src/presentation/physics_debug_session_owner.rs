@@ -15,8 +15,8 @@ use crate::{
     infrastructure::{physics_debug_worker::{DebugWorkerFailure, DebugWorkerSnapshot, DebugWorkerStatus,
         PhysicsDebugWorker, PlaybackRequestError, PlaybackWorkerView, BrowserDebugShutdownOutcome}, physics_debug_preview_launch::TrustedCompiledPreview},
     presentation::{
-        panels::physics_debugger::PhysicsDebuggerWindow,
-        physics_debugger::PhysicsDebuggerViewModel,
+        panels::physics_debugger::{PhysicsDebuggerWindow, draw_preview_settings},
+        physics_debugger::{PhysicsDebuggerViewModel, PreviewSettingsView},
     },
 };
 
@@ -140,6 +140,16 @@ impl PhysicsDebugSessionOwner {
     pub fn playback_view(&self, ctx: &EditorContext) -> Option<PlaybackWorkerView> {
         if !self.playback_allowed(ctx) { return None; }
         self.worker.as_ref()?.try_playback_view()
+    }
+
+    /// Only the currently matching owned scene may project verified staged
+    /// settings. A missing/contended worker view is not a settings match.
+    pub fn settings_view(&self, ctx: &EditorContext) -> Option<PreviewSettingsView> {
+        if self.stopping || !ctx.physics_preview_reserved() || self.model.sequence().is_none()
+            || self.scene_access(ctx) != SceneOverlayAccess::MatchingSnapshot {
+            return None;
+        }
+        self.worker.as_ref()?.try_settings_provenance().map(PreviewSettingsView::new)
     }
 
     /// Recheck association at the click boundary. Worker owns transition,
@@ -267,7 +277,7 @@ struct PhysicsDebuggerPanel {
 }
 
 impl Panel for PhysicsDebuggerPanel {
-    fn ui(&mut self, ui: &mut Ui, _env: &mut PanelEnv) {
+    fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
         let mut session = self.session.borrow_mut();
         ui.label("Read-only runtime geometry. Opening or closing this panel does not start or stop a runtime.");
         ui.weak(session.association.label());
@@ -278,6 +288,8 @@ impl Panel for PhysicsDebuggerPanel {
             ui.weak("No active debug worker. Use Physics Preview in the toolbar when configured. Production Play Mode is not connected yet.");
         }
         if let Some(label) = session.shutdown_label() { ui.label(label); }
+        let settings = session.settings_view(env.ctx);
+        draw_preview_settings(ui, settings.as_ref());
         self.window.ui(ui, &mut session.model);
     }
 }

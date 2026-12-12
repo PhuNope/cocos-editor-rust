@@ -2,7 +2,8 @@
 //! scene overlay. No egui, process launch, socket I/O or scene mutation.
 use crate::{
     application::physics_debug_session::{DebugLine, DebugLineRole, DebugPoint},
-    infrastructure::physics_debug_worker::{DebugWorkerSnapshot, DebugWorkerStatus},
+    infrastructure::{physics_debug_worker::{DebugWorkerSnapshot, DebugWorkerStatus, PreviewSettingsProvenance},
+        physics_debug_preview_assets::AuthoredPreviewMode},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +79,33 @@ impl DebugFrameStats {
 pub struct DebugBounds {
     pub min: DebugPoint,
     pub max: DebugPoint,
+}
+
+/// Read-only projection of the verified staged inputs. Keep the immutable
+/// Arc detached from the worker; no project settings read or solver claim.
+pub struct PreviewSettingsView {
+    proof: std::sync::Arc<PreviewSettingsProvenance>,
+}
+
+impl PreviewSettingsView {
+    pub(crate) fn new(proof: std::sync::Arc<PreviewSettingsProvenance>) -> Self { Self { proof } }
+    pub fn proof(&self) -> &PreviewSettingsProvenance { &self.proof }
+    pub fn mode_label(&self) -> &'static str {
+        match self.proof.mode() {
+            AuthoredPreviewMode::Finite => "Finite",
+            AuthoredPreviewMode::Continuous => "Continuous",
+            AuthoredPreviewMode::Playback => "Playback",
+        }
+    }
+    pub fn backend(&self) -> Option<&str> {
+        self.proof.physics().get("backend2D")?.as_str()
+    }
+    pub fn solver_setting(&self, key: &str) -> Option<u64> {
+        self.proof.physics().get("box2DWasm")?.get(key)?.as_u64()
+    }
+    pub fn collision_matrix(&self) -> Option<&serde_json::Value> {
+        self.proof.physics().get("collisionMatrix")
+    }
 }
 
 #[derive(Default)]
