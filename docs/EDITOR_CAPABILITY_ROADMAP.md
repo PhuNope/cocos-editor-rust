@@ -112,3 +112,7 @@ See [SERIALIZATION_ROADMAP.md](SERIALIZATION_ROADMAP.md): Phase 9.6 / Engine E8.
 
 ## Feature Clipping / Web-Mobile-PC target refinement — 2026-12-05
 [FEATURE_CLIPPING_AND_PLATFORM_ROADMAP.md](FEATURE_CLIPPING_AND_PLATFORM_ROADMAP.md) pairs FC0–FC8 with Editor 8.10–8.13-FC/5.11-FC/15.9-FC. Engine de4cf43 implements planning-only FC0a feature catalog and dependency resolver, 5/5 local tests passed (exact remote blobs verified); no physical clipping yet. Engine-owned catalog, discovered roots and preserve declarations for serialization/reflection/DLC, explicit target/backend/ABI/policy and actual device gates, measured size reports. M5/E3/E7 real runtime critical path; no legacy fallback, unsupported/untested target errors, no automatic release/deploy. Editor plan only.
+
+
+## Serialized Events V2 — ExtEvents-inspired replacement (2026-12-11)
+Owner requests a first-class replacement of authored Cocos event handlers in Engine and Editor. [SERIALIZED_EVENTS_V2_ROADMAP.md](SERIALIZED_EVENTS_V2_ROADMAP.md) defines EV0–EV9: typed event core, persistent/dynamic bindings, generated method identity and converters, native serialization, Inspector picker, built-in migration, clipping/bundles, offline conversion and removal of old authored EventHandler/cc.ClickEvent runtime after parity. Preserve Node/input/internal event dispatch semantics. Shared source remains Editor cocos-shared/engine-features, synchronized to Engine. Independent track; current physics gate still active. No event runtime code or deletion in this commit.

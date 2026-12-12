@@ -75,3 +75,50 @@ The composition root reserves the debug runtime slot on successful attach/start 
 Headless overlay harness now clears texture deltas without weakening assertions (parent 54a5133). Typed trusted launch additionally requires the dedicated fixture receipt described in `physics-debug-preview-receipt-v1.md`; legacy inventory-only APIs remain explicit. No scene identity or automatic production handoff.
 
 Actual receipt-qualified Worker acceptance is separately required by Engine WASM CI. It uses `TrustedCompiledPreview` and shared compiled mailbox assertions, with explicit test-only Chromium no-sandbox opt-in (not present in production builds). Both mirrored contracts must match. New gate pending.
+
+## Scene association policy (2026-12-10)
+See `physics-debug-scene-association-v1.md`. External and compiled fixture sessions remain visible in standalone debugger only; Scene View fails closed until a matching authored snapshot association is established. Current authored positive path is test-only; receipt alone is insufficient. No wire change.
+
+## Authored native binding (2026-12-10)
+Dedicated worker regenerates exact native SceneAsset from retained BuildSnapshot, verifies authored receipt and compares immutable served bytes. Fixture receipt cannot be used. See `physics-debug-authored-binding-v1.md`. No presentation association yet; raw attach remains External until verified composition-root handoff. New CI pending.
+
+Actual authored worker acceptance is provided by a separate ignored integration test run in Engine WASM CI with the exact authored stage and production Rust export. It requires at least one observed geometry frame, clear and stop/join; the Node oracle verifies both nonempty frames. This does not establish production scene association.
+
+## Explicit authored EditorApp association (2026-12-10)
+`start_trusted_authored_physics_preview` retains pending snapshot association and reserves runtime slot, promotes only on a connected sequenced frame from the dedicated independently verified worker. Raw attach/fixture never promote. Stop, terminal status and join revoke association; mismatch and Prefab Edit remain fail-closed. Actual authored App owner/reservation qualification pending. No automatic staging or production Play Mode.
+
+## Owned build-to-preview seam (2026-12-10)
+`start_build_authored_physics_preview` uses the open project's verified local solver settings and retained snapshot. One worker owns private staging, fixed Engine compiler invocation, receipt/scene/settings/manifest checks and browser lifecycle; reserve through cleanup. No ordinary Web Build publication or automatic launch. See authored-build contract. Acceptance pending.
+
+## Typed cooperative adapter candidate (PH2d.5.3c.4g.14b.2)
+Only independently verified controlled preview may launch with absolute shutdown marker. Exact Engine contract mirrored in physics-debug-preview-shutdown-v1.md. Immediate stop still supported; ordinary exit and direct child stop are not cooperative confirmation. Consuming cooperative adapter polls existing HTTP receiver under the original request bounds and a 6s host deadline, with no new owner command or published frame; on failure it closes the receiver and attempts the sibling immediate marker once, then direct child RAII. Caller must have revoked command submission and not have an outstanding queued command. Production worker not yet using the cooperative adapter; separate ignored actual solver qualification must be pinned and required before worker admission changes.
+
+## Candidate Worker shutdown admission (PH2d.5.3c.4g.14b.3b.1)
+Test-only verified Worker entry opts into cooperative CLI. After a received frame the current bounded HTTP poll may settle on local Stop; lifetime expiry still cancels. Atomically revoke control mailbox, require explicit Stop plus confirmed idle playback and active receiver before cooperative drain; ambiguous/lost exchange closes receiver, pending commands and early cancellation use immediate stop. No new owner commands or frame publication after cancellation. Nonblocking typed shutdown outcome is visible only with terminal snapshot, after host cleanup/fallback; failures are not confirmation. Production owned/toolbar paths still use legacy stop until actual direct and Worker gates pass.
+
+## Fallback qualification candidates (PH2d.5.3c.4g.14b.3b.3a)
+The explicit actual early-stop test launches the real cooperative CLI without any Rust HTTP poll or initial frame acknowledgement and requires ImmediateStopped. The actual queued-stop test uses a test-only short mailbox lock to submit Pause and cancel before dispatch on a real candidate worker; it requires control revocation, empty terminal frame and ImmediateStopped, not cooperative confirmation. Mailbox unit coverage checks queued, dispatching and awaiting phases. Actual in-flight/awaiting cancellation and UI pointer Stop remain separate gates; production stop policy unchanged.
+
+## Actual awaiting-ACK fallback candidate (PH2d.5.3c.4g.14b.3b.3b)
+Test-only bounded rendezvous after the real authenticated HTTP 200 command response write and before the next poll, with no held mailbox lock. Public Stop must revoke pending command view and yield ImmediateStopped; last confirmed state cannot advance without execution ACK. Browser execution/ACK transmission may already have happened; no guarantee of nonexecution or partial HTTP body interruption. Test seam absent from production. Require actual CI before production opt-in.
+
+## Production owned Playback integration (PH2d.5.3c.4g.14c.1)
+Supersedes the candidate-only Worker activation statements above. After all direct/Worker/early/queued/awaiting-ACK gates passed on Engine 13a1f36, the owned verified Playback build selects cooperative shutdown. Before staging, require the exact mirrored Engine shutdown contract (bounded 16 KiB, normalize CRLF), reject incompatible trusted checkout instead of silently downgrading. No executable attestation. Finite/Continuous and legacy fixture remain unchanged; admission and immediate fallback remain unchanged. Actual owned Worker test now requires CooperativeConfirmed. Owner/toolbar retention and presentation of typed outcome are next; no claim of new actual toolbar qualification until repinned CI passes.
+
+## Joined outcome presentation (PH2d.5.3c.4g.14c.2)
+Owner captures terminal snapshot and typed outcome only for finished worker, retains outcome after successful join, hides while busy and clears on successful new admission. Failed status takes precedence; absent or unmanaged confirmation is not proof. Toolbar and debugger panel share label policy. Reservation releases only after join. Actual pointer gate requires CooperativeConfirmed after Stop and none during cleanup, label retained across mode selection. CRLF test fixture normalizes before conversion; production compatibility unchanged.
+
+## Actual toolbar paint qualification (PH2d.5.3c.4g.14c.3)
+Actual pointer gate now inspects real egui FullOutput text shapes for stopping during reservation and confirmed cleanup only after join, with confirmation retained across mode selection. Raw fixture pointer regression requires unconfirmed termination, never cooperative proof. This is paint-output evidence, not desktop screenshot/pixel acceptance. No runtime policy change.
+
+## Owned settings provenance (PH2d.5.3c.4g.14d.1)
+After exact receipt, independent authored scene and settings/manifest validation, retain immutable mode, scene/config/manifest SHA-256 and normalized physics settings. Owned Worker publishes a detached read-only Arc only with authenticated Connected geometry; raw/prebuilt/fixture paths do not publish it, cancellation and terminal state revoke view. No file reads on UI thread or claim of live solver attestation. Current settings drift and owner projection are separate follow-up work.
+
+## Read-only staged settings inspector (PH2d.5.3c.4g.14d.2)
+Owner only projects verified staged settings when reservation and matching connected authored scene remain active and Stop has not been requested. Inspector uses detached Arc projection; no file reads, cached stale state or live solver attestation. Shows mode, backend, capacity/substeps/timeout and expandable SHA-256 fingerprints/collision matrix. Missing proof or mismatched scene shows unavailable. Actual owned Playback oracle checks fixture values and real widget paint output, revocation before start/after mismatch/Stop/join. Drift against current project configuration is separate follow-up.
+
+## Current project config comparison (PH2d.5.3c.4g.14d.3)
+A scoped off-thread monitor compares bounded normalized current config (same parser and authored limits as stage) with verified inputs every second, retaining only latest observation. Freshness limit 3s; unavailable/stale/contended never match. Compare declared manifest digest, not current package bytes. Stop revokes view; monitor joins on Worker before terminal. Filesystem calls not hard real-time bounded. Inspector shows last-check match, changed/restart advice, or unavailable. No runtime mutation, automatic restart, or live solver attestation.
+
+## Actual drift Inspector qualification (PH2d.5.3c.4g.14d.4)
+After the monitor and previous Inspector gate passed, extend actual owned Playback oracle to edit current config, observe matching/changed/unavailable/restored and inspect real widget text with immutable staged capacity retained. Normalization tests distinguish equivalent signed/unsigned masks/default timeout/zero rows/formatting from changed settings and invalid inputs. Freshness helper rejects stale and future samples. Existing runtime/owner/Stop gates unchanged; no live solver or package attestation.

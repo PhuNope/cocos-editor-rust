@@ -2106,21 +2106,27 @@ impl EditorContext {
             self.console.error("No build pipeline configured");
             return;
         };
-        let implementations = self.interface_implementations();
-        let mut interfaces = self.script_interfaces.clone();
-        interfaces.extend(implementations.keys().cloned());
-        let snapshot = super::build::BuildSnapshot {
-            project_name: self.profile.project.name.clone(), scene: self.scene.clone(),
-            scene_url: self.scene_url.clone(),
-            design: (self.profile.project.design_width, self.profile.project.design_height),
-            interfaces, implementations,
-        };
+        let snapshot = self.capture_build_snapshot();
         match super::build::BuildJob::start_with_shader_receipt(builder, snapshot, opts, open_browser,receipt) {
             Ok(job) => {
                 self.console.info(if job.preview { "Preview build started" } else { "Build started" });
                 self.build_job = Some(job);
             }
             Err(e) => { self.console.error(e.clone()); self.last_build = Some(Err(e)); }
+        }
+    }
+
+    /// Capture the exact current authored graph for build or explicit preview.
+    /// No file access or publication.
+    pub fn capture_build_snapshot(&self) -> super::build::BuildSnapshot {
+        let implementations = self.interface_implementations();
+        let mut interfaces = self.script_interfaces.clone();
+        interfaces.extend(implementations.keys().cloned());
+        super::build::BuildSnapshot {
+            project_name: self.profile.project.name.clone(), scene: self.scene.clone(),
+            scene_url: self.scene_url.clone(),
+            design: (self.profile.project.design_width, self.profile.project.design_height),
+            interfaces, implementations,
         }
     }
 

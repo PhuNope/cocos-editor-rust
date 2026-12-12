@@ -100,6 +100,41 @@ impl Config {
     fn matrix(&self)->Result<Option<CollisionMatrix>,String>{
         self.collision_matrix.as_ref().map(CollisionMatrix::parse).transpose()
     }
+
+    fn runtime_settings(&self, collision_matrix: Option<&CollisionMatrix>) -> Value {
+        let mut settings = json!({
+            "backend2D": crate::domain::physics::BOX2D_WEB.id,
+            "box2DWasm": {
+                "baseUrl": "./physics/",
+                "expectedManifestSha256": self.expected_manifest_sha256,
+                "capacity": self.capacity,
+                "solverSubsteps": self.solver_substeps,
+                "timeoutMs": self.timeout_ms.unwrap_or(30000)
+            }
+        });
+        if let Some(matrix)=collision_matrix {settings["collisionMatrix"]=matrix.engine_settings();}
+        settings
+    }
+}
+
+/// Configuration-only comparison input. Uses the same parser, normalization
+/// and authored limits as staging; never reads or revalidates package bytes.
+pub(super) fn current_authored_preview_settings(root: &Path) -> Result<(String, Value), String> {
+    let config = read_config(root)?.ok_or("No explicit Physics Web backend configured")?;
+    let matrix = config.matrix()?;
+    normalize_authored_preview_settings(config.runtime_settings(matrix.as_ref()), matrix.is_some())
+}
+
+fn normalize_authored_preview_settings(mut expected: Value, explicit_matrix: bool) -> Result<(String, Value), String> {
+    if !explicit_matrix { return Err("Authored preview requires an explicit collision matrix".into()); }
+    let solver = expected["box2DWasm"].as_object_mut().ok_or("Missing solver settings")?;
+    if !solver.get("capacity").and_then(Value::as_u64).is_some_and(|n| (1..=48).contains(&n))
+        || !solver.get("timeoutMs").and_then(Value::as_u64).is_some_and(|n| (1..=30000).contains(&n)) {
+        return Err("Authored preview solver capacity or timeout exceeds supported bounds".into());
+    }
+    let digest = solver.get("expectedManifestSha256").and_then(Value::as_str).ok_or("Missing manifest digest")?.to_owned();
+    solver.remove("baseUrl");
+    Ok((digest, expected))
 }
 
 /// Read only bounded configuration for authoring diagnostics, not package
@@ -237,18 +272,14 @@ impl PhysicsWebExport {
             files.push((name, bytes));
         }
         let collision_matrix=config.matrix()?;
-        let mut settings = json!({
-            "backend2D": crate::domain::physics::BOX2D_WEB.id,
-            "box2DWasm": {
-                "baseUrl": "./physics/",
-                "expectedManifestSha256": config.expected_manifest_sha256,
-                "capacity": config.capacity,
-                "solverSubsteps": config.solver_substeps,
-                "timeoutMs": config.timeout_ms.unwrap_or(30000)
-            }
-        });
-        if let Some(matrix)=&collision_matrix {settings["collisionMatrix"]=matrix.engine_settings();}
+        let settings = config.runtime_settings(collision_matrix.as_ref());
         Ok(Some(Self { manifest, files, settings, collision_matrix }))
+    }
+
+    /// The bounded authored fixture producer requires explicit collision
+    /// matrix and stricter solver limits than ordinary Web export.
+    pub(super) fn authored_preview_settings(&self) -> Result<(String, Value), String> {
+        normalize_authored_preview_settings(self.settings.clone(), self.collision_matrix.is_some())
     }
 
     pub(super) fn stage(self, out: &Path, control: &BuildControl) -> Result<(), String> {
@@ -290,6 +321,60 @@ mod matrix_store_tests {
         json!({"expectedManifestSha256":"a".repeat(64),"capacity":48,"solverSubsteps":4,"timeoutMs":1234})
     }
     fn write(root: &Root, value: &Value) { fs::write(root.path(), serde_json::to_vec(value).unwrap()).unwrap(); }
+
+    #[test]
+    fn authored_config_normalizes_equivalent_runtime_values_without_package_io() {
+        let root = Root::new();
+        let mut original = config();
+        original["timeoutMs"] = json!(30000);
+        original["collisionMatrix"] = json!({"0":1,"1":-2147483648i64,"2":0,"31":2});
+        write(&root, &original);
+        let baseline = current_authored_preview_settings(&root.0).unwrap();
+        assert_eq!(baseline.0, "a".repeat(64));
+        assert_eq!(baseline.1["box2DWasm"]["timeoutMs"], json!(30000));
+        assert!(baseline.1["box2DWasm"].get("baseUrl").is_none());
+        assert_eq!(baseline.1["collisionMatrix"]["1"], json!(2147483648u64));
+        assert_eq!(baseline.1["collisionMatrix"].as_object().unwrap().len(), 32);
+        let mut equivalent = original.clone();
+        equivalent.as_object_mut().unwrap().remove("timeoutMs");
+        equivalent["collisionMatrix"] = json!({"31":2,"1":2147483648u64,"0":1});
+        fs::write(root.path(), serde_json::to_vec_pretty(&equivalent).unwrap()).unwrap();
+        assert_eq!(current_authored_preview_settings(&root.0).unwrap(), baseline);
+        for (key, value) in [("capacity", json!(32)), ("solverSubsteps", json!(8)),
+            ("timeoutMs", json!(1000)), ("expectedManifestSha256", json!("b".repeat(64))),
+            ("collisionMatrix", json!({"0":1,"1":0,"31":0}))] {
+            let mut changed = original.clone();
+            changed[key] = value;
+            write(&root, &changed);
+            assert_ne!(current_authored_preview_settings(&root.0).unwrap(), baseline, "{key}");
+        }
+        assert!(!root.0.join("settings/physics-package").exists());
+    }
+
+    #[test]
+    fn authored_config_comparison_rejects_missing_invalid_and_unsupported_inputs() {
+        let root = Root::new();
+        assert!(current_authored_preview_settings(&root.0).is_err());
+        let mut valid = config();
+        valid["collisionMatrix"] = json!({"0":1});
+        write(&root, &valid);
+        assert!(current_authored_preview_settings(&root.0).is_ok());
+        for (key, value) in [("capacity", json!(49)), ("solverSubsteps", json!(17)),
+            ("timeoutMs", json!(30001)), ("expectedManifestSha256", json!("invalid")),
+            ("collisionMatrix", json!({"0":2,"1":0})), ("collisionMatrix", Value::Null),
+            ("unexpectedField", json!(true))] {
+            let mut invalid = valid.clone();
+            invalid[key] = value;
+            write(&root, &invalid);
+            assert!(current_authored_preview_settings(&root.0).is_err(), "{key}");
+        }
+        fs::write(root.path(), b"invalid JSON").unwrap();
+        assert!(current_authored_preview_settings(&root.0).is_err());
+        fs::write(root.path(), vec![b' '; MAX_MANIFEST as usize + 1]).unwrap();
+        assert!(current_authored_preview_settings(&root.0).is_err());
+        fs::remove_file(root.path()).unwrap();
+        assert!(current_authored_preview_settings(&root.0).is_err());
+    }
 
     #[test]
     fn matrix_save_preserves_other_fields_and_inheritance() {

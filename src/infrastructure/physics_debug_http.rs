@@ -9,9 +9,12 @@ use std::{
 };
 
 use crate::application::physics_debug_session::{DebugPacketError, PhysicsDebugSession, MAX_BYTES};
+use crate::application::physics_debug_playback::{PlaybackCommand, PlaybackError, PlaybackExchange,
+    PlaybackSession, PlaybackSnapshot, MAX_PLAYBACK_PACKET_BYTES};
 use super::physics_debug_transport::{DebugRateAdmission, DebugRateLimit};
 
 pub const BROWSER_DEBUG_PATH: &str = "/__cocos_debug/physics-2d/v1/frame";
+pub const BROWSER_PLAYBACK_PATH: &str = "/__cocos_debug/physics-2d/v1/playback";
 pub const MAX_HEADER_BYTES: usize = 16 * 1024;
 pub const MAX_HEADERS: usize = 64;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
@@ -49,6 +52,8 @@ pub enum BrowserDebugError {
     RateLimited(DebugRateLimit),
     Body(BrowserDebugBodyError),
     Packet(DebugPacketError),
+    Playback(PlaybackError),
+    PlaybackUnavailable,
 }
 
 impl BrowserDebugError {
@@ -57,7 +62,9 @@ impl BrowserDebugError {
     pub fn http_status(&self) -> u16 {
         match self {
             Self::AdmissionDenied => 403,
-            Self::WrongRoute => 404,
+            Self::WrongRoute | Self::PlaybackUnavailable => 404,
+            Self::Playback(PlaybackError::Expired) => 408,
+            Self::Playback(PlaybackError::Closed) => 410,
             Self::InvalidLength => 413,
             Self::RateLimited(_) => 429,
             Self::Timeout | Self::Body(BrowserDebugBodyError::Timeout) => 408,
@@ -65,6 +72,13 @@ impl BrowserDebugError {
             _ => 400,
         }
     }
+}
+
+/// Serialized response; the adapter must write it within the original
+/// request/geometry/command deadline or revoke the entire session.
+pub(super) struct PlaybackReply {
+    pub(super) body: Option<Vec<u8>>,
+    pub(super) deadline: Instant,
 }
 
 /// Owns one session across sequential HTTP requests. Constructor is
@@ -76,6 +90,8 @@ pub struct BrowserDebugReceiver {
     authorization: [u8; 71],
     session: PhysicsDebugSession,
     admission: DebugRateAdmission,
+    playback: Option<PlaybackSession>,
+    playback_admission: DebugRateAdmission,
     status: BrowserDebugStatus,
     expires: Instant,
 }
@@ -101,13 +117,25 @@ impl BrowserDebugReceiver {
         let now = Instant::now();
         Ok(Self { host, origin, authorization, session,
             admission: DebugRateAdmission::new(now),
+            playback: None, playback_admission: DebugRateAdmission::new(now),
             status: BrowserDebugStatus::AwaitingFrame, expires: now + INITIAL_IDLE })
+    }
+
+    /// Explicit opt-in for a trusted control-capable caller. Existing
+    /// constructors stay frame-only. No capability is inferred from JSON.
+    pub(super) fn new_with_playback(bound: SocketAddr, session_id: &str, token: [u8; 32])
+        -> Result<Self, BrowserDebugError>
+    {
+        let mut receiver = Self::new(bound, session_id, token)?;
+        receiver.playback = Some(PlaybackSession::new(session_id).map_err(BrowserDebugError::Playback)?);
+        Ok(receiver)
     }
 
     fn terminate(&mut self, status: BrowserDebugStatus) {
         self.status = status;
         self.authorization.fill(0);
         self.session.disconnect();
+        if let Some(playback) = &mut self.playback { playback.close(); }
     }
 
     pub fn close(&mut self) { self.terminate(BrowserDebugStatus::Closed); }
@@ -116,6 +144,9 @@ impl BrowserDebugReceiver {
         if matches!(self.status, BrowserDebugStatus::AwaitingFrame | BrowserDebugStatus::Active)
             && now >= self.expires {
             self.terminate(BrowserDebugStatus::Expired);
+        } else if self.status == BrowserDebugStatus::Active
+            && self.playback.as_mut().is_some_and(|ledger| ledger.check_deadline(now).is_err()) {
+            self.terminate(BrowserDebugStatus::Closed);
         }
     }
 
@@ -129,6 +160,77 @@ impl BrowserDebugReceiver {
     pub fn session(&mut self) -> &PhysicsDebugSession {
         self.expire_at(Instant::now());
         &self.session
+    }
+
+    pub(super) fn playback_snapshot(&mut self) -> Option<PlaybackSnapshot> {
+        if self.status() != BrowserDebugStatus::Active { return None; }
+        self.playback.as_ref()?.confirmed()
+    }
+
+    pub(super) fn enqueue_playback(&mut self, command: PlaybackCommand) -> Result<u32, PlaybackError> {
+        self.enqueue_playback_at(command, Instant::now())
+    }
+
+    pub(super) fn enqueue_playback_at(&mut self, command: PlaybackCommand, submitted: Instant) -> Result<u32, PlaybackError> {
+        if self.status() != BrowserDebugStatus::Active { return Err(PlaybackError::Closed); }
+        let now = Instant::now();
+        let ledger = self.playback.as_mut().ok_or(PlaybackError::Closed)?;
+        let result = ledger.check_deadline(now).and_then(|_| ledger.enqueue(command, submitted))
+            .and_then(|sequence| { ledger.check_deadline(now)?; Ok(sequence) });
+        if ledger.confirmed().is_none() { self.close(); }
+        result
+    }
+
+    /// Explicit, separately budgeted control exchange. Never refreshes
+    /// geometry liveness. Validate authorization before reading any body.
+    pub(super) fn receive_playback(&mut self, request: &BrowserDebugRequest<'_>, request_deadline: Instant,
+        read_body: impl FnOnce(&mut [u8], Instant) -> Result<(), BrowserDebugBodyError>)
+        -> Result<PlaybackReply, BrowserDebugError>
+    {
+        let now = Instant::now();
+        self.expire_at(now);
+        if self.playback.is_none() { return Err(BrowserDebugError::PlaybackUnavailable); }
+        let length = self.validate_head_for(request, BROWSER_PLAYBACK_PATH, MAX_PLAYBACK_PACKET_BYTES)?;
+        match self.status {
+            BrowserDebugStatus::Active => {}
+            BrowserDebugStatus::AwaitingFrame => return Err(BrowserDebugError::PlaybackUnavailable),
+            BrowserDebugStatus::Closed => return Err(BrowserDebugError::Closed),
+            BrowserDebugStatus::Expired => return Err(BrowserDebugError::Expired),
+        }
+        let mut deadline = request_deadline.min(now + REQUEST_TIMEOUT).min(self.expires);
+        if let Some(at) = self.playback.as_ref().and_then(PlaybackSession::pending_deadline) {
+            deadline = deadline.min(at);
+        }
+        let result = self.receive_playback_admitted(length, deadline, read_body);
+        if result.is_err() { self.close(); }
+        result
+    }
+
+    fn receive_playback_admitted(&mut self, length: usize, deadline: Instant,
+        read_body: impl FnOnce(&mut [u8], Instant) -> Result<(), BrowserDebugBodyError>)
+        -> Result<PlaybackReply, BrowserDebugError>
+    {
+        let now = Instant::now();
+        if now >= deadline { return Err(BrowserDebugError::Timeout); }
+        // Separate token bucket from frame traffic. The control body limit
+        // is 1 KiB, even though the shared rate policy permits larger frames.
+        self.playback_admission.admit_bytes(now, length as u64).map_err(BrowserDebugError::RateLimited)?;
+        let mut bytes = vec![0; length];
+        read_body(&mut bytes, deadline).map_err(BrowserDebugError::Body)?;
+        let now = Instant::now();
+        if now >= deadline { return Err(BrowserDebugError::Timeout); }
+        let exchange = self.playback.as_mut().ok_or(BrowserDebugError::PlaybackUnavailable)?
+            .exchange_authenticated(&bytes, now).map_err(BrowserDebugError::Playback)?;
+        let body = match exchange {
+            PlaybackExchange::Command(packet) => {
+                let bytes = serde_json::to_vec(&packet).map_err(|_| BrowserDebugError::InvalidLength)?;
+                if bytes.len() > MAX_PLAYBACK_PACKET_BYTES { return Err(BrowserDebugError::InvalidLength); }
+                Some(bytes)
+            }
+            PlaybackExchange::Idle | PlaybackExchange::Acknowledged(_) => None,
+        };
+        if Instant::now() >= deadline { return Err(BrowserDebugError::Timeout); }
+        Ok(PlaybackReply { body, deadline })
     }
 
     /// The parser must enforce the absolute header/request deadline from
@@ -177,10 +279,16 @@ impl BrowserDebugReceiver {
     }
 
     fn validate_head(&self, request: &BrowserDebugRequest<'_>) -> Result<usize, BrowserDebugError> {
+        self.validate_head_for(request, BROWSER_DEBUG_PATH, MAX_BYTES)
+    }
+
+    fn validate_head_for(&self, request: &BrowserDebugRequest<'_>, route: &str, max_bytes: usize)
+        -> Result<usize, BrowserDebugError>
+    {
         if request.peer.ip() != std::net::IpAddr::V4(Ipv4Addr::LOCALHOST) {
             return Err(BrowserDebugError::AdmissionDenied);
         }
-        if request.method != "POST" || request.target != BROWSER_DEBUG_PATH || request.version != "HTTP/1.1" {
+        if request.method != "POST" || request.target != route || request.version != "HTTP/1.1" {
             return Err(BrowserDebugError::WrongRoute);
         }
         let headers = request.headers;
@@ -215,7 +323,7 @@ impl BrowserDebugReceiver {
             return Err(BrowserDebugError::InvalidLength);
         }
         let length = value.parse::<usize>().map_err(|_| BrowserDebugError::InvalidLength)?;
-        if length > MAX_BYTES { return Err(BrowserDebugError::InvalidLength); }
+        if length > max_bytes { return Err(BrowserDebugError::InvalidLength); }
         Ok(length)
     }
 }
@@ -257,6 +365,48 @@ mod tests {
             buffer.copy_from_slice(bytes);
             Ok(())
         })
+    }
+
+    #[test]
+    fn playback_control_cannot_extend_geometry_expiry_and_has_separate_budget() {
+        let mut receiver = BrowserDebugReceiver::new_with_playback(HOST.parse().unwrap(), ID, TOKEN).unwrap();
+        let poll = serde_json::to_vec(&json!({"version":1,"kind":"physics-playback-poll","session":ID})).unwrap();
+        let auth = auth();
+        let length = poll.len().to_string();
+        let headers = headers(&auth, &length);
+        let mut req = request(&headers);
+        req.target = BROWSER_PLAYBACK_PATH;
+        assert!(matches!(receiver.receive_playback(&req, deadline(), |_,_| panic!("read before frame")),
+            Err(BrowserDebugError::PlaybackUnavailable)));
+        send(&mut receiver, FIXTURE).unwrap();
+        let expiry = receiver.expires;
+        let frame_sequence = receiver.session().sequence();
+        for _ in 0..8 {
+            assert!(receiver.receive_playback(&req, deadline(), |buf,_| { buf.copy_from_slice(&poll); Ok(()) }).unwrap().body.is_none());
+        }
+        assert_eq!(receiver.expires, expiry);
+        assert_eq!(receiver.session().sequence(), frame_sequence);
+        let mut next: Value = serde_json::from_slice(FIXTURE).unwrap();
+        next["sequence"] = json!(2);
+        send(&mut receiver, &serde_json::to_vec(&next).unwrap()).unwrap();
+        assert_eq!(receiver.session().sequence(), Some(2));
+        receiver.expire_at(receiver.expires);
+        assert_eq!(receiver.status(), BrowserDebugStatus::Expired);
+        assert_eq!(receiver.playback_snapshot(), None);
+    }
+
+    #[test]
+    fn playback_deadline_revokes_geometry_even_without_control_traffic() {
+        let mut receiver = BrowserDebugReceiver::new_with_playback(HOST.parse().unwrap(), ID, TOKEN).unwrap();
+        send(&mut receiver, FIXTURE).unwrap();
+        receiver.enqueue_playback(PlaybackCommand::Pause).unwrap();
+        let at = receiver.playback.as_ref().unwrap().pending_deadline().unwrap();
+        // Simulate live frames maintaining their independent expiry.
+        receiver.expires = at + ACTIVE_IDLE;
+        receiver.expire_at(at);
+        assert_eq!(receiver.status(), BrowserDebugStatus::Closed);
+        assert!(receiver.session().lines().is_empty());
+        assert_eq!(receiver.playback_snapshot(), None);
     }
 
     #[test]

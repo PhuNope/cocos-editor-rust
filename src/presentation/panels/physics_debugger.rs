@@ -5,7 +5,7 @@ use crate::{
     application::physics_debug_session::{DebugLineRole, DebugPoint},
     infrastructure::physics_debug_worker::DebugWorkerStatus,
     presentation::{
-        physics_debugger::{DebugLayer, PhysicsDebuggerViewModel},
+        physics_debugger::{DebugLayer, PhysicsDebuggerViewModel, PreviewSettingsView},
         physics_debug_viewport::{DebugViewport, ViewportSize, clip_segment},
     },
 };
@@ -43,6 +43,9 @@ impl PhysicsDebuggerWindow {
             });
             ui.label(format!("{}/{} lines", model.visible_count(), model.stats().total()));
         });
+        if let Some(DebugWorkerStatus::Failed(error)) = model.status() {
+            ui.label(egui::RichText::new(format!("{error:?}")).color(Color32::LIGHT_RED));
+        }
         ui.horizontal_wrapped(|ui| {
             if self.record("show-all", ui.button("Show all")).clicked() { model.settings_mut().set_all(true); }
             if self.record("hide-all", ui.button("Hide all")).clicked() { model.settings_mut().set_all(false); }
@@ -107,6 +110,48 @@ impl PhysicsDebuggerWindow {
     }
 }
 
+/// The registered debugger panel and the actual owned-session oracle use
+/// this same read-only widget. Never label staged inputs as live solver state.
+pub(crate) fn draw_preview_settings(ui: &mut Ui, settings: Option<&PreviewSettingsView>) {
+    let Some(view) = settings else {
+        ui.weak("Verified staged physics settings unavailable");
+        return;
+    };
+    ui.strong("Verified staged physics settings");
+    ui.weak("Preview inputs only; live solver state and current package bytes are not checked.");
+    use crate::infrastructure::physics_debug_worker::SettingsDrift;
+    match view.drift() {
+        Some(SettingsDrift::Matching) => { ui.label("Project config matched at last check"); }
+        Some(SettingsDrift::Changed) => {
+            ui.label(egui::RichText::new("Project config changed; restart Preview to apply").color(Color32::YELLOW));
+        }
+        Some(SettingsDrift::Unavailable) | None => { ui.weak("Current project config comparison unavailable"); }
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("Mode: {}", view.mode_label()));
+        ui.label(format!("Backend: {}", view.backend().unwrap_or("Unavailable")));
+        for (key, label) in [("capacity", "Body capacity"), ("solverSubsteps", "Solver substeps"), ("timeoutMs", "Timeout (ms)")] {
+            ui.label(format!("{label}: {}", view.solver_setting(key).map(|n| n.to_string())
+                .unwrap_or_else(|| "Unavailable".into())));
+        }
+    });
+    egui::CollapsingHeader::new("Staged input fingerprints and collision matrix")
+        .id_salt("physics-preview-settings-provenance").show(ui, |ui| {
+            let proof = view.proof();
+            for (label, digest) in [("Scene SHA-256", proof.scene_sha256()),
+                ("Config SHA-256", proof.config_sha256()),
+                ("Solver manifest SHA-256", proof.solver_manifest_sha256())] {
+                ui.label(label);
+                ui.monospace(digest);
+            }
+            ui.label("Collision matrix (staged)");
+            match view.collision_matrix() {
+                Some(value) => { ui.monospace(value.to_string()); }
+                None => { ui.weak("Unavailable"); }
+            }
+        });
+}
+
 /// Same role colors and filtered immutable geometry as the independent
 /// window. Scene origin/zoom are supplied by the existing scene camera.
 pub(super) fn draw_scene_runtime_overlay(painter: &egui::Painter, rect: egui::Rect,
@@ -128,7 +173,7 @@ pub(super) fn draw_scene_runtime_overlay(painter: &egui::Painter, rect: egui::Re
         }
     }
     let label = match model.sequence() {
-        Some(sequence) => format!("Runtime physics · frame {sequence} · {} lines (external)", model.visible_count()),
+        Some(sequence) => format!("Runtime physics · frame {sequence} · {} lines (associated snapshot)", model.visible_count()),
         None => format!("Runtime physics · {}", status_label(model.status())),
     };
     painter.text(rect.left_top() + vec2(8.,8.), Align2::LEFT_TOP, label,
@@ -140,6 +185,7 @@ fn status_label(status: Option<&DebugWorkerStatus>) -> &'static str {
     match status {
         None => "Snapshot unavailable",
         Some(DebugWorkerStatus::Starting) => "Starting",
+        Some(DebugWorkerStatus::Building) => "Building physics preview",
         Some(DebugWorkerStatus::AwaitingPeer) => "Awaiting peer",
         Some(DebugWorkerStatus::Connected) => "Connected",
         Some(DebugWorkerStatus::Stopping) => "Stopping",
@@ -267,6 +313,7 @@ mod tests {
     fn status_labels_distinguish_unavailable_and_empty_connected() {
         assert_eq!(status_label(None), "Snapshot unavailable");
         assert_eq!(status_label(Some(&DebugWorkerStatus::Connected)), "Connected");
+        assert_eq!(status_label(Some(&DebugWorkerStatus::Building)), "Building physics preview");
         assert_eq!(status_label(Some(&DebugWorkerStatus::Stopping)), "Stopping");
         assert_ne!(status_label(Some(&DebugWorkerStatus::Disconnected)), status_label(None));
     }
