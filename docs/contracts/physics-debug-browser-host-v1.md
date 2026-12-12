@@ -107,3 +107,6 @@ Supersedes the candidate-only Worker activation statements above. After all dire
 
 ## Joined outcome presentation (PH2d.5.3c.4g.14c.2)
 Owner captures terminal snapshot and typed outcome only for finished worker, retains outcome after successful join, hides while busy and clears on successful new admission. Failed status takes precedence; absent or unmanaged confirmation is not proof. Toolbar and debugger panel share label policy. Reservation releases only after join. Actual pointer gate requires CooperativeConfirmed after Stop and none during cleanup, label retained across mode selection. CRLF test fixture normalizes before conversion; production compatibility unchanged.
+
+## Actual toolbar paint qualification (PH2d.5.3c.4g.14c.3)
+Actual pointer gate now inspects real egui FullOutput text shapes for stopping during reservation and confirmed cleanup only after join, with confirmation retained across mode selection. Raw fixture pointer regression requires unconfirmed termination, never cooperative proof. This is paint-output evidence, not desktop screenshot/pixel acceptance. No runtime policy change.

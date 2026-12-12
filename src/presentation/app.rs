@@ -708,13 +708,33 @@ mod physics_debugger_ui_tests {
 
     // Exercise real pointer input on the same toolbar controls, without
     // driving unrelated editor layout writes or hot reload in a test project.
-    fn preview_control_frame(gui: &egui::Context, app: &mut EditorApp, events: Vec<Event>) {
+    fn preview_control_output(gui: &egui::Context, app: &mut EditorApp, events: Vec<Event>) -> egui::FullOutput {
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 300.))),
             events, focused: true, ..Default::default() };
-        let mut output = gui.run_ui(input, |ui| {
+        gui.run_ui(input, |ui| {
             ui.horizontal(|ui| app.physics_preview_button(ui));
-        });
+        })
+    }
+
+    fn preview_control_frame(gui: &egui::Context, app: &mut EditorApp, events: Vec<Event>) {
+        let mut output = preview_control_output(gui, app, events);
         output.textures_delta.clear();
+    }
+
+    // Inspect real egui paint output, not the owner's label or an
+    // injected test-only copy of it. Nested shapes are possible.
+    fn preview_paints_label(gui: &egui::Context, app: &mut EditorApp, label: &str) -> bool {
+        fn contains(shape: &egui::epaint::Shape, label: &str) -> bool {
+            match shape {
+                egui::epaint::Shape::Text(text) => text.galley.job.text == label,
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().any(|shape| contains(shape, label)),
+                _ => false,
+            }
+        }
+        let mut output = preview_control_output(gui, app, vec![]);
+        let found = output.shapes.iter().any(|clipped| contains(&clipped.shape, label));
+        output.textures_delta.clear();
+        found
     }
 
     fn click_preview_control(gui: &egui::Context, app: &mut EditorApp, name: &str) {
@@ -769,6 +789,9 @@ mod physics_debugger_ui_tests {
         click_preview_control(&gui, &mut app, "stop");
         assert!(app.physics_debugger.borrow().stopping());
         assert!(app.ctx.physics_preview_reserved());
+        assert!(preview_paints_label(&gui, &mut app, "Stopping physics…"));
+        assert!(!preview_paints_label(&gui, &mut app, "Physics ended (cleanup unconfirmed)"));
+        assert!(!preview_paints_label(&gui, &mut app, "Physics cleanup confirmed"));
         click_preview_control(&gui, &mut app, "Finite");
         assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Playback);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -777,6 +800,8 @@ mod physics_debugger_ui_tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(!app.ctx.physics_preview_reserved());
+        assert!(preview_paints_label(&gui, &mut app, "Physics ended (cleanup unconfirmed)"));
+        assert!(!preview_paints_label(&gui, &mut app, "Physics cleanup confirmed"));
         click_preview_control(&gui, &mut app, "Finite");
         assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Finite);
         assert!(!app.physics_debugger.borrow().busy());
@@ -1038,6 +1063,8 @@ mod physics_debugger_ui_tests {
         assert_eq!(app.physics_debugger.borrow().shutdown_outcome(), None);
         assert_eq!(app.physics_debugger.borrow().shutdown_label(), None);
         if playback {
+            assert!(preview_paints_label(&gui, &mut app, "Stopping physics…"));
+            assert!(!preview_paints_label(&gui, &mut app, "Physics cleanup confirmed"));
             click_preview_widget(&gui, &mut app, "test-playback-control", "Pause");
             click_preview_control(&gui, &mut app, "Finite");
             assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Playback);
@@ -1061,10 +1088,14 @@ mod physics_debugger_ui_tests {
             assert_eq!(app.physics_debugger.borrow().shutdown_outcome(),
                 Some(BrowserDebugShutdownOutcome::CooperativeConfirmed));
             assert_eq!(app.physics_debugger.borrow().shutdown_label(), Some("Physics cleanup confirmed"));
+            assert!(preview_paints_label(&gui, &mut app, "Physics cleanup confirmed"));
+            assert!(!preview_paints_label(&gui, &mut app, "Stopping physics…"));
+            assert!(!preview_paints_label(&gui, &mut app, "Physics stopped (immediate)"));
             click_preview_control(&gui, &mut app, "Finite");
             assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Finite);
             assert!(!app.ctx.physics_preview_reserved());
             assert_eq!(app.physics_debugger.borrow().shutdown_label(), Some("Physics cleanup confirmed"));
+            assert!(preview_paints_label(&gui, &mut app, "Physics cleanup confirmed"));
         }
         if owned_build {
             assert_eq!(fs::read(&sentinel).unwrap(), b"previous published output");
