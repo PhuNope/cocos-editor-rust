@@ -82,7 +82,31 @@ impl Drop for Host {
     }
 }
 
-pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts) -> Result<(), String> {
+/// Qualification mode is selected by the caller, never inferred from scene
+/// names or supplied by an untrusted host message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CameraQualification {
+    Fixture,
+    Authored,
+}
+
+impl CameraQualification {
+    fn check_extension(self, engine: &Path) -> Result<(), String> {
+        match self {
+            Self::Fixture => Ok(()),
+            Self::Authored => check_contract(engine, "managed-game-generic-camera-v1.md",
+                include_str!("../../docs/contracts/managed-game-generic-camera-v1.md")),
+        }
+    }
+
+    fn configure(self, command: &mut Command) {
+        if self == Self::Authored { command.arg("--generic-camera"); }
+    }
+}
+
+pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts,
+    mode: CameraQualification) -> Result<(), String>
+{
     if !node.is_absolute() || !node.is_file() || !engine.is_absolute() || !engine.is_dir() {
         return Err("Absolute trusted Node and Engine required".into());
     }
@@ -90,6 +114,7 @@ pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &Verifie
         include_str!("../../docs/contracts/managed-game-live-qualification-v1.md"))?;
     check_contract(engine, "managed-game-private-readiness-v1.md",
         include_str!("../../docs/contracts/managed-game-private-readiness-v1.md"))?;
+    mode.check_extension(engine)?;
     let script = engine.join("scripts/managed-game/live-qualification-host.mjs");
     if !script.is_file() { return Err("Missing trusted live qualification host".into()); }
 
@@ -111,9 +136,11 @@ pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &Verifie
     let id = owner.begin().map_err(|_| "Cannot reserve qualification session")?;
     let identity = artifacts.identity();
     owner.stage_verified(id, identity.clone()).map_err(|_| "Cannot bind verified stage")?;
-    let child = Command::new(node).arg(script).arg(&assets).arg(&control)
-        .arg(identity.receipt_sha256()).arg(identity.scene_sha256())
-        .current_dir(engine).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+    let mut command = Command::new(node);
+    command.arg(script).arg(&assets).arg(&control)
+        .arg(identity.receipt_sha256()).arg(identity.scene_sha256());
+    mode.configure(&mut command);
+    let child = command.current_dir(engine).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
         .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
         .spawn().map_err(|_| "Cannot start trusted qualification host")?;
     let mut host = Host { child, stop: control.join("stop"), reader: None };
@@ -172,4 +199,32 @@ pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &Verifie
     // Deliberately do not synthesize a GameShutdownOutcome or publish an
     // application terminal event; this local test ledger is now discarded.
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generic_camera_is_explicit_and_requires_exact_extension_contract() {
+        let run = RunDirectory::create().unwrap();
+        let engine = &run.0;
+        let relative = "docs/contracts/managed-game-generic-camera-v1.md";
+        let path = engine.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert!(CameraQualification::Fixture.check_extension(engine).is_ok());
+        assert!(CameraQualification::Authored.check_extension(engine).is_err());
+        fs::write(&path, "wrong extension").unwrap();
+        assert!(CameraQualification::Authored.check_extension(engine).is_err());
+        fs::write(&path, vec![b'a'; 16 * 1024 + 1]).unwrap();
+        assert!(CameraQualification::Authored.check_extension(engine).is_err());
+        fs::write(&path, include_str!("../../docs/contracts/managed-game-generic-camera-v1.md")).unwrap();
+        assert!(CameraQualification::Authored.check_extension(engine).is_ok());
+        let mut fixture = Command::new("node");
+        CameraQualification::Fixture.configure(&mut fixture);
+        assert_eq!(fixture.get_args().count(), 0);
+        let mut authored = Command::new("node");
+        CameraQualification::Authored.configure(&mut authored);
+        assert_eq!(authored.get_args().collect::<Vec<_>>(), vec![std::ffi::OsStr::new("--generic-camera")]);
+    }
 }

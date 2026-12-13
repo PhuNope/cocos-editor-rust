@@ -440,7 +440,57 @@ mod tests {
         let artifacts = stage.prepare_with_profile(&snapshot, &control, profile).unwrap();
         assert_eq!(artifacts.asset("scene.json"), Some(expected.bytes.as_slice()));
         verify_profile(&artifacts, expected.design, profile).unwrap();
-        crate::infrastructure::game_live_qualification::qualify_owned_host(&stage.node, &stage.engine, &artifacts).unwrap();
+        use crate::infrastructure::game_live_qualification::{CameraQualification, qualify_owned_host};
+        qualify_owned_host(&stage.node, &stage.engine, &artifacts, CameraQualification::Fixture).unwrap();
+    }
+
+    fn generic_camera_snapshot() -> BuildSnapshot {
+        let mut snapshot = camera_snapshot();
+        snapshot.scene.name = "Workshop Level".into();
+        snapshot.design = (960., 540.);
+        let parent = snapshot.scene.nodes().find(|n| n.name == "Player").unwrap().id;
+        let camera = snapshot.scene.nodes().find(|n| n.name == "RenderCamera").unwrap().id;
+        snapshot.scene.reparent(camera, parent, 0).unwrap();
+        let parent_node = snapshot.scene.node_mut(parent).unwrap();
+        parent_node.name = "View".into();
+        parent_node.position = Vec3::new(4., 8., 0.);
+        let owner = snapshot.scene.node_mut(camera).unwrap();
+        owner.name = "View".into();
+        owner.position = Vec3::new(-12.5, 6.25, 80.);
+        owner.components[0].props.insert("clearColor".into(), Value::Color(Color::rgba(83, 101, 149, 255)));
+        snapshot
+    }
+
+    #[test]
+    fn generic_camera_native_export_preserves_nested_duplicate_names_and_values() {
+        let snapshot = generic_camera_snapshot();
+        let binding = GameSceneBinding::capture(&snapshot, ManagedGameProfile::SingleCamera).unwrap();
+        assert_eq!(binding.design, Design { width: 960, height: 540 });
+        let table: Vec<serde_json::Value> = serde_json::from_slice(&binding.bytes).unwrap();
+        let camera = table.iter().find(|record| record["__type__"] == "cc.Camera").unwrap();
+        let owner_id = camera["node"]["__id__"].as_u64().unwrap() as usize;
+        let owner = &table[owner_id];
+        let parent = &table[owner["_parent"]["__id__"].as_u64().unwrap() as usize];
+        assert_eq!(owner["_name"], "View");
+        assert_eq!(parent["_name"], "View");
+        assert_eq!(parent["_children"][0]["__id__"].as_u64(), Some(owner_id as u64));
+        assert_eq!(owner["_lpos"]["x"].as_f64(), Some(-12.5));
+        assert_eq!(owner["_lpos"]["y"].as_f64(), Some(6.25));
+        assert_eq!(camera["_color"], serde_json::json!({"__type__":"cc.Color","r":83,"g":101,"b":149,"a":255}));
+    }
+
+    #[test]
+    #[ignore = "requires actual trusted Engine, ccbuild, Node and generic live Chromium qualification host"]
+    fn actual_rust_owned_generic_camera_host() {
+        use crate::infrastructure::game_live_qualification::{CameraQualification, qualify_owned_host};
+        let snapshot = generic_camera_snapshot();
+        let profile = ManagedGameProfile::SingleCamera;
+        let expected = GameSceneBinding::capture(&snapshot, profile).unwrap();
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        let artifacts = stage.prepare_with_profile(&snapshot, &BuildControl::default(), profile).unwrap();
+        assert_eq!(artifacts.asset("scene.json"), Some(expected.bytes.as_slice()));
+        verify_profile(&artifacts, expected.design, profile).unwrap();
+        qualify_owned_host(&stage.node, &stage.engine, &artifacts, CameraQualification::Authored).unwrap();
     }
 
     #[test]
