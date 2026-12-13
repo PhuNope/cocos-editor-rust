@@ -7,7 +7,7 @@ use std::{
 };
 use crate::application::{
     build::BuildControl,
-    managed_game_lifecycle::{GameArtifactIdentity, GameFailure, GameRuntimePhase,
+    managed_game_lifecycle::{GameArtifactIdentity, GameCleanupQuarantine, GameFailure, GameRuntimePhase,
         GameSessionError, GameSessionId, GameShutdownOutcome, GameTerminal, ManagedGameLifecycle},
 };
 use super::{game_runtime_artifacts::VerifiedGameArtifacts, managed_game_readiness::AdmittedGameReadiness};
@@ -104,6 +104,7 @@ pub(crate) struct ManagedGameWorkerOwner {
 }
 
 impl ManagedGameWorkerOwner {
+    pub(crate) fn quarantine(&self) -> Option<GameCleanupQuarantine> { self.lifecycle.quarantine() }
     pub(crate) fn phase(&self) -> Option<GameRuntimePhase> { self.lifecycle.phase() }
     pub(crate) fn session(&self) -> Option<GameSessionId> { self.lifecycle.session() }
     pub(crate) fn ready_artifact(&self) -> Option<&GameArtifactIdentity> { self.lifecycle.ready_artifact() }
@@ -366,5 +367,37 @@ mod tests {
         let id = owner.start(|_| panic!("synthetic worker panic")).unwrap();
         until(|| owner.poll().is_some());
         assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(GameFailure::WorkerPanicked))));
+        assert_eq!(owner.quarantine().map(|q| (q.session, q.reason)), Some((id, GameFailure::WorkerPanicked)));
+        assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Quarantined)));
+    }
+
+    #[test]
+    fn cleanup_failure_after_early_notification_quarantines_owner() {
+        let mut owner = ManagedGameWorkerOwner::default();
+        let (reported, observed) = mpsc::sync_channel(1);
+        let (release, hold) = mpsc::sync_channel(1);
+        let id = owner.start(move |mut context| {
+            let assets = artifacts(context.build_control());
+            assert!(context.stage_verified(&assets)?);
+            let proof = evidence(&context, assets.identity().clone());
+            assert!(context.runtime_ready(proof)?);
+            context.report_failure(GameFailure::UnexpectedExit)?;
+            reported.send(()).unwrap();
+            hold.recv_timeout(WAIT).unwrap();
+            Err(GameFailure::Cleanup)
+        }).unwrap();
+        observed.recv_timeout(WAIT).unwrap();
+        assert!(owner.poll().is_none());
+        assert_eq!(owner.phase(), Some(GameRuntimePhase::Stopping));
+        assert!(owner.ready_artifact().is_none());
+        assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Busy)));
+        release.send(()).unwrap();
+        until(|| owner.poll().is_some());
+        assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(GameFailure::Cleanup))));
+        assert_eq!(owner.quarantine(), Some(GameCleanupQuarantine {
+            session: id, reason: GameFailure::Cleanup, initial_failure: Some(GameFailure::UnexpectedExit),
+        }));
+        assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Quarantined)));
+        assert!(owner.poll().is_none());
     }
 }

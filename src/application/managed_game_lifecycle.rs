@@ -62,7 +62,20 @@ pub enum GameTerminal {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameSessionError {
-    Busy, StaleSession, InvalidTransition, InvalidDigest, ArtifactMismatch, IdExhausted,
+    Busy, Quarantined, StaleSession, InvalidTransition, InvalidDigest, ArtifactMismatch, IdExhausted,
+}
+
+/// A completed worker Join is not proof of resource cleanup. Keep the
+/// reservation blocked when explicit cleanup uncertainty is reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameCleanupQuarantine {
+    pub session: GameSessionId,
+    pub reason: GameFailure,
+    pub initial_failure: Option<GameFailure>,
+}
+
+fn cleanup_uncertain(failure: GameFailure) -> bool {
+    matches!(failure, GameFailure::Cleanup | GameFailure::WorkerPanicked)
 }
 
 struct ActiveSession {
@@ -70,6 +83,7 @@ struct ActiveSession {
     phase: GameRuntimePhase,
     artifact: Option<GameArtifactIdentity>,
     failure: Option<GameFailure>,
+    cleanup_uncertainty: Option<GameFailure>,
 }
 
 /// One owner, one active reservation. All events carry the session ID;
@@ -78,11 +92,13 @@ struct ActiveSession {
 pub struct ManagedGameLifecycle {
     last_id: u64,
     active: Option<ActiveSession>,
+    quarantine: Option<GameCleanupQuarantine>,
     last_terminal: Option<(GameSessionId, GameTerminal)>,
 }
 
 impl ManagedGameLifecycle {
-    pub fn busy(&self) -> bool { self.active.is_some() }
+    pub fn busy(&self) -> bool { self.active.is_some() || self.quarantine.is_some() }
+    pub fn quarantine(&self) -> Option<GameCleanupQuarantine> { self.quarantine }
     pub fn session(&self) -> Option<GameSessionId> { self.active.as_ref().map(|s| s.id) }
     pub fn phase(&self) -> Option<GameRuntimePhase> { self.active.as_ref().map(|s| s.phase) }
     pub fn last_terminal(&self) -> Option<(GameSessionId, GameTerminal)> { self.last_terminal }
@@ -91,6 +107,7 @@ impl ManagedGameLifecycle {
     /// If spawning fails, the owner completes the reservation with a
     /// Launch failure only after proving no worker/child was created.
     pub fn begin(&mut self) -> Result<GameSessionId, GameSessionError> {
+        if self.quarantine.is_some() { return Err(GameSessionError::Quarantined); }
         if self.busy() { return Err(GameSessionError::Busy); }
         let next = self.last_id.checked_add(1).ok_or(GameSessionError::IdExhausted)?;
         let id = GameSessionId(next);
@@ -98,6 +115,7 @@ impl ManagedGameLifecycle {
         self.last_terminal = None;
         self.active = Some(ActiveSession {
             id, phase: GameRuntimePhase::Building, artifact: None, failure: None,
+            cleanup_uncertainty: None,
         });
         Ok(id)
     }
@@ -157,6 +175,7 @@ impl ManagedGameLifecycle {
     {
         let active = self.active_mut(id)?;
         active.failure.get_or_insert(failure);
+        if cleanup_uncertain(failure) { active.cleanup_uncertainty.get_or_insert(failure); }
         active.phase = GameRuntimePhase::Stopping;
         Ok(())
     }
@@ -169,13 +188,24 @@ impl ManagedGameLifecycle {
         result: Result<GameShutdownOutcome, GameFailure>) -> Result<GameTerminal, GameSessionError>
     {
         let active = self.active_mut(id)?;
+        let uncertainty = match result {
+            Err(error) if cleanup_uncertain(error) => Some(error),
+            _ => active.cleanup_uncertainty,
+        };
+        let quarantine = uncertainty.map(|reason| GameCleanupQuarantine {
+            session: id, reason, initial_failure: active.failure,
+        });
         let terminal = match result {
+            _ if uncertainty.is_some() => GameTerminal::Failed(uncertainty.expect("cleanup uncertainty")),
             Err(error) => GameTerminal::Failed(error),
             Ok(_) if active.failure.is_some() => GameTerminal::Failed(active.failure.expect("recorded failure")),
             Ok(outcome) if active.phase == GameRuntimePhase::Stopping => GameTerminal::Stopped(outcome),
             Ok(_) => GameTerminal::Failed(GameFailure::UnexpectedExit),
         };
         self.active = None;
+        // No reset API: only a future owner with independently verified
+        // cleanup may lift this quarantine. Stop or stale events cannot.
+        self.quarantine = quarantine;
         self.last_terminal = Some((id, terminal));
         Ok(terminal)
     }
@@ -277,11 +307,38 @@ mod tests {
         assert_eq!(owner.worker_joined(id, Ok(GameShutdownOutcome::ImmediateStopped)),
             Ok(GameTerminal::Failed(GameFailure::UnexpectedExit)));
         let id = owner.begin().unwrap();
-        owner.report_failure(id, GameFailure::Protocol).unwrap();
-        assert_eq!(owner.worker_joined(id, Err(GameFailure::Cleanup)), Ok(GameTerminal::Failed(GameFailure::Cleanup)));
-        let id = owner.begin().unwrap();
         assert_eq!(owner.worker_joined(id, Err(GameFailure::Launch)), Ok(GameTerminal::Failed(GameFailure::Launch)));
         assert!(!owner.busy());
+    }
+
+    #[test]
+    fn cleanup_uncertainty_blocks_replacement_even_after_join() {
+        for reason in [GameFailure::Cleanup, GameFailure::WorkerPanicked] {
+            for early_report in [false, true] {
+                let mut owner = ManagedGameLifecycle::default();
+                let id = owner.begin().unwrap();
+                owner.stage_verified(id, artifact()).unwrap();
+                owner.runtime_ready(id, &artifact()).unwrap();
+                owner.report_failure(id, GameFailure::Protocol).unwrap();
+                if early_report { owner.report_failure(id, reason).unwrap(); }
+                assert!(owner.ready_artifact().is_none());
+                assert_eq!(owner.begin(), Err(GameSessionError::Busy));
+                let result = if early_report { Ok(GameShutdownOutcome::ImmediateStopped) } else { Err(reason) };
+                assert_eq!(owner.worker_joined(id, result), Ok(GameTerminal::Failed(reason)));
+                assert_eq!(owner.quarantine(), Some(GameCleanupQuarantine {
+                    session: id, reason, initial_failure: Some(GameFailure::Protocol),
+                }));
+                assert!(owner.busy());
+                assert_eq!(owner.phase(), None);
+                assert_eq!(owner.session(), None);
+                assert_eq!(owner.begin(), Err(GameSessionError::Quarantined));
+                assert_eq!(owner.request_stop(id), Err(GameSessionError::StaleSession));
+                assert_eq!(owner.worker_joined(id, Ok(GameShutdownOutcome::ImmediateStopped)),
+                    Err(GameSessionError::StaleSession));
+                assert_eq!(owner.begin(), Err(GameSessionError::Quarantined));
+                assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(reason))));
+            }
+        }
     }
 
     #[test]
