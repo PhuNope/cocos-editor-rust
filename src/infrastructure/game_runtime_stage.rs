@@ -654,6 +654,63 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires actual trusted Engine, ccbuild, Node and Chromium crash probe"]
+    fn actual_managed_camera_worker_browser_crash_quarantine() {
+        use crate::application::managed_game_lifecycle::{
+            GameCleanupQuarantine, GameFailure, GameRuntimePhase, GameSessionError, GameTerminal,
+        };
+        use crate::infrastructure::{game_live_qualification::{CameraQualification, LeasePolicy},
+            managed_game_worker::{ManagedGameWorkerOwner, WorkerStartError}};
+        use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, thread, time::Instant};
+
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        let snapshot = generic_camera_snapshot();
+        let expected = GameSceneBinding::capture(&snapshot, ManagedGameProfile::SingleCamera).unwrap();
+        let expected_scene = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes));
+        let request = Arc::new(AtomicBool::new(false));
+        let worker_request = Arc::clone(&request);
+        let mut owner = ManagedGameWorkerOwner::default();
+        let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
+            CameraQualification::CrashProbeAuthored, LeasePolicy::CrashOnRequest(worker_request))).unwrap();
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
+            if let Some(terminal) = owner.poll() { panic!("Worker ended before readiness: {terminal:?}"); }
+            if owner.phase() == Some(GameRuntimePhase::Running) { break; }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(owner.ready_artifact().unwrap().scene_sha256(), expected_scene);
+        assert_eq!(owner.session(), Some(id));
+        assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Busy)));
+        // Only the test owner, after observing actual Running, may inject.
+        request.store(true, Ordering::Release);
+        let started = Instant::now();
+        loop {
+            assert!(started.elapsed() < Duration::from_secs(35), "Browser crash/Join deadline");
+            if let Some(terminal) = owner.poll() {
+                assert_eq!(terminal, GameTerminal::Failed(GameFailure::Cleanup));
+                break;
+            }
+            if owner.phase() == Some(GameRuntimePhase::Stopping) {
+                assert!(owner.ready_artifact().is_none());
+                assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Busy)));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(owner.ready_artifact().is_none());
+        assert!(owner.session().is_none());
+        // UnexpectedExit is admitted only for exact crash-observed, exit 1
+        // and absence of Stop/ACK. An unrelated failure must fail this gate.
+        assert_eq!(owner.quarantine(), Some(GameCleanupQuarantine {
+            session: id, reason: GameFailure::Cleanup, initial_failure: Some(GameFailure::UnexpectedExit),
+        }));
+        assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(GameFailure::Cleanup))));
+        assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Quarantined)));
+        assert_eq!(owner.request_stop(id), Err(GameSessionError::StaleSession));
+    }
+
     #[test]
     #[ignore = "requires actual trusted Engine, ccbuild, Node and cancellable live Chromium host"]
     fn actual_managed_camera_worker_cancel_before_ready() {

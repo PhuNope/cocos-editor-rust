@@ -2,7 +2,7 @@
 //! No production worker, cooperative shutdown outcome, UI or Play routing.
 use std::{
     fs, io::{Read, Write}, path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio}, sync::mpsc,
+    process::{Child, Command, ExitStatus, Stdio}, sync::{mpsc, Arc, atomic::{AtomicBool, Ordering}},
     thread::{self, JoinHandle}, time::{Duration, Instant},
 };
 use crate::application::managed_game_lifecycle::{
@@ -128,22 +128,30 @@ pub(super) enum CameraQualification {
     Authored,
     CancellableAuthored,
     PersistentAuthored,
+    CrashProbeAuthored,
 }
 
 impl CameraQualification {
+    fn persistent(self) -> bool { matches!(self, Self::PersistentAuthored | Self::CrashProbeAuthored) }
+
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored => {
+            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored => {
                 check_contract(engine, "managed-game-generic-camera-v1.md",
                     include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
-                if matches!(self, Self::CancellableAuthored | Self::PersistentAuthored) {
+                if self == Self::CancellableAuthored || self.persistent() {
                     check_contract(engine, "managed-game-early-stop-v1.md",
                         include_str!("../../docs/contracts/managed-game-early-stop-v1.md"))?;
                 }
-                if self == Self::PersistentAuthored {
+                if self.persistent() {
                     check_contract(engine, "managed-game-persistent-host-v1.md",
                         include_str!("../../docs/contracts/managed-game-persistent-host-v1.md"))?;
+                }
+                if self == Self::CrashProbeAuthored {
+                    if !cfg!(target_os = "linux") { return Err("Browser crash probe requires Linux".into()); }
+                    check_contract(engine, "managed-game-browser-crash-v1.md",
+                        include_str!("../../docs/contracts/managed-game-browser-crash-v1.md"))?;
                 }
                 Ok(())
             },
@@ -152,8 +160,9 @@ impl CameraQualification {
 
     fn configure(self, command: &mut Command) {
         if self != Self::Fixture { command.arg("--generic-camera"); }
-        if matches!(self, Self::CancellableAuthored | Self::PersistentAuthored) { command.arg("--cancellable"); }
-        if self == Self::PersistentAuthored { command.arg("--persistent"); }
+        if self == Self::CancellableAuthored || self.persistent() { command.arg("--cancellable"); }
+        if self.persistent() { command.arg("--persistent"); }
+        if self == Self::CrashProbeAuthored { command.arg("--crash-probe"); }
     }
 }
 
@@ -327,14 +336,30 @@ pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &Verifie
 /// Worker-owned qualification only. Early cancellation requires the exact
 /// opt-in contract. A nonzero exit or missing join is still a failure.
 /// The callback is a test-only rendezvous after real boot and before challenge.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum LeasePolicy { Maintain, AbandonAfterFirstPulse }
+pub(super) enum LeasePolicy {
+    Maintain,
+    AbandonAfterFirstPulse,
+    /// Test owner sets this only after observing Running. Lease stays live.
+    CrashOnRequest(Arc<AtomicBool>),
+}
+
+/// The marker is evidence of the injected browser exit, never cleanup.
+/// A generic exit 1 without the marker cannot pass the crash regression.
+fn observed_crash(control: &Path, status: ExitStatus, requested: bool) -> bool {
+    requested && status.code() == Some(1)
+        && matches!(marker(&control.join("crash-observed")), Ok(true))
+        && matches!(marker(&control.join("stop")), Ok(false))
+        && matches!(fs::symlink_metadata(control.join("shutdown-confirmed.json")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
 
 pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts,
     context: &mut GameWorkerContext, before_challenge: impl FnOnce(&GameWorkerContext),
     mode: CameraQualification, lease_policy: LeasePolicy) -> Result<GameShutdownOutcome, GameFailure>
 {
-    if !matches!(mode, CameraQualification::CancellableAuthored | CameraQualification::PersistentAuthored) {
+    if !(mode == CameraQualification::CancellableAuthored || mode.persistent())
+        || (mode == CameraQualification::CrashProbeAuthored) != matches!(&lease_policy, LeasePolicy::CrashOnRequest(_))
+    {
         return Err(GameFailure::Protocol);
     }
     let Some(mut host) = QualificationHost::launch(node, engine, artifacts,
@@ -347,7 +372,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
             .map_err(|_| GameFailure::Protocol)?;
         let mut shutdown = None;
         if let Some(evidence) = evidence {
-            let mut lease = if mode == CameraQualification::PersistentAuthored {
+            let mut lease = if mode.persistent() {
                 Some(LeaseWriter::new(&host.control))
             } else { None };
             let binding = lease.as_ref().map(|_| ShutdownBinding::from_admitted(&evidence));
@@ -356,9 +381,15 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
             }
             if context.runtime_ready(evidence)? {
                 shutdown = binding;
+                let mut crash_requested: Option<Instant> = None;
                 while !context.cancelled() {
                     match host.host.child.try_wait() {
                         Ok(None) => {}
+                        Ok(Some(status)) if mode == CameraQualification::CrashProbeAuthored => {
+                            return Err(if observed_crash(&host.control, status, crash_requested.is_some()) {
+                                GameFailure::UnexpectedExit
+                            } else { GameFailure::Protocol });
+                        }
                         Ok(Some(status)) if mode == CameraQualification::PersistentAuthored && status.code() == Some(23) => {
                             host.host.join_reader().map_err(|_| GameFailure::Cleanup)?;
                             match fs::symlink_metadata(host.control.join("shutdown-confirmed.json")) {
@@ -369,9 +400,19 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                         }
                         _ => return Err(GameFailure::UnexpectedExit),
                     }
-                    if lease_policy == LeasePolicy::Maintain {
+                    if !matches!(&lease_policy, LeasePolicy::AbandonAfterFirstPulse) {
                         if let Some(lease) = &mut lease {
                             lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
+                        }
+                    }
+                    if let LeasePolicy::CrashOnRequest(request) = &lease_policy {
+                        if crash_requested.is_none() && request.load(Ordering::Acquire) {
+                            fs::OpenOptions::new().write(true).create_new(true).open(host.control.join("crash"))
+                                .map_err(|_| GameFailure::Protocol)?;
+                            crash_requested = Some(Instant::now());
+                        }
+                        if crash_requested.is_some_and(|start| start.elapsed() >= Duration::from_secs(18)) {
+                            return Err(GameFailure::Protocol);
                         }
                     }
                     thread::sleep(TICK);
@@ -481,5 +522,14 @@ mod tests {
         assert_eq!(persistent.get_args().collect::<Vec<_>>(),
             vec![std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
                 std::ffi::OsStr::new("--persistent")]);
+        assert!(CameraQualification::CrashProbeAuthored.check_extension(engine).is_err());
+        fs::write(engine.join("docs/contracts/managed-game-browser-crash-v1.md"),
+            include_str!("../../docs/contracts/managed-game-browser-crash-v1.md")).unwrap();
+        assert_eq!(CameraQualification::CrashProbeAuthored.check_extension(engine).is_ok(), cfg!(target_os = "linux"));
+        let mut crash = Command::new("node");
+        CameraQualification::CrashProbeAuthored.configure(&mut crash);
+        assert_eq!(crash.get_args().collect::<Vec<_>>(), vec![
+            std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
+            std::ffi::OsStr::new("--persistent"), std::ffi::OsStr::new("--crash-probe")]);
     }
 }
