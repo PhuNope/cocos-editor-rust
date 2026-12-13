@@ -1,6 +1,7 @@
 //! Game-purpose one-shot private readiness admission. No I/O or lifecycle
 //! promotion here: a future trusted host transport owns both.
 use std::time::{Duration, Instant};
+use sha2::{Digest, Sha256};
 use crate::application::managed_game_lifecycle::{GameArtifactIdentity, GameSessionId};
 
 const FRAME_BYTES: usize = 172;
@@ -29,11 +30,13 @@ pub struct GameReadinessAdmission {
 pub struct AdmittedGameReadiness {
     session: GameSessionId,
     artifact: GameArtifactIdentity,
+    response_sha256: String,
 }
 
 impl AdmittedGameReadiness {
     pub fn session(&self) -> GameSessionId { self.session }
     pub fn artifact(&self) -> &GameArtifactIdentity { &self.artifact }
+    pub(crate) fn response_sha256(&self) -> &str { &self.response_sha256 }
 }
 
 impl GameReadinessAdmission {
@@ -81,7 +84,8 @@ impl GameReadinessAdmission {
         if mismatch != 0 { return Err(ReadinessError::ChallengeMismatch); }
         if frame[4..12] != expected[4..12] { return Err(ReadinessError::SessionMismatch); }
         if frame[44..] != expected[44..] { return Err(ReadinessError::ArtifactMismatch); }
-        Ok(AdmittedGameReadiness { session: self.session, artifact: self.artifact.clone() })
+        Ok(AdmittedGameReadiness { session: self.session, artifact: self.artifact.clone(),
+            response_sha256: format!("{:x}", Sha256::digest(frame)) })
     }
 }
 

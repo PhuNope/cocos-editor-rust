@@ -57,3 +57,6 @@ pub mod managed_game_readiness;
 mod game_live_qualification;
 
 pub(crate) mod managed_game_worker;
+
+#[cfg(test)]
+mod game_persistent_qualification;

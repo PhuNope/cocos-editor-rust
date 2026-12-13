@@ -14,6 +14,7 @@ use super::{
     host_process::{RunDirectory, wait_controlled},
     managed_game_readiness::{AdmittedGameReadiness, GameReadinessAdmission},
     managed_game_worker::GameWorkerContext,
+    game_persistent_qualification::{LeaseWriter, ShutdownBinding},
     web_compilation::read_plain,
 };
 
@@ -93,18 +94,23 @@ pub(super) enum CameraQualification {
     Fixture,
     Authored,
     CancellableAuthored,
+    PersistentAuthored,
 }
 
 impl CameraQualification {
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::Authored | Self::CancellableAuthored => {
+            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored => {
                 check_contract(engine, "managed-game-generic-camera-v1.md",
                     include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
-                if self == Self::CancellableAuthored {
+                if matches!(self, Self::CancellableAuthored | Self::PersistentAuthored) {
                     check_contract(engine, "managed-game-early-stop-v1.md",
                         include_str!("../../docs/contracts/managed-game-early-stop-v1.md"))?;
+                }
+                if self == Self::PersistentAuthored {
+                    check_contract(engine, "managed-game-persistent-host-v1.md",
+                        include_str!("../../docs/contracts/managed-game-persistent-host-v1.md"))?;
                 }
                 Ok(())
             },
@@ -113,7 +119,8 @@ impl CameraQualification {
 
     fn configure(self, command: &mut Command) {
         if self != Self::Fixture { command.arg("--generic-camera"); }
-        if self == Self::CancellableAuthored { command.arg("--cancellable"); }
+        if matches!(self, Self::CancellableAuthored | Self::PersistentAuthored) { command.arg("--cancellable"); }
+        if self == Self::PersistentAuthored { command.arg("--persistent"); }
     }
 }
 
@@ -261,22 +268,42 @@ pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &Verifie
 /// opt-in contract. A nonzero exit or missing join is still a failure.
 /// The callback is a test-only rendezvous after real boot and before challenge.
 pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts,
-    context: &mut GameWorkerContext, before_challenge: impl FnOnce(&GameWorkerContext)) -> Result<GameShutdownOutcome, GameFailure>
+    context: &mut GameWorkerContext, before_challenge: impl FnOnce(&GameWorkerContext),
+    mode: CameraQualification) -> Result<GameShutdownOutcome, GameFailure>
 {
+    if !matches!(mode, CameraQualification::CancellableAuthored | CameraQualification::PersistentAuthored) {
+        return Err(GameFailure::Protocol);
+    }
     let Some(mut host) = QualificationHost::launch(node, engine, artifacts,
-        CameraQualification::CancellableAuthored, || context.cancelled()).map_err(|_| GameFailure::Launch)?
+        mode, || context.cancelled()).map_err(|_| GameFailure::Launch)?
     else { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); };
     let evidence = host.await_ready(context.session(), artifacts.identity(), || context.cancelled(), || before_challenge(context))
         .map_err(|_| GameFailure::Protocol)?;
+    let mut shutdown = None;
     if let Some(evidence) = evidence {
+        let mut lease = if mode == CameraQualification::PersistentAuthored {
+            Some(LeaseWriter::new(&host.control))
+        } else { None };
+        let binding = lease.as_ref().map(|_| ShutdownBinding::from_admitted(&evidence));
+        if let Some(lease) = &mut lease {
+            lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
+        }
         if context.runtime_ready(evidence)? {
+            shutdown = binding;
             while !context.cancelled() {
                 host.host.live().map_err(|_| GameFailure::UnexpectedExit)?;
+                if let Some(lease) = &mut lease {
+                    lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
+                }
                 thread::sleep(TICK);
             }
         }
     }
     host.stop_and_join().map_err(|_| GameFailure::Cleanup)?;
+    if let Some(binding) = shutdown {
+        binding.confirm(&host.control).map_err(|_| GameFailure::Cleanup)?;
+        return Ok(GameShutdownOutcome::PauseAndCloseConfirmed);
+    }
     Ok(GameShutdownOutcome::ImmediateStopped)
 }
 
@@ -313,5 +340,14 @@ mod tests {
         CameraQualification::CancellableAuthored.configure(&mut cancellable);
         assert_eq!(cancellable.get_args().collect::<Vec<_>>(),
             vec![std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable")]);
+        assert!(CameraQualification::PersistentAuthored.check_extension(engine).is_err());
+        fs::write(engine.join("docs/contracts/managed-game-persistent-host-v1.md"),
+            include_str!("../../docs/contracts/managed-game-persistent-host-v1.md")).unwrap();
+        assert!(CameraQualification::PersistentAuthored.check_extension(engine).is_ok());
+        let mut persistent = Command::new("node");
+        CameraQualification::PersistentAuthored.configure(&mut persistent);
+        assert_eq!(persistent.get_args().collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
+                std::ffi::OsStr::new("--persistent")]);
     }
 }

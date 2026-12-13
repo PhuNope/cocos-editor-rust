@@ -44,7 +44,14 @@ pub enum GameFailure {
 /// Adapter-confirmed shutdown results. Immediate stop is never equivalent
 /// to confirmed Engine cleanup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GameShutdownOutcome { CancelledBeforeLaunch, CooperativeConfirmed, ImmediateStopped }
+pub enum GameShutdownOutcome {
+    CancelledBeforeLaunch,
+    CooperativeConfirmed,
+    ImmediateStopped,
+    /// Narrow verified game pause, stable frames and clean browser close.
+    /// Does not assert Engine resource destruction or gameplay shutdown hooks.
+    PauseAndCloseConfirmed,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameTerminal {
