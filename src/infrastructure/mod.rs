@@ -50,3 +50,5 @@ mod physics_debug_playback_mailbox;
 pub mod game_runtime_artifacts;
 
 pub mod game_runtime_stage;
+
+pub mod managed_game_readiness;
