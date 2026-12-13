@@ -1,6 +1,7 @@
 //! Game panel (like Unity's Game view): the scene as the player sees it — design resolution,
 //! letterboxed in a chosen aspect, the camera's clear colour, no gizmos or editor icons.
-//! While "Preview in Editor" runs, buttons react to clicks and the panel animates.
+//! While visual preview runs, draw a detached authored graph/layout and
+//! simulate button highlighting only. This is not an Engine game runtime.
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
@@ -22,13 +23,22 @@ const ASPECTS: [(&str, Option<f32>); 7] = [
 pub struct GamePanel {
     aspect: usize,
     stats: bool,
-    last_click: Option<String>,
+    last_click: Option<(u64, String)>,
 }
 
 impl Panel for GamePanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
         let pal = theme::palette(ui);
-        let (dw, dh) = (env.ctx.profile.project.design_width as f32, env.ctx.profile.project.design_height as f32);
+        let project = &env.ctx.profile.project;
+        let preview = env.ctx.visual_preview();
+        let (dw, dh) = preview.map(|p| p.design())
+            .unwrap_or((project.design_width, project.design_height));
+        let (dw, dh) = (dw as f32, dh as f32);
+        let fit = preview.map(|p| p.fit()).unwrap_or((project.fit_width, project.fit_height));
+        let generation = preview.map(|p| p.generation());
+        if self.last_click.as_ref().is_some_and(|(id, _)| Some(*id) != generation) {
+            self.last_click = None;
+        }
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("game-aspect").selected_text(ASPECTS[self.aspect].0).show_ui(ui, |ui| {
                 for (i, (name, _)) in ASPECTS.iter().enumerate() {
@@ -37,14 +47,16 @@ impl Panel for GamePanel {
             });
             ui.checkbox(&mut self.stats, "Stats");
             ui.separator();
-            let label = if env.ctx.playing { "⏹ Stop" } else { "▶ Play in Editor" };
-            if ui.button(label).on_hover_text("Preview in Editor (Ctrl+P)").clicked() {
+            let label = if env.ctx.playing { "⏹ Stop" } else { "▶ Visual Preview" };
+            if ui.add_enabled(!env.ctx.physics_preview_reserved(), egui::Button::new(label))
+                .on_hover_text("Editor visual preview (Ctrl+P); no Engine scripts or physics").clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
             }
             if ui.button("🌐 Preview in Browser").clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
             }
         });
+        ui.weak("Editor-only visual preview; no game scripts or physics runtime.");
         let area = ui.available_rect_before_wrap();
         let (_, resp) = ui.allocate_exact_size(area.size(), Sense::click());
         let painter = ui.painter_at(area);
@@ -63,18 +75,16 @@ impl Panel for GamePanel {
             vw = vh * aspect;
         }
         let vp = Rect::from_center_size(area.center(), vec2(vw.max(1.0), vh.max(1.0)));
-        let p = &env.ctx.profile.project;
-        let scale = match (p.fit_width, p.fit_height) {
+        let scale = match fit {
             (true, false) => vw / dw,
             (false, true) => vh / dh,
             _ => (vw / dw).min(vh / dh),
         };
         let to_screen = |q: Vec2| -> Pos2 { pos2(vp.center().x + (q.x as f32 - dw / 2.0) * scale, vp.center().y - (q.y as f32 - dh / 2.0) * scale) };
 
-        let clear = env
-            .ctx
-            .scene
-            .nodes()
+        let ctx_ref = &*env.ctx;
+        let scene = ctx_ref.visual_preview().map(|p| p.scene()).unwrap_or(&ctx_ref.scene);
+        let clear = scene.nodes()
             .filter_map(|n| n.component("cc.Camera"))
             .filter_map(|c| c.get("clearColor").and_then(Value::as_color))
             .next()
@@ -83,17 +93,16 @@ impl Panel for GamePanel {
         let vp_painter = painter.with_clip_rect(vp);
         vp_painter.rect_filled(vp, 0.0, clear);
 
-        let order: Vec<NodeId> = env.ctx.scene.descendants(env.ctx.scene.root).into_iter().skip(1).collect();
-        let ctx_ref = &*env.ctx;
+        let order: Vec<NodeId> = scene.descendants(scene.root).into_iter().skip(1).collect();
         let asset_path = |uuid: &str| ctx_ref.asset(uuid).and_then(|a| ctx_ref.assets_repo().absolute_path(&a.url));
         let mut drawn = 0;
         let mut buttons: Vec<(NodeId, String, [Pos2; 4])> = Vec::new();
         for id in &order {
-            if !ctx_ref.scene.active_in_hierarchy(*id) {
+            if !scene.active_in_hierarchy(*id) {
                 continue;
             }
-            let Some(node) = ctx_ref.scene.node(*id) else { continue };
-            let world = ctx_ref.scene.world_affine(*id);
+            let Some(node) = scene.node(*id) else { continue };
+            let world = scene.world_affine(*id);
             for comp in node.components.iter().filter(|c| c.enabled) {
                 for (_, d) in env.reg.scene_drawers.get(&comp.type_id).map(Vec::as_slice).unwrap_or(&[]) {
                     if d.only_when_selected() || d.editor_only() {
@@ -127,7 +136,7 @@ impl Panel for GamePanel {
         }
 
         // Interaction while previewing: hover highlight and clicks on buttons.
-        if env.ctx.playing {
+        if let Some(generation) = generation {
             let hover = ui.ctx().pointer_hover_pos().filter(|p| vp.contains(*p));
             let hit = |p: Pos2| buttons.iter().rev().find(|(_, _, c)| Rect::from_points(c).contains(p));
             if let Some((_, _, c)) = hover.and_then(hit) {
@@ -138,11 +147,11 @@ impl Panel for GamePanel {
                 && let Some(p) = resp.interact_pointer_pos()
                 && let Some((_, name, _)) = hit(p)
             {
-                self.last_click = Some(name.clone());
+                self.last_click = Some((generation, name.clone()));
                 env.ctx.console.log(format!("[preview] Button clicked: {name}"));
             }
             painter.rect_stroke(vp.expand(2.0), 0.0, Stroke::new(2.0, pal.focus), egui::StrokeKind::Outside);
-            painter.text(vp.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, "▶ Preview", FontId::proportional(12.0), pal.focus);
+            painter.text(vp.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, "▶ Visual preview", FontId::proportional(12.0), pal.focus);
             ui.ctx().request_repaint();
         }
 
@@ -159,8 +168,8 @@ impl Panel for GamePanel {
                 painter.text(r.left_top() + vec2(8.0, 6.0 + i as f32 * 18.0), Align2::LEFT_TOP, l, FontId::monospace(11.0), Color32::from_rgb(150, 240, 150));
             }
         }
-        if let Some(c) = &self.last_click
-            && env.ctx.playing
+        if let Some((_, c)) = &self.last_click
+            && generation.is_some()
         {
             painter.text(vp.right_bottom() - vec2(6.0, 4.0), Align2::RIGHT_BOTTOM, format!("clicked {c}"), FontId::proportional(11.0), pal.text_weak);
         }

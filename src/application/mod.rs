@@ -47,3 +47,5 @@ pub mod physics_debug_session;
 pub mod runtime_scene_identity;
 
 pub mod physics_debug_playback;
+
+pub mod managed_game_lifecycle;

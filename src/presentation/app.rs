@@ -832,6 +832,53 @@ mod physics_debugger_ui_tests {
     }
 
     #[test]
+    fn routed_visual_preview_owns_detached_scene_and_layout_until_stop() {
+        let root = Root(std::env::temp_dir().join(format!("cocos-visual-preview-{}-{}",
+            std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
+        fs::create_dir(&root.0).unwrap();
+        fs::create_dir(root.0.join("assets")).unwrap();
+        let gui = egui::Context::default();
+        let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
+            LaunchOptions { project: Some(root.0.clone()), engine: None });
+        app.screenshot = None;
+        app.ctx.scene.name = "Captured scene".into();
+        app.ctx.profile.project.design_width = 640.;
+        app.ctx.profile.project.design_height = 480.;
+        app.ctx.profile.project.fit_width = true;
+        app.ctx.profile.project.fit_height = false;
+        let history = app.ctx.history.len();
+        app.ctx.post("preview", serde_json::json!({"target":"editor"}));
+        app.router.pump(&mut app.ctx);
+        let generation = app.ctx.visual_preview().unwrap().generation();
+        assert!(app.ctx.playing);
+        app.ctx.scene.name = "Edited scene".into();
+        app.ctx.profile.project.design_width = 1280.;
+        app.ctx.profile.project.fit_width = false;
+        app.ctx.profile.project.fit_height = true;
+        let view = app.ctx.visual_preview().unwrap();
+        assert_eq!(view.scene().name, "Captured scene");
+        assert_eq!(view.design(), (640., 480.));
+        assert_eq!(view.fit(), (true, false));
+        app.ctx.post("stop-preview", serde_json::Value::Null);
+        app.router.pump(&mut app.ctx);
+        assert!(!app.ctx.playing && app.ctx.visual_preview().is_none());
+        assert_eq!(app.ctx.scene.name, "Edited scene");
+        assert_eq!(app.ctx.profile.project.design_width, 1280.);
+        assert_eq!(app.ctx.history.len(), history);
+        app.ctx.post("preview", serde_json::json!({"target":"editor"}));
+        app.router.pump(&mut app.ctx);
+        let next = app.ctx.visual_preview().unwrap();
+        assert_ne!(next.generation(), generation);
+        assert_eq!(next.scene().name, "Edited scene");
+        assert_eq!(next.design(), (1280., 480.));
+        assert_eq!(next.fit(), (false, true));
+        app.ctx.post("preview", serde_json::json!({"target":"editor"}));
+        app.router.pump(&mut app.ctx);
+        assert!(!app.ctx.playing && app.ctx.visual_preview().is_none());
+        assert_eq!(app.ctx.history.len(), history);
+    }
+
+    #[test]
     fn debug_reservation_blocks_routed_preview_and_build_until_worker_join() {
         use std::{thread, time::{Duration, Instant}};
         use crate::presentation::physics_debug_session_owner::PreviewStartError;
@@ -858,6 +905,7 @@ mod physics_debugger_ui_tests {
             app.ctx.post("build", serde_json::Value::Null);
             app.router.pump(&mut app.ctx);
             assert!(!app.ctx.playing && !app.ctx.build_busy());
+            assert!(app.ctx.visual_preview().is_none());
             let opts = app.ctx.build_options.clone();
             assert!(app.ctx.build(&opts).is_none());
             assert!(app.ctx.console.entries().iter().any(|entry| entry.text.contains("Stop the physics debug session")));
