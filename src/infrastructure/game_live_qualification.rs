@@ -1,0 +1,175 @@
+//! Test-only Rust ownership of the bounded Engine Camera qualification host.
+//! No production worker, cooperative shutdown outcome, UI or Play routing.
+use std::{
+    fs, io::{Read, Write}, path::{Path, PathBuf},
+    process::{Child, Command, Stdio}, sync::mpsc,
+    thread::{self, JoinHandle}, time::{Duration, Instant},
+};
+use crate::application::managed_game_lifecycle::{
+    GameRuntimePhase, GameSessionError, ManagedGameLifecycle,
+};
+use super::{
+    game_runtime_artifacts::VerifiedGameArtifacts,
+    host_process::{RunDirectory, wait_controlled},
+    managed_game_readiness::GameReadinessAdmission,
+    web_compilation::read_plain,
+};
+
+const FRAME_BYTES: usize = 172;
+const STARTUP: Duration = Duration::from_secs(65);
+const RESPONSE: Duration = Duration::from_secs(5);
+const SHUTDOWN: Duration = Duration::from_secs(12);
+const TICK: Duration = Duration::from_millis(20);
+
+fn check_contract(engine: &Path, name: &str, expected: &str) -> Result<(), String> {
+    let bytes = read_plain(&engine.join("docs/contracts").join(name), 16 * 1024)
+        .map_err(|_| format!("Missing qualification contract: {name}"))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "Invalid qualification contract")?;
+    if text.replace("\r\n", "\n") != expected.replace("\r\n", "\n") {
+        return Err(format!("Qualification contract drift: {name}"));
+    }
+    Ok(())
+}
+
+fn marker(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(info) if info.file_type().is_file() && info.len() == 0 => Ok(true),
+        Ok(_) => Err("Invalid private qualification marker".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err("Cannot inspect private qualification marker".into()),
+    }
+}
+
+struct Host {
+    child: Child,
+    stop: PathBuf,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Host {
+    fn live(&mut self) -> Result<(), String> {
+        match self.child.try_wait() {
+            Ok(None) => Ok(()),
+            _ => Err("Qualification host exited before completion".into()),
+        }
+    }
+
+    fn stop_and_join(&mut self) -> Result<(), String> {
+        fs::OpenOptions::new().write(true).create_new(true).open(&self.stop)
+            .map_err(|_| "Cannot request qualification stop")?;
+        let status = wait_controlled(&mut self.child, None, SHUTDOWN, "Live qualification host")?;
+        if let Some(reader) = self.reader.take() {
+            reader.join().map_err(|_| "Qualification pipe reader panicked")?;
+        }
+        if !status.success() { return Err("Qualification host failed to finish".into()); }
+        Ok(())
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        // Close any unsent challenge and request best-effort host cleanup.
+        drop(self.child.stdin.take());
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = fs::OpenOptions::new().write(true).create_new(true).open(&self.stop);
+            let _ = wait_controlled(&mut self.child, None, SHUTDOWN, "Live qualification cleanup");
+        }
+        // The trusted host does not pass its stdout pipe to Chromium.
+        // No hard OS reap/pipe latency or process-tree guarantee.
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            if let Some(reader) = self.reader.take() { let _ = reader.join(); }
+        }
+    }
+}
+
+pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts) -> Result<(), String> {
+    if !node.is_absolute() || !node.is_file() || !engine.is_absolute() || !engine.is_dir() {
+        return Err("Absolute trusted Node and Engine required".into());
+    }
+    check_contract(engine, "managed-game-live-qualification-v1.md",
+        include_str!("../../docs/contracts/managed-game-live-qualification-v1.md"))?;
+    check_contract(engine, "managed-game-private-readiness-v1.md",
+        include_str!("../../docs/contracts/managed-game-private-readiness-v1.md"))?;
+    let script = engine.join("scripts/managed-game/live-qualification-host.mjs");
+    if !script.is_file() { return Err("Missing trusted live qualification host".into()); }
+
+    let run = RunDirectory::create()?;
+    let root = run.0.canonicalize().map_err(|e| e.to_string())?;
+    let assets = root.join("assets");
+    let control = root.join("control");
+    fs::create_dir(&assets).map_err(|e| e.to_string())?;
+    fs::create_dir(&control).map_err(|e| e.to_string())?;
+    for path in artifacts.files() {
+        let dest = assets.join(path);
+        fs::create_dir_all(dest.parent().ok_or("Invalid asset destination")?).map_err(|e| e.to_string())?;
+        fs::OpenOptions::new().write(true).create_new(true).open(dest)
+            .and_then(|mut file| file.write_all(artifacts.asset(path).expect("verified inventory")))
+            .map_err(|e| e.to_string())?;
+    }
+
+    let mut owner = ManagedGameLifecycle::default();
+    let id = owner.begin().map_err(|_| "Cannot reserve qualification session")?;
+    let identity = artifacts.identity();
+    owner.stage_verified(id, identity.clone()).map_err(|_| "Cannot bind verified stage")?;
+    let child = Command::new(node).arg(script).arg(&assets).arg(&control)
+        .arg(identity.receipt_sha256()).arg(identity.scene_sha256())
+        .current_dir(engine).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
+        .spawn().map_err(|_| "Cannot start trusted qualification host")?;
+    let mut host = Host { child, stop: control.join("stop"), reader: None };
+    let stdout = host.child.stdout.take().ok_or("Missing private stdout")?;
+    let (tx, rx) = mpsc::sync_channel(1);
+    host.reader = Some(thread::Builder::new().name("game-qualification-pipe".into()).spawn(move || {
+        let mut bytes = Vec::with_capacity(FRAME_BYTES + 1);
+        let result = stdout.take((FRAME_BYTES + 1) as u64).read_to_end(&mut bytes).map(|_| bytes);
+        let _ = tx.send(result);
+    }).map_err(|_| "Cannot start private response reader")?);
+
+    let start = Instant::now();
+    loop {
+        host.live()?;
+        if marker(&control.join("boot-qualified"))? { break; }
+        if start.elapsed() >= STARTUP { return Err("Boot-qualified marker deadline".into()); }
+        thread::sleep(TICK);
+    }
+    assert_eq!(owner.phase(), Some(GameRuntimePhase::Starting));
+    assert!(owner.ready_artifact().is_none());
+    // Reject any unsolicited response or EOF before challenge issuance.
+    match rx.try_recv() {
+        Err(mpsc::TryRecvError::Empty) => {}
+        _ => return Err("Unexpected pre-challenge private response".into()),
+    }
+    let issued = Instant::now();
+    let mut admission = GameReadinessAdmission::new(id, identity.clone(), issued)
+        .map_err(|_| "Cannot create private challenge")?;
+    let challenge = admission.challenge_frame().map_err(|_| "Cannot encode private challenge")?;
+    host.child.stdin.take().ok_or("Missing private stdin")?.write_all(&challenge)
+        .map_err(|_| "Cannot send private challenge")?;
+    let reply = rx.recv_timeout(RESPONSE.saturating_sub(issued.elapsed()))
+        .map_err(|_| "Private readiness response deadline")?
+        .map_err(|_| "Cannot read private readiness response")?;
+    let evidence = admission.admit(&reply, Instant::now()).map_err(|_| "Private readiness rejected")?;
+    host.live()?;
+    owner.runtime_ready(evidence.session(), evidence.artifact()).map_err(|_| "Cannot admit qualified session")?;
+    assert_eq!(owner.phase(), Some(GameRuntimePhase::Running));
+    assert_eq!(owner.ready_artifact(), Some(identity));
+    assert_eq!(owner.begin(), Err(GameSessionError::Busy));
+
+    // Keep the host alive for the Engine's independent post-ready frame check.
+    let ready = Instant::now();
+    while ready.elapsed() < Duration::from_secs(1) {
+        host.live()?;
+        thread::sleep(TICK);
+    }
+    assert_eq!(owner.request_stop(id), Ok(true));
+    assert_eq!(owner.phase(), Some(GameRuntimePhase::Stopping));
+    assert!(owner.ready_artifact().is_none());
+    assert_eq!(owner.begin(), Err(GameSessionError::Busy));
+    host.stop_and_join()?;
+    assert!(host.child.try_wait().map_err(|e| e.to_string())?.is_some());
+    assert!(host.reader.is_none());
+    // Qualification exit is not an Engine cooperative shutdown ACK.
+    // Deliberately do not synthesize a GameShutdownOutcome or publish an
+    // application terminal event; this local test ledger is now discarded.
+    Ok(())
+}

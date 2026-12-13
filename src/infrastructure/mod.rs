@@ -52,3 +52,6 @@ pub mod game_runtime_artifacts;
 pub mod game_runtime_stage;
 
 pub mod managed_game_readiness;
+
+#[cfg(test)]
+mod game_live_qualification;

@@ -425,6 +425,25 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires actual trusted Engine, ccbuild, Node and live Chromium qualification host"]
+    fn actual_rust_owned_live_camera_host() {
+        let mut snapshot = camera_snapshot();
+        snapshot.scene.name = "ManagedBoot".into();
+        let player = snapshot.scene.nodes().find(|n| n.name == "Player").unwrap().id;
+        let node = snapshot.scene.node_mut(player).unwrap();
+        node.name = "BootProbe".into();
+        node.position = Vec3::new(42., 7., 0.);
+        let profile = ManagedGameProfile::SingleCamera;
+        let control = BuildControl::default();
+        let expected = GameSceneBinding::capture(&snapshot, profile).unwrap();
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        let artifacts = stage.prepare_with_profile(&snapshot, &control, profile).unwrap();
+        assert_eq!(artifacts.asset("scene.json"), Some(expected.bytes.as_slice()));
+        verify_profile(&artifacts, expected.design, profile).unwrap();
+        crate::infrastructure::game_live_qualification::qualify_owned_host(&stage.node, &stage.engine, &artifacts).unwrap();
+    }
+
+    #[test]
     #[ignore = "requires actual trusted Engine, ccbuild, Node and Chromium boot oracle"]
     fn actual_managed_camera_artifact_boot() {
         // Independently authored fixture, with the same observable values as
