@@ -141,6 +141,76 @@ mod tests {
         assert_eq!(admission.admit(&ready, now).err(), Some(ReadinessError::InvalidFrame));
     }
 
+    // Deliberately codec-only. The peer is a pinned trusted test script,
+    // never a production runtime host; no lifecycle readiness is inferred.
+    #[test]
+    #[ignore = "requires pinned Engine readiness codec and actual Node executable"]
+    fn actual_engine_readiness_private_pipe() {
+        use std::{io::{Read, Write}, path::PathBuf, process::{Command, Stdio}};
+        use crate::infrastructure::{host_process::wait_controlled, web_compilation::read_plain};
+
+        let path = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+        let engine = path("COCOS_MANAGED_GAME_ENGINE");
+        let node = path("COCOS_MANAGED_GAME_NODE");
+        assert!(engine.is_absolute() && engine.is_dir());
+        assert!(node.is_absolute() && node.is_file());
+        let script = engine.join("scripts/managed-game/readiness-wire.probe.mjs");
+        assert!(script.is_file(), "Missing actual Engine readiness codec probe");
+        let contract = read_plain(&engine.join("docs/contracts/managed-game-private-readiness-v1.md"), 16 * 1024).unwrap();
+        let actual = std::str::from_utf8(&contract).unwrap().replace("\r\n", "\n");
+        let expected = include_str!("../../docs/contracts/managed-game-private-readiness-v1.md").replace("\r\n", "\n");
+        assert!(actual == expected, "Managed game readiness contract drift");
+
+        // Fixed small write into a fresh private stdin; trusted probe has no
+        // descendants. Never print, persist or pass candidate bytes in argv/env.
+        // Reap before reading the capped response; a flooded pipe times out
+        // rather than buffering unbounded data. No production I/O guarantee.
+        let exchange = |input: &[u8]| {
+            let mut child = Command::new(&node).arg(&script).current_dir(&engine)
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+                .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
+                .spawn().expect("Start trusted readiness codec probe");
+            let write = child.stdin.take().ok_or(std::io::ErrorKind::BrokenPipe)
+                .and_then(|mut stdin| stdin.write_all(input).map_err(|e| e.kind()));
+            if write.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("Private challenge write failed");
+            }
+            let status = wait_controlled(&mut child, None, WINDOW, "Readiness codec probe")
+                .expect("Readiness codec probe failed to exit within deadline");
+            let mut bytes = Vec::with_capacity(FRAME_BYTES + 1);
+            child.stdout.take().expect("Missing private stdout")
+                .take((FRAME_BYTES + 1) as u64).read_to_end(&mut bytes)
+                .expect("Private readiness response read failed");
+            (status.success(), bytes)
+        };
+
+        let (owner, mut admission) = fixture(Instant::now());
+        let challenge = admission.challenge_frame().unwrap();
+        let (ok, reply) = exchange(&challenge);
+        assert!(ok && reply.len() == FRAME_BYTES, "Invalid private response framing");
+        let evidence = admission.admit(&reply, Instant::now()).expect("Actual Node response rejected");
+        assert_eq!(evidence.session(), owner.session().unwrap());
+        assert_eq!(owner.phase(), Some(GameRuntimePhase::Starting));
+        assert!(owner.ready_artifact().is_none(), "Codec probe cannot authorize Running");
+        assert_eq!(admission.admit(&reply, Instant::now()).err(), Some(ReadinessError::Consumed));
+
+        let (_, mut fresh) = fixture(Instant::now());
+        assert_eq!(fresh.admit(&reply, Instant::now()).err(), Some(ReadinessError::ChallengeMismatch));
+
+        // Actual Node parser rejects truncated, trailing and wrong-purpose
+        // input, with no response bytes, even when the challenge is otherwise valid.
+        let mut trailing = challenge.to_vec();
+        trailing.push(0);
+        let mut wrong = challenge;
+        wrong[..4].copy_from_slice(b"CDB1");
+        for input in [&challenge[..FRAME_BYTES - 1], trailing.as_slice(), wrong.as_slice()] {
+            let (ok, reply) = exchange(input);
+            assert!(!ok && reply.is_empty(), "Malformed challenge produced a response");
+        }
+    }
+
     #[test]
     fn deadline_revocation_and_cross_launch_replay_fail_closed() {
         let now = Instant::now();
