@@ -38,3 +38,6 @@ diagnostic outputs are not game-ready artifacts.
 
 ## Trusted Engine stage adapter (PH2e.3b.2)
 The bounded initial profile uses independent native export from BuildSnapshot and a controlled explicit Node/Engine child with an exact mirrored [stage contract](managed-game-stage-v1.md). Compare config version/profile/design and existing compiled module entry against detached receipted bytes. No readiness claim, project build publication or support for scripts/assets/physics yet.
+
+## Explicit Camera profile (PH2e.4a.3a)
+The default stage remains component-free. Explicit SingleCamera selects the exact mirrored camera extension contract and independently exports the authored scene. Verify the selected profile and design after receipt reload; do not accept an artifact for the other profile. No browser readiness evidence.

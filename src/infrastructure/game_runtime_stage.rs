@@ -3,6 +3,7 @@
 use std::{fs::{self, File}, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
 use serde::Deserialize;
 use crate::application::build::{BuildControl, BuildSnapshot, BuildStage};
+use crate::domain::Value;
 use super::{
     game_runtime_artifacts::{prepare_game_artifacts, VerifiedGameArtifacts},
     host_process::{RunDirectory, diagnostics, wait_controlled_checked},
@@ -11,14 +12,75 @@ use super::{
 };
 
 const CONTRACT: &str = include_str!("../../docs/contracts/managed-game-stage-v1.md");
-const PROFILE: &str = "managed-game-webgl-scene-v1";
+const CAMERA_CONTRACT: &str = include_str!("../../docs/contracts/managed-game-camera-profile-v1.md");
+
+/// Explicit staging capabilities. Never infer a broader profile from scene data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ManagedGameProfile {
+    #[default]
+    ComponentFree,
+    SingleCamera,
+}
+
+impl ManagedGameProfile {
+    fn id(self) -> &'static str {
+        match self {
+            Self::ComponentFree => "managed-game-webgl-scene-v1",
+            Self::SingleCamera => "managed-game-webgl-camera-v1",
+        }
+    }
+
+    fn validate_scene(self, snapshot: &BuildSnapshot) -> Result<(), String> {
+        let mut cameras = 0;
+        for node in snapshot.scene.nodes() {
+            if node.prefab.is_some() {
+                return Err("Managed game profiles do not support prefab links".into());
+            }
+            for component in &node.components {
+                if self != Self::SingleCamera || component.type_id != "cc.Camera"
+                    || !component.enabled || node.id == snapshot.scene.root {
+                    return Err("Unsupported component for managed game profile".into());
+                }
+                cameras += 1;
+                if cameras > 1 {
+                    return Err("Managed game Camera profile requires exactly one camera".into());
+                }
+                // The owner and its entire ancestor chain must be active.
+                let mut parent = Some(node.id);
+                for _ in 0..snapshot.scene.len() {
+                    let Some(id) = parent else { break };
+                    let ancestor = snapshot.scene.node(id).ok_or("Missing camera ancestor")?;
+                    if !ancestor.active { return Err("Camera owner hierarchy must be active".into()); }
+                    parent = ancestor.parent;
+                }
+                if parent.is_some() { return Err("Invalid camera ancestor chain".into()); }
+                let get = |name| component.get(name);
+                if !matches!(get("projection"), Some(Value::Enum(0 | 1)))
+                    || !matches!(get("clearFlags"), Some(Value::Enum(7)))
+                    || !matches!(get("clearColor"), Some(Value::Color(_)))
+                    || !matches!(get("visibility"), Some(Value::Int(mask)) if u32::try_from(*mask).is_ok()) {
+                    return Err("Camera requires explicit projection, solid clear, RGBA and u32 visibility".into());
+                }
+                match (get("near"), get("far")) {
+                    (Some(Value::Float(near)), Some(Value::Float(far)))
+                        if near.is_finite() && far.is_finite() && *near > 0. && far > near => {}
+                    _ => return Err("Invalid camera clip range".into()),
+                }
+            }
+        }
+        if self == Self::SingleCamera && cameras != 1 {
+            return Err("Managed game Camera profile requires exactly one camera".into());
+        }
+        Ok(())
+    }
+}
 const MAX_SCENE: usize = 1024 * 1024;
 const MAX_CONFIG: usize = 16 * 1024;
 const MAX_LOG: u64 = 4 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Independent authored export; do not reconstruct expected scene bytes
-/// from the producer output. V1 accepts only component-free graphs.
+/// from the producer output. Profile selection is explicit and immutable.
 struct GameSceneBinding {
     bytes: Vec<u8>,
     design: Design,
@@ -29,7 +91,7 @@ struct GameSceneBinding {
 struct Design { width: u32, height: u32 }
 
 impl GameSceneBinding {
-    fn capture(snapshot: &BuildSnapshot) -> Result<Self, String> {
+    fn capture(snapshot: &BuildSnapshot, profile: ManagedGameProfile) -> Result<Self, String> {
         fn dimension(value: f64) -> Result<u32, String> {
             if !value.is_finite() || value.fract() != 0. || !(1. ..=4096.).contains(&value) {
                 return Err("Managed game design dimensions must be integers in 1..=4096".into());
@@ -37,11 +99,7 @@ impl GameSceneBinding {
             Ok(value as u32)
         }
         let design = Design { width: dimension(snapshot.design.0)?, height: dimension(snapshot.design.1)? };
-        for node in snapshot.scene.nodes() {
-            if !node.components.is_empty() || node.prefab.is_some() {
-                return Err("Managed game v1 supports only component-free scenes without prefab links".into());
-            }
-        }
+        profile.validate_scene(snapshot)?;
         let namespace = snapshot.scene_url.clone().unwrap_or_else(|| format!("unsaved:{}", snapshot.scene.name));
         let exported = export_scene(&snapshot.scene, &namespace, &ProjectRegistry::default())
             .map_err(|error| format!("Managed game native export: {error}"))?;
@@ -67,11 +125,11 @@ struct StageConfig {
 
 /// Receipt consistency alone does not prove the expected profile or design.
 /// Independently compare these values against the submitted snapshot.
-fn verify_profile(artifacts: &VerifiedGameArtifacts, design: Design) -> Result<(), String> {
+fn verify_profile(artifacts: &VerifiedGameArtifacts, design: Design, profile: ManagedGameProfile) -> Result<(), String> {
     let bytes = artifacts.asset("config.json").ok_or("Missing game config")?;
     if bytes.len() > MAX_CONFIG { return Err("Game config exceeds budget".into()); }
     let config: StageConfig = serde_json::from_slice(bytes).map_err(|_| "Invalid managed game config")?;
-    if config.version != 1 || config.profile != PROFILE || config.design != design {
+    if config.version != 1 || config.profile != profile.id() || config.design != design {
         return Err("Managed game profile or design mismatch".into());
     }
     let entry = config.entry.strip_prefix('/').ok_or("Invalid game module entry")?;
@@ -104,27 +162,39 @@ impl TrustedGameStage {
         Self::new(required("COCOS_MANAGED_GAME_NODE")?, required("COCOS_MANAGED_GAME_ENGINE")?)
     }
 
-    fn check_tools(&self) -> Result<PathBuf, String> {
+    fn check_tools(&self, profile: ManagedGameProfile) -> Result<PathBuf, String> {
         let script = self.engine.join("scripts/managed-game/stage.mjs");
         if !self.node.is_file() || !self.engine.is_dir() || !script.is_file() {
             return Err("Missing trusted managed game Node, Engine or stage script".into());
         }
-        let actual = read_plain(&self.engine.join("docs/contracts/managed-game-stage-v1.md"), 16 * 1024)
-            .map_err(|_| "Missing compatible managed game stage contract")?;
-        let actual = std::str::from_utf8(&actual).map_err(|_| "Invalid managed game stage contract")?;
-        if actual.replace("\r\n", "\n") != CONTRACT.replace("\r\n", "\n") {
-            return Err("Incompatible managed game stage contract".into());
+        self.check_contract("managed-game-stage-v1.md", CONTRACT)?;
+        if profile == ManagedGameProfile::SingleCamera {
+            self.check_contract("managed-game-camera-profile-v1.md", CAMERA_CONTRACT)?;
         }
         Ok(script)
+    }
+
+    fn check_contract(&self, name: &str, expected: &str) -> Result<(), String> {
+        let actual = read_plain(&self.engine.join("docs/contracts").join(name), 16 * 1024)
+            .map_err(|_| format!("Missing compatible managed game contract: {name}"))?;
+        let actual = std::str::from_utf8(&actual).map_err(|_| format!("Invalid managed game contract: {name}"))?;
+        if actual.replace("\r\n", "\n") != expected.replace("\r\n", "\n") {
+            return Err(format!("Incompatible managed game contract: {name}"));
+        }
+        Ok(())
     }
 
     /// No project build directory or published output is touched by this
     /// adapter. Trusted compiler runs with separate input/logs and fresh
     /// asset output; cancellation remains enabled through verification.
     pub fn prepare(&self, snapshot: &BuildSnapshot, control: &BuildControl) -> Result<VerifiedGameArtifacts, String> {
+        self.prepare_with_profile(snapshot, control, ManagedGameProfile::ComponentFree)
+    }
+
+    pub fn prepare_with_profile(&self, snapshot: &BuildSnapshot, control: &BuildControl, profile: ManagedGameProfile) -> Result<VerifiedGameArtifacts, String> {
         control.advance(BuildStage::NativePreflight)?;
-        let binding = GameSceneBinding::capture(snapshot)?;
-        let script = self.check_tools()?;
+        let binding = GameSceneBinding::capture(snapshot, profile)?;
+        let script = self.check_tools(profile)?;
         control.checkpoint()?;
         let run = RunDirectory::create()?;
         let root = run.0.canonicalize().map_err(|e| e.to_string())?;
@@ -136,10 +206,13 @@ impl TrustedGameStage {
         let artifacts = prepare_game_artifacts(&binding.bytes, control, |assets| {
             let assets = assets.canonicalize().map_err(|e| e.to_string())?;
             control.checkpoint()?;
-            let mut child = Command::new(&self.node)
-                .arg(&script).arg(&scene_path).arg(&assets)
-                .arg(binding.design.width.to_string()).arg(binding.design.height.to_string())
-                .current_dir(&self.engine).stdin(Stdio::null())
+            let mut command = Command::new(&self.node);
+            command.arg(&script).arg(&scene_path).arg(&assets)
+                .arg(binding.design.width.to_string()).arg(binding.design.height.to_string());
+            if profile == ManagedGameProfile::SingleCamera {
+                command.arg("--camera");
+            }
+            let mut child = command.current_dir(&self.engine).stdin(Stdio::null())
                 .stdout(File::create(&stdout).map_err(|e| e.to_string())?)
                 .stderr(File::create(&stderr).map_err(|e| e.to_string())?)
                 .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
@@ -155,7 +228,7 @@ impl TrustedGameStage {
             if !status.success() { return Err(format!("Managed game stage failed: {}", diagnostics(&stderr))); }
             control.checkpoint()
         })?;
-        verify_profile(&artifacts, binding.design)?;
+        verify_profile(&artifacts, binding.design, profile)?;
         control.checkpoint()?;
         Ok(artifacts)
     }
@@ -164,7 +237,7 @@ impl TrustedGameStage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Scene, Component, ComponentId, Vec3};
+    use crate::domain::{Scene, Component, ComponentId, Color, Vec3};
 
     fn snapshot() -> BuildSnapshot {
         let mut scene = Scene::new("Managed Game");
@@ -178,11 +251,11 @@ mod tests {
     #[test]
     fn independent_binding_is_deterministic_and_tracks_authored_graph() {
         let mut snapshot = snapshot();
-        let first = GameSceneBinding::capture(&snapshot).unwrap();
-        assert_eq!(first.bytes, GameSceneBinding::capture(&snapshot).unwrap().bytes);
+        let first = GameSceneBinding::capture(&snapshot, ManagedGameProfile::ComponentFree).unwrap();
+        assert_eq!(first.bytes, GameSceneBinding::capture(&snapshot, ManagedGameProfile::ComponentFree).unwrap().bytes);
         let id = snapshot.scene.nodes().find(|n| n.id != snapshot.scene.root).unwrap().id;
         snapshot.scene.node_mut(id).unwrap().position = Vec3::new(42., 0., 0.);
-        assert_ne!(first.bytes, GameSceneBinding::capture(&snapshot).unwrap().bytes);
+        assert_ne!(first.bytes, GameSceneBinding::capture(&snapshot, ManagedGameProfile::ComponentFree).unwrap().bytes);
         assert_eq!(first.design, Design { width: 640, height: 480 });
     }
 
@@ -194,14 +267,14 @@ mod tests {
         snapshot.scene.node_mut(id).unwrap().components.push(Component {
             id: component, type_id: "game.Player".into(), enabled: true, props: Default::default(),
         });
-        assert!(GameSceneBinding::capture(&snapshot).is_err());
+        assert!(GameSceneBinding::capture(&snapshot, ManagedGameProfile::ComponentFree).is_err());
         snapshot.scene.node_mut(id).unwrap().components.clear();
         snapshot.scene.node_mut(id).unwrap().tag = "Player".into();
-        assert!(GameSceneBinding::capture(&snapshot).is_err());
+        assert!(GameSceneBinding::capture(&snapshot, ManagedGameProfile::ComponentFree).is_err());
         snapshot.scene.node_mut(id).unwrap().tag.clear();
         for invalid in [0., 4097., 1.5, f64::NAN, f64::INFINITY] {
             snapshot.design.0 = invalid;
-            assert!(GameSceneBinding::capture(&snapshot).is_err());
+            assert!(GameSceneBinding::capture(&snapshot, ManagedGameProfile::ComponentFree).is_err());
         }
     }
 
@@ -218,13 +291,19 @@ mod tests {
         let stage = TrustedGameStage::new(node, engine.clone()).unwrap();
         let path = engine.join("docs/contracts/managed-game-stage-v1.md");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        assert!(stage.check_tools().is_err());
+        assert!(stage.check_tools(ManagedGameProfile::ComponentFree).is_err());
         fs::write(&path, "wrong contract").unwrap();
-        assert!(stage.check_tools().is_err());
+        assert!(stage.check_tools(ManagedGameProfile::ComponentFree).is_err());
         fs::write(&path, vec![b'a'; 16 * 1024 + 1]).unwrap();
-        assert!(stage.check_tools().is_err());
+        assert!(stage.check_tools(ManagedGameProfile::ComponentFree).is_err());
         fs::write(&path, CONTRACT.replace("\r\n", "\n").replace("\n", "\r\n")).unwrap();
-        assert_eq!(stage.check_tools().unwrap(), script);
+        assert_eq!(stage.check_tools(ManagedGameProfile::ComponentFree).unwrap(), script);
+        assert!(stage.check_tools(ManagedGameProfile::SingleCamera).is_err());
+        let camera_path = engine.join("docs/contracts/managed-game-camera-profile-v1.md");
+        fs::write(&camera_path, "wrong camera contract").unwrap();
+        assert!(stage.check_tools(ManagedGameProfile::SingleCamera).is_err());
+        fs::write(&camera_path, CAMERA_CONTRACT).unwrap();
+        assert_eq!(stage.check_tools(ManagedGameProfile::SingleCamera).unwrap(), script);
         let control = BuildControl::default();
         control.cancel();
         assert!(stage.prepare(&snapshot(), &control).is_err());
@@ -235,11 +314,12 @@ mod tests {
         let design = Design { width: 640, height: 480 };
         let scene = b"[]";
         for (profile, width, entry, valid) in [
-            (PROFILE, 640, "/engine/cc.js", true),
+            (ManagedGameProfile::ComponentFree.id(), 640, "/engine/cc.js", true),
             ("physics-debug", 640, "/engine/cc.js", false),
-            (PROFILE, 320, "/engine/cc.js", false),
-            (PROFILE, 640, "/engine/missing.js", false),
-            (PROFILE, 640, "/game-entry.mjs", false),
+            (ManagedGameProfile::SingleCamera.id(), 640, "/engine/cc.js", false),
+            (ManagedGameProfile::ComponentFree.id(), 320, "/engine/cc.js", false),
+            (ManagedGameProfile::ComponentFree.id(), 640, "/engine/missing.js", false),
+            (ManagedGameProfile::ComponentFree.id(), 640, "/game-entry.mjs", false),
         ] {
             let artifacts = prepare_game_artifacts(scene, &BuildControl::default(), |assets| {
                 fs::create_dir(assets.join("engine")).unwrap();
@@ -253,20 +333,106 @@ mod tests {
                 })).unwrap()).unwrap();
                 Ok(())
             }).unwrap();
-            assert_eq!(verify_profile(&artifacts, design).is_ok(), valid);
+            assert_eq!(verify_profile(&artifacts, design, ManagedGameProfile::ComponentFree).is_ok(), valid);
+            assert_eq!(verify_profile(&artifacts, design, ManagedGameProfile::SingleCamera).is_ok(),
+                profile == ManagedGameProfile::SingleCamera.id());
         }
+    }
+
+    fn camera_snapshot() -> BuildSnapshot {
+        let mut snapshot = snapshot();
+        let scene = &mut snapshot.scene;
+        let id = scene.create_node(scene.root, "RenderCamera", None).unwrap();
+        let component = ComponentId(scene.alloc_id());
+        let node = scene.node_mut(id).unwrap();
+        node.position = Vec3::new(0., 0., 100.);
+        node.components.push(Component {
+            id: component, type_id: "cc.Camera".into(), enabled: true,
+            props: [
+                ("projection", Value::Enum(0)), ("priority", Value::Int(0)),
+                ("orthoHeight", Value::Float(10.)), ("near", Value::Float(1.)),
+                ("far", Value::Float(1000.)), ("clearFlags", Value::Enum(7)),
+                ("visibility", Value::Int(1073741824)),
+                ("clearColor", Value::Color(Color::rgba(40, 80, 120, 255))),
+            ].into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        });
+        snapshot
+    }
+
+    #[test]
+    fn camera_profile_is_explicit_and_preserves_native_export() {
+        let snapshot = camera_snapshot();
+        assert!(GameSceneBinding::capture(&snapshot, ManagedGameProfile::ComponentFree).is_err());
+        assert!(GameSceneBinding::capture(&self::snapshot(), ManagedGameProfile::SingleCamera).is_err());
+        let binding = GameSceneBinding::capture(&snapshot, ManagedGameProfile::SingleCamera).unwrap();
+        let table: Vec<serde_json::Value> = serde_json::from_slice(&binding.bytes).unwrap();
+        let index = table.iter().position(|record| record["__type__"] == "cc.Camera").unwrap();
+        let camera = &table[index];
+        let owner = camera["node"]["__id__"].as_u64().unwrap() as usize;
+        assert_eq!(table[owner]["_components"], serde_json::json!([{"__id__": index}]));
+        assert_eq!(table[owner]["_name"], "RenderCamera");
+        assert_eq!(camera["_color"], serde_json::json!({"__type__":"cc.Color","r":40,"g":80,"b":120,"a":255}));
+        assert_eq!(camera["_clearFlags"], 7);
+        assert_eq!(binding.bytes, GameSceneBinding::capture(&snapshot, ManagedGameProfile::SingleCamera).unwrap().bytes);
+    }
+
+    #[test]
+    fn camera_profile_rejects_disabled_duplicate_unsupported_and_invalid_settings() {
+        let profile = ManagedGameProfile::SingleCamera;
+        let mut snapshot = camera_snapshot();
+        let id = snapshot.scene.nodes().find(|n| n.name == "RenderCamera").unwrap().id;
+        let node = snapshot.scene.node_mut(id).unwrap();
+        node.components[0].enabled = false;
+        assert!(GameSceneBinding::capture(&snapshot, profile).is_err());
+        let node = snapshot.scene.node_mut(id).unwrap();
+        node.components[0].enabled = true;
+        node.active = false;
+        assert!(GameSceneBinding::capture(&snapshot, profile).is_err());
+        let node = snapshot.scene.node_mut(id).unwrap();
+        node.active = true;
+        let mut second = node.components[0].clone();
+        second.id = ComponentId(1000);
+        node.components.push(second);
+        assert!(GameSceneBinding::capture(&snapshot, profile).is_err());
+        snapshot.scene.node_mut(id).unwrap().components.pop();
+        for (key, value) in [
+            ("near", Value::Float(0.)), ("far", Value::Float(0.5)),
+            ("clearFlags", Value::Enum(0)), ("visibility", Value::Int(-1)),
+            ("projection", Value::Enum(2)), ("targetTexture", Value::Null),
+        ] {
+            let mut invalid = snapshot.clone();
+            invalid.scene.node_mut(id).unwrap().components[0].props.insert(key.into(), value);
+            assert!(GameSceneBinding::capture(&invalid, profile).is_err(), "{key}");
+        }
+        snapshot.scene.node_mut(id).unwrap().components[0].type_id = "game.Camera".into();
+        assert!(GameSceneBinding::capture(&snapshot, profile).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires actual trusted Engine checkout, locked ccbuild dependencies and Node"]
+    fn actual_managed_camera_stage_receipt() {
+        let snapshot = camera_snapshot();
+        let profile = ManagedGameProfile::SingleCamera;
+        let expected = GameSceneBinding::capture(&snapshot, profile).unwrap();
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        let artifacts = stage.prepare_with_profile(&snapshot, &BuildControl::default(), profile).unwrap();
+        assert_eq!(artifacts.asset("scene.json"), Some(expected.bytes.as_slice()));
+        assert_eq!(artifacts.identity().scene_sha256(), format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes)));
+        verify_profile(&artifacts, expected.design, profile).unwrap();
+        assert!(verify_profile(&artifacts, expected.design, ManagedGameProfile::ComponentFree).is_err());
+        assert!(artifacts.asset("game-receipt.json").is_none());
     }
 
     #[test]
     #[ignore = "requires actual trusted Engine checkout, locked ccbuild dependencies and Node"]
     fn actual_managed_game_stage_receipt() {
         let snapshot = snapshot();
-        let expected = GameSceneBinding::capture(&snapshot).unwrap();
+        let expected = GameSceneBinding::capture(&snapshot, ManagedGameProfile::ComponentFree).unwrap();
         let stage = TrustedGameStage::from_host_environment().unwrap();
         let artifacts = stage.prepare(&snapshot, &BuildControl::default()).unwrap();
         assert_eq!(artifacts.asset("scene.json"), Some(expected.bytes.as_slice()));
         assert_eq!(artifacts.identity().scene_sha256(), format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes)));
-        verify_profile(&artifacts, expected.design).unwrap();
+        verify_profile(&artifacts, expected.design, ManagedGameProfile::ComponentFree).unwrap();
         let config: StageConfig = serde_json::from_slice(artifacts.asset("config.json").unwrap()).unwrap();
         assert!(artifacts.asset(config.entry.strip_prefix('/').unwrap()).unwrap().len() > 1024);
         assert!(artifacts.asset("game-receipt.json").is_none());
