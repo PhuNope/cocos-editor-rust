@@ -57,9 +57,10 @@ impl Host {
     }
 
     fn stop_and_join(&mut self) -> Result<(), String> {
-        drop(self.child.stdin.take());
         fs::OpenOptions::new().write(true).create_new(true).open(&self.stop)
             .map_err(|_| "Cannot request qualification stop")?;
+        // A pre-readiness cancellation must publish Stop before stdin EOF.
+        drop(self.child.stdin.take());
         let status = wait_controlled(&mut self.child, None, SHUTDOWN, "Live qualification host")?;
         if let Some(reader) = self.reader.take() {
             reader.join().map_err(|_| "Qualification pipe reader panicked")?;
@@ -71,10 +72,10 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
-        // Close any unsent challenge and request best-effort host cleanup.
-        drop(self.child.stdin.take());
+        // Best-effort cleanup; publish Stop before closing unsent challenge.
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
             let _ = fs::OpenOptions::new().write(true).create_new(true).open(&self.stop);
+            drop(self.child.stdin.take());
             let _ = wait_controlled(&mut self.child, None, SHUTDOWN, "Live qualification cleanup");
         }
         // The trusted host does not pass its stdout pipe to Chromium.
@@ -91,19 +92,28 @@ impl Drop for Host {
 pub(super) enum CameraQualification {
     Fixture,
     Authored,
+    CancellableAuthored,
 }
 
 impl CameraQualification {
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::Authored => check_contract(engine, "managed-game-generic-camera-v1.md",
-                include_str!("../../docs/contracts/managed-game-generic-camera-v1.md")),
+            Self::Authored | Self::CancellableAuthored => {
+                check_contract(engine, "managed-game-generic-camera-v1.md",
+                    include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
+                if self == Self::CancellableAuthored {
+                    check_contract(engine, "managed-game-early-stop-v1.md",
+                        include_str!("../../docs/contracts/managed-game-early-stop-v1.md"))?;
+                }
+                Ok(())
+            },
         }
     }
 
     fn configure(self, command: &mut Command) {
-        if self == Self::Authored { command.arg("--generic-camera"); }
+        if self != Self::Fixture { command.arg("--generic-camera"); }
+        if self == Self::CancellableAuthored { command.arg("--cancellable"); }
     }
 }
 
@@ -168,7 +178,7 @@ impl QualificationHost {
     }
 
     fn await_ready(&mut self, id: GameSessionId, identity: &GameArtifactIdentity,
-        cancelled: impl Fn() -> bool) -> Result<Option<AdmittedGameReadiness>, String>
+        cancelled: impl Fn() -> bool, before_challenge: impl FnOnce()) -> Result<Option<AdmittedGameReadiness>, String>
     {
         let start = Instant::now();
         loop {
@@ -182,6 +192,7 @@ impl QualificationHost {
             Err(mpsc::TryRecvError::Empty) => {}
             _ => return Err("Unexpected pre-challenge private response".into()),
         }
+        before_challenge();
         if cancelled() { return Ok(None); }
         let issued = Instant::now();
         let mut admission = GameReadinessAdmission::new(id, identity.clone(), issued)
@@ -227,7 +238,7 @@ pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &Verifie
         .ok_or("Unexpected qualification cancellation")?;
     assert_eq!(owner.phase(), Some(GameRuntimePhase::Starting));
     assert!(owner.ready_artifact().is_none());
-    let evidence = host.await_ready(id, identity, || false)?.ok_or("Unexpected qualification cancellation")?;
+    let evidence = host.await_ready(id, identity, || false, || {})?.ok_or("Unexpected qualification cancellation")?;
     owner.runtime_ready(evidence.session(), evidence.artifact()).map_err(|_| "Cannot admit qualified session")?;
     assert_eq!(owner.phase(), Some(GameRuntimePhase::Running));
     assert_eq!(owner.ready_artifact(), Some(identity));
@@ -246,17 +257,16 @@ pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &Verifie
     Ok(())
 }
 
-/// Worker-owned qualification only. The actual owner session is used for
-/// readiness; no second lifecycle ledger. An early Stop may fail because
-/// the qualification host requires post-ready frames. Never claim success
-/// for a nonzero exit or missing join, or invent CooperativeConfirmed.
+/// Worker-owned qualification only. Early cancellation requires the exact
+/// opt-in contract. A nonzero exit or missing join is still a failure.
+/// The callback is a test-only rendezvous after real boot and before challenge.
 pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts,
-    context: &mut GameWorkerContext) -> Result<GameShutdownOutcome, GameFailure>
+    context: &mut GameWorkerContext, before_challenge: impl FnOnce(&GameWorkerContext)) -> Result<GameShutdownOutcome, GameFailure>
 {
     let Some(mut host) = QualificationHost::launch(node, engine, artifacts,
-        CameraQualification::Authored, || context.cancelled()).map_err(|_| GameFailure::Launch)?
+        CameraQualification::CancellableAuthored, || context.cancelled()).map_err(|_| GameFailure::Launch)?
     else { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); };
-    let evidence = host.await_ready(context.session(), artifacts.identity(), || context.cancelled())
+    let evidence = host.await_ready(context.session(), artifacts.identity(), || context.cancelled(), || before_challenge(context))
         .map_err(|_| GameFailure::Protocol)?;
     if let Some(evidence) = evidence {
         if context.runtime_ready(evidence)? {
@@ -295,5 +305,13 @@ mod tests {
         let mut authored = Command::new("node");
         CameraQualification::Authored.configure(&mut authored);
         assert_eq!(authored.get_args().collect::<Vec<_>>(), vec![std::ffi::OsStr::new("--generic-camera")]);
+        assert!(CameraQualification::CancellableAuthored.check_extension(engine).is_err());
+        fs::write(engine.join("docs/contracts/managed-game-early-stop-v1.md"),
+            include_str!("../../docs/contracts/managed-game-early-stop-v1.md")).unwrap();
+        assert!(CameraQualification::CancellableAuthored.check_extension(engine).is_ok());
+        let mut cancellable = Command::new("node");
+        CameraQualification::CancellableAuthored.configure(&mut cancellable);
+        assert_eq!(cancellable.get_args().collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable")]);
     }
 }

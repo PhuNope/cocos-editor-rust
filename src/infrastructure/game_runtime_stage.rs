@@ -240,7 +240,8 @@ impl TrustedGameStage {
     /// Build errors are not converted to cancellation success: the existing
     /// string error does not prove compiler cleanup succeeded.
     fn run_camera_qualification(self, snapshot: BuildSnapshot,
-        mut context: super::managed_game_worker::GameWorkerContext)
+        mut context: super::managed_game_worker::GameWorkerContext,
+        before_challenge: impl FnOnce(&super::managed_game_worker::GameWorkerContext))
         -> Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,
             crate::application::managed_game_lifecycle::GameFailure>
     {
@@ -249,7 +250,7 @@ impl TrustedGameStage {
         let artifacts = self.prepare_with_profile(&snapshot, context.build_control(), ManagedGameProfile::SingleCamera)
             .map_err(|_| GameFailure::Build)?;
         if !context.stage_verified(&artifacts)? { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
-        super::game_live_qualification::run_worker_host(&self.node, &self.engine, &artifacts, &mut context)
+        super::game_live_qualification::run_worker_host(&self.node, &self.engine, &artifacts, &mut context, before_challenge)
     }
 }
 
@@ -524,7 +525,7 @@ mod tests {
         let expected = GameSceneBinding::capture(&snapshot, ManagedGameProfile::SingleCamera).unwrap();
         let expected_scene = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes));
         let mut owner = ManagedGameWorkerOwner::default();
-        let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context)).unwrap();
+        let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {})).unwrap();
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
@@ -549,6 +550,56 @@ mod tests {
         let stopping = Instant::now();
         loop {
             assert!(stopping.elapsed() < Duration::from_secs(20), "Worker Stop/Join deadline");
+            if let Some(terminal) = owner.poll() {
+                assert_eq!(terminal, GameTerminal::Stopped(GameShutdownOutcome::ImmediateStopped));
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(owner.session().is_none());
+        assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Stopped(GameShutdownOutcome::ImmediateStopped))));
+    }
+
+    #[test]
+    #[ignore = "requires actual trusted Engine, ccbuild, Node and cancellable live Chromium host"]
+    fn actual_managed_camera_worker_cancel_before_ready() {
+        use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError, GameShutdownOutcome, GameTerminal};
+        use crate::infrastructure::managed_game_worker::{ManagedGameWorkerOwner, WorkerStartError};
+        use std::{sync::mpsc, thread, time::Instant};
+
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        let snapshot = generic_camera_snapshot();
+        let (booted, observed) = mpsc::sync_channel(1);
+        let mut owner = ManagedGameWorkerOwner::default();
+        let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |context| {
+            // Rendezvous after actual boot-qualified and before challenge.
+            booted.send(()).unwrap();
+            let wait = Instant::now();
+            while !context.cancelled() {
+                assert!(wait.elapsed() < Duration::from_secs(3), "Owner did not request early Stop");
+                thread::sleep(Duration::from_millis(10));
+            }
+        })).unwrap();
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(390), "Actual boot marker deadline");
+            assert!(owner.poll().is_none(), "Worker ended before cancellation rendezvous");
+            match observed.try_recv() {
+                Ok(()) => break,
+                Err(mpsc::TryRecvError::Empty) => thread::sleep(Duration::from_millis(10)),
+                Err(mpsc::TryRecvError::Disconnected) => panic!("Boot rendezvous disconnected"),
+            }
+        }
+        assert!(owner.poll().is_none());
+        assert_eq!(owner.phase(), Some(GameRuntimePhase::Starting));
+        assert!(owner.ready_artifact().is_none());
+        assert_eq!(owner.request_stop(id), Ok(true));
+        assert_eq!(owner.phase(), Some(GameRuntimePhase::Stopping));
+        assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Busy)));
+        let stopping = Instant::now();
+        loop {
+            assert!(stopping.elapsed() < Duration::from_secs(20), "Early Stop/Join deadline");
+            assert!(owner.ready_artifact().is_none());
             if let Some(terminal) = owner.poll() {
                 assert_eq!(terminal, GameTerminal::Stopped(GameShutdownOutcome::ImmediateStopped));
                 break;
