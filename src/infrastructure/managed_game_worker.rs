@@ -32,6 +32,7 @@ impl Cancellation {
 enum Event {
     Staged(GameArtifactIdentity),
     Ready(AdmittedGameReadiness),
+    Failed(GameFailure),
 }
 
 /// Passed by value to exactly one worker; no public sender or unbounded queue.
@@ -43,12 +44,23 @@ pub(crate) struct GameWorkerContext {
     events: SyncSender<Event>,
     staged: Option<GameArtifactIdentity>,
     ready: bool,
+    failed: bool,
 }
 
 impl GameWorkerContext {
     pub(crate) fn session(&self) -> GameSessionId { self.session }
     pub(crate) fn cancelled(&self) -> bool { self.cancel.requested() }
     pub(crate) fn build_control(&self) -> &BuildControl { &self.cancel.build }
+
+    /// Publish failure before potentially slow resource cleanup. Only the
+    /// first failure event is sent; owner revokes readiness on its next poll.
+    pub(crate) fn report_failure(&mut self, failure: GameFailure) -> Result<(), GameFailure> {
+        if self.failed { return Ok(()); }
+        self.failed = true;
+        self.events.try_send(Event::Failed(failure)).map_err(|_| GameFailure::Protocol)?;
+        self.cancel.request();
+        Ok(())
+    }
 
     /// False means cancellation won; adapter must clean up, not launch.
     pub(crate) fn stage_verified(&mut self, artifacts: &VerifiedGameArtifacts) -> Result<bool, GameFailure> {
@@ -102,9 +114,9 @@ impl ManagedGameWorkerOwner {
     {
         let session = self.lifecycle.begin().map_err(WorkerStartError::Session)?;
         let cancel = Arc::new(Cancellation { requested: AtomicBool::new(false), build: BuildControl::default() });
-        // Exactly two positive events per session, never a frame/log queue.
-        let (tx, events) = mpsc::sync_channel(2);
-        let context = GameWorkerContext { session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false };
+        // At most one stage, one readiness, and one failure event.
+        let (tx, events) = mpsc::sync_channel(3);
+        let context = GameWorkerContext { session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false, failed: false };
         let thread = match thread::Builder::new().name("managed-game-runtime".into()).spawn(move || {
             if context.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
             run(context)
@@ -128,11 +140,16 @@ impl ManagedGameWorkerOwner {
     fn drain(lifecycle: &mut ManagedGameLifecycle, session: GameSessionId,
         cancel: &Cancellation, events: &Receiver<Event>)
     {
-        // At most two events. Late positive events after Stop are discarded;
-        // only the worker's joined result can release the reservation.
+        // At most three events. Failure must be recorded even after Stop.
+        // Late positive events never revive a stopping session.
         while let Ok(event) = events.try_recv() {
-            if lifecycle.phase() == Some(GameRuntimePhase::Stopping) { continue; }
             let result = match event {
+                Event::Failed(failure) => {
+                    lifecycle.report_failure(session, failure).expect("owned session");
+                    cancel.request();
+                    continue;
+                }
+                _ if lifecycle.phase() == Some(GameRuntimePhase::Stopping) => continue,
                 Event::Staged(identity) => lifecycle.stage_verified(session, identity),
                 Event::Ready(evidence) => lifecycle.runtime_ready(evidence.session(), evidence.artifact()),
             };
@@ -293,6 +310,44 @@ mod tests {
         observed.recv_timeout(WAIT).unwrap();
         drop(owner);
         assert_eq!(joined.try_recv(), Ok(()));
+    }
+
+    #[test]
+    fn failure_during_running_revokes_readiness_before_cleanup_join() {
+        for stop_first in [false, true] {
+            let mut owner = ManagedGameWorkerOwner::default();
+            let (fail, failing) = mpsc::sync_channel(1);
+            let (reported, observed) = mpsc::sync_channel(1);
+            let (release, cleanup) = mpsc::sync_channel(1);
+            let id = owner.start(move |mut context| {
+                let assets = artifacts(context.build_control());
+                assert!(context.stage_verified(&assets)?);
+                let proof = evidence(&context, assets.identity().clone());
+                assert!(context.runtime_ready(proof)?);
+                failing.recv_timeout(WAIT).unwrap();
+                context.report_failure(GameFailure::UnexpectedExit)?;
+                context.report_failure(GameFailure::Protocol)?;
+                reported.send(()).unwrap();
+                cleanup.recv_timeout(WAIT).unwrap();
+                // Even if cleanup succeeds, prior failure cannot become Stop.
+                Ok(GameShutdownOutcome::ImmediateStopped)
+            }).unwrap();
+            until(|| { owner.poll(); owner.phase() == Some(GameRuntimePhase::Running) });
+            if stop_first { owner.request_stop(id).unwrap(); }
+            fail.send(()).unwrap();
+            observed.recv_timeout(WAIT).unwrap();
+            assert!(owner.poll().is_none());
+            assert_eq!(owner.phase(), Some(GameRuntimePhase::Stopping));
+            assert!(owner.ready_artifact().is_none());
+            assert!(owner.last_terminal().is_none());
+            assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Busy)));
+            release.send(()).unwrap();
+            until(|| owner.poll().is_some());
+            assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(GameFailure::UnexpectedExit))));
+            let next = owner.start(|_| Err(GameFailure::Build)).unwrap();
+            assert_ne!(id, next);
+            until(|| owner.poll().is_some());
+        }
     }
 
     #[test]

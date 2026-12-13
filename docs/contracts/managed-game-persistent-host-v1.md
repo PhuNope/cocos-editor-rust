@@ -30,3 +30,10 @@ This is bounded pause-and-close evidence, not a full resource-destruction
 ACK, arbitrary gameplay shutdown hook, hostile-local attestation or
 process-tree guarantee. Rust lease writer, evidence admission, owner
 orchestration and UI routing are not implemented by this extension.
+
+Lease expiration exit code 23 is reserved for a monotonic lease expiry
+followed by completed host cleanup. No shutdown-confirmed.json is created.
+Cleanup failure and other host errors use nonzero failure status other than
+23. A trusted owner may classify 23 as OwnerLeaseExpired only after direct
+host exit and private reader Join, never as a successful Stop. This is not
+proof of descendant containment or full engine resource destruction.

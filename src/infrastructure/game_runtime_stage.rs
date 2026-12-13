@@ -242,7 +242,8 @@ impl TrustedGameStage {
     fn run_camera_qualification(self, snapshot: BuildSnapshot,
         mut context: super::managed_game_worker::GameWorkerContext,
         before_challenge: impl FnOnce(&super::managed_game_worker::GameWorkerContext),
-        mode: super::game_live_qualification::CameraQualification)
+        mode: super::game_live_qualification::CameraQualification,
+        lease_policy: super::game_live_qualification::LeasePolicy)
         -> Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,
             crate::application::managed_game_lifecycle::GameFailure>
     {
@@ -251,7 +252,7 @@ impl TrustedGameStage {
         let artifacts = self.prepare_with_profile(&snapshot, context.build_control(), ManagedGameProfile::SingleCamera)
             .map_err(|_| GameFailure::Build)?;
         if !context.stage_verified(&artifacts)? { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
-        super::game_live_qualification::run_worker_host(&self.node, &self.engine, &artifacts, &mut context, before_challenge, mode)
+        super::game_live_qualification::run_worker_host(&self.node, &self.engine, &artifacts, &mut context, before_challenge, mode, lease_policy)
     }
 }
 
@@ -527,7 +528,8 @@ mod tests {
         let expected_scene = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes));
         let mut owner = ManagedGameWorkerOwner::default();
         let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
-            crate::infrastructure::game_live_qualification::CameraQualification::CancellableAuthored)).unwrap();
+            crate::infrastructure::game_live_qualification::CameraQualification::CancellableAuthored,
+            crate::infrastructure::game_live_qualification::LeasePolicy::Maintain)).unwrap();
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
@@ -575,7 +577,8 @@ mod tests {
         let expected_scene = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes));
         let mut owner = ManagedGameWorkerOwner::default();
         let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
-            crate::infrastructure::game_live_qualification::CameraQualification::PersistentAuthored)).unwrap();
+            crate::infrastructure::game_live_qualification::CameraQualification::PersistentAuthored,
+            crate::infrastructure::game_live_qualification::LeasePolicy::Maintain)).unwrap();
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
@@ -610,6 +613,48 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires actual trusted Engine, ccbuild, Node and persistent live Chromium host"]
+    fn actual_managed_camera_persistent_worker_lease_loss() {
+        use crate::application::managed_game_lifecycle::{GameFailure, GameRuntimePhase, GameTerminal};
+        use crate::infrastructure::{game_live_qualification::{CameraQualification, LeasePolicy},
+            managed_game_worker::ManagedGameWorkerOwner};
+        use std::{thread, time::Instant};
+
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        let snapshot = generic_camera_snapshot();
+        let mut owner = ManagedGameWorkerOwner::default();
+        let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
+            CameraQualification::PersistentAuthored, LeasePolicy::AbandonAfterFirstPulse)).unwrap();
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
+            if let Some(terminal) = owner.poll() { panic!("Worker ended before readiness: {terminal:?}"); }
+            if owner.phase() == Some(GameRuntimePhase::Running) { break; }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(owner.ready_artifact().is_some());
+        let ready = Instant::now();
+        loop {
+            assert!(ready.elapsed() < Duration::from_secs(25), "Lease loss deadline");
+            if let Some(terminal) = owner.poll() {
+                assert_eq!(terminal, GameTerminal::Failed(GameFailure::OwnerLeaseExpired));
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(owner.ready_artifact().is_none());
+        assert!(owner.session().is_none());
+        assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(GameFailure::OwnerLeaseExpired))));
+        let next = owner.start(|_| Err(GameFailure::Build)).unwrap();
+        assert_ne!(id, next);
+        let deadline = Instant::now();
+        while owner.poll().is_none() {
+            assert!(deadline.elapsed() < Duration::from_secs(3));
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
     #[ignore = "requires actual trusted Engine, ccbuild, Node and cancellable live Chromium host"]
     fn actual_managed_camera_worker_cancel_before_ready() {
         use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError, GameShutdownOutcome, GameTerminal};
@@ -628,7 +673,8 @@ mod tests {
                 assert!(wait.elapsed() < Duration::from_secs(3), "Owner did not request early Stop");
                 thread::sleep(Duration::from_millis(10));
             }
-        }, crate::infrastructure::game_live_qualification::CameraQualification::CancellableAuthored)).unwrap();
+        }, crate::infrastructure::game_live_qualification::CameraQualification::CancellableAuthored,
+            crate::infrastructure::game_live_qualification::LeasePolicy::Maintain)).unwrap();
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Actual boot marker deadline");

@@ -267,9 +267,12 @@ pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &Verifie
 /// Worker-owned qualification only. Early cancellation requires the exact
 /// opt-in contract. A nonzero exit or missing join is still a failure.
 /// The callback is a test-only rendezvous after real boot and before challenge.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LeasePolicy { Maintain, AbandonAfterFirstPulse }
+
 pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts,
     context: &mut GameWorkerContext, before_challenge: impl FnOnce(&GameWorkerContext),
-    mode: CameraQualification) -> Result<GameShutdownOutcome, GameFailure>
+    mode: CameraQualification, lease_policy: LeasePolicy) -> Result<GameShutdownOutcome, GameFailure>
 {
     if !matches!(mode, CameraQualification::CancellableAuthored | CameraQualification::PersistentAuthored) {
         return Err(GameFailure::Protocol);
@@ -277,34 +280,57 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
     let Some(mut host) = QualificationHost::launch(node, engine, artifacts,
         mode, || context.cancelled()).map_err(|_| GameFailure::Launch)?
     else { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); };
-    let evidence = host.await_ready(context.session(), artifacts.identity(), || context.cancelled(), || before_challenge(context))
-        .map_err(|_| GameFailure::Protocol)?;
-    let mut shutdown = None;
-    if let Some(evidence) = evidence {
-        let mut lease = if mode == CameraQualification::PersistentAuthored {
-            Some(LeaseWriter::new(&host.control))
-        } else { None };
-        let binding = lease.as_ref().map(|_| ShutdownBinding::from_admitted(&evidence));
-        if let Some(lease) = &mut lease {
-            lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
-        }
-        if context.runtime_ready(evidence)? {
-            shutdown = binding;
-            while !context.cancelled() {
-                host.host.live().map_err(|_| GameFailure::UnexpectedExit)?;
-                if let Some(lease) = &mut lease {
-                    lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
+    // Keep ownership outside the operation so failures can be published
+    // before Drop starts best-effort cleanup.
+    let result = (|| {
+        let evidence = host.await_ready(context.session(), artifacts.identity(), || context.cancelled(), || before_challenge(context))
+            .map_err(|_| GameFailure::Protocol)?;
+        let mut shutdown = None;
+        if let Some(evidence) = evidence {
+            let mut lease = if mode == CameraQualification::PersistentAuthored {
+                Some(LeaseWriter::new(&host.control))
+            } else { None };
+            let binding = lease.as_ref().map(|_| ShutdownBinding::from_admitted(&evidence));
+            if let Some(lease) = &mut lease {
+                lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
+            }
+            if context.runtime_ready(evidence)? {
+                shutdown = binding;
+                while !context.cancelled() {
+                    match host.host.child.try_wait() {
+                        Ok(None) => {}
+                        Ok(Some(status)) if mode == CameraQualification::PersistentAuthored && status.code() == Some(23) => {
+                            if let Some(reader) = host.host.reader.take() {
+                                reader.join().map_err(|_| GameFailure::Cleanup)?;
+                            }
+                            match fs::symlink_metadata(host.control.join("shutdown-confirmed.json")) {
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                                _ => return Err(GameFailure::Protocol),
+                            }
+                            return Err(GameFailure::OwnerLeaseExpired);
+                        }
+                        _ => return Err(GameFailure::UnexpectedExit),
+                    }
+                    if lease_policy == LeasePolicy::Maintain {
+                        if let Some(lease) = &mut lease {
+                            lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
+                        }
+                    }
+                    thread::sleep(TICK);
                 }
-                thread::sleep(TICK);
             }
         }
+        host.stop_and_join().map_err(|_| GameFailure::Cleanup)?;
+        if let Some(binding) = shutdown {
+            binding.confirm(&host.control).map_err(|_| GameFailure::Cleanup)?;
+            return Ok(GameShutdownOutcome::PauseAndCloseConfirmed);
+        }
+        Ok(GameShutdownOutcome::ImmediateStopped)
+    })();
+    if let Err(failure) = result {
+        context.report_failure(failure)?;
     }
-    host.stop_and_join().map_err(|_| GameFailure::Cleanup)?;
-    if let Some(binding) = shutdown {
-        binding.confirm(&host.control).map_err(|_| GameFailure::Cleanup)?;
-        return Ok(GameShutdownOutcome::PauseAndCloseConfirmed);
-    }
-    Ok(GameShutdownOutcome::ImmediateStopped)
+    result
 }
 
 #[cfg(test)]
