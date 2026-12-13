@@ -48,3 +48,5 @@ pub mod physics_debug_preview_build;
 mod physics_debug_playback_mailbox;
 
 pub mod game_runtime_artifacts;
+
+pub mod game_runtime_stage;

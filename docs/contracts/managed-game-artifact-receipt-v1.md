@@ -35,3 +35,6 @@ Future real producer must compile scripts/Engine/assets/config, independently
 export the scene, qualify actual game init/activation/render readiness and
 bind verified identity to the managed lifecycle. Legacy Web Build and physics
 diagnostic outputs are not game-ready artifacts.
+
+## Trusted Engine stage adapter (PH2e.3b.2)
+The bounded initial profile uses independent native export from BuildSnapshot and a controlled explicit Node/Engine child with an exact mirrored [stage contract](managed-game-stage-v1.md). Compare config version/profile/design and existing compiled module entry against detached receipted bytes. No readiness claim, project build publication or support for scripts/assets/physics yet.
