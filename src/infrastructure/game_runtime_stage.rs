@@ -400,8 +400,9 @@ mod tests {
             ("clearFlags", Value::Enum(0)), ("visibility", Value::Int(-1)),
             ("projection", Value::Enum(2)), ("targetTexture", Value::Null),
         ] {
-            let mut invalid = snapshot.clone();
-            invalid.scene.node_mut(id).unwrap().components[0].props.insert(key.into(), value);
+            let mut invalid = camera_snapshot();
+            let owner = invalid.scene.nodes().find(|n| n.name == "RenderCamera").unwrap().id;
+            invalid.scene.node_mut(owner).unwrap().components[0].props.insert(key.into(), value);
             assert!(GameSceneBinding::capture(&invalid, profile).is_err(), "{key}");
         }
         snapshot.scene.node_mut(id).unwrap().components[0].type_id = "game.Camera".into();
