@@ -21,8 +21,10 @@ struct Cancellation {
 
 impl Cancellation {
     fn request(&self) {
-        self.requested.store(true, Ordering::Release);
+        // Publish runtime cancellation only after the build control has
+        // observed the request. Publishing is not used by game staging.
         self.build.cancel();
+        self.requested.store(true, Ordering::Release);
     }
     fn requested(&self) -> bool { self.requested.load(Ordering::Acquire) }
 }
@@ -123,20 +125,21 @@ impl ManagedGameWorkerOwner {
         Ok(first)
     }
 
-    fn drain(&mut self) {
-        let Some(worker) = &self.worker else { return; };
+    fn drain(lifecycle: &mut ManagedGameLifecycle, session: GameSessionId,
+        cancel: &Cancellation, events: &Receiver<Event>)
+    {
         // At most two events. Late positive events after Stop are discarded;
         // only the worker's joined result can release the reservation.
-        while let Ok(event) = worker.events.try_recv() {
-            if self.lifecycle.phase() == Some(GameRuntimePhase::Stopping) { continue; }
+        while let Ok(event) = events.try_recv() {
+            if lifecycle.phase() == Some(GameRuntimePhase::Stopping) { continue; }
             let result = match event {
-                Event::Staged(identity) => self.lifecycle.stage_verified(worker.session, identity),
-                Event::Ready(evidence) => self.lifecycle.runtime_ready(evidence.session(), evidence.artifact()),
+                Event::Staged(identity) => lifecycle.stage_verified(session, identity),
+                Event::Ready(evidence) => lifecycle.runtime_ready(evidence.session(), evidence.artifact()),
             };
             if let Err(error) = result {
                 let failure = if error == GameSessionError::ArtifactMismatch { GameFailure::ArtifactMismatch } else { GameFailure::Protocol };
-                self.lifecycle.report_failure(worker.session, failure).expect("owned session");
-                worker.cancel.request();
+                lifecycle.report_failure(session, failure).expect("owned session");
+                cancel.request();
             }
         }
     }
@@ -148,23 +151,14 @@ impl ManagedGameWorkerOwner {
         // If the worker is already finished, do not expose a transient Running
         // snapshot from queued readiness to callers before resolving terminal.
         if !self.worker.as_ref()?.thread.is_finished() {
-            self.drain();
-            if !self.worker.as_ref()?.thread.is_finished() { return None; }
+            let worker = self.worker.as_ref()?;
+            Self::drain(&mut self.lifecycle, worker.session, &worker.cancel, &worker.events);
+            if !worker.thread.is_finished() { return None; }
         }
         let worker = self.worker.take().expect("owned worker");
         let result = worker.thread.join().unwrap_or(Err(GameFailure::WorkerPanicked));
-        // The worker cannot publish again. Process only residual evidence
-        // when not already Stopping; never publish it outside this poll.
-        while let Ok(event) = worker.events.try_recv() {
-            if self.lifecycle.phase() == Some(GameRuntimePhase::Stopping) { continue; }
-            let result = match event {
-                Event::Staged(identity) => self.lifecycle.stage_verified(worker.session, identity),
-                Event::Ready(evidence) => self.lifecycle.runtime_ready(evidence.session(), evidence.artifact()),
-            };
-            if result.is_err() {
-                self.lifecycle.report_failure(worker.session, GameFailure::Protocol).expect("owned session");
-            }
-        }
+        // The worker cannot publish again. Reuse the same admission policy.
+        Self::drain(&mut self.lifecycle, worker.session, &worker.cancel, &worker.events);
         // A pre-launch cancellation requires an owner Stop intent. The
         // trusted adapter owns the truth of its cleanup outcome.
         let result = if self.lifecycle.phase() != Some(GameRuntimePhase::Stopping)
@@ -282,6 +276,23 @@ mod tests {
             until(|| owner.poll().is_some());
             assert_eq!(owner.last_terminal(), Some((next, GameTerminal::Failed(GameFailure::Build))));
         }
+    }
+
+    #[test]
+    fn dropping_owner_requests_cancellation_and_joins() {
+        let mut owner = ManagedGameWorkerOwner::default();
+        let (entered, observed) = mpsc::sync_channel(1);
+        let (finished, joined) = mpsc::sync_channel(1);
+        owner.start(move |context| {
+            entered.send(()).unwrap();
+            until(|| context.cancelled());
+            assert!(context.build_control().is_cancelled());
+            finished.send(()).unwrap();
+            Ok(GameShutdownOutcome::CancelledBeforeLaunch)
+        }).unwrap();
+        observed.recv_timeout(WAIT).unwrap();
+        drop(owner);
+        assert_eq!(joined.try_recv(), Ok(()));
     }
 
     #[test]
