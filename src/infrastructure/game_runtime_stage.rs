@@ -425,6 +425,64 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires actual trusted Engine, ccbuild, Node and Chromium boot oracle"]
+    fn actual_managed_camera_artifact_boot() {
+        // Independently authored fixture, with the same observable values as
+        // the Engine's native fixture. No native JSON copied or modified.
+        let mut snapshot = camera_snapshot();
+        snapshot.scene.name = "ManagedBoot".into();
+        let player = snapshot.scene.nodes().find(|n| n.name == "Player").unwrap().id;
+        let node = snapshot.scene.node_mut(player).unwrap();
+        node.name = "BootProbe".into();
+        node.position = Vec3::new(42., 7., 0.);
+        let profile = ManagedGameProfile::SingleCamera;
+        let control = BuildControl::default();
+        let expected = GameSceneBinding::capture(&snapshot, profile).unwrap();
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        let artifacts = stage.prepare_with_profile(&snapshot, &control, profile).unwrap();
+        assert_eq!(artifacts.asset("scene.json"), Some(expected.bytes.as_slice()));
+        verify_profile(&artifacts, expected.design, profile).unwrap();
+
+        // Test-only bridge: copy detached verified bytes into a new private
+        // tree. The original producer stage has already been destroyed.
+        let run = RunDirectory::create().unwrap();
+        let root = run.0.canonicalize().unwrap();
+        let assets = root.join("assets");
+        fs::create_dir(&assets).unwrap();
+        for path in artifacts.files() {
+            let dest = assets.join(path);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, artifacts.asset(path).unwrap()).unwrap();
+        }
+        assert!(!assets.join("game-receipt.json").exists());
+        let script = stage.engine.join("scripts/managed-game/boot-authored.actual.test.mjs");
+        assert!(script.is_file(), "Missing actual authored game boot oracle");
+        let stdout = root.join("boot.stdout");
+        let stderr = root.join("boot.stderr");
+        let mut child = Command::new(&stage.node)
+            .arg("--test").arg(&script)
+            .current_dir(&stage.engine).stdin(Stdio::null())
+            .stdout(File::create(&stdout).unwrap())
+            .stderr(File::create(&stderr).unwrap())
+            .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
+            .env("COCOS_AUTHORED_CAMERA_ASSETS", &assets)
+            .env("COCOS_AUTHORED_CAMERA_SCENE_SHA256", artifacts.identity().scene_sha256())
+            .spawn().unwrap();
+        let status = wait_controlled_checked(&mut child, None, Duration::from_secs(90),
+            "Actual authored Camera boot", || {
+                for path in [&stdout, &stderr] {
+                    if fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_LOG {
+                        return Err("Authored Camera boot diagnostic budget exceeded".into());
+                    }
+                }
+                Ok(())
+            });
+        assert!(status.is_ok_and(|status| status.success()),
+            "Authored Camera boot failed: {}; {}", diagnostics(&stdout), diagnostics(&stderr));
+        // Test success is not a production ready event or a session binding.
+    }
+
+    #[test]
     #[ignore = "requires actual trusted Engine checkout, locked ccbuild dependencies and Node"]
     fn actual_managed_game_stage_receipt() {
         let snapshot = snapshot();
