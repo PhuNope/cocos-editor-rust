@@ -2,7 +2,7 @@
 //! No production worker, cooperative shutdown outcome, UI or Play routing.
 use std::{
     fs, io::{Read, Write}, path::{Path, PathBuf},
-    process::{Child, Command, Stdio}, sync::mpsc,
+    process::{Child, Command, ExitStatus, Stdio}, sync::mpsc,
     thread::{self, JoinHandle}, time::{Duration, Instant},
 };
 use crate::application::managed_game_lifecycle::{
@@ -57,17 +57,50 @@ impl Host {
         }
     }
 
-    fn stop_and_join(&mut self) -> Result<(), String> {
-        fs::OpenOptions::new().write(true).create_new(true).open(&self.stop)
-            .map_err(|_| "Cannot request qualification stop")?;
-        // A pre-readiness cancellation must publish Stop before stdin EOF.
-        drop(self.child.stdin.take());
-        let status = wait_controlled(&mut self.child, None, SHUTDOWN, "Live qualification host")?;
+    fn join_reader(&mut self) -> Result<(), String> {
         if let Some(reader) = self.reader.take() {
             reader.join().map_err(|_| "Qualification pipe reader panicked")?;
         }
-        if !status.success() { return Err("Qualification host failed to finish".into()); }
         Ok(())
+    }
+
+    /// Explicit cleanup boundary, including an already-exited child.
+    /// A timeout or failed wait is uncertainty even if fallback reaps it.
+    fn finish(&mut self) -> Result<ExitStatus, String> {
+        let status = match self.child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => Ok(status),
+            None => {
+                if !marker(&self.stop)? {
+                    fs::OpenOptions::new().write(true).create_new(true).open(&self.stop)
+                        .map_err(|_| "Cannot request qualification stop")?;
+                }
+                // Publish Stop before closing an unsent challenge.
+                drop(self.child.stdin.take());
+                wait_controlled(&mut self.child, None, SHUTDOWN, "Live qualification host")
+            }
+        };
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            drop(self.child.stdin.take());
+            self.join_reader()?;
+        } else {
+            return Err("Qualification child not confirmed reaped".into());
+        }
+        status
+    }
+
+    fn stop_and_join(&mut self) -> Result<(), String> {
+        if !self.finish()?.success() { return Err("Qualification host failed to finish".into()); }
+        Ok(())
+    }
+
+    /// Exit 23 is accepted only for a previously validated lease-loss result.
+    /// Any other nonzero/signal/wait/reader error has no cleanup proof.
+    fn failure_after_cleanup(&mut self, failure: GameFailure) -> GameFailure {
+        match self.finish() {
+            Ok(status) if status.success() => failure,
+            Ok(status) if status.code() == Some(23) && failure == GameFailure::OwnerLeaseExpired => failure,
+            _ => GameFailure::Cleanup,
+        }
     }
 }
 
@@ -124,6 +157,26 @@ impl CameraQualification {
     }
 }
 
+/// Distinguish pre-spawn errors from failures after ownership was acquired.
+struct LaunchError {
+    message: String,
+    failure: GameFailure,
+}
+
+impl From<String> for LaunchError {
+    fn from(message: String) -> Self { Self { message, failure: GameFailure::Launch } }
+}
+
+impl From<&str> for LaunchError {
+    fn from(message: &str) -> Self { message.to_owned().into() }
+}
+
+impl LaunchError {
+    fn after_spawn(host: &mut Host, message: &str) -> Self {
+        Self { message: message.into(), failure: host.failure_after_cleanup(GameFailure::Launch) }
+    }
+}
+
 // Host is dropped before the private staging directory. The response
 // reader remains capped and never exposes raw challenge bytes to the owner.
 struct QualificationHost {
@@ -135,7 +188,7 @@ struct QualificationHost {
 
 impl QualificationHost {
     fn launch(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts,
-        mode: CameraQualification, cancelled: impl Fn() -> bool) -> Result<Option<Self>, String>
+        mode: CameraQualification, cancelled: impl Fn() -> bool) -> Result<Option<Self>, LaunchError>
     {
         if !node.is_absolute() || !node.is_file() || !engine.is_absolute() || !engine.is_dir() {
             return Err("Absolute trusted Node and Engine required".into());
@@ -173,13 +226,19 @@ impl QualificationHost {
             .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
             .spawn().map_err(|_| "Cannot start trusted qualification host")?;
         let mut host = Host { child, stop: control.join("stop"), reader: None };
-        let stdout = host.child.stdout.take().ok_or("Missing private stdout")?;
+        let stdout = match host.child.stdout.take() {
+            Some(stdout) => stdout,
+            None => return Err(LaunchError::after_spawn(&mut host, "Missing private stdout")),
+        };
         let (tx, rx) = mpsc::sync_channel(1);
-        host.reader = Some(thread::Builder::new().name("game-qualification-pipe".into()).spawn(move || {
+        host.reader = Some(match thread::Builder::new().name("game-qualification-pipe".into()).spawn(move || {
             let mut bytes = Vec::with_capacity(FRAME_BYTES + 1);
             let result = stdout.take((FRAME_BYTES + 1) as u64).read_to_end(&mut bytes).map(|_| bytes);
             let _ = tx.send(result);
-        }).map_err(|_| "Cannot start private response reader")?);
+        }) {
+            Ok(reader) => reader,
+            Err(_) => return Err(LaunchError::after_spawn(&mut host, "Cannot start private response reader")),
+        });
 
         Ok(Some(Self { host, control, response: rx, _run: run }))
     }
@@ -241,7 +300,8 @@ pub(super) fn qualify_owned_host(node: &Path, engine: &Path, artifacts: &Verifie
     let id = owner.begin().map_err(|_| "Cannot reserve qualification session")?;
     let identity = artifacts.identity();
     owner.stage_verified(id, identity.clone()).map_err(|_| "Cannot bind verified stage")?;
-    let mut host = QualificationHost::launch(node, engine, artifacts, mode, || false)?
+    let mut host = QualificationHost::launch(node, engine, artifacts, mode, || false)
+        .map_err(|error| error.message)?
         .ok_or("Unexpected qualification cancellation")?;
     assert_eq!(owner.phase(), Some(GameRuntimePhase::Starting));
     assert!(owner.ready_artifact().is_none());
@@ -278,7 +338,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
         return Err(GameFailure::Protocol);
     }
     let Some(mut host) = QualificationHost::launch(node, engine, artifacts,
-        mode, || context.cancelled()).map_err(|_| GameFailure::Launch)?
+        mode, || context.cancelled()).map_err(|error| error.failure)?
     else { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); };
     // Keep ownership outside the operation so failures can be published
     // before Drop starts best-effort cleanup.
@@ -300,9 +360,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                     match host.host.child.try_wait() {
                         Ok(None) => {}
                         Ok(Some(status)) if mode == CameraQualification::PersistentAuthored && status.code() == Some(23) => {
-                            if let Some(reader) = host.host.reader.take() {
-                                reader.join().map_err(|_| GameFailure::Cleanup)?;
-                            }
+                            host.host.join_reader().map_err(|_| GameFailure::Cleanup)?;
                             match fs::symlink_metadata(host.control.join("shutdown-confirmed.json")) {
                                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                                 _ => return Err(GameFailure::Protocol),
@@ -327,15 +385,63 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
         }
         Ok(GameShutdownOutcome::ImmediateStopped)
     })();
-    if let Err(failure) = result {
-        context.report_failure(failure)?;
+    match result {
+        Ok(outcome) => Ok(outcome),
+        Err(failure) => {
+            // Notify before cleanup, but always execute cleanup even if
+            // event delivery fails. Drop is only a final safety net.
+            let notification = context.report_failure(failure);
+            let final_failure = host.host.failure_after_cleanup(failure);
+            if final_failure == GameFailure::Cleanup { return Err(final_failure); }
+            notification?;
+            Err(final_failure)
+        }
     }
-    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Real direct subprocess exit/reap and reader Join; no Engine or browser
+    // dependency. The current test executable provides deterministic exits.
+    fn exited_test_host(run: &RunDirectory, success: bool, reader_panics: bool) -> Host {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg(if success { "--list" } else { "--not-a-valid-test-option" })
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn().unwrap();
+        assert_eq!(child.wait().unwrap().success(), success);
+        let reader = thread::spawn(move || { assert!(!reader_panics, "synthetic reader panic"); });
+        Host { child, stop: run.0.join("stop"), reader: Some(reader) }
+    }
+
+    #[test]
+    fn explicit_failure_cleanup_requires_trusted_exit_and_reader_join() {
+        for (success, reader_panics, expected) in [
+            (true, false, GameFailure::Protocol),
+            (false, false, GameFailure::Cleanup),
+            (true, true, GameFailure::Cleanup),
+        ] {
+            let run = RunDirectory::create().unwrap();
+            let mut host = exited_test_host(&run, success, reader_panics);
+            assert_eq!(host.failure_after_cleanup(GameFailure::Protocol), expected);
+            assert!(host.reader.is_none());
+            assert!(host.child.try_wait().unwrap().is_some());
+            assert!(!host.stop.exists(), "already-exited child needs no stop marker");
+        }
+    }
+
+    #[test]
+    fn post_spawn_launch_error_cannot_hide_cleanup_uncertainty() {
+        for success in [false, true] {
+            let run = RunDirectory::create().unwrap();
+            let mut host = exited_test_host(&run, success, false);
+            let error = LaunchError::after_spawn(&mut host, "reader setup failed");
+            assert_eq!(error.failure, if success { GameFailure::Launch } else { GameFailure::Cleanup });
+            assert_eq!(error.message, "reader setup failed");
+            assert!(host.reader.is_none());
+        }
+    }
 
     #[test]
     fn generic_camera_is_explicit_and_requires_exact_extension_contract() {
