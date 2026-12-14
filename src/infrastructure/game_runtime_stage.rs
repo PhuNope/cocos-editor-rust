@@ -766,7 +766,14 @@ mod tests {
         panic!("Owner death injection returned unexpectedly: {result:?}");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires actual trusted Engine, Node, Chromium and Windows Job Object"]
+    fn actual_managed_camera_worker_windows_job_host_death() {
+        verify_actual_runtime_failure(crate::infrastructure::game_live_qualification::CameraQualification::WindowsJobHostDeath);
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
     fn verify_actual_runtime_failure(mode: crate::infrastructure::game_live_qualification::CameraQualification) {
         use crate::application::managed_game_lifecycle::{
             GameCleanupQuarantine, GameFailure, GameRuntimePhase, GameSessionError, GameTerminal,
@@ -783,7 +790,7 @@ mod tests {
         let worker_request = Arc::clone(&request);
         let mut owner = ManagedGameWorkerOwner::default();
         let recoverable = mode != CameraQualification::CrashProbeAuthored;
-        let policy = if mode == CameraQualification::OuterScopeHostDeath {
+        let policy = if matches!(mode, CameraQualification::OuterScopeHostDeath | CameraQualification::WindowsJobHostDeath) {
             LeasePolicy::HostDeathOnRequest(worker_request)
         } else { LeasePolicy::CrashOnRequest(worker_request) };
         let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
@@ -803,7 +810,7 @@ mod tests {
         request.store(true, Ordering::Release);
         let started = Instant::now();
         loop {
-            assert!(started.elapsed() < Duration::from_secs(35), "Browser crash/Join deadline");
+            assert!(started.elapsed() < Duration::from_secs(35), "Runtime failure/Join deadline");
             if let Some(terminal) = owner.poll() {
                 assert_eq!(terminal, GameTerminal::Failed(expected_failure));
                 break;
@@ -816,8 +823,8 @@ mod tests {
         }
         assert!(owner.ready_artifact().is_none());
         assert!(owner.session().is_none());
-        // UnexpectedExit is admitted only for exact crash-observed, exit 1
-        // and absence of Stop/ACK. An unrelated failure must fail this gate.
+        // Recoverable UnexpectedExit requires the selected injected failure
+        // and explicit containment cleanup, never a successful Stop/ACK.
         assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(expected_failure))));
         assert_eq!(owner.request_stop(id), Err(GameSessionError::StaleSession));
         if recoverable {

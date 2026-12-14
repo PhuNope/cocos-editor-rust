@@ -181,7 +181,9 @@ impl HostProcess {
                 child.kill().map_err(|error| error.to_string())?;
                 Ok(())
             }
-            _ => Err("Host death probe requires owned Linux scope".into()),
+            #[cfg(windows)]
+            Self::WindowsJob { job, .. } => job.inject_host_death(),
+            _ => Err("Host death probe requires owned containment".into()),
         }
     }
 }
@@ -306,18 +308,20 @@ pub(super) enum CameraQualification {
     ScopedCrashProbeAuthored,
     OuterScopeHostDeath,
     WindowsJobPersistent,
+    WindowsJobHostDeath,
 }
 
 impl CameraQualification {
     fn persistent(self) -> bool { self == Self::PersistentAuthored || self.crash_probe() || self.outer_scope() || self.windows_job() }
     fn outer_scope(self) -> bool { self == Self::OuterScopeHostDeath }
-    fn windows_job(self) -> bool { self == Self::WindowsJobPersistent }
+    fn windows_job(self) -> bool { matches!(self, Self::WindowsJobPersistent | Self::WindowsJobHostDeath) }
+    fn host_death_probe(self) -> bool { self.outer_scope() || self == Self::WindowsJobHostDeath }
     fn crash_probe(self) -> bool { matches!(self, Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored) }
 
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopeHostDeath | Self::WindowsJobPersistent => {
+            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopeHostDeath | Self::WindowsJobPersistent | Self::WindowsJobHostDeath => {
                 check_contract(engine, "managed-game-generic-camera-v1.md",
                     include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
                 if self == Self::CancellableAuthored || self.persistent() {
@@ -350,6 +354,10 @@ impl CameraQualification {
                         include_str!("../../docs/contracts/managed-game-windows-job-pipes-v1.md"))?;
                     check_contract(engine, "managed-game-windows-job-readiness-v1.md",
                         include_str!("../../docs/contracts/managed-game-windows-job-readiness-v1.md"))?;
+                    if self.host_death_probe() {
+                        check_contract(engine, "managed-game-windows-job-host-death-v1.md",
+                            include_str!("../../docs/contracts/managed-game-windows-job-host-death-v1.md"))?;
+                    }
                 }
                 Ok(())
             },
@@ -631,15 +639,19 @@ fn observed_crash(control: &Path, status: ExitStatus, requested: bool) -> bool {
 
 fn observed_host_death(control: &Path, status: ExitStatus, requested: bool) -> bool {
     #[cfg(target_os = "linux")]
-    {
+    let exact_exit = {
         use std::os::unix::process::ExitStatusExt;
-        requested && status.signal() == Some(9) && status.code().is_none()
-            && ["stop", "crash-observed", "shutdown-confirmed.json", "scope-cleanup-confirmed.json"]
-                .iter().all(|name| matches!(fs::symlink_metadata(control.join(name)),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound))
-    }
-    #[cfg(not(target_os = "linux"))]
-    { let _ = (control, status, requested); false }
+        status.signal() == Some(9) && status.code().is_none()
+    };
+    #[cfg(windows)]
+    let exact_exit = status.code() == Some(super::game_windows_job::HOST_DEATH_EXIT as i32);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let exact_exit = { let _ = status; false };
+
+    requested && exact_exit
+        && ["stop", "crash-observed", "shutdown-confirmed.json", "scope-cleanup-confirmed.json"]
+            .iter().all(|name| matches!(fs::symlink_metadata(control.join(name)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound))
 }
 
 pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts,
@@ -648,8 +660,8 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
 {
     if !(mode == CameraQualification::CancellableAuthored || mode.persistent())
         || mode.crash_probe() != matches!(&lease_policy, LeasePolicy::CrashOnRequest(_))
-        || mode.outer_scope() != matches!(&lease_policy, LeasePolicy::HostDeathOnRequest(_))
-        || (mode.windows_job() && !matches!(&lease_policy, LeasePolicy::Maintain))
+        || mode.host_death_probe() != matches!(&lease_policy, LeasePolicy::HostDeathOnRequest(_))
+        || (mode == CameraQualification::WindowsJobPersistent && !matches!(&lease_policy, LeasePolicy::Maintain))
     {
         return Err(GameFailure::Protocol);
     }
@@ -706,7 +718,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                 while !context.cancelled() {
                     match host.host.try_wait() {
                         Ok(None) => {}
-                        Ok(Some(status)) if mode.outer_scope() => {
+                        Ok(Some(status)) if mode.host_death_probe() => {
                             return Err(if observed_host_death(&host.control, status, crash_requested.is_some()) {
                                 GameFailure::UnexpectedExit
                             } else { GameFailure::Protocol });
@@ -724,7 +736,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                             }
                             return Err(GameFailure::OwnerLeaseExpired);
                         }
-                        Err(_) if mode.crash_probe() || mode.outer_scope() => return Err(GameFailure::Protocol),
+                        Err(_) if mode.crash_probe() || mode.host_death_probe() => return Err(GameFailure::Protocol),
                         _ => return Err(GameFailure::UnexpectedExit),
                     }
                     if !matches!(&lease_policy, LeasePolicy::AbandonAfterFirstPulse) {
@@ -769,7 +781,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
             // Notify before cleanup, but always execute cleanup even if
             // event delivery fails. Drop is only a final safety net.
             let notification = context.report_failure(failure);
-            let final_failure = if mode.outer_scope() && failure == GameFailure::UnexpectedExit {
+            let final_failure = if mode.host_death_probe() && failure == GameFailure::UnexpectedExit {
                 // Only an independently observed requested host death reaches
                 // this branch. finish verifies the kernel scope and reader.
                 match host.host.finish() {
@@ -799,6 +811,23 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn windows_host_death_requires_request_exact_exit_and_absent_shutdown_markers() {
+        use std::os::windows::process::ExitStatusExt;
+        let run = super::RunDirectory::create().unwrap();
+        let status = super::ExitStatus::from_raw(crate::infrastructure::game_windows_job::HOST_DEATH_EXIT);
+        assert!(super::observed_host_death(&run.0, status, true));
+        assert!(!super::observed_host_death(&run.0, status, false));
+        assert!(!super::observed_host_death(&run.0, super::ExitStatus::from_raw(1), true));
+        for name in ["stop", "crash-observed", "shutdown-confirmed.json", "scope-cleanup-confirmed.json"] {
+            let path = run.0.join(name);
+            std::fs::write(&path, []).unwrap();
+            assert!(!super::observed_host_death(&run.0, status, true));
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     #[test]
     fn qualification_failure_diagnostics_accept_only_bounded_fixed_tokens() {
         assert_eq!(super::failure_tokens(b"v1 create-target output-eof exit-nonzero cleanup-failed\n"),
@@ -934,5 +963,12 @@ mod tests {
         let mut windows = Command::new("node");
         CameraQualification::WindowsJobPersistent.configure(&mut windows);
         assert_eq!(windows.get_args().collect::<Vec<_>>(), outer.get_args().collect::<Vec<_>>());
+        assert!(CameraQualification::WindowsJobHostDeath.check_extension(engine).is_err());
+        fs::write(engine.join("docs/contracts/managed-game-windows-job-host-death-v1.md"),
+            include_str!("../../docs/contracts/managed-game-windows-job-host-death-v1.md")).unwrap();
+        assert_eq!(CameraQualification::WindowsJobHostDeath.check_extension(engine).is_ok(), cfg!(windows));
+        let mut death = Command::new("node");
+        CameraQualification::WindowsJobHostDeath.configure(&mut death);
+        assert_eq!(death.get_args().collect::<Vec<_>>(), windows.get_args().collect::<Vec<_>>());
     }
 }

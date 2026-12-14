@@ -26,6 +26,8 @@ use windows_sys::Win32::{
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_millis(20);
+// Reserved for the qualification-only, directly owned host death injection.
+pub(super) const HOST_DEATH_EXIT: u32 = 0x43574844;
 
 fn error(label: &str) -> String { format!("{label}: {}", io::Error::last_os_error()) }
 
@@ -338,6 +340,18 @@ impl WindowsGameJob {
         Ok(Some(ExitStatus::from_raw(code)))
     }
 
+    pub(super) fn inject_host_death(&self) -> Result<(), String> {
+        let child = self.child.as_ref().ok_or("No owned child")?;
+        if self.child_exited(0)? { return Err("Host exited before death injection".into()); }
+        // SAFETY: only the retained direct process handle, with a fixed
+        // qualification exit code. No PID lookup or whole-Job termination.
+        if unsafe { TerminateProcess(raw(child), HOST_DEATH_EXIT) } == 0 {
+            return Err(error("Inject owned Windows host death"));
+        }
+        // The worker observes the signaled handle and exact exit code.
+        Ok(())
+    }
+
     pub(super) fn terminate_direct(&self) -> Result<(), String> {
         let child = self.child.as_ref().ok_or("No owned child")?;
         if !self.child_exited(0)? {
@@ -472,6 +486,20 @@ socket.once('close',()=>setInterval(()=>{},1000));});"#;
         challenge[..4].copy_from_slice(b"GRR1");
         assert_eq!(reply.expect("Private response EOF deadline"), challenge);
         assert_eq!(diagnostic, b"private diagnostic");
+    }
+
+    #[test]
+    fn actual_windows_job_host_death_exit_is_distinct_and_cleanup_is_explicit() {
+        let mut job = WindowsGameJob::create().unwrap();
+        launch_fixture(&mut job, PARENT);
+        wait_members(&job, 2);
+        job.inject_host_death().unwrap();
+        assert!(job.child_exited(DEADLINE.as_millis() as u32).unwrap());
+        assert_eq!(job.try_wait().unwrap().unwrap().code(), Some(HOST_DEATH_EXIT as i32));
+        assert!(job.active_processes().unwrap() >= 1);
+        assert!(job.inject_host_death().is_err());
+        assert_eq!(job.close().unwrap(), JobCleanup {
+            direct_child_exited: true, active_processes_zero: true, job_closed: true });
     }
 
     #[test]
