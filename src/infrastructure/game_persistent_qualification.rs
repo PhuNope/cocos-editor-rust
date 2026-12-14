@@ -52,6 +52,20 @@ struct ShutdownEvidence {
     readiness_sha256: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ScopeCleanupEvidence {
+    version: u32,
+    kind: String,
+    session: String,
+    receipt_sha256: String,
+    scene_sha256: String,
+    readiness_sha256: String,
+    direct_child_exited: bool,
+    subtree_empty: bool,
+    scope_removed: bool,
+}
+
 /// Retains only the digest of an actually admitted GRR1, not its raw bytes.
 /// Caller must independently establish Stop intent, clean child exit and
 /// reader Join before consuming this binding. The parser alone is no proof.
@@ -78,6 +92,34 @@ impl ShutdownBinding {
             || evidence.scene_sha256 != self.artifact.scene_sha256()
             || evidence.readiness_sha256 != self.response_sha256 {
             return Err("Shutdown evidence binding mismatch".into());
+        }
+        Ok(())
+    }
+}
+
+/// Separate binding for crash cleanup, never a successful shutdown ACK.
+/// Caller must first admit actual crash observation, direct Node exit 1,
+/// private reader Join and absence of Stop/ACK. No reset capability.
+pub(super) struct ScopeCleanupBinding(ShutdownBinding);
+
+impl ScopeCleanupBinding {
+    pub(super) fn from_admitted(ready: &AdmittedGameReadiness) -> Self {
+        Self(ShutdownBinding::from_admitted(ready))
+    }
+
+    pub(super) fn confirm(self, control: &Path) -> Result<(), String> {
+        let bytes = read_plain(&control.join("scope-cleanup-confirmed.json"), MAX_EVIDENCE_BYTES)
+            .map_err(|_| "Missing or invalid scope cleanup evidence file")?;
+        let evidence: ScopeCleanupEvidence = serde_json::from_slice(&bytes)
+            .map_err(|_| "Invalid scope cleanup evidence encoding")?;
+        let binding = self.0;
+        if evidence.version != 1 || evidence.kind != "managed-game-linux-scope-cleaned-after-crash"
+            || evidence.session != binding.session.get().to_string()
+            || evidence.receipt_sha256 != binding.artifact.receipt_sha256()
+            || evidence.scene_sha256 != binding.artifact.scene_sha256()
+            || evidence.readiness_sha256 != binding.response_sha256
+            || !evidence.direct_child_exited || !evidence.subtree_empty || !evidence.scope_removed {
+            return Err("Scope cleanup evidence binding mismatch".into());
         }
         Ok(())
     }
@@ -110,6 +152,60 @@ mod tests {
         fs::remove_file(run.0.join("lease-next")).unwrap();
         lease.sequence = MAX_SEQUENCE;
         assert!(lease.pulse_if_due(now + PERIOD * 2).is_err());
+    }
+
+    #[test]
+    fn scope_cleanup_evidence_requires_exact_identity_and_all_cleanup_facts() {
+        let mut owner = ManagedGameLifecycle::default();
+        let id = owner.begin().unwrap();
+        let artifact = GameArtifactIdentity::new(&"a".repeat(64), &"b".repeat(64)).unwrap();
+        let now = Instant::now();
+        let mut admission = GameReadinessAdmission::new(id, artifact.clone(), now).unwrap();
+        let mut frame = admission.challenge_frame().unwrap();
+        frame[..4].copy_from_slice(b"GRR1");
+        let ready = admission.admit(&frame, now).unwrap();
+        let run = RunDirectory::create().unwrap();
+        let path = run.0.join("scope-cleanup-confirmed.json");
+        let binding = || ScopeCleanupBinding::from_admitted(&ready);
+        assert!(binding().confirm(&run.0).is_err());
+        let expected = json!({"version":1,"kind":"managed-game-linux-scope-cleaned-after-crash",
+            "session":id.get().to_string(),"receiptSha256":artifact.receipt_sha256(),
+            "sceneSha256":artifact.scene_sha256(),"readinessSha256":format!("{:x}", Sha256::digest(frame)),
+            "directChildExited":true,"subtreeEmpty":true,"scopeRemoved":true});
+        fs::write(&path, serde_json::to_vec(&expected).unwrap()).unwrap();
+        binding().confirm(&run.0).unwrap();
+        for (field, value) in [("version", json!(2)), ("kind", json!("managed-game-paused-and-closed")),
+            ("session", json!("01")), ("receiptSha256", json!("c".repeat(64))),
+            ("sceneSha256", json!("c".repeat(64))), ("readinessSha256", json!("c".repeat(64))),
+            ("directChildExited", json!(false)), ("subtreeEmpty", json!(false)), ("scopeRemoved", json!(false)),
+            ("extra", json!(true))] {
+            let mut bad = expected.clone();
+            bad[field] = value;
+            fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+            assert!(binding().confirm(&run.0).is_err(), "{field}");
+        }
+        let mut missing = expected.clone();
+        missing.as_object_mut().unwrap().remove("scopeRemoved");
+        fs::write(&path, serde_json::to_vec(&missing).unwrap()).unwrap();
+        assert!(binding().confirm(&run.0).is_err());
+        fs::write(&path, vec![b' '; MAX_EVIDENCE_BYTES as usize + 1]).unwrap();
+        assert!(binding().confirm(&run.0).is_err());
+        let duplicate = serde_json::to_string(&expected).unwrap().replacen('{', "{\"version\":1,", 1);
+        fs::write(&path, duplicate).unwrap();
+        assert!(binding().confirm(&run.0).is_err());
+        fs::write(&path, serde_json::to_vec(&expected).unwrap()).unwrap();
+        let mut fresh = GameReadinessAdmission::new(id, artifact, now).unwrap();
+        let mut other = fresh.challenge_frame().unwrap();
+        other[..4].copy_from_slice(b"GRR1");
+        let different = fresh.admit(&other, now).unwrap();
+        assert!(ScopeCleanupBinding::from_admitted(&different).confirm(&run.0).is_err());
+        #[cfg(unix)]
+        {
+            let target = run.0.join("other.json");
+            fs::rename(&path, &target).unwrap();
+            std::os::unix::fs::symlink(target, &path).unwrap();
+            assert!(binding().confirm(&run.0).is_err());
+        }
     }
 
     #[test]

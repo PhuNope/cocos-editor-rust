@@ -658,6 +658,18 @@ mod tests {
     #[test]
     #[ignore = "requires actual trusted Engine, ccbuild, Node and Chromium crash probe"]
     fn actual_managed_camera_worker_browser_crash_quarantine() {
+        verify_actual_browser_crash(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires actual trusted Engine, ccbuild, Node and delegated Linux cgroup v2"]
+    fn actual_managed_camera_worker_scoped_crash_cleanup() {
+        verify_actual_browser_crash(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn verify_actual_browser_crash(scoped: bool) {
         use crate::application::managed_game_lifecycle::{
             GameCleanupQuarantine, GameFailure, GameRuntimePhase, GameSessionError, GameTerminal,
         };
@@ -672,8 +684,10 @@ mod tests {
         let request = Arc::new(AtomicBool::new(false));
         let worker_request = Arc::clone(&request);
         let mut owner = ManagedGameWorkerOwner::default();
+        let mode = if scoped { CameraQualification::ScopedCrashProbeAuthored } else { CameraQualification::CrashProbeAuthored };
         let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
-            CameraQualification::CrashProbeAuthored, LeasePolicy::CrashOnRequest(worker_request))).unwrap();
+            mode, LeasePolicy::CrashOnRequest(worker_request))).unwrap();
+        let expected_failure = if scoped { GameFailure::UnexpectedExit } else { GameFailure::Cleanup };
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
@@ -690,7 +704,7 @@ mod tests {
         loop {
             assert!(started.elapsed() < Duration::from_secs(35), "Browser crash/Join deadline");
             if let Some(terminal) = owner.poll() {
-                assert_eq!(terminal, GameTerminal::Failed(GameFailure::Cleanup));
+                assert_eq!(terminal, GameTerminal::Failed(expected_failure));
                 break;
             }
             if owner.phase() == Some(GameRuntimePhase::Stopping) {
@@ -703,12 +717,24 @@ mod tests {
         assert!(owner.session().is_none());
         // UnexpectedExit is admitted only for exact crash-observed, exit 1
         // and absence of Stop/ACK. An unrelated failure must fail this gate.
-        assert_eq!(owner.quarantine(), Some(GameCleanupQuarantine {
-            session: id, reason: GameFailure::Cleanup, initial_failure: Some(GameFailure::UnexpectedExit),
-        }));
-        assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(GameFailure::Cleanup))));
-        assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Quarantined)));
+        assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(expected_failure))));
         assert_eq!(owner.request_stop(id), Err(GameSessionError::StaleSession));
+        if scoped {
+            assert_eq!(owner.quarantine(), None);
+            let next = owner.start(|_| Err(GameFailure::Build)).unwrap();
+            assert_ne!(id, next);
+            let deadline = Instant::now();
+            while owner.poll().is_none() {
+                assert!(deadline.elapsed() < Duration::from_secs(3));
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(owner.last_terminal(), Some((next, GameTerminal::Failed(GameFailure::Build))));
+        } else {
+            assert_eq!(owner.quarantine(), Some(GameCleanupQuarantine {
+                session: id, reason: GameFailure::Cleanup, initial_failure: Some(GameFailure::UnexpectedExit),
+            }));
+            assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Quarantined)));
+        }
     }
 
     #[test]

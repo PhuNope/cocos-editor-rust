@@ -14,7 +14,7 @@ use super::{
     host_process::{RunDirectory, wait_controlled},
     managed_game_readiness::{AdmittedGameReadiness, GameReadinessAdmission},
     managed_game_worker::GameWorkerContext,
-    game_persistent_qualification::{LeaseWriter, ShutdownBinding},
+    game_persistent_qualification::{LeaseWriter, ShutdownBinding, ScopeCleanupBinding},
     web_compilation::read_plain,
 };
 
@@ -129,15 +129,17 @@ pub(super) enum CameraQualification {
     CancellableAuthored,
     PersistentAuthored,
     CrashProbeAuthored,
+    ScopedCrashProbeAuthored,
 }
 
 impl CameraQualification {
-    fn persistent(self) -> bool { matches!(self, Self::PersistentAuthored | Self::CrashProbeAuthored) }
+    fn persistent(self) -> bool { self == Self::PersistentAuthored || self.crash_probe() }
+    fn crash_probe(self) -> bool { matches!(self, Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored) }
 
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored => {
+            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored => {
                 check_contract(engine, "managed-game-generic-camera-v1.md",
                     include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
                 if self == Self::CancellableAuthored || self.persistent() {
@@ -148,10 +150,14 @@ impl CameraQualification {
                     check_contract(engine, "managed-game-persistent-host-v1.md",
                         include_str!("../../docs/contracts/managed-game-persistent-host-v1.md"))?;
                 }
-                if self == Self::CrashProbeAuthored {
+                if self.crash_probe() {
                     if !cfg!(target_os = "linux") { return Err("Browser crash probe requires Linux".into()); }
                     check_contract(engine, "managed-game-browser-crash-v1.md",
                         include_str!("../../docs/contracts/managed-game-browser-crash-v1.md"))?;
+                }
+                if self == Self::ScopedCrashProbeAuthored {
+                    check_contract(engine, "managed-game-linux-scope-v1.md",
+                        include_str!("../../docs/contracts/managed-game-linux-scope-v1.md"))?;
                 }
                 Ok(())
             },
@@ -162,7 +168,8 @@ impl CameraQualification {
         if self != Self::Fixture { command.arg("--generic-camera"); }
         if self == Self::CancellableAuthored || self.persistent() { command.arg("--cancellable"); }
         if self.persistent() { command.arg("--persistent"); }
-        if self == Self::CrashProbeAuthored { command.arg("--crash-probe"); }
+        if self.crash_probe() { command.arg("--crash-probe"); }
+        if self == Self::ScopedCrashProbeAuthored { command.arg("--linux-scope"); }
     }
 }
 
@@ -358,7 +365,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
     mode: CameraQualification, lease_policy: LeasePolicy) -> Result<GameShutdownOutcome, GameFailure>
 {
     if !(mode == CameraQualification::CancellableAuthored || mode.persistent())
-        || (mode == CameraQualification::CrashProbeAuthored) != matches!(&lease_policy, LeasePolicy::CrashOnRequest(_))
+        || mode.crash_probe() != matches!(&lease_policy, LeasePolicy::CrashOnRequest(_))
     {
         return Err(GameFailure::Protocol);
     }
@@ -367,6 +374,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
     else { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); };
     // Keep ownership outside the operation so failures can be published
     // before Drop starts best-effort cleanup.
+    let mut scope_binding = None;
     let result = (|| {
         let evidence = host.await_ready(context.session(), artifacts.identity(), || context.cancelled(), || before_challenge(context))
             .map_err(|_| GameFailure::Protocol)?;
@@ -376,16 +384,19 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                 Some(LeaseWriter::new(&host.control))
             } else { None };
             let binding = lease.as_ref().map(|_| ShutdownBinding::from_admitted(&evidence));
+            let scoped = (mode == CameraQualification::ScopedCrashProbeAuthored)
+                .then(|| ScopeCleanupBinding::from_admitted(&evidence));
             if let Some(lease) = &mut lease {
                 lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
             }
             if context.runtime_ready(evidence)? {
                 shutdown = binding;
+                scope_binding = scoped;
                 let mut crash_requested: Option<Instant> = None;
                 while !context.cancelled() {
                     match host.host.child.try_wait() {
                         Ok(None) => {}
-                        Ok(Some(status)) if mode == CameraQualification::CrashProbeAuthored => {
+                        Ok(Some(status)) if mode.crash_probe() => {
                             return Err(if observed_crash(&host.control, status, crash_requested.is_some()) {
                                 GameFailure::UnexpectedExit
                             } else { GameFailure::Protocol });
@@ -398,6 +409,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                             }
                             return Err(GameFailure::OwnerLeaseExpired);
                         }
+                        Err(_) if mode.crash_probe() => return Err(GameFailure::Protocol),
                         _ => return Err(GameFailure::UnexpectedExit),
                     }
                     if !matches!(&lease_policy, LeasePolicy::AbandonAfterFirstPulse) {
@@ -432,7 +444,18 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
             // Notify before cleanup, but always execute cleanup even if
             // event delivery fails. Drop is only a final safety net.
             let notification = context.report_failure(failure);
-            let final_failure = host.host.failure_after_cleanup(failure);
+            let final_failure = if mode == CameraQualification::ScopedCrashProbeAuthored
+                && failure == GameFailure::UnexpectedExit {
+                // Only this opt-in branch can accept exit 1 with scope proof.
+                // The preceding crash observation already required request,
+                // exact marker, exit 1 and no Stop or shutdown ACK.
+                match (host.host.finish(), scope_binding) {
+                    (Ok(status), Some(binding)) if status.code() == Some(1) => {
+                        if binding.confirm(&host.control).is_ok() { failure } else { GameFailure::Cleanup }
+                    }
+                    _ => GameFailure::Cleanup,
+                }
+            } else { host.host.failure_after_cleanup(failure) };
             if final_failure == GameFailure::Cleanup { return Err(final_failure); }
             notification?;
             Err(final_failure)
@@ -531,5 +554,15 @@ mod tests {
         assert_eq!(crash.get_args().collect::<Vec<_>>(), vec![
             std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
             std::ffi::OsStr::new("--persistent"), std::ffi::OsStr::new("--crash-probe")]);
+        assert!(CameraQualification::ScopedCrashProbeAuthored.check_extension(engine).is_err());
+        fs::write(engine.join("docs/contracts/managed-game-linux-scope-v1.md"),
+            include_str!("../../docs/contracts/managed-game-linux-scope-v1.md")).unwrap();
+        assert_eq!(CameraQualification::ScopedCrashProbeAuthored.check_extension(engine).is_ok(), cfg!(target_os = "linux"));
+        let mut scoped = Command::new("node");
+        CameraQualification::ScopedCrashProbeAuthored.configure(&mut scoped);
+        assert_eq!(scoped.get_args().collect::<Vec<_>>(), vec![
+            std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
+            std::ffi::OsStr::new("--persistent"), std::ffi::OsStr::new("--crash-probe"),
+            std::ffi::OsStr::new("--linux-scope")]);
     }
 }
