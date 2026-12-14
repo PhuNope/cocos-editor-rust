@@ -53,7 +53,6 @@ enum HostProcess {
     WindowsJob {
         job: super::game_windows_job::WindowsGameJob,
         stdin: Option<fs::File>,
-        stdout: Option<fs::File>,
         temporary: PathBuf,
     },
 }
@@ -85,7 +84,7 @@ impl HostProcess {
             #[cfg(target_os = "linux")]
             Self::OuterScope(scope) => scope.child_mut().ok()?.stdout.take().map(|pipe| Box::new(pipe) as _),
             #[cfg(windows)]
-            Self::WindowsJob { stdout, .. } => stdout.take().map(|pipe| Box::new(pipe) as _),
+            Self::WindowsJob { .. } => None,
         }
     }
 
@@ -160,6 +159,7 @@ struct Host {
     stop: PathBuf,
     reader: Option<JoinHandle<()>>,
     diagnostic: Option<JoinHandle<std::io::Result<u64>>>,
+    reader_cancel: Arc<AtomicBool>,
 }
 
 impl Host {
@@ -210,7 +210,9 @@ impl Host {
         })();
         // Even when Stop or wait failed, the outer owner must attempt
         // independent subtree cleanup. Keep the original wait error.
-        self.process.close_scope()?;
+        let cleanup = self.process.close_scope();
+        self.reader_cancel.store(true, Ordering::Release);
+        cleanup?;
         if matches!(self.try_wait(), Ok(Some(_))) {
             drop(self.process.take_stdin());
             self.join_reader()?;
@@ -245,8 +247,9 @@ impl Drop for Host {
             drop(self.process.take_stdin());
             let _ = self.process.wait_stop();
         }
-        if self.process.close_scope().is_ok()
-            && matches!(self.try_wait(), Ok(Some(_))) {
+        let cleanup = self.process.close_scope();
+        self.reader_cancel.store(true, Ordering::Release);
+        if cleanup.is_ok() && matches!(self.try_wait(), Ok(Some(_))) {
             let _ = self.join_reader();
         }
     }
@@ -306,6 +309,8 @@ impl CameraQualification {
                         include_str!("../../docs/contracts/managed-game-windows-job-v1.md"))?;
                     check_contract(engine, "managed-game-windows-job-pipes-v1.md",
                         include_str!("../../docs/contracts/managed-game-windows-job-pipes-v1.md"))?;
+                    check_contract(engine, "managed-game-windows-job-readiness-v1.md",
+                        include_str!("../../docs/contracts/managed-game-windows-job-readiness-v1.md"))?;
                 }
                 Ok(())
             },
@@ -386,11 +391,17 @@ impl QualificationHost {
         command.arg(script).arg(&assets).arg(&control)
             .arg(identity.receipt_sha256()).arg(identity.scene_sha256());
         mode.configure(&mut command);
+        #[allow(unused_mut)]
         let mut diagnostic = None;
+        #[cfg(windows)]
+        let mut windows_response = None;
         let process = if mode.windows_job() {
             #[cfg(windows)]
             {
-                use super::game_windows_job::{WindowsGameJob, JobPipes};
+                use super::{game_windows_job::{WindowsGameJob, JobPipes},
+                    game_windows_readiness_pipe::WindowsReadinessPipe};
+                let response = WindowsReadinessPipe::create()?;
+                command.arg("--windows-readiness-pipe").arg(response.name());
                 let mut job = WindowsGameJob::create()?;
                 let temporary = root.join("host-tmp");
                 fs::create_dir(&temporary).map_err(|error| error.to_string())?;
@@ -402,6 +413,16 @@ impl QualificationHost {
                         return Err(LaunchError { message, failure });
                     }
                 };
+                // stdout is not a readiness channel on Windows.
+                drop(stdout);
+                let pid = match job.child_pid() {
+                    Ok(pid) => pid,
+                    Err(message) => {
+                        let failure = if job.close().is_ok() { GameFailure::Launch } else { GameFailure::Cleanup };
+                        return Err(LaunchError { message, failure });
+                    }
+                };
+                windows_response = Some((response, pid));
                 // Drain diagnostic bytes without retaining arbitrary output.
                 diagnostic = Some(match thread::Builder::new().name("game-qualification-stderr".into())
                     .spawn(move || std::io::copy(&mut stderr, &mut std::io::sink())) {
@@ -411,7 +432,7 @@ impl QualificationHost {
                         return Err(LaunchError { message: "Cannot start diagnostic reader".into(), failure });
                     }
                 });
-                HostProcess::WindowsJob { job, stdin: Some(stdin), stdout: Some(stdout), temporary }
+                HostProcess::WindowsJob { job, stdin: Some(stdin), temporary }
             }
             #[cfg(not(windows))]
             { return Err("Windows Job qualification requires Windows".into()); }
@@ -434,16 +455,30 @@ impl QualificationHost {
                 .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
                 .spawn().map_err(|_| "Cannot start trusted qualification host")?)
         };
-        let mut host = Host { process, stop: control.join("stop"), reader: None, diagnostic };
-        let stdout = match host.process.take_stdout() {
-            Some(stdout) => stdout,
-            None => return Err(LaunchError::after_spawn(&mut host, "Missing private stdout")),
-        };
+        let mut host = Host { process, stop: control.join("stop"), reader: None, diagnostic,
+            reader_cancel: Arc::new(AtomicBool::new(false)) };
         let (tx, rx) = mpsc::sync_channel(1);
+        let reader: Box<dyn FnOnce() -> std::io::Result<Vec<u8>> + Send> = if mode.windows_job() {
+            #[cfg(windows)]
+            {
+                let (pipe, pid) = windows_response.expect("Windows Job response prepared before launch");
+                let cancelled = Arc::clone(&host.reader_cancel);
+                Box::new(move || pipe.read_response(pid, &cancelled, STARTUP + RESPONSE + SHUTDOWN))
+            }
+            #[cfg(not(windows))]
+            { unreachable!("Windows mode rejected before launch") }
+        } else {
+            let stdout = match host.process.take_stdout() {
+                Some(stdout) => stdout,
+                None => return Err(LaunchError::after_spawn(&mut host, "Missing private stdout")),
+            };
+            Box::new(move || {
+                let mut bytes = Vec::with_capacity(FRAME_BYTES + 1);
+                stdout.take((FRAME_BYTES + 1) as u64).read_to_end(&mut bytes).map(|_| bytes)
+            })
+        };
         host.reader = Some(match thread::Builder::new().name("game-qualification-pipe".into()).spawn(move || {
-            let mut bytes = Vec::with_capacity(FRAME_BYTES + 1);
-            let result = stdout.take((FRAME_BYTES + 1) as u64).read_to_end(&mut bytes).map(|_| bytes);
-            let _ = tx.send(result);
+            let _ = tx.send(reader());
         }) {
             Ok(reader) => reader,
             Err(_) => return Err(LaunchError::after_spawn(&mut host, "Cannot start private response reader")),
@@ -711,7 +746,8 @@ mod tests {
             .spawn().unwrap();
         assert_eq!(child.wait().unwrap().success(), success);
         let reader = thread::spawn(move || { assert!(!reader_panics, "synthetic reader panic"); });
-        Host { process: HostProcess::Direct(child), stop: run.0.join("stop"), reader: Some(reader), diagnostic: None }
+        Host { process: HostProcess::Direct(child), stop: run.0.join("stop"), reader: Some(reader), diagnostic: None,
+            reader_cancel: Arc::new(AtomicBool::new(false)) }
     }
 
     #[test]
@@ -813,6 +849,9 @@ mod tests {
             include_str!("../../docs/contracts/managed-game-windows-job-v1.md")).unwrap();
         fs::write(engine.join("docs/contracts/managed-game-windows-job-pipes-v1.md"),
             include_str!("../../docs/contracts/managed-game-windows-job-pipes-v1.md")).unwrap();
+        assert!(CameraQualification::WindowsJobPersistent.check_extension(engine).is_err());
+        fs::write(engine.join("docs/contracts/managed-game-windows-job-readiness-v1.md"),
+            include_str!("../../docs/contracts/managed-game-windows-job-readiness-v1.md")).unwrap();
         assert_eq!(CameraQualification::WindowsJobPersistent.check_extension(engine).is_ok(), cfg!(windows));
         let mut windows = Command::new("node");
         CameraQualification::WindowsJobPersistent.configure(&mut windows);

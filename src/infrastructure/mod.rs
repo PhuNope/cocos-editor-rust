@@ -66,3 +66,6 @@ mod game_linux_scope;
 
 #[cfg(all(test, windows))]
 mod game_windows_job;
+
+#[cfg(all(test, windows))]
+mod game_windows_readiness_pipe;

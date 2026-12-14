@@ -16,7 +16,7 @@ use windows_sys::Win32::{
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE},
         Pipes::CreatePipe,
         Threading::{CreateProcessW, InitializeProcThreadAttributeList, UpdateProcThreadAttribute,
-            DeleteProcThreadAttributeList, ResumeThread, WaitForSingleObject, TerminateProcess, GetExitCodeProcess,
+            DeleteProcThreadAttributeList, ResumeThread, WaitForSingleObject, TerminateProcess, GetExitCodeProcess, GetProcessId,
             CREATE_SUSPENDED, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
             PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             STARTF_USESTDHANDLES, PROCESS_INFORMATION, STARTUPINFOEXW,
@@ -317,6 +317,14 @@ impl WindowsGameJob {
         }
     }
 
+    pub(super) fn child_pid(&self) -> Result<u32, String> {
+        let child = self.child.as_ref().ok_or("No owned child")?;
+        // SAFETY: retained direct process handle; never accepts a PID.
+        let pid = unsafe { GetProcessId(raw(child)) };
+        if pid == 0 { return Err(error("Read owned process identity")); }
+        Ok(pid)
+    }
+
     pub(super) fn is_closed(&self) -> bool { self.job.is_none() }
 
     pub(super) fn try_wait(&self) -> Result<Option<ExitStatus>, String> {
@@ -427,46 +435,42 @@ mod tests {
     #[test]
     #[ignore = "requires trusted Node executable and actual Windows Job/private pipes"]
     fn actual_windows_job_private_pipe_readiness_eof() {
-        use std::{io::{Read, Write}, sync::mpsc};
+        use std::{io::{Read, Write}, sync::atomic::AtomicBool};
+        use crate::infrastructure::game_windows_readiness_pipe::WindowsReadinessPipe;
         let node = std::path::PathBuf::from(std::env::var_os("COCOS_MANAGED_GAME_NODE")
             .expect("Trusted Node executable required"));
-        // Actual Node reads until private stdin EOF, writes GRR1 and closes
-        // fd 1 while remaining alive. stderr must never pollute the frame.
-        let script = r#"const fs=require('node:fs');const chunks=[];
+        let pipe = WindowsReadinessPipe::create().unwrap();
+        // Node's Windows fs.closeSync(1) intentionally does not close fd 1.
+        // The dedicated named connection provides a real response EOF.
+        let script = r#"const fs=require('node:fs'),net=require('node:net');const chunks=[];
 process.stdin.on('data',b=>chunks.push(b));
 process.stdin.on('end',()=>{const b=Buffer.concat(chunks);
 if(b.length!==172||b.subarray(0,4).toString()!=='GRC1')process.exit(2);
-b.write('GRR1');fs.writeSync(2,'private diagnostic');let i=0;
-while(i<b.length){const n=fs.writeSync(1,b,i,b.length-i);if(n<=0)process.exit(3);i+=n;}
-fs.closeSync(1);setInterval(()=>{},1000);});"#;
+b.write('GRR1');fs.writeSync(2,'private diagnostic');
+const socket=net.createConnection(process.argv[1]);
+socket.once('error',()=>process.exit(3));
+socket.once('data',token=>{if(!token.equals(Buffer.from('R')))process.exit(4);
+socket.write(b,()=>socket.destroy());});
+socket.once('close',()=>setInterval(()=>{},1000));});"#;
         let mut job = WindowsGameJob::create().unwrap();
         let JobPipes { mut stdin, stdout, stderr } = job.launch_piped(&node,
-            &[OsStr::new("-e"), OsStr::new(script)]).unwrap();
+            &[OsStr::new("-e"), OsStr::new(script), OsStr::new(pipe.name())]).unwrap();
+        drop(stdout);
         let mut challenge = [0x5au8; 172];
         challenge[..4].copy_from_slice(b"GRC1");
         stdin.write_all(&challenge).unwrap();
         drop(stdin);
-
-        let (tx, rx) = mpsc::sync_channel(1);
-        let reader = thread::spawn(move || {
-            let mut data = Vec::new();
-            let result = stdout.take(173).read_to_end(&mut data).map(|_| data);
-            let _ = tx.send(result);
-        });
         let diagnostic = thread::spawn(move || {
             let mut data = Vec::new();
             stderr.take(1024).read_to_end(&mut data).map(|_| data)
         });
-        let reply = rx.recv_timeout(DEADLINE);
+        let reply = pipe.read_response(job.child_pid().unwrap(), &AtomicBool::new(false), DEADLINE);
         let alive = !job.child_exited(0).unwrap();
-        // Do not block on pipe readers when explicit containment failed.
-        // OwnedHandle Drop remains the fallback, not successful proof.
         job.close().unwrap();
-        reader.join().unwrap();
         let diagnostic = diagnostic.join().unwrap().unwrap();
         assert!(alive, "Private EOF must precede peer exit");
         challenge[..4].copy_from_slice(b"GRR1");
-        assert_eq!(reply.expect("Private response EOF deadline").unwrap(), challenge);
+        assert_eq!(reply.expect("Private response EOF deadline"), challenge);
         assert_eq!(diagnostic, b"private diagnostic");
     }
 
