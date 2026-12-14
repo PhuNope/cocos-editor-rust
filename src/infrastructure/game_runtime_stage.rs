@@ -676,6 +676,83 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "destructive self-death fixture; requires external delegated systemd supervisor"]
+    fn actual_managed_camera_worker_supervisor_owner_death() {
+        use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError};
+        use crate::infrastructure::{game_live_qualification::{CameraQualification, LeasePolicy},
+            managed_game_worker::{ManagedGameWorkerOwner, WorkerStartError}};
+        use std::{sync::{Arc, atomic::AtomicBool}, thread, time::Instant};
+
+        // This ignored fixture may run ONLY under the explicitly configured
+        // external supervisor. All destructive intent is private and local.
+        let control = PathBuf::from(std::env::var_os("COCOS_TEST_OWNER_DEATH_CONTROL")
+            .expect("External supervisor control directory required"));
+        let temporary = PathBuf::from(std::env::var_os("TMPDIR").expect("Private supervisor TMPDIR required"));
+        assert!(control.is_absolute() && temporary.is_absolute());
+        assert!(fs::symlink_metadata(&control).unwrap().file_type().is_dir());
+        assert!(fs::symlink_metadata(&temporary).unwrap().file_type().is_dir());
+        let control = control.canonicalize().unwrap();
+        let temporary = temporary.canonicalize().unwrap();
+        assert_ne!(control, temporary);
+        assert_eq!(control.parent(), temporary.parent());
+        assert!(fs::read_dir(&control).unwrap().next().is_none());
+        assert!(fs::read_dir(&temporary).unwrap().next().is_none());
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        stage.check_contract("managed-game-linux-supervisor-v1.md",
+            include_str!("../../docs/contracts/managed-game-linux-supervisor-v1.md")).unwrap();
+        stage.check_contract("managed-game-linux-supervisor-rust-v1.md",
+            include_str!("../../docs/contracts/managed-game-linux-supervisor-rust-v1.md")).unwrap();
+
+        let snapshot = generic_camera_snapshot();
+        let expected = GameSceneBinding::capture(&snapshot, ManagedGameProfile::SingleCamera).unwrap();
+        let expected_scene = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes));
+        let mut owner = ManagedGameWorkerOwner::default();
+        // Keep lease pulses and the actual scoped host running. The host
+        // death request is never triggered; this fixture kills the OWNER.
+        let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
+            CameraQualification::OuterScopeHostDeath,
+            LeasePolicy::HostDeathOnRequest(Arc::new(AtomicBool::new(false))))).unwrap();
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(390), "Supervisor fixture readiness deadline");
+            if let Some(terminal) = owner.poll() { panic!("Owner fixture ended before readiness: {terminal:?}"); }
+            if owner.phase() == Some(GameRuntimePhase::Running) { break; }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(owner.ready_artifact().unwrap().scene_sha256(), expected_scene);
+        assert_eq!(owner.session(), Some(id));
+        assert!(owner.quarantine().is_none());
+        assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Busy)));
+        fs::OpenOptions::new().write(true).create_new(true).open(control.join("owner-ready")).unwrap();
+
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(20), "External supervisor trigger deadline");
+            assert!(owner.poll().is_none(), "Runtime ended before owner death injection");
+            assert_eq!(owner.phase(), Some(GameRuntimePhase::Running));
+            assert_eq!(owner.session(), Some(id));
+            assert_eq!(owner.ready_artifact().unwrap().scene_sha256(), expected_scene);
+            match fs::symlink_metadata(control.join("terminate-owner")) {
+                Ok(info) => {
+                    assert!(info.file_type().is_file() && info.len() == 0, "Invalid owner-death trigger");
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => panic!("Cannot inspect owner-death trigger: {error}"),
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        // Fixed system executable, signal and our own process ID only.
+        // SIGKILL deliberately prevents Rust Drop/worker cleanup; the
+        // external supervisor independently observes and cleans the scope.
+        let result = std::process::Command::new("/bin/kill")
+            .arg("-KILL").arg(std::process::id().to_string()).status();
+        panic!("Owner death injection returned unexpectedly: {result:?}");
+    }
+
+    #[cfg(target_os = "linux")]
     fn verify_actual_runtime_failure(mode: crate::infrastructure::game_live_qualification::CameraQualification) {
         use crate::application::managed_game_lifecycle::{
             GameCleanupQuarantine, GameFailure, GameRuntimePhase, GameSessionError, GameTerminal,
