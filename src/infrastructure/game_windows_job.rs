@@ -1,5 +1,7 @@
 //! Qualification-only Windows 10+/Server 2016+ owned process tree.
 //! No inherited Job handle, no breakaway, no post-launch assignment fallback.
+pub(super) mod owner_death;
+
 use std::{
     ffi::{OsStr, OsString, c_void}, fs::{self, File}, io, mem::{size_of, size_of_val, zeroed}, os::windows::{
         ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -379,12 +381,16 @@ impl WindowsGameJob {
     }
 
     pub(super) fn inject_host_death(&self) -> Result<(), String> {
+        self.inject_direct_exit(HOST_DEATH_EXIT)
+    }
+
+    fn inject_direct_exit(&self, code: u32) -> Result<(), String> {
         let child = self.child.as_ref().ok_or("No owned child")?;
-        if self.child_exited(0)? { return Err("Host exited before death injection".into()); }
+        if self.child_exited(0)? { return Err("Child exited before death injection".into()); }
         // SAFETY: only the retained direct process handle, with a fixed
         // qualification exit code. No PID lookup or whole-Job termination.
-        if unsafe { TerminateProcess(raw(child), HOST_DEATH_EXIT) } == 0 {
-            return Err(error("Inject owned Windows host death"));
+        if unsafe { TerminateProcess(raw(child), code) } == 0 {
+            return Err(error("Inject owned Windows child death"));
         }
         // The worker observes the signaled handle and exact exit code.
         Ok(())
@@ -431,7 +437,7 @@ impl WindowsGameJob {
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
-    const LEAF: &str = "infrastructure::game_windows_job::tests::job_fixture_leaf";
+    pub(super) const LEAF: &str = "infrastructure::game_windows_job::tests::job_fixture_leaf";
     const PARENT: &str = "infrastructure::game_windows_job::tests::job_fixture_parent";
 
     #[test]
@@ -449,12 +455,12 @@ mod tests {
         let _ = child.wait();
     }
 
-    fn launch_fixture(job: &mut WindowsGameJob, name: &str) {
+    pub(super) fn launch_fixture(job: &mut WindowsGameJob, name: &str) {
         job.launch(&std::env::current_exe().unwrap(),
             &[OsStr::new("--ignored"), OsStr::new("--exact"), OsStr::new(name)]).unwrap();
     }
 
-    fn wait_members(job: &WindowsGameJob, count: u32) {
+    pub(super) fn wait_members(job: &WindowsGameJob, count: u32) {
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < DEADLINE, "Job membership deadline");

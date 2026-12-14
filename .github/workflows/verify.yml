@@ -198,6 +198,8 @@ jobs:
           test -x "$COCOS_TEST_CHROME"
           "$COCOS_TEST_CHROME" --version
           command -v dbus-run-session
+          startup_status=0
+          dbus-run-session -- node tools/check-chromium-startup.mjs || startup_status=$?
           # Isolate the D-Bus session per gate. Previous headless startup
           # emitted malformed D-Bus address diagnostics; causality unproven.
           # Keep all three gates mandatory, with no retry/deadline change.
@@ -207,7 +209,10 @@ jobs:
           dbus-run-session -- cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_browser_launcher::tests::actual_engine_chromium_roundtrip -- --ignored --exact || roundtrip_status=$?
           worker_status=0
           dbus-run-session -- cargo +1.100.1 test --locked --lib --features eframe/x11 infrastructure::physics_debug_worker::tests::actual_browser_worker_managed_roundtrip -- --ignored --exact || worker_status=$?
-          test "$asset_status" -eq 0 && test "$roundtrip_status" -eq 0 && test "$worker_status" -eq 0
+          test "$startup_status" -eq 0
+          test "$asset_status" -eq 0
+          test "$roundtrip_status" -eq 0
+          test "$worker_status" -eq 0
       - name: Install Vulkan shader host tools
         run: |
           sudo apt-get install -y --no-install-recommends glslang-tools spirv-cross libvulkan-dev mesa-vulkan-drivers g++

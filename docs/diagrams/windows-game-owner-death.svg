@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="460" viewBox="0 0 960 460" role="img" aria-labelledby="title description">
+  <title id="title">Windows · Kiểm tra khi Rust owner dừng đột ngột</title>
+  <desc id="description">Bài test chỉ kết thúc tiến trình Rust. Job bên trong chứa Node và Chromium. Job quan sát phải ghi nhận không còn tiến trình trước khi đóng, còn Job độc lập phải tiếp tục chạy.</desc>
+  <rect width="960" height="460" rx="18" fill="#f6f8fc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#162841">
+    <text x="32" y="42" font-size="24" font-weight="bold">Khi Rust owner dừng đột ngột trên Windows</text>
+    <text x="32" y="70" font-size="15" fill="#445775">Điều kiện để bài kiểm tra vòng đời Game đạt yêu cầu</text>
+    <rect x="32" y="98" width="650" height="234" rx="14" fill="#e5eeff" stroke="#6a91d5"/>
+    <text x="53" y="130" font-size="17" font-weight="bold">Job quan sát</text>
+    <text x="659" y="130" font-size="14" text-anchor="end" fill="#254d90">Giữ mở đến khi số tiến trình bằng 0</text>
+    <rect x="54" y="154" width="225" height="131" rx="10" fill="#fff" stroke="#cf614c" stroke-width="2"/>
+    <text x="166" y="190" font-size="18" font-weight="bold" text-anchor="middle">Rust owner</text>
+    <text x="166" y="224" text-anchor="middle" font-size="14" fill="#a43a26">Chỉ kết thúc tiến trình này</text>
+    <text x="166" y="251" text-anchor="middle" font-size="15" font-family="DejaVu Sans Mono, monospace">0x43574F44</text>
+    <path d="M280 221H389" stroke="#254d90" stroke-width="2"/>
+    <path d="M389 215L400 221L389 227Z" fill="#254d90"/>
+    <text x="340" y="209" text-anchor="middle" font-size="14" fill="#254d90">sở hữu</text>
+    <rect x="401" y="154" width="259" height="131" rx="10" fill="#fff" stroke="#6a91d5"/>
+    <text x="530" y="184" font-size="17" font-weight="bold" text-anchor="middle">Job của Game</text>
+    <text x="530" y="210" font-size="14" text-anchor="middle" fill="#445775">Kill on last handle close</text>
+    <rect x="420" y="229" width="85" height="38" rx="7" fill="#e5eeff"/>
+    <rect x="517" y="229" width="124" height="38" rx="7" fill="#e5eeff"/>
+    <text x="462" y="254" text-anchor="middle" font-size="15">Node</text>
+    <text x="579" y="254" text-anchor="middle" font-size="15">Chromium</text>
+    <text x="54" y="313" font-size="14" fill="#254d90">Trước khi kết thúc, Camera đã ở trạng thái Running và có ít nhất 3 tiến trình.</text>
+    <rect x="704" y="98" width="224" height="234" rx="14" fill="#e0f5ee" stroke="#53a790"/>
+    <text x="816" y="130" font-size="17" font-weight="bold" text-anchor="middle" fill="#0c614f">Job độc lập</text>
+    <circle cx="816" cy="193" r="23" fill="#137760"/>
+    <path d="M805 193l7 7 14-15" fill="none" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="816" y="254" font-size="16" font-weight="bold" text-anchor="middle" fill="#0c614f">Vẫn phải chạy</text>
+    <text x="816" y="280" font-size="14" text-anchor="middle" fill="#0c614f">sau khi dọn thư mục</text>
+    <rect x="32" y="354" width="896" height="80" rx="12" fill="#162841"/>
+    <text x="54" y="386" font-size="17" font-weight="bold" fill="white">Trong 10 giây</text>
+    <text x="213" y="386" font-size="16" fill="white">Xác nhận đúng mã thoát và Job quan sát còn 0 tiến trình.</text>
+    <text x="54" y="412" font-size="15" fill="#c1d4f4">Sau đó mới đóng Job quan sát, xóa thư mục tạm và kiểm tra Job độc lập.</text>
+  </g>
+</svg>

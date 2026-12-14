@@ -629,3 +629,9 @@ Editor 57f3c0a passed Verify 49343447594. Engine 89de80c passed Windows worker S
 The external supervisor adds a private parent to TMPDIR. With a maximum decimal scope nonce, a representative Chrome SingletonSocket path under /tmp/tmp.XXXXXXXXXX/temporary reaches 131 bytes, beyond Linux's 107 pathname bytes. Keep the descriptive cgroup name and use 32 fixed hexadecimal digits for the private temp leaf. Keep the full nonce, exclusive 0700 creation, inherited TMPDIR, and cleanup order. The new SocketAddr::from_pathname regression checks both Chrome and Chromium suffixes against the planned Engine /tmp/tmp.XXXXXXXXXX/tmp layout (98 and 102 bytes) and rejects the previous layout. No host path or control directory is shared.
 
 Local path arithmetic and diff checks passed. Rust and actual Chrome require CI. After Verify, update the Engine Linux pin and supervisor parent, check the independent normal-exit preflight and then the actual owner SIGKILL and empty cgroup. Path overflow alone does not establish the cause of other Chrome launch failures. No production Play, protocol, dependency, Dashboard, tag or release change.
+
+## PH2e.4c.7b.3b — Windows Rust owner death (2026-12-15)
+
+- [x] Add nested Job and actual Camera owner fixtures with a separate observer and sibling.
+- [x] Qualify first Chrome launch separately from the existing Linux asset and browser tests.
+- [ ] Confirm the nested kernel test on Windows and the first-launch measurement on Linux. Mirror the contract and run the Camera observer in Engine CI before accepting owner death.

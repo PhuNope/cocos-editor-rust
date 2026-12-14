@@ -577,12 +577,15 @@ mod tests {
         verify_persistent_worker_stop(crate::infrastructure::game_live_qualification::CameraQualification::WindowsJobPersistent);
     }
 
-    fn verify_persistent_worker_stop(mode: crate::infrastructure::game_live_qualification::CameraQualification) {
-        use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError, GameShutdownOutcome, GameTerminal};
+    fn start_persistent_worker(
+        stage: TrustedGameStage,
+        mode: crate::infrastructure::game_live_qualification::CameraQualification,
+    ) -> (crate::infrastructure::managed_game_worker::ManagedGameWorkerOwner,
+          crate::application::managed_game_lifecycle::GameSessionId) {
+        use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError};
         use crate::infrastructure::managed_game_worker::{ManagedGameWorkerOwner, WorkerStartError};
         use std::{thread, time::Instant};
 
-        let stage = TrustedGameStage::from_host_environment().unwrap();
         let snapshot = generic_camera_snapshot();
         let expected = GameSceneBinding::capture(&snapshot, ManagedGameProfile::SingleCamera).unwrap();
         let expected_scene = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes));
@@ -600,7 +603,45 @@ mod tests {
         }
         assert_eq!(owner.ready_artifact().unwrap().scene_sha256(), expected_scene);
         assert_eq!(owner.session(), Some(id));
+        assert!(owner.quarantine().is_none());
         assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Busy)));
+        (owner, id)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "internal Camera worker for the Windows Rust owner-death observer"]
+    fn windows_camera_owner_fixture() {
+        use crate::application::managed_game_lifecycle::GameRuntimePhase;
+        use crate::infrastructure::{game_live_qualification::CameraQualification,
+            game_windows_job::owner_death::OwnerSignal};
+        use std::{thread, time::Instant};
+
+        let ready = OwnerSignal::from_fixture();
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        stage.check_contract("managed-game-windows-owner-death-v1.md",
+            include_str!("../../docs/contracts/managed-game-windows-owner-death-v1.md")).unwrap();
+        let (mut owner, id) = start_persistent_worker(stage, CameraQualification::WindowsJobPersistent);
+        let identity = owner.ready_artifact().unwrap().clone();
+        ready.publish();
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(20), "Observer missed Rust owner death");
+            assert!(owner.poll().is_none(), "Runtime ended before Rust owner death");
+            assert_eq!(owner.phase(), Some(GameRuntimePhase::Running));
+            assert_eq!(owner.session(), Some(id));
+            assert_eq!(owner.ready_artifact(), Some(&identity));
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn verify_persistent_worker_stop(mode: crate::infrastructure::game_live_qualification::CameraQualification) {
+        use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError, GameShutdownOutcome, GameTerminal};
+        use crate::infrastructure::managed_game_worker::WorkerStartError;
+        use std::{thread, time::Instant};
+
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        let (mut owner, id) = start_persistent_worker(stage, mode);
         // Exceed the old 20s qualification lifetime while Rust owns the lease.
         let ready = Instant::now();
         while ready.elapsed() < Duration::from_secs(23) {

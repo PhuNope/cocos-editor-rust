@@ -420,3 +420,9 @@ Editor 57f3c0a passed Verify 49343447594. Engine 89de80c passed Windows worker S
 The external supervisor adds a private parent to TMPDIR. With a maximum decimal scope nonce, a representative Chrome SingletonSocket path under /tmp/tmp.XXXXXXXXXX/temporary reaches 131 bytes, beyond Linux's 107 pathname bytes. Keep the descriptive cgroup name and use 32 fixed hexadecimal digits for the private temp leaf. Keep the full nonce, exclusive 0700 creation, inherited TMPDIR, and cleanup order. The new SocketAddr::from_pathname regression checks both Chrome and Chromium suffixes against the planned Engine /tmp/tmp.XXXXXXXXXX/tmp layout (98 and 102 bytes) and rejects the previous layout. No host path or control directory is shared.
 
 Local path arithmetic and diff checks passed. Rust and actual Chrome require CI. After Verify, update the Engine Linux pin and supervisor parent, check the independent normal-exit preflight and then the actual owner SIGKILL and empty cgroup. Path overflow alone does not establish the cause of other Chrome launch failures. No production Play, protocol, dependency, Dashboard, tag or release change.
+
+## Windows owner-death observer (2026-12-15)
+
+[Lifecycle diagram](diagrams/windows-game-owner-death.svg) · [Qualification contract](contracts/managed-game-windows-owner-death-v1.md)
+
+The test-only game_windows_job/owner_death.rs observer owns the outer Job and the Rust child's process handle. The child alone holds the inner Job. It signals through a private empty file after kernel membership or actual managed Camera admission. The observer verifies the exact direct exit and zero members while the outer Job is open. Its cleanup cannot provide the evidence for a passing test. The independent sibling must still be alive after private directory removal. The Camera fixture shares start_persistent_worker with the existing cooperative Stop/Join test.
