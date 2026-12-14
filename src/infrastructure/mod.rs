@@ -60,3 +60,6 @@ pub(crate) mod managed_game_worker;
 
 #[cfg(test)]
 mod game_persistent_qualification;
+
+#[cfg(all(test, target_os = "linux"))]
+mod game_linux_scope;
