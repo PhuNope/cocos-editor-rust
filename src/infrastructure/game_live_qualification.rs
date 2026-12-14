@@ -43,15 +43,72 @@ fn marker(path: &Path) -> Result<bool, String> {
     }
 }
 
+// A scoped process has exactly one child owner. Never duplicate a Child
+// handle or transfer the cgroup to the process being supervised.
+enum HostProcess {
+    Direct(Child),
+    #[cfg(target_os = "linux")]
+    OuterScope(super::game_linux_scope::LinuxGameScope),
+}
+
+impl HostProcess {
+    fn child_mut(&mut self) -> &mut Child {
+        match self {
+            Self::Direct(child) => child,
+            #[cfg(target_os = "linux")]
+            Self::OuterScope(scope) => scope.child_mut().expect("scope launched before host construction"),
+        }
+    }
+
+    fn close_scope(&mut self) -> Result<(), String> {
+        match self {
+            Self::Direct(_) => Ok(()),
+            #[cfg(target_os = "linux")]
+            Self::OuterScope(scope) => {
+                if !scope.is_closed() { scope.close()?; }
+                Ok(())
+            }
+        }
+    }
+
+    fn check_outer_membership(&self) -> Result<(), String> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::OuterScope(scope) if scope.has_additional_members()? => Ok(()),
+            _ => Err("Outer scope host and browser membership not confirmed".into()),
+        }
+    }
+
+    fn inject_host_death(&mut self) -> Result<(), String> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::OuterScope(scope) => {
+                // Child::kill only targets the owned handle; no external PID.
+                let child = scope.child_mut()?;
+                if child.try_wait().map_err(|error| error.to_string())?.is_some() {
+                    return Err("Host exited before death injection".into());
+                }
+                // Do not reap here: normal worker loop observes the exit,
+                // publishes failure, then executes independent cleanup.
+                child.kill().map_err(|error| error.to_string())?;
+                Ok(())
+            }
+            _ => Err("Host death probe requires owned Linux scope".into()),
+        }
+    }
+}
+
 struct Host {
-    child: Child,
+    process: HostProcess,
     stop: PathBuf,
     reader: Option<JoinHandle<()>>,
 }
 
 impl Host {
+    fn child_mut(&mut self) -> &mut Child { self.process.child_mut() }
+
     fn live(&mut self) -> Result<(), String> {
-        match self.child.try_wait() {
+        match self.child_mut().try_wait() {
             Ok(None) => Ok(()),
             _ => Err("Qualification host exited before completion".into()),
         }
@@ -67,20 +124,25 @@ impl Host {
     /// Explicit cleanup boundary, including an already-exited child.
     /// A timeout or failed wait is uncertainty even if fallback reaps it.
     fn finish(&mut self) -> Result<ExitStatus, String> {
-        let status = match self.child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => Ok(status),
-            None => {
-                if !marker(&self.stop)? {
-                    fs::OpenOptions::new().write(true).create_new(true).open(&self.stop)
-                        .map_err(|_| "Cannot request qualification stop")?;
+        let status = (|| {
+            match self.child_mut().try_wait().map_err(|e| e.to_string())? {
+                Some(status) => Ok(status),
+                None => {
+                    if !marker(&self.stop)? {
+                        fs::OpenOptions::new().write(true).create_new(true).open(&self.stop)
+                            .map_err(|_| "Cannot request qualification stop")?;
+                    }
+                    // Publish Stop before closing an unsent challenge.
+                    drop(self.child_mut().stdin.take());
+                    wait_controlled(self.child_mut(), None, SHUTDOWN, "Live qualification host")
                 }
-                // Publish Stop before closing an unsent challenge.
-                drop(self.child.stdin.take());
-                wait_controlled(&mut self.child, None, SHUTDOWN, "Live qualification host")
             }
-        };
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
-            drop(self.child.stdin.take());
+        })();
+        // Even when Stop or wait failed, the outer owner must attempt
+        // independent subtree cleanup. Keep the original wait error.
+        self.process.close_scope()?;
+        if matches!(self.child_mut().try_wait(), Ok(Some(_))) {
+            drop(self.child_mut().stdin.take());
             self.join_reader()?;
         } else {
             return Err("Qualification child not confirmed reaped".into());
@@ -106,16 +168,16 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
-        // Best-effort cleanup; publish Stop before closing unsent challenge.
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+        // Preserve the direct-child fallback even if a malformed Stop
+        // marker prevented explicit finish. Scope cleanup is independent.
+        if !matches!(self.child_mut().try_wait(), Ok(Some(_))) {
             let _ = fs::OpenOptions::new().write(true).create_new(true).open(&self.stop);
-            drop(self.child.stdin.take());
-            let _ = wait_controlled(&mut self.child, None, SHUTDOWN, "Live qualification cleanup");
+            drop(self.child_mut().stdin.take());
+            let _ = wait_controlled(self.child_mut(), None, SHUTDOWN, "Live qualification cleanup");
         }
-        // The trusted host does not pass its stdout pipe to Chromium.
-        // No hard OS reap/pipe latency or process-tree guarantee.
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
-            if let Some(reader) = self.reader.take() { let _ = reader.join(); }
+        if self.process.close_scope().is_ok()
+            && matches!(self.child_mut().try_wait(), Ok(Some(_))) {
+            let _ = self.join_reader();
         }
     }
 }
@@ -130,16 +192,18 @@ pub(super) enum CameraQualification {
     PersistentAuthored,
     CrashProbeAuthored,
     ScopedCrashProbeAuthored,
+    OuterScopeHostDeath,
 }
 
 impl CameraQualification {
-    fn persistent(self) -> bool { self == Self::PersistentAuthored || self.crash_probe() }
+    fn persistent(self) -> bool { self == Self::PersistentAuthored || self.crash_probe() || self.outer_scope() }
+    fn outer_scope(self) -> bool { self == Self::OuterScopeHostDeath }
     fn crash_probe(self) -> bool { matches!(self, Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored) }
 
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored => {
+            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopeHostDeath => {
                 check_contract(engine, "managed-game-generic-camera-v1.md",
                     include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
                 if self == Self::CancellableAuthored || self.persistent() {
@@ -158,6 +222,11 @@ impl CameraQualification {
                 if self == Self::ScopedCrashProbeAuthored {
                     check_contract(engine, "managed-game-linux-scope-v1.md",
                         include_str!("../../docs/contracts/managed-game-linux-scope-v1.md"))?;
+                }
+                if self.outer_scope() {
+                    if !cfg!(target_os = "linux") { return Err("Outer scope requires Linux".into()); }
+                    check_contract(engine, "managed-game-linux-outer-scope-v1.md",
+                        include_str!("../../docs/contracts/managed-game-linux-outer-scope-v1.md"))?;
                 }
                 Ok(())
             },
@@ -238,11 +307,27 @@ impl QualificationHost {
         command.arg(script).arg(&assets).arg(&control)
             .arg(identity.receipt_sha256()).arg(identity.scene_sha256());
         mode.configure(&mut command);
-        let child = command.current_dir(engine).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-            .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
-            .spawn().map_err(|_| "Cannot start trusted qualification host")?;
-        let mut host = Host { child, stop: control.join("stop"), reader: None };
-        let stdout = match host.child.stdout.take() {
+        let process = if mode.outer_scope() {
+            #[cfg(target_os = "linux")]
+            {
+                use super::game_linux_scope::LinuxGameScope;
+                let mut scope = LinuxGameScope::create()?;
+                let args: Vec<_> = command.get_args().collect();
+                if let Err(message) = scope.launch_in(node, &args, Some(engine)) {
+                    let failure = if scope.close().is_ok() { GameFailure::Launch } else { GameFailure::Cleanup };
+                    return Err(LaunchError { message, failure });
+                }
+                HostProcess::OuterScope(scope)
+            }
+            #[cfg(not(target_os = "linux"))]
+            { return Err("Outer scope requires Linux".into()); }
+        } else {
+            HostProcess::Direct(command.current_dir(engine).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+                .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
+                .spawn().map_err(|_| "Cannot start trusted qualification host")?)
+        };
+        let mut host = Host { process, stop: control.join("stop"), reader: None };
+        let stdout = match host.child_mut().stdout.take() {
             Some(stdout) => stdout,
             None => return Err(LaunchError::after_spawn(&mut host, "Missing private stdout")),
         };
@@ -280,7 +365,7 @@ impl QualificationHost {
         let mut admission = GameReadinessAdmission::new(id, identity.clone(), issued)
             .map_err(|_| "Cannot create private challenge")?;
         let challenge = admission.challenge_frame().map_err(|_| "Cannot encode private challenge")?;
-        self.host.child.stdin.take().ok_or("Missing private stdin")?.write_all(&challenge)
+        self.host.child_mut().stdin.take().ok_or("Missing private stdin")?.write_all(&challenge)
             .map_err(|_| "Cannot send private challenge")?;
         let reply = loop {
             if cancelled() { admission.revoke(); return Ok(None); }
@@ -301,7 +386,7 @@ impl QualificationHost {
 
     fn stop_and_join(&mut self) -> Result<(), String> {
         self.host.stop_and_join()?;
-        if self.host.child.try_wait().map_err(|e| e.to_string())?.is_none() || self.host.reader.is_some() {
+        if self.host.child_mut().try_wait().map_err(|e| e.to_string())?.is_none() || self.host.reader.is_some() {
             return Err("Qualification resources not joined".into());
         }
         Ok(())
@@ -348,6 +433,8 @@ pub(super) enum LeasePolicy {
     AbandonAfterFirstPulse,
     /// Test owner sets this only after observing Running. Lease stays live.
     CrashOnRequest(Arc<AtomicBool>),
+    /// Only the test owner can request direct Node death after Running.
+    HostDeathOnRequest(Arc<AtomicBool>),
 }
 
 /// The marker is evidence of the injected browser exit, never cleanup.
@@ -360,12 +447,26 @@ fn observed_crash(control: &Path, status: ExitStatus, requested: bool) -> bool {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound)
 }
 
+fn observed_host_death(control: &Path, status: ExitStatus, requested: bool) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        requested && status.signal() == Some(9) && status.code().is_none()
+            && ["stop", "crash-observed", "shutdown-confirmed.json", "scope-cleanup-confirmed.json"]
+                .iter().all(|name| matches!(fs::symlink_metadata(control.join(name)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound))
+    }
+    #[cfg(not(target_os = "linux"))]
+    { let _ = (control, status, requested); false }
+}
+
 pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts,
     context: &mut GameWorkerContext, before_challenge: impl FnOnce(&GameWorkerContext),
     mode: CameraQualification, lease_policy: LeasePolicy) -> Result<GameShutdownOutcome, GameFailure>
 {
     if !(mode == CameraQualification::CancellableAuthored || mode.persistent())
         || mode.crash_probe() != matches!(&lease_policy, LeasePolicy::CrashOnRequest(_))
+        || mode.outer_scope() != matches!(&lease_policy, LeasePolicy::HostDeathOnRequest(_))
     {
         return Err(GameFailure::Protocol);
     }
@@ -389,13 +490,21 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
             if let Some(lease) = &mut lease {
                 lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
             }
+            if mode.outer_scope() {
+                host.host.process.check_outer_membership().map_err(|_| GameFailure::Protocol)?;
+            }
             if context.runtime_ready(evidence)? {
                 shutdown = binding;
                 scope_binding = scoped;
                 let mut crash_requested: Option<Instant> = None;
                 while !context.cancelled() {
-                    match host.host.child.try_wait() {
+                    match host.host.child_mut().try_wait() {
                         Ok(None) => {}
+                        Ok(Some(status)) if mode.outer_scope() => {
+                            return Err(if observed_host_death(&host.control, status, crash_requested.is_some()) {
+                                GameFailure::UnexpectedExit
+                            } else { GameFailure::Protocol });
+                        }
                         Ok(Some(status)) if mode.crash_probe() => {
                             return Err(if observed_crash(&host.control, status, crash_requested.is_some()) {
                                 GameFailure::UnexpectedExit
@@ -409,7 +518,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                             }
                             return Err(GameFailure::OwnerLeaseExpired);
                         }
-                        Err(_) if mode.crash_probe() => return Err(GameFailure::Protocol),
+                        Err(_) if mode.crash_probe() || mode.outer_scope() => return Err(GameFailure::Protocol),
                         _ => return Err(GameFailure::UnexpectedExit),
                     }
                     if !matches!(&lease_policy, LeasePolicy::AbandonAfterFirstPulse) {
@@ -421,6 +530,16 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                         if crash_requested.is_none() && request.load(Ordering::Acquire) {
                             fs::OpenOptions::new().write(true).create_new(true).open(host.control.join("crash"))
                                 .map_err(|_| GameFailure::Protocol)?;
+                            crash_requested = Some(Instant::now());
+                        }
+                        if crash_requested.is_some_and(|start| start.elapsed() >= Duration::from_secs(18)) {
+                            return Err(GameFailure::Protocol);
+                        }
+                    }
+                    if let LeasePolicy::HostDeathOnRequest(request) = &lease_policy {
+                        if crash_requested.is_none() && request.load(Ordering::Acquire) {
+                            host.host.process.check_outer_membership().map_err(|_| GameFailure::Protocol)?;
+                            host.host.process.inject_host_death().map_err(|_| GameFailure::Protocol)?;
                             crash_requested = Some(Instant::now());
                         }
                         if crash_requested.is_some_and(|start| start.elapsed() >= Duration::from_secs(18)) {
@@ -444,7 +563,14 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
             // Notify before cleanup, but always execute cleanup even if
             // event delivery fails. Drop is only a final safety net.
             let notification = context.report_failure(failure);
-            let final_failure = if mode == CameraQualification::ScopedCrashProbeAuthored
+            let final_failure = if mode.outer_scope() && failure == GameFailure::UnexpectedExit {
+                // Only an independently observed requested host death reaches
+                // this branch. finish verifies the kernel scope and reader.
+                match host.host.finish() {
+                    Ok(status) if observed_host_death(&host.control, status, true) => failure,
+                    _ => GameFailure::Cleanup,
+                }
+            } else if mode == CameraQualification::ScopedCrashProbeAuthored
                 && failure == GameFailure::UnexpectedExit {
                 // Only this opt-in branch can accept exit 1 with scope proof.
                 // The preceding crash observation already required request,
@@ -476,7 +602,7 @@ mod tests {
             .spawn().unwrap();
         assert_eq!(child.wait().unwrap().success(), success);
         let reader = thread::spawn(move || { assert!(!reader_panics, "synthetic reader panic"); });
-        Host { child, stop: run.0.join("stop"), reader: Some(reader) }
+        Host { process: HostProcess::Direct(child), stop: run.0.join("stop"), reader: Some(reader) }
     }
 
     #[test]
@@ -490,7 +616,7 @@ mod tests {
             let mut host = exited_test_host(&run, success, reader_panics);
             assert_eq!(host.failure_after_cleanup(GameFailure::Protocol), expected);
             assert!(host.reader.is_none());
-            assert!(host.child.try_wait().unwrap().is_some());
+            assert!(host.child_mut().try_wait().unwrap().is_some());
             assert!(!host.stop.exists(), "already-exited child needs no stop marker");
         }
     }
@@ -564,5 +690,14 @@ mod tests {
             std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
             std::ffi::OsStr::new("--persistent"), std::ffi::OsStr::new("--crash-probe"),
             std::ffi::OsStr::new("--linux-scope")]);
+        assert!(CameraQualification::OuterScopeHostDeath.check_extension(engine).is_err());
+        fs::write(engine.join("docs/contracts/managed-game-linux-outer-scope-v1.md"),
+            include_str!("../../docs/contracts/managed-game-linux-outer-scope-v1.md")).unwrap();
+        assert_eq!(CameraQualification::OuterScopeHostDeath.check_extension(engine).is_ok(), cfg!(target_os = "linux"));
+        let mut outer = Command::new("node");
+        CameraQualification::OuterScopeHostDeath.configure(&mut outer);
+        assert_eq!(outer.get_args().collect::<Vec<_>>(), vec![
+            std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
+            std::ffi::OsStr::new("--persistent")]);
     }
 }

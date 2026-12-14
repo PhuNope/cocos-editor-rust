@@ -658,18 +658,25 @@ mod tests {
     #[test]
     #[ignore = "requires actual trusted Engine, ccbuild, Node and Chromium crash probe"]
     fn actual_managed_camera_worker_browser_crash_quarantine() {
-        verify_actual_browser_crash(false);
+        verify_actual_runtime_failure(crate::infrastructure::game_live_qualification::CameraQualification::CrashProbeAuthored);
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires actual trusted Engine, ccbuild, Node and delegated Linux cgroup v2"]
     fn actual_managed_camera_worker_scoped_crash_cleanup() {
-        verify_actual_browser_crash(true);
+        verify_actual_runtime_failure(crate::infrastructure::game_live_qualification::CameraQualification::ScopedCrashProbeAuthored);
     }
 
     #[cfg(target_os = "linux")]
-    fn verify_actual_browser_crash(scoped: bool) {
+    #[test]
+    #[ignore = "requires actual trusted Engine, ccbuild, Node, Chromium and delegated Linux cgroup v2"]
+    fn actual_managed_camera_worker_outer_scope_host_death() {
+        verify_actual_runtime_failure(crate::infrastructure::game_live_qualification::CameraQualification::OuterScopeHostDeath);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn verify_actual_runtime_failure(mode: crate::infrastructure::game_live_qualification::CameraQualification) {
         use crate::application::managed_game_lifecycle::{
             GameCleanupQuarantine, GameFailure, GameRuntimePhase, GameSessionError, GameTerminal,
         };
@@ -684,10 +691,13 @@ mod tests {
         let request = Arc::new(AtomicBool::new(false));
         let worker_request = Arc::clone(&request);
         let mut owner = ManagedGameWorkerOwner::default();
-        let mode = if scoped { CameraQualification::ScopedCrashProbeAuthored } else { CameraQualification::CrashProbeAuthored };
+        let recoverable = mode != CameraQualification::CrashProbeAuthored;
+        let policy = if mode == CameraQualification::OuterScopeHostDeath {
+            LeasePolicy::HostDeathOnRequest(worker_request)
+        } else { LeasePolicy::CrashOnRequest(worker_request) };
         let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
-            mode, LeasePolicy::CrashOnRequest(worker_request))).unwrap();
-        let expected_failure = if scoped { GameFailure::UnexpectedExit } else { GameFailure::Cleanup };
+            mode, policy)).unwrap();
+        let expected_failure = if recoverable { GameFailure::UnexpectedExit } else { GameFailure::Cleanup };
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
@@ -719,7 +729,7 @@ mod tests {
         // and absence of Stop/ACK. An unrelated failure must fail this gate.
         assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Failed(expected_failure))));
         assert_eq!(owner.request_stop(id), Err(GameSessionError::StaleSession));
-        if scoped {
+        if recoverable {
             assert_eq!(owner.quarantine(), None);
             let next = owner.start(|_| Err(GameFailure::Build)).unwrap();
             assert_ne!(id, next);

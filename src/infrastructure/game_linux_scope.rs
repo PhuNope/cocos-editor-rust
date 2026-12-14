@@ -132,19 +132,27 @@ impl LinuxGameScope {
     pub(super) fn temporary_root(&self) -> &Path { &self.temporary_root }
 
     pub(super) fn launch(&mut self, executable: &Path, args: &[&OsStr]) -> Result<(), String> {
+        self.launch_in(executable, args, None)
+    }
+
+    pub(super) fn launch_in(&mut self, executable: &Path, args: &[&OsStr], cwd: Option<&Path>) -> Result<(), String> {
         if self.launched || self.closed || self.scope_removed { return Err("Scope launch unavailable".into()); }
         if !executable.is_absolute() || !executable.is_file() { return Err("Absolute trusted executable required".into()); }
         self.launched = true;
         // Fixed wrapper admits itself before exec; all caller args are
         // positional. No caller-selected PID, shell code or cgroup path.
-        let child = Command::new("/bin/sh").args(["-c", JOIN_AND_EXEC, "cocos-scope"])
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", JOIN_AND_EXEC, "cocos-scope"])
             .arg(&self.path).arg(executable).args(args)
             .env("TMPDIR", &self.temporary_root).env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-            .spawn().map_err(|error| format!("Launch owned runtime: {error}"))?;
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        if let Some(cwd) = cwd { command.current_dir(cwd); }
+        let child = command.spawn().map_err(|error| format!("Launch owned runtime: {error}"))?;
         self.child = Some(child);
         Ok(())
     }
+
+    pub(super) fn is_closed(&self) -> bool { self.closed }
 
     pub(super) fn child_mut(&mut self) -> Result<&mut Child, String> {
         self.child.as_mut().ok_or_else(|| "No owned child".into())
