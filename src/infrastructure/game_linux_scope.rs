@@ -76,10 +76,16 @@ fn current_group() -> Result<PathBuf, String> {
     Ok(parent)
 }
 
-fn unique_name() -> Result<String, String> {
+fn scope_nonce() -> Result<u128, String> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random).map_err(|_| "Scope entropy unavailable")?;
-    Ok(format!("cocos-qualification-{}", u128::from_ne_bytes(random)))
+    Ok(u128::from_ne_bytes(random))
+}
+
+fn private_temp_path(parent: &Path, nonce: u128) -> PathBuf {
+    // Chromium creates a pathname Unix socket below TMPDIR. Keep the
+    // full 128 bits while leaving room for the supervisor and socket.
+    parent.join(format!("{nonce:032x}"))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -104,10 +110,11 @@ pub(super) struct LinuxGameScope {
 impl LinuxGameScope {
     pub(super) fn create() -> Result<Self, String> {
         let parent = current_group()?;
-        let name = unique_name()?;
-        let path = parent.join(&name);
-        let temporary_root = std::env::temp_dir().canonicalize()
-            .map_err(|error| format!("Resolve temporary root: {error}"))?.join(name);
+        let nonce = scope_nonce()?;
+        let path = parent.join(format!("cocos-qualification-{nonce}"));
+        let temp_parent = std::env::temp_dir().canonicalize()
+            .map_err(|error| format!("Resolve temporary root: {error}"))?;
+        let temporary_root = private_temp_path(&temp_parent, nonce);
         fs::create_dir(&path).map_err(|error| format!("Create owned cgroup: {error}"))?;
         let prepare = (|| {
             if read_control(&path.join("cgroup.type"))?.trim() != "domain"
@@ -222,6 +229,22 @@ impl Drop for LinuxGameScope {
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn linux_private_temp_preserves_entropy_and_chromium_socket_budget() {
+        use std::os::unix::net::SocketAddr;
+
+        let parent = Path::new("/tmp/tmp.0123456789/tmp");
+        let root = private_temp_path(parent, u128::MAX);
+        assert_eq!(root, parent.join("ffffffffffffffffffffffffffffffff"));
+        assert_eq!(private_temp_path(parent, 1), parent.join("00000000000000000000000000000001"));
+        for socket in [".com.google.Chrome.ABC123/SingletonSocket",
+                       ".org.chromium.Chromium.ABC123/SingletonSocket"] {
+            let old = parent.join(format!("cocos-qualification-{}", u128::MAX));
+            assert!(SocketAddr::from_pathname(old.join(socket)).is_err());
+            assert!(SocketAddr::from_pathname(root.join(socket)).is_ok());
+        }
+    }
 
     #[test]
     fn linux_scope_requires_exact_unified_membership_and_populated_evidence() {
