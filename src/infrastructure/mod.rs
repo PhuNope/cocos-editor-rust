@@ -63,3 +63,6 @@ mod game_persistent_qualification;
 
 #[cfg(all(test, target_os = "linux"))]
 mod game_linux_scope;
+
+#[cfg(all(test, windows))]
+mod game_windows_job;
