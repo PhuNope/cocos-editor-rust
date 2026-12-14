@@ -43,6 +43,38 @@ fn marker(path: &Path) -> Result<bool, String> {
     }
 }
 
+// Only fixed tokens from the private diagnostic file may reach CI logs.
+// This is observability, never lifecycle evidence or a trusted receipt.
+fn failure_tokens(bytes: &[u8]) -> Option<[&str; 4]> {
+    if bytes.len() > 256 { return None; }
+    let text = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+    let fields: Vec<_> = text.split(' ').collect();
+    let ["v1", phase, pipe, child, cleanup] = fields.as_slice() else { return None; };
+    if !matches!(*phase, "stage" | "authored-snapshot" | "chromium-launch" | "create-target"
+        | "navigate" | "await-scene" | "director-oracle" | "render-submission-oracle"
+        | "live-qualification" | "host-preflight" | "unknown")
+        || !matches!(*pipe, "none" | "input-error" | "output-error" | "input-close"
+            | "output-close" | "output-eof" | "invalid-chunk" | "message-budget"
+            | "invalid-json" | "invalid-message" | "reply-mismatch" | "command-deadline"
+            | "write-error" | "explicit-close" | "unknown")
+        || !matches!(*child, "not-started" | "live" | "exit-zero" | "exit-nonzero" | "signal" | "unknown")
+        || !matches!(*cleanup, "cleanup-failed" | "cleanup-not-failed" | "cleanup-unknown") {
+        return None;
+    }
+    Some([*phase, *pipe, *child, *cleanup])
+}
+
+fn report_host_failure(control: &Path) {
+    match read_plain(&control.join("qualification-failure.txt"), 256) {
+        Ok(bytes) => match failure_tokens(&bytes) {
+            Some([phase, pipe, child, cleanup]) =>
+                eprintln!("Managed game host failure: phase={phase} cdp={pipe} child={child} cleanup={cleanup}"),
+            None => eprintln!("Managed game host failure evidence invalid"),
+        },
+        Err(_) => eprintln!("Managed game host failure evidence unavailable"),
+    }
+}
+
 // A scoped process has exactly one child owner. Never duplicate a Child
 // handle or transfer the cgroup to the process being supervised.
 enum HostProcess {
@@ -212,12 +244,19 @@ impl Host {
         // independent subtree cleanup. Keep the original wait error.
         let cleanup = self.process.close_scope();
         self.reader_cancel.store(true, Ordering::Release);
+        if cleanup.is_err() { eprintln!("Managed game scope cleanup failed"); }
         cleanup?;
         if matches!(self.try_wait(), Ok(Some(_))) {
             drop(self.process.take_stdin());
-            self.join_reader()?;
+            self.join_reader().inspect_err(|_| eprintln!("Managed game reader Join failed"))?;
         } else {
+            eprintln!("Managed game direct exit unconfirmed");
             return Err("Qualification child not confirmed reaped".into());
+        }
+        match &status {
+            Ok(exit) if !exit.success() => eprintln!("Managed game host exited unsuccessfully: code={:?}", exit.code()),
+            Err(_) => eprintln!("Managed game host wait/Stop failed"),
+            _ => {}
         }
         status
     }
@@ -615,14 +654,34 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
         return Err(GameFailure::Protocol);
     }
     let Some(mut host) = QualificationHost::launch(node, engine, artifacts,
-        mode, || context.cancelled()).map_err(|error| error.failure)?
+        mode, || context.cancelled()).map_err(|error| {
+            eprintln!("Managed game qualification launch failed: {:?}", error.failure);
+            error.failure
+        })?
     else { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); };
     // Keep ownership outside the operation so failures can be published
     // before Drop starts best-effort cleanup.
     let mut scope_binding = None;
     let result = (|| {
         let evidence = host.await_ready(context.session(), artifacts.identity(), || context.cancelled(), || before_challenge(context))
-            .map_err(|_| GameFailure::Protocol)?;
+            .map_err(|error| {
+                // await_ready returns fixed stage messages, not OS errors,
+                // frame content, or the private path. Keep that boundary.
+                let reason = match error.as_str() {
+                    "Qualification host exited before completion" => "host-exited",
+                    "Boot-qualified marker deadline" => "boot-deadline",
+                    "Invalid private qualification marker" | "Cannot inspect private qualification marker" => "boot-marker",
+                    "Unexpected pre-challenge private response" => "pre-challenge-response",
+                    "Cannot create private challenge" | "Cannot encode private challenge" => "challenge-encode",
+                    "Missing private stdin" | "Cannot send private challenge" => "challenge-write",
+                    "Private readiness response deadline" => "response-deadline",
+                    "Cannot read private readiness response" | "Private readiness reader disconnected" => "response-read",
+                    "Private readiness rejected" => "response-admission",
+                    _ => "unknown",
+                };
+                eprintln!("Managed game readiness failed: {reason}");
+                GameFailure::Protocol
+            })?;
         let mut shutdown = None;
         if let Some(evidence) = evidence {
             let mut lease = if mode.persistent() {
@@ -635,7 +694,10 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                 lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
             }
             if mode.outer_scope() || mode.windows_job() {
-                host.host.process.check_outer_membership().map_err(|_| GameFailure::Protocol)?;
+                host.host.process.check_outer_membership().map_err(|_| {
+                    eprintln!("Managed game runtime membership unconfirmed");
+                    GameFailure::Protocol
+                })?;
             }
             if context.runtime_ready(evidence)? {
                 shutdown = binding;
@@ -726,6 +788,8 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                     _ => GameFailure::Cleanup,
                 }
             } else { host.host.failure_after_cleanup(failure) };
+            eprintln!("Managed game qualification failure: initial={failure:?} final={final_failure:?}");
+            report_host_failure(&host.control);
             if final_failure == GameFailure::Cleanup { return Err(final_failure); }
             notification?;
             Err(final_failure)
@@ -735,6 +799,20 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn qualification_failure_diagnostics_accept_only_bounded_fixed_tokens() {
+        assert_eq!(super::failure_tokens(b"v1 create-target output-eof exit-nonzero cleanup-failed\n"),
+            Some(["create-target", "output-eof", "exit-nonzero", "cleanup-failed"]));
+        for bad in [
+            &b"v1 /private/path output-eof live cleanup-failed\n"[..],
+            &b"v1 create-target output-eof live cleanup-failed extra\n"[..],
+            &b"v1 create-target output-eof live cleanup-failed"[..],
+            &b"v1 create-target output-eof live cleanup-failed\nsecret"[..],
+            &b"v1 create-target invalid-raw live cleanup-failed\n"[..],
+            &[b'x'; 257][..],
+        ] { assert!(super::failure_tokens(bad).is_none()); }
+    }
+
     use super::*;
 
     // Real direct subprocess exit/reap and reader Join; no Engine or browser

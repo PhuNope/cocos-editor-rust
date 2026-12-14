@@ -592,7 +592,9 @@ mod tests {
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
-            if let Some(terminal) = owner.poll() { panic!("Worker ended before readiness: {terminal:?}"); }
+            if let Some(terminal) = owner.poll() {
+                panic!("Worker ended before readiness: {terminal:?}; quarantine={:?}", owner.quarantine());
+            }
             if owner.phase() == Some(GameRuntimePhase::Running) { break; }
             thread::sleep(Duration::from_millis(20));
         }
@@ -726,7 +728,9 @@ mod tests {
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Supervisor fixture readiness deadline");
-            if let Some(terminal) = owner.poll() { panic!("Owner fixture ended before readiness: {terminal:?}"); }
+            if let Some(terminal) = owner.poll() {
+                panic!("Owner fixture ended before readiness: {terminal:?}; quarantine={:?}", owner.quarantine());
+            }
             if owner.phase() == Some(GameRuntimePhase::Running) { break; }
             thread::sleep(Duration::from_millis(20));
         }
