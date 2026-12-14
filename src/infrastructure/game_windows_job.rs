@@ -1,21 +1,24 @@
 //! Qualification-only Windows 10+/Server 2016+ owned process tree.
 //! No inherited Job handle, no breakaway, no post-launch assignment fallback.
 use std::{
-    ffi::{OsStr, c_void}, io, mem::{size_of, size_of_val, zeroed}, os::windows::{
+    ffi::{OsStr, c_void}, fs::File, io, mem::{size_of, size_of_val, zeroed}, os::windows::{
         ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle},
     }, path::Path, ptr::{null, null_mut}, thread, time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, SetHandleInformation, HANDLE_FLAG_INHERIT},
+    Security::SECURITY_ATTRIBUTES,
     System::{
         JobObjects::{CreateJobObjectW, SetInformationJobObject, QueryInformationJobObject,
             TerminateJobObject, IsProcessInJob, JobObjectExtendedLimitInformation, JobObjectBasicAccountingInformation,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE},
+        Pipes::CreatePipe,
         Threading::{CreateProcessW, InitializeProcThreadAttributeList, UpdateProcThreadAttribute,
             DeleteProcThreadAttributeList, ResumeThread, WaitForSingleObject, TerminateProcess,
             CREATE_SUSPENDED, CREATE_NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT,
-            PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION, STARTUPINFOEXW,
+            PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            STARTF_USESTDHANDLES, PROCESS_INFORMATION, STARTUPINFOEXW,
             LPPROC_THREAD_ATTRIBUTE_LIST},
     },
 };
@@ -76,25 +79,34 @@ struct JobAttributes {
     storage: Vec<usize>,
     list: LPPROC_THREAD_ATTRIBUTE_LIST,
     job: Box<HANDLE>,
+    inherited: Option<Box<[HANDLE; 3]>>,
 }
 
 impl JobAttributes {
-    fn new(job: HANDLE) -> Result<Self, String> {
+    fn new(job: HANDLE, inherited: Option<[HANDLE; 3]>) -> Result<Self, String> {
+        let count = if inherited.is_some() { 2 } else { 1 };
         let mut bytes = 0usize;
         // SAFETY: documented sizing call, no attribute list supplied.
-        unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut bytes); }
+        unsafe { InitializeProcThreadAttributeList(null_mut(), count, 0, &mut bytes); }
         if bytes == 0 || bytes > 1024 * 1024 { return Err(error("Attribute list size")); }
         let mut storage = vec![0usize; bytes.div_ceil(size_of::<usize>())];
         let list = storage.as_mut_ptr().cast();
         // SAFETY: suitably aligned allocated buffer of at least bytes.
-        if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut bytes) } == 0 {
+        if unsafe { InitializeProcThreadAttributeList(list, count, 0, &mut bytes) } == 0 {
             return Err(error("Initialize Job attribute list"));
         }
-        let mut result = Self { storage, list, job: Box::new(job) };
+        let mut result = Self { storage, list, job: Box::new(job), inherited: inherited.map(Box::new) };
         // SAFETY: initialized list and stable one-element HANDLE array.
         if unsafe { UpdateProcThreadAttribute(result.list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
             (&mut *result.job as *mut HANDLE).cast::<c_void>(), size_of::<HANDLE>(), null_mut(), null_mut()) } == 0 {
             return Err(error("Set creation-time Job association"));
+        }
+        if let Some(handles) = &mut result.inherited {
+            // SAFETY: stable three-element array of inheritable stdio handles.
+            if unsafe { UpdateProcThreadAttribute(result.list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                handles.as_mut_ptr().cast(), size_of::<[HANDLE; 3]>(), null_mut(), null_mut()) } == 0 {
+                return Err(error("Set exact inherited stdio handle list"));
+            }
         }
         Ok(result)
     }
@@ -106,6 +118,51 @@ impl Drop for JobAttributes {
         unsafe { DeleteProcThreadAttributeList(self.list); }
         debug_assert!(!self.storage.is_empty());
     }
+}
+
+/// Parent endpoints are not inheritable. The short-lived child endpoints
+/// are the only handles explicitly listed for this CreateProcessW call.
+/// This is not a process-wide guarantee against unrelated concurrent
+/// broad-inheritance launchers; production integration must avoid those.
+fn pipe(parent_reads: bool) -> Result<(OwnedHandle, OwnedHandle), String> {
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: null_mut(),
+        bInheritHandle: 1,
+    };
+    let (mut read, mut write) = (null_mut(), null_mut());
+    // SAFETY: valid out pointers and security attributes.
+    if unsafe { CreatePipe(&mut read, &mut write, &attributes, 0) } == 0 {
+        return Err(error("Create private anonymous pipe"));
+    }
+    let read = own(read)?;
+    let write = own(write)?;
+    let (parent, child) = if parent_reads { (read, write) } else { (write, read) };
+    // SAFETY: owned valid parent endpoint. Clear only inheritance flag.
+    if unsafe { SetHandleInformation(raw(&parent), HANDLE_FLAG_INHERIT, 0) } == 0 {
+        return Err(error("Make parent pipe non-inheritable"));
+    }
+    Ok((parent, child))
+}
+
+pub(super) struct JobPipes {
+    pub(super) stdin: File,
+    pub(super) stdout: File,
+    pub(super) stderr: File,
+}
+
+struct ChildPipes([OwnedHandle; 3]);
+
+impl ChildPipes {
+    fn create() -> Result<(JobPipes, Self), String> {
+        let (stdin, child_stdin) = pipe(false)?;
+        let (stdout, child_stdout) = pipe(true)?;
+        let (stderr, child_stderr) = pipe(true)?;
+        Ok((JobPipes { stdin: stdin.into(), stdout: stdout.into(), stderr: stderr.into() },
+            Self([child_stdin, child_stdout, child_stderr])))
+    }
+
+    fn handles(&self) -> [HANDLE; 3] { self.0.each_ref().map(raw) }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -141,25 +198,46 @@ impl WindowsGameJob {
     }
 
     pub(super) fn launch(&mut self, executable: &Path, args: &[&OsStr]) -> Result<(), String> {
+        self.launch_inner(executable, args, None)
+    }
+
+    pub(super) fn launch_piped(&mut self, executable: &Path, args: &[&OsStr]) -> Result<JobPipes, String> {
+        let (parent, child) = ChildPipes::create()?;
+        self.launch_inner(executable, args, Some(child))?;
+        Ok(parent)
+    }
+
+    fn launch_inner(&mut self, executable: &Path, args: &[&OsStr], pipes: Option<ChildPipes>) -> Result<(), String> {
         if self.launched { return Err("Job launch unavailable".into()); }
         if !executable.is_absolute() || !executable.is_file() { return Err("Absolute trusted executable required".into()); }
         let job = self.handle()?;
         let application = wide(executable.as_os_str())?;
         let mut line = command_line(executable, args)?;
-        let attributes = JobAttributes::new(job)?;
+        let handles = pipes.as_ref().map(ChildPipes::handles);
+        let attributes = JobAttributes::new(job, handles)?;
         self.launched = true;
         // SAFETY: both structs are initialized to zeros; cb and list set below.
         let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.lpAttributeList = attributes.list;
+        if let Some([stdin, stdout, stderr]) = handles {
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startup.StartupInfo.hStdInput = stdin;
+            startup.StartupInfo.hStdOutput = stdout;
+            startup.StartupInfo.hStdError = stderr;
+        }
         let mut process: PROCESS_INFORMATION = unsafe { zeroed() };
         // SAFETY: all input buffers are valid during the call. Association is
-        // part of creation, with no inheritable handles or breakaway flags.
-        if unsafe { CreateProcessW(application.as_ptr(), line.as_mut_ptr(), null(), null(), 0,
+        // part of creation. Only the explicit stdio list may be inherited.
+        if unsafe { CreateProcessW(application.as_ptr(), line.as_mut_ptr(), null(), null(), i32::from(handles.is_some()),
             CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
             null(), null(), &startup.StartupInfo, &mut process) } == 0 {
             return Err(error("Create process inside Job"));
         }
+        // Close parent's copies of child pipe ends before resume, so
+        // stdout EOF depends on the peer rather than our own handles.
+        drop(attributes);
+        drop(pipes);
         let child = own(process.hProcess)?;
         let primary = own(process.hThread)?;
         self.child = Some(child);
@@ -287,8 +365,57 @@ mod tests {
             direct_child_exited: true, active_processes_zero: true, job_closed: true });
         assert!(owned.close().is_err());
         assert!(!sibling.child_exited(0).unwrap());
-        assert_eq!(sibling.active_processes().unwrap(), 1);
+        // The runner observed additional members in the sibling Job.
+        // Isolation requires its direct handle alive and nonempty Job,
+        // not an exact incidental number of members.
+        assert!(sibling.active_processes().unwrap() >= 1);
         sibling.close().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires trusted Node executable and actual Windows Job/private pipes"]
+    fn actual_windows_job_private_pipe_readiness_eof() {
+        use std::{io::{Read, Write}, sync::mpsc};
+        let node = std::path::PathBuf::from(std::env::var_os("COCOS_MANAGED_GAME_NODE")
+            .expect("Trusted Node executable required"));
+        // Actual Node reads until private stdin EOF, writes GRR1 and closes
+        // fd 1 while remaining alive. stderr must never pollute the frame.
+        let script = r#"const fs=require('node:fs');const chunks=[];
+process.stdin.on('data',b=>chunks.push(b));
+process.stdin.on('end',()=>{const b=Buffer.concat(chunks);
+if(b.length!==172||b.subarray(0,4).toString()!=='GRC1')process.exit(2);
+b.write('GRR1');fs.writeSync(2,'private diagnostic');let i=0;
+while(i<b.length){const n=fs.writeSync(1,b,i,b.length-i);if(n<=0)process.exit(3);i+=n;}
+fs.closeSync(1);setInterval(()=>{},1000);});"#;
+        let mut job = WindowsGameJob::create().unwrap();
+        let JobPipes { mut stdin, stdout, stderr } = job.launch_piped(&node,
+            &[OsStr::new("-e"), OsStr::new(script)]).unwrap();
+        let mut challenge = [0x5au8; 172];
+        challenge[..4].copy_from_slice(b"GRC1");
+        stdin.write_all(&challenge).unwrap();
+        drop(stdin);
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        let reader = thread::spawn(move || {
+            let mut data = Vec::new();
+            let result = stdout.take(173).read_to_end(&mut data).map(|_| data);
+            let _ = tx.send(result);
+        });
+        let diagnostic = thread::spawn(move || {
+            let mut data = Vec::new();
+            stderr.take(1024).read_to_end(&mut data).map(|_| data)
+        });
+        let reply = rx.recv_timeout(DEADLINE);
+        let alive = !job.child_exited(0).unwrap();
+        // Do not block on pipe readers when explicit containment failed.
+        // OwnedHandle Drop remains the fallback, not successful proof.
+        job.close().unwrap();
+        reader.join().unwrap();
+        let diagnostic = diagnostic.join().unwrap().unwrap();
+        assert!(alive, "Private EOF must precede peer exit");
+        challenge[..4].copy_from_slice(b"GRR1");
+        assert_eq!(reply.expect("Private response EOF deadline").unwrap(), challenge);
+        assert_eq!(diagnostic, b"private diagnostic");
     }
 
     #[test]

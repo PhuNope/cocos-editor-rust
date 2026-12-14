@@ -112,6 +112,15 @@ jobs:
           cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_build real_build_preflight -- --ignored --exact
       - name: Workspace tests
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
+      - name: Actual Windows Job private readiness pipe and live EOF
+        shell: pwsh
+        run: |
+          $env:COCOS_MANAGED_GAME_NODE = node -p "process.execPath"
+          $testName = "infrastructure::game_windows_job::tests::actual_windows_job_private_pipe_readiness_eof"
+          $listed = cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib $testName -- --ignored --exact --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($listed -notcontains "${testName}: test") { throw "Missing exact Windows Job pipe test" }
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib $testName -- --ignored --exact
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: PhuNope/cc-engine-custom
