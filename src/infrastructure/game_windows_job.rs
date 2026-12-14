@@ -1,7 +1,7 @@
 //! Qualification-only Windows 10+/Server 2016+ owned process tree.
 //! No inherited Job handle, no breakaway, no post-launch assignment fallback.
 use std::{
-    ffi::{OsStr, OsString, c_void}, fs::File, io, mem::{size_of, size_of_val, zeroed}, os::windows::{
+    ffi::{OsStr, OsString, c_void}, fs::{self, File}, io, mem::{size_of, size_of_val, zeroed}, os::windows::{
         ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::ExitStatusExt,
     }, path::Path, process::ExitStatus, ptr::{null, null_mut}, thread, time::{Duration, Instant},
@@ -26,10 +26,48 @@ use windows_sys::Win32::{
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_millis(20);
+const TEMP_RETRY_BUDGET: Duration = Duration::from_secs(2);
 // Reserved for the qualification-only, directly owned host death injection.
 pub(super) const HOST_DEATH_EXIT: u32 = 0x43574844;
 
 fn error(label: &str) -> String { format!("{label}: {}", io::Error::last_os_error()) }
+
+// Only contention errors are retryable. Access denied, invalid paths and
+// other failures never become a successful cleanup receipt.
+fn retryable_temp_error(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32 | 33 | 145))
+}
+
+/// Called only after the owner confirms the Job is empty and closed.
+/// Retry transient Windows filesystem contention within a separate budget;
+/// verify absence rather than trusting a partial recursive delete.
+pub(super) fn remove_private_temp(root: &Path) -> Result<(), String> {
+    let start = Instant::now();
+    loop {
+        let removal = fs::remove_dir_all(root);
+        match fs::symlink_metadata(root) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                eprintln!("Windows private temp cleanup: phase=verify-absence os-code={:?}", error.raw_os_error());
+                return Err("Windows private temp absence unconfirmed".into());
+            }
+            Ok(_) => {}
+        }
+        match removal {
+            Err(error) if retryable_temp_error(&error) && start.elapsed() < TEMP_RETRY_BUDGET => {
+                thread::sleep(TICK);
+            }
+            Err(error) => {
+                eprintln!("Windows private temp cleanup: phase=remove os-code={:?}", error.raw_os_error());
+                return Err("Windows private temp removal failed".into());
+            }
+            Ok(()) => {
+                eprintln!("Windows private temp cleanup: phase=still-present");
+                return Err("Windows private temp still present".into());
+            }
+        }
+    }
+}
 
 fn wide(value: &OsStr) -> Result<Vec<u16>, String> {
     let mut result: Vec<_> = value.encode_wide().collect();
@@ -367,11 +405,20 @@ impl WindowsGameJob {
     pub(super) fn close(&mut self) -> Result<JobCleanup, String> {
         let job = self.handle()?;
         // SAFETY: private owned job only; no externally supplied handle.
-        if unsafe { TerminateJobObject(job, 1) } == 0 { return Err(error("Terminate owned Job")); }
+        if unsafe { TerminateJobObject(job, 1) } == 0 {
+            let failure = io::Error::last_os_error();
+            eprintln!("Windows Job cleanup: phase=terminate os-code={:?}", failure.raw_os_error());
+            return Err(format!("Terminate owned Job: {failure}"));
+        }
         let start = Instant::now();
         loop {
-            if self.active_processes()? == 0 && self.child_exited(0)? { break; }
-            if start.elapsed() >= DEADLINE { return Err("Job cleanup unconfirmed".into()); }
+            let active = self.active_processes().inspect_err(|_| eprintln!("Windows Job cleanup: phase=query-members"))?;
+            let direct_exited = self.child_exited(0).inspect_err(|_| eprintln!("Windows Job cleanup: phase=wait-direct"))?;
+            if active == 0 && direct_exited { break; }
+            if start.elapsed() >= DEADLINE {
+                eprintln!("Windows Job cleanup: phase=deadline members-present={} direct-exited={direct_exited}", active != 0);
+                return Err("Job cleanup unconfirmed".into());
+            }
             thread::sleep(TICK);
         }
         drop(self.job.take());
@@ -415,6 +462,30 @@ mod tests {
             if job.active_processes().unwrap() >= count { break; }
             thread::sleep(TICK);
         }
+    }
+
+    #[test]
+    fn windows_private_temp_retries_only_contention_errors() {
+        for code in [32, 33, 145] {
+            assert!(retryable_temp_error(&io::Error::from_raw_os_error(code)));
+        }
+        for code in [2, 3, 5, 87, 123] {
+            assert!(!retryable_temp_error(&io::Error::from_raw_os_error(code)));
+        }
+    }
+
+    #[test]
+    fn windows_private_temp_cleanup_verifies_absence_and_preserves_sibling() {
+        let run = super::super::host_process::RunDirectory::create().unwrap();
+        let root = run.0.join("host-tmp");
+        let sibling = run.0.join("sibling");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("private"), b"temporary").unwrap();
+        fs::write(&sibling, b"preserve").unwrap();
+        remove_private_temp(&root).unwrap();
+        assert_eq!(fs::symlink_metadata(&root).unwrap_err().kind(), io::ErrorKind::NotFound);
+        remove_private_temp(&root).unwrap();
+        assert_eq!(fs::read(&sibling).unwrap(), b"preserve");
     }
 
     #[test]

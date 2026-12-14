@@ -148,11 +148,7 @@ impl HostProcess {
             #[cfg(windows)]
             Self::WindowsJob { job, temporary, .. } => {
                 if !job.is_closed() { job.close()?; }
-                match fs::remove_dir_all(temporary) {
-                    Ok(()) => Ok(()),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                    Err(error) => Err(format!("Remove Windows private temp root: {error}")),
-                }
+                super::game_windows_job::remove_private_temp(temporary)
             }
         }
     }
