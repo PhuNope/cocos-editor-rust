@@ -567,6 +567,17 @@ mod tests {
     #[test]
     #[ignore = "requires actual trusted Engine, ccbuild, Node and generic live Chromium qualification host"]
     fn actual_managed_camera_persistent_worker_stop_join() {
+        verify_persistent_worker_stop(crate::infrastructure::game_live_qualification::CameraQualification::PersistentAuthored);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires actual trusted Engine, Node, Chromium and Windows Job Object"]
+    fn actual_managed_camera_windows_job_worker_stop_join() {
+        verify_persistent_worker_stop(crate::infrastructure::game_live_qualification::CameraQualification::WindowsJobPersistent);
+    }
+
+    fn verify_persistent_worker_stop(mode: crate::infrastructure::game_live_qualification::CameraQualification) {
         use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError, GameShutdownOutcome, GameTerminal};
         use crate::infrastructure::managed_game_worker::{ManagedGameWorkerOwner, WorkerStartError};
         use std::{thread, time::Instant};
@@ -577,8 +588,7 @@ mod tests {
         let expected_scene = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes));
         let mut owner = ManagedGameWorkerOwner::default();
         let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
-            crate::infrastructure::game_live_qualification::CameraQualification::PersistentAuthored,
-            crate::infrastructure::game_live_qualification::LeasePolicy::Maintain)).unwrap();
+            mode, crate::infrastructure::game_live_qualification::LeasePolicy::Maintain)).unwrap();
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");

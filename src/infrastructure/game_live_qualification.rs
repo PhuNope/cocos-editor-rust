@@ -49,14 +49,60 @@ enum HostProcess {
     Direct(Child),
     #[cfg(target_os = "linux")]
     OuterScope(super::game_linux_scope::LinuxGameScope),
+    #[cfg(windows)]
+    WindowsJob {
+        job: super::game_windows_job::WindowsGameJob,
+        stdin: Option<fs::File>,
+        stdout: Option<fs::File>,
+        temporary: PathBuf,
+    },
 }
 
 impl HostProcess {
-    fn child_mut(&mut self) -> &mut Child {
+    fn try_wait(&mut self) -> Result<Option<ExitStatus>, String> {
         match self {
-            Self::Direct(child) => child,
+            Self::Direct(child) => child.try_wait().map_err(|error| error.to_string()),
             #[cfg(target_os = "linux")]
-            Self::OuterScope(scope) => scope.child_mut().expect("scope launched before host construction"),
+            Self::OuterScope(scope) => scope.child_mut()?.try_wait().map_err(|error| error.to_string()),
+            #[cfg(windows)]
+            Self::WindowsJob { job, .. } => job.try_wait(),
+        }
+    }
+
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        match self {
+            Self::Direct(child) => child.stdin.take().map(|pipe| Box::new(pipe) as _),
+            #[cfg(target_os = "linux")]
+            Self::OuterScope(scope) => scope.child_mut().ok()?.stdin.take().map(|pipe| Box::new(pipe) as _),
+            #[cfg(windows)]
+            Self::WindowsJob { stdin, .. } => stdin.take().map(|pipe| Box::new(pipe) as _),
+        }
+    }
+
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        match self {
+            Self::Direct(child) => child.stdout.take().map(|pipe| Box::new(pipe) as _),
+            #[cfg(target_os = "linux")]
+            Self::OuterScope(scope) => scope.child_mut().ok()?.stdout.take().map(|pipe| Box::new(pipe) as _),
+            #[cfg(windows)]
+            Self::WindowsJob { stdout, .. } => stdout.take().map(|pipe| Box::new(pipe) as _),
+        }
+    }
+
+    fn wait_stop(&mut self) -> Result<ExitStatus, String> {
+        match self {
+            Self::Direct(child) => wait_controlled(child, None, SHUTDOWN, "Live qualification host"),
+            #[cfg(target_os = "linux")]
+            Self::OuterScope(scope) => wait_controlled(scope.child_mut()?, None, SHUTDOWN, "Live qualification host"),
+            #[cfg(windows)]
+            Self::WindowsJob { job, .. } => {
+                let start = Instant::now();
+                loop {
+                    if let Some(status) = job.try_wait()? { return Ok(status); }
+                    if start.elapsed() >= SHUTDOWN { return Err("Windows host Stop deadline".into()); }
+                    thread::sleep(TICK);
+                }
+            }
         }
     }
 
@@ -68,6 +114,15 @@ impl HostProcess {
                 if !scope.is_closed() { scope.close()?; }
                 Ok(())
             }
+            #[cfg(windows)]
+            Self::WindowsJob { job, temporary, .. } => {
+                if !job.is_closed() { job.close()?; }
+                match fs::remove_dir_all(temporary) {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(format!("Remove Windows private temp root: {error}")),
+                }
+            }
         }
     }
 
@@ -75,6 +130,8 @@ impl HostProcess {
         match self {
             #[cfg(target_os = "linux")]
             Self::OuterScope(scope) if scope.has_additional_members()? => Ok(()),
+            #[cfg(windows)]
+            Self::WindowsJob { job, .. } if job.active_processes()? >= 2 => Ok(()),
             _ => Err("Outer scope host and browser membership not confirmed".into()),
         }
     }
@@ -102,21 +159,34 @@ struct Host {
     process: HostProcess,
     stop: PathBuf,
     reader: Option<JoinHandle<()>>,
+    diagnostic: Option<JoinHandle<std::io::Result<u64>>>,
 }
 
 impl Host {
-    fn child_mut(&mut self) -> &mut Child { self.process.child_mut() }
+    fn try_wait(&mut self) -> Result<Option<ExitStatus>, String> { self.process.try_wait() }
 
     fn live(&mut self) -> Result<(), String> {
-        match self.child_mut().try_wait() {
+        match self.try_wait() {
             Ok(None) => Ok(()),
             _ => Err("Qualification host exited before completion".into()),
         }
     }
 
     fn join_reader(&mut self) -> Result<(), String> {
+        // Bound Join after explicit process cleanup. A leaked writer must
+        // not stall the worker forever or be accepted as cleanup proof.
+        let start = Instant::now();
+        while self.reader.as_ref().is_some_and(|reader| !reader.is_finished())
+            || self.diagnostic.as_ref().is_some_and(|reader| !reader.is_finished()) {
+            if start.elapsed() >= SHUTDOWN { return Err("Qualification reader Join deadline".into()); }
+            thread::sleep(TICK);
+        }
         if let Some(reader) = self.reader.take() {
             reader.join().map_err(|_| "Qualification pipe reader panicked")?;
+        }
+        if let Some(reader) = self.diagnostic.take() {
+            reader.join().map_err(|_| "Qualification diagnostic reader panicked")?
+                .map_err(|_| "Qualification diagnostic read failed")?;
         }
         Ok(())
     }
@@ -125,7 +195,7 @@ impl Host {
     /// A timeout or failed wait is uncertainty even if fallback reaps it.
     fn finish(&mut self) -> Result<ExitStatus, String> {
         let status = (|| {
-            match self.child_mut().try_wait().map_err(|e| e.to_string())? {
+            match self.try_wait().map_err(|e| e.to_string())? {
                 Some(status) => Ok(status),
                 None => {
                     if !marker(&self.stop)? {
@@ -133,16 +203,16 @@ impl Host {
                             .map_err(|_| "Cannot request qualification stop")?;
                     }
                     // Publish Stop before closing an unsent challenge.
-                    drop(self.child_mut().stdin.take());
-                    wait_controlled(self.child_mut(), None, SHUTDOWN, "Live qualification host")
+                    drop(self.process.take_stdin());
+                    self.process.wait_stop()
                 }
             }
         })();
         // Even when Stop or wait failed, the outer owner must attempt
         // independent subtree cleanup. Keep the original wait error.
         self.process.close_scope()?;
-        if matches!(self.child_mut().try_wait(), Ok(Some(_))) {
-            drop(self.child_mut().stdin.take());
+        if matches!(self.try_wait(), Ok(Some(_))) {
+            drop(self.process.take_stdin());
             self.join_reader()?;
         } else {
             return Err("Qualification child not confirmed reaped".into());
@@ -170,13 +240,13 @@ impl Drop for Host {
     fn drop(&mut self) {
         // Preserve the direct-child fallback even if a malformed Stop
         // marker prevented explicit finish. Scope cleanup is independent.
-        if !matches!(self.child_mut().try_wait(), Ok(Some(_))) {
+        if !matches!(self.try_wait(), Ok(Some(_))) {
             let _ = fs::OpenOptions::new().write(true).create_new(true).open(&self.stop);
-            drop(self.child_mut().stdin.take());
-            let _ = wait_controlled(self.child_mut(), None, SHUTDOWN, "Live qualification cleanup");
+            drop(self.process.take_stdin());
+            let _ = self.process.wait_stop();
         }
         if self.process.close_scope().is_ok()
-            && matches!(self.child_mut().try_wait(), Ok(Some(_))) {
+            && matches!(self.try_wait(), Ok(Some(_))) {
             let _ = self.join_reader();
         }
     }
@@ -193,17 +263,19 @@ pub(super) enum CameraQualification {
     CrashProbeAuthored,
     ScopedCrashProbeAuthored,
     OuterScopeHostDeath,
+    WindowsJobPersistent,
 }
 
 impl CameraQualification {
-    fn persistent(self) -> bool { self == Self::PersistentAuthored || self.crash_probe() || self.outer_scope() }
+    fn persistent(self) -> bool { self == Self::PersistentAuthored || self.crash_probe() || self.outer_scope() || self.windows_job() }
     fn outer_scope(self) -> bool { self == Self::OuterScopeHostDeath }
+    fn windows_job(self) -> bool { self == Self::WindowsJobPersistent }
     fn crash_probe(self) -> bool { matches!(self, Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored) }
 
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopeHostDeath => {
+            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopeHostDeath | Self::WindowsJobPersistent => {
                 check_contract(engine, "managed-game-generic-camera-v1.md",
                     include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
                 if self == Self::CancellableAuthored || self.persistent() {
@@ -227,6 +299,13 @@ impl CameraQualification {
                     if !cfg!(target_os = "linux") { return Err("Outer scope requires Linux".into()); }
                     check_contract(engine, "managed-game-linux-outer-scope-v1.md",
                         include_str!("../../docs/contracts/managed-game-linux-outer-scope-v1.md"))?;
+                }
+                if self.windows_job() {
+                    if !cfg!(windows) { return Err("Windows Job qualification requires Windows".into()); }
+                    check_contract(engine, "managed-game-windows-job-v1.md",
+                        include_str!("../../docs/contracts/managed-game-windows-job-v1.md"))?;
+                    check_contract(engine, "managed-game-windows-job-pipes-v1.md",
+                        include_str!("../../docs/contracts/managed-game-windows-job-pipes-v1.md"))?;
                 }
                 Ok(())
             },
@@ -307,7 +386,36 @@ impl QualificationHost {
         command.arg(script).arg(&assets).arg(&control)
             .arg(identity.receipt_sha256()).arg(identity.scene_sha256());
         mode.configure(&mut command);
-        let process = if mode.outer_scope() {
+        let mut diagnostic = None;
+        let process = if mode.windows_job() {
+            #[cfg(windows)]
+            {
+                use super::game_windows_job::{WindowsGameJob, JobPipes};
+                let mut job = WindowsGameJob::create()?;
+                let temporary = root.join("host-tmp");
+                fs::create_dir(&temporary).map_err(|error| error.to_string())?;
+                let args: Vec<_> = command.get_args().collect();
+                let JobPipes { stdin, stdout, mut stderr } = match job.launch_runtime(node, &args, engine, &temporary) {
+                    Ok(pipes) => pipes,
+                    Err(message) => {
+                        let failure = if job.close().is_ok() { GameFailure::Launch } else { GameFailure::Cleanup };
+                        return Err(LaunchError { message, failure });
+                    }
+                };
+                // Drain diagnostic bytes without retaining arbitrary output.
+                diagnostic = Some(match thread::Builder::new().name("game-qualification-stderr".into())
+                    .spawn(move || std::io::copy(&mut stderr, &mut std::io::sink())) {
+                    Ok(reader) => reader,
+                    Err(_) => {
+                        let failure = if job.close().is_ok() { GameFailure::Launch } else { GameFailure::Cleanup };
+                        return Err(LaunchError { message: "Cannot start diagnostic reader".into(), failure });
+                    }
+                });
+                HostProcess::WindowsJob { job, stdin: Some(stdin), stdout: Some(stdout), temporary }
+            }
+            #[cfg(not(windows))]
+            { return Err("Windows Job qualification requires Windows".into()); }
+        } else if mode.outer_scope() {
             #[cfg(target_os = "linux")]
             {
                 use super::game_linux_scope::LinuxGameScope;
@@ -326,8 +434,8 @@ impl QualificationHost {
                 .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
                 .spawn().map_err(|_| "Cannot start trusted qualification host")?)
         };
-        let mut host = Host { process, stop: control.join("stop"), reader: None };
-        let stdout = match host.child_mut().stdout.take() {
+        let mut host = Host { process, stop: control.join("stop"), reader: None, diagnostic };
+        let stdout = match host.process.take_stdout() {
             Some(stdout) => stdout,
             None => return Err(LaunchError::after_spawn(&mut host, "Missing private stdout")),
         };
@@ -365,7 +473,7 @@ impl QualificationHost {
         let mut admission = GameReadinessAdmission::new(id, identity.clone(), issued)
             .map_err(|_| "Cannot create private challenge")?;
         let challenge = admission.challenge_frame().map_err(|_| "Cannot encode private challenge")?;
-        self.host.child_mut().stdin.take().ok_or("Missing private stdin")?.write_all(&challenge)
+        self.host.process.take_stdin().ok_or("Missing private stdin")?.write_all(&challenge)
             .map_err(|_| "Cannot send private challenge")?;
         let reply = loop {
             if cancelled() { admission.revoke(); return Ok(None); }
@@ -386,7 +494,7 @@ impl QualificationHost {
 
     fn stop_and_join(&mut self) -> Result<(), String> {
         self.host.stop_and_join()?;
-        if self.host.child_mut().try_wait().map_err(|e| e.to_string())?.is_none() || self.host.reader.is_some() {
+        if self.host.try_wait()?.is_none() || self.host.reader.is_some() || self.host.diagnostic.is_some() {
             return Err("Qualification resources not joined".into());
         }
         Ok(())
@@ -467,6 +575,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
     if !(mode == CameraQualification::CancellableAuthored || mode.persistent())
         || mode.crash_probe() != matches!(&lease_policy, LeasePolicy::CrashOnRequest(_))
         || mode.outer_scope() != matches!(&lease_policy, LeasePolicy::HostDeathOnRequest(_))
+        || (mode.windows_job() && !matches!(&lease_policy, LeasePolicy::Maintain))
     {
         return Err(GameFailure::Protocol);
     }
@@ -490,7 +599,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
             if let Some(lease) = &mut lease {
                 lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
             }
-            if mode.outer_scope() {
+            if mode.outer_scope() || mode.windows_job() {
                 host.host.process.check_outer_membership().map_err(|_| GameFailure::Protocol)?;
             }
             if context.runtime_ready(evidence)? {
@@ -498,7 +607,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                 scope_binding = scoped;
                 let mut crash_requested: Option<Instant> = None;
                 while !context.cancelled() {
-                    match host.host.child_mut().try_wait() {
+                    match host.host.try_wait() {
                         Ok(None) => {}
                         Ok(Some(status)) if mode.outer_scope() => {
                             return Err(if observed_host_death(&host.control, status, crash_requested.is_some()) {
@@ -602,7 +711,7 @@ mod tests {
             .spawn().unwrap();
         assert_eq!(child.wait().unwrap().success(), success);
         let reader = thread::spawn(move || { assert!(!reader_panics, "synthetic reader panic"); });
-        Host { process: HostProcess::Direct(child), stop: run.0.join("stop"), reader: Some(reader) }
+        Host { process: HostProcess::Direct(child), stop: run.0.join("stop"), reader: Some(reader), diagnostic: None }
     }
 
     #[test]
@@ -616,7 +725,7 @@ mod tests {
             let mut host = exited_test_host(&run, success, reader_panics);
             assert_eq!(host.failure_after_cleanup(GameFailure::Protocol), expected);
             assert!(host.reader.is_none());
-            assert!(host.child_mut().try_wait().unwrap().is_some());
+            assert!(host.try_wait().unwrap().is_some());
             assert!(!host.stop.exists(), "already-exited child needs no stop marker");
         }
     }
@@ -699,5 +808,14 @@ mod tests {
         assert_eq!(outer.get_args().collect::<Vec<_>>(), vec![
             std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
             std::ffi::OsStr::new("--persistent")]);
+        assert!(CameraQualification::WindowsJobPersistent.check_extension(engine).is_err());
+        fs::write(engine.join("docs/contracts/managed-game-windows-job-v1.md"),
+            include_str!("../../docs/contracts/managed-game-windows-job-v1.md")).unwrap();
+        fs::write(engine.join("docs/contracts/managed-game-windows-job-pipes-v1.md"),
+            include_str!("../../docs/contracts/managed-game-windows-job-pipes-v1.md")).unwrap();
+        assert_eq!(CameraQualification::WindowsJobPersistent.check_extension(engine).is_ok(), cfg!(windows));
+        let mut windows = Command::new("node");
+        CameraQualification::WindowsJobPersistent.configure(&mut windows);
+        assert_eq!(windows.get_args().collect::<Vec<_>>(), outer.get_args().collect::<Vec<_>>());
     }
 }

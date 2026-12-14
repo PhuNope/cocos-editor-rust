@@ -1,9 +1,10 @@
 //! Qualification-only Windows 10+/Server 2016+ owned process tree.
 //! No inherited Job handle, no breakaway, no post-launch assignment fallback.
 use std::{
-    ffi::{OsStr, c_void}, fs::File, io, mem::{size_of, size_of_val, zeroed}, os::windows::{
+    ffi::{OsStr, OsString, c_void}, fs::File, io, mem::{size_of, size_of_val, zeroed}, os::windows::{
         ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    }, path::Path, ptr::{null, null_mut}, thread, time::{Duration, Instant},
+        process::ExitStatusExt,
+    }, path::Path, process::ExitStatus, ptr::{null, null_mut}, thread, time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, SetHandleInformation, HANDLE_FLAG_INHERIT},
@@ -15,8 +16,8 @@ use windows_sys::Win32::{
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE},
         Pipes::CreatePipe,
         Threading::{CreateProcessW, InitializeProcThreadAttributeList, UpdateProcThreadAttribute,
-            DeleteProcThreadAttributeList, ResumeThread, WaitForSingleObject, TerminateProcess,
-            CREATE_SUSPENDED, CREATE_NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT,
+            DeleteProcThreadAttributeList, ResumeThread, WaitForSingleObject, TerminateProcess, GetExitCodeProcess,
+            CREATE_SUSPENDED, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
             PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             STARTF_USESTDHANDLES, PROCESS_INFORMATION, STARTUPINFOEXW,
             LPPROC_THREAD_ATTRIBUTE_LIST},
@@ -62,6 +63,29 @@ fn command_line(executable: &Path, args: &[&OsStr]) -> Result<Vec<u16>, String> 
     line.push(0);
     if line.len() > 32767 { return Err("Windows command line exceeds limit".into()); }
     Ok(line)
+}
+
+/// Build an explicit Unicode environment without mutating the owner's
+/// process-global environment. Windows names are case insensitive.
+fn runtime_environment(temporary: &Path) -> Result<Vec<u16>, String> {
+    let mut entries: Vec<(OsString, OsString)> = std::env::vars_os().filter(|(key, _)| {
+        !["NODE_OPTIONS", "NODE_PATH", "TEMP", "TMP", "TMPDIR"].iter()
+            .any(|name| key.to_string_lossy().eq_ignore_ascii_case(name))
+    }).collect();
+    for name in ["TEMP", "TMP", "TMPDIR"] {
+        entries.push((name.into(), temporary.as_os_str().to_owned()));
+    }
+    entries.sort_by_key(|(key, _)| key.to_string_lossy().to_uppercase());
+    let mut block = Vec::new();
+    for (key, value) in entries {
+        let key = wide(&key)?;
+        let value = wide(&value)?;
+        block.extend_from_slice(&key[..key.len()-1]);
+        block.push(b'=' as u16);
+        block.extend(value);
+    }
+    block.push(0);
+    Ok(block)
 }
 
 fn raw(handle: &OwnedHandle) -> HANDLE { handle.as_raw_handle() as HANDLE }
@@ -198,16 +222,27 @@ impl WindowsGameJob {
     }
 
     pub(super) fn launch(&mut self, executable: &Path, args: &[&OsStr]) -> Result<(), String> {
-        self.launch_inner(executable, args, None)
+        self.launch_inner(executable, args, None, None)
     }
 
     pub(super) fn launch_piped(&mut self, executable: &Path, args: &[&OsStr]) -> Result<JobPipes, String> {
         let (parent, child) = ChildPipes::create()?;
-        self.launch_inner(executable, args, Some(child))?;
+        self.launch_inner(executable, args, Some(child), None)?;
         Ok(parent)
     }
 
-    fn launch_inner(&mut self, executable: &Path, args: &[&OsStr], pipes: Option<ChildPipes>) -> Result<(), String> {
+    pub(super) fn launch_runtime(&mut self, executable: &Path, args: &[&OsStr],
+        cwd: &Path, temporary: &Path) -> Result<JobPipes, String> {
+        if !cwd.is_absolute() || !cwd.is_dir() || !temporary.is_absolute() || !temporary.is_dir() {
+            return Err("Absolute runtime directories required".into());
+        }
+        let (parent, child) = ChildPipes::create()?;
+        self.launch_inner(executable, args, Some(child), Some((cwd, temporary)))?;
+        Ok(parent)
+    }
+
+    fn launch_inner(&mut self, executable: &Path, args: &[&OsStr], pipes: Option<ChildPipes>,
+        runtime: Option<(&Path, &Path)>) -> Result<(), String> {
         if self.launched { return Err("Job launch unavailable".into()); }
         if !executable.is_absolute() || !executable.is_file() { return Err("Absolute trusted executable required".into()); }
         let job = self.handle()?;
@@ -215,6 +250,10 @@ impl WindowsGameJob {
         let mut line = command_line(executable, args)?;
         let handles = pipes.as_ref().map(ChildPipes::handles);
         let attributes = JobAttributes::new(job, handles)?;
+        let cwd = runtime.map(|(cwd, _)| wide(cwd.as_os_str())).transpose()?;
+        let environment = runtime.map(|(_, temporary)| runtime_environment(temporary)).transpose()?;
+        let flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT
+            | if environment.is_some() { CREATE_UNICODE_ENVIRONMENT } else { 0 };
         self.launched = true;
         // SAFETY: both structs are initialized to zeros; cb and list set below.
         let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
@@ -230,8 +269,8 @@ impl WindowsGameJob {
         // SAFETY: all input buffers are valid during the call. Association is
         // part of creation. Only the explicit stdio list may be inherited.
         if unsafe { CreateProcessW(application.as_ptr(), line.as_mut_ptr(), null(), null(), i32::from(handles.is_some()),
-            CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-            null(), null(), &startup.StartupInfo, &mut process) } == 0 {
+            flags, environment.as_ref().map_or(null(), |v| v.as_ptr().cast()),
+            cwd.as_ref().map_or(null(), |v| v.as_ptr()), &startup.StartupInfo, &mut process) } == 0 {
             return Err(error("Create process inside Job"));
         }
         // Close parent's copies of child pipe ends before resume, so
@@ -276,6 +315,19 @@ impl WindowsGameJob {
             WAIT_TIMEOUT => Ok(false),
             _ => Err(error("Wait for owned process")),
         }
+    }
+
+    pub(super) fn is_closed(&self) -> bool { self.job.is_none() }
+
+    pub(super) fn try_wait(&self) -> Result<Option<ExitStatus>, String> {
+        let child = self.child.as_ref().ok_or("No owned child")?;
+        if !self.child_exited(0)? { return Ok(None); }
+        let mut code = 0;
+        // SAFETY: signaled owned process, valid output pointer.
+        if unsafe { GetExitCodeProcess(raw(child), &mut code) } == 0 {
+            return Err(error("Read owned process exit code"));
+        }
+        Ok(Some(ExitStatus::from_raw(code)))
     }
 
     pub(super) fn terminate_direct(&self) -> Result<(), String> {
