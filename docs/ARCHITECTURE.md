@@ -426,3 +426,9 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 [Lifecycle diagram](diagrams/windows-game-owner-death.svg) · [Qualification contract](contracts/managed-game-windows-owner-death-v1.md)
 
 The test-only game_windows_job/owner_death.rs observer owns the outer Job and the Rust child's process handle. The child alone holds the inner Job. It signals through a private empty file after kernel membership or actual managed Camera admission. The observer verifies the exact direct exit and zero members while the outer Job is open. Its cleanup cannot provide the evidence for a passing test. The independent sibling must still be alive after private directory removal. The Camera fixture shares start_persistent_worker with the existing cooperative Stop/Join test.
+
+## Surviving Rust owner restart (2026-12-15)
+
+[Session diagram](diagrams/managed-game-restart.svg) · [Restart contract](contracts/managed-game-host-restart-v1.md)
+
+The restart qualification keeps one ManagedGameWorkerOwner and uses two independent trusted Camera stages. The failure path must finish verified cleanup and Join before starting the second stage. OuterScopePersistent creates a new Linux scope and maintains the lease without accepting a fault injection policy. Windows uses WindowsJobPersistent. No reservation or cleanup proof can be reused across sessions.

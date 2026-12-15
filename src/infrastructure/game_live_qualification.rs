@@ -302,6 +302,7 @@ pub(super) enum CameraQualification {
     PersistentAuthored,
     CrashProbeAuthored,
     ScopedCrashProbeAuthored,
+    OuterScopePersistent,
     OuterScopeHostDeath,
     WindowsJobPersistent,
     WindowsJobHostDeath,
@@ -309,15 +310,15 @@ pub(super) enum CameraQualification {
 
 impl CameraQualification {
     fn persistent(self) -> bool { self == Self::PersistentAuthored || self.crash_probe() || self.outer_scope() || self.windows_job() }
-    fn outer_scope(self) -> bool { self == Self::OuterScopeHostDeath }
+    fn outer_scope(self) -> bool { matches!(self, Self::OuterScopePersistent | Self::OuterScopeHostDeath) }
     fn windows_job(self) -> bool { matches!(self, Self::WindowsJobPersistent | Self::WindowsJobHostDeath) }
-    fn host_death_probe(self) -> bool { self.outer_scope() || self == Self::WindowsJobHostDeath }
+    fn host_death_probe(self) -> bool { matches!(self, Self::OuterScopeHostDeath | Self::WindowsJobHostDeath) }
     fn crash_probe(self) -> bool { matches!(self, Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored) }
 
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopeHostDeath | Self::WindowsJobPersistent | Self::WindowsJobHostDeath => {
+            Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopePersistent | Self::OuterScopeHostDeath | Self::WindowsJobPersistent | Self::WindowsJobHostDeath => {
                 check_contract(engine, "managed-game-generic-camera-v1.md",
                     include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
                 if self == Self::CancellableAuthored || self.persistent() {
@@ -657,7 +658,8 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
     if !(mode == CameraQualification::CancellableAuthored || mode.persistent())
         || mode.crash_probe() != matches!(&lease_policy, LeasePolicy::CrashOnRequest(_))
         || mode.host_death_probe() != matches!(&lease_policy, LeasePolicy::HostDeathOnRequest(_))
-        || (mode == CameraQualification::WindowsJobPersistent && !matches!(&lease_policy, LeasePolicy::Maintain))
+        || (matches!(mode, CameraQualification::WindowsJobPersistent | CameraQualification::OuterScopePersistent)
+            && !matches!(&lease_policy, LeasePolicy::Maintain))
     {
         return Err(GameFailure::Protocol);
     }
@@ -938,6 +940,7 @@ mod tests {
             std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
             std::ffi::OsStr::new("--persistent"), std::ffi::OsStr::new("--crash-probe"),
             std::ffi::OsStr::new("--linux-scope")]);
+        assert!(CameraQualification::OuterScopePersistent.check_extension(engine).is_err());
         assert!(CameraQualification::OuterScopeHostDeath.check_extension(engine).is_err());
         fs::write(engine.join("docs/contracts/managed-game-linux-outer-scope-v1.md"),
             include_str!("../../docs/contracts/managed-game-linux-outer-scope-v1.md")).unwrap();
@@ -947,6 +950,12 @@ mod tests {
         assert_eq!(outer.get_args().collect::<Vec<_>>(), vec![
             std::ffi::OsStr::new("--generic-camera"), std::ffi::OsStr::new("--cancellable"),
             std::ffi::OsStr::new("--persistent")]);
+        let persistent_scope = CameraQualification::OuterScopePersistent;
+        assert_eq!(persistent_scope.check_extension(engine).is_ok(), cfg!(target_os = "linux"));
+        assert!(persistent_scope.outer_scope() && !persistent_scope.host_death_probe());
+        let mut scoped_restart = Command::new("node");
+        persistent_scope.configure(&mut scoped_restart);
+        assert_eq!(scoped_restart.get_args().collect::<Vec<_>>(), outer.get_args().collect::<Vec<_>>());
         assert!(CameraQualification::WindowsJobPersistent.check_extension(engine).is_err());
         fs::write(engine.join("docs/contracts/managed-game-windows-job-v1.md"),
             include_str!("../../docs/contracts/managed-game-windows-job-v1.md")).unwrap();

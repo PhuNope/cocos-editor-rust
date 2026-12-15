@@ -297,6 +297,40 @@ mod tests {
     }
 
     #[test]
+    fn stale_stop_after_host_failure_cannot_cancel_a_running_replacement() {
+        let mut owner = ManagedGameWorkerOwner::default();
+        let previous = owner.start(|_| Err(GameFailure::UnexpectedExit)).unwrap();
+        until(|| owner.poll().is_some());
+        assert_eq!(owner.last_terminal(), Some((previous, GameTerminal::Failed(GameFailure::UnexpectedExit))));
+
+        let (inspect, check) = mpsc::sync_channel(1);
+        let (report, result) = mpsc::sync_channel(1);
+        let current = owner.start(move |mut context| {
+            let assets = artifacts(context.build_control());
+            assert!(context.stage_verified(&assets)?);
+            let proof = evidence(&context, assets.identity().clone());
+            assert!(context.runtime_ready(proof)?);
+            check.recv_timeout(WAIT).unwrap();
+            report.send((context.cancelled(), context.build_control().is_cancelled())).unwrap();
+            until(|| context.cancelled());
+            Ok(GameShutdownOutcome::ImmediateStopped)
+        }).unwrap();
+        assert_ne!(previous, current);
+        assert!(owner.last_terminal().is_none());
+        until(|| { owner.poll(); owner.phase() == Some(GameRuntimePhase::Running) });
+        let admitted = owner.ready_artifact().unwrap().clone();
+        assert_eq!(owner.request_stop(previous), Err(GameSessionError::StaleSession));
+        inspect.send(()).unwrap();
+        assert_eq!(result.recv_timeout(WAIT).unwrap(), (false, false));
+        assert_eq!(owner.session(), Some(current));
+        assert_eq!(owner.ready_artifact(), Some(&admitted));
+        assert_eq!(owner.request_stop(current), Ok(true));
+        until(|| owner.poll().is_some());
+        assert_eq!(owner.last_terminal(), Some((current, GameTerminal::Stopped(GameShutdownOutcome::ImmediateStopped))));
+        assert!(owner.quarantine().is_none());
+    }
+
+    #[test]
     fn dropping_owner_requests_cancellation_and_joins() {
         let mut owner = ManagedGameWorkerOwner::default();
         let (entered, observed) = mpsc::sync_channel(1);

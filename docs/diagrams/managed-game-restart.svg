@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="380" viewBox="0 0 960 380" role="img" aria-labelledby="title desc">
+  <title id="title">Mở lại Game sau khi Node thoát đột ngột</title>
+  <desc id="desc">Rust giữ quyền quản lý cả hai phiên. Sau khi xác nhận phiên một đã được dọn sạch, Editor chạy scene mới và từ chối lệnh dừng của phiên cũ.</desc>
+  <rect width="960" height="380" rx="18" fill="#f4f7fc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#142c48">
+    <text x="28" y="41" font-size="24" font-weight="bold">Mở lại Game sau khi Node thoát đột ngột</text>
+    <rect x="28" y="66" width="904" height="46" rx="10" fill="#183554"/>
+    <text x="480" y="96" text-anchor="middle" font-size="17" fill="#fff">Cùng một Rust owner quản lý cả hai phiên</text>
+    <path d="M160 112v24m320-24v24m320-24v24" stroke="#71859e" stroke-width="2"/>
+    <rect x="28" y="136" width="264" height="135" rx="12" fill="#fff" stroke="#9fb8dd"/>
+    <rect x="348" y="136" width="264" height="135" rx="12" fill="#fff4e6" stroke="#d39850"/>
+    <rect x="668" y="136" width="264" height="135" rx="12" fill="#e1f5ef" stroke="#48a98d"/>
+    <path d="M299 203h32m-8-8 8 8-8 8m296-8h32m-8-8 8 8-8 8" stroke="#41668c" stroke-width="2.5" fill="none"/>
+    <g text-anchor="middle">
+      <g font-size="18" font-weight="bold">
+        <text x="160" y="169">Phiên 1</text>
+        <text x="480" y="169" fill="#894a16">Xác nhận dọn sạch</text>
+        <text x="800" y="169" fill="#06644d">Phiên 2</text>
+      </g>
+      <g font-size="15">
+        <text x="160" y="199">Workshop Level</text>
+        <text x="160" y="222">Camera đang chạy</text>
+        <text x="160" y="245" fill="#a02c23">Node thoát đột ngột</text>
+        <text x="480" y="199">Job hoặc cgroup trống</text>
+        <text x="480" y="222">Worker đã kết thúc</text>
+        <text x="480" y="245">Không còn phiên hoạt động</text>
+        <text x="800" y="199">Workshop Restart</text>
+        <text x="800" y="222">Camera đổi vị trí</text>
+        <text x="800" y="245">Mã phiên và hash mới</text>
+      </g>
+    </g>
+    <rect x="28" y="293" width="904" height="62" rx="10" fill="#e3ecfa"/>
+    <g font-size="15" text-anchor="middle">
+      <text x="252" y="318" font-weight="bold">Stop từ phiên 1</text>
+      <text x="252" y="340">Bị từ chối, phiên 2 tiếp tục chạy</text>
+      <path d="M480 305v38" stroke="#b2c4df"/>
+      <text x="706" y="318" font-weight="bold">Stop từ phiên 2</text>
+      <text x="706" y="340">Tạm dừng Game và xác nhận Chrome đã đóng</text>
+    </g>
+  </g>
+</svg>

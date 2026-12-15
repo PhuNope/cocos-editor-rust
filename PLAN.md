@@ -635,3 +635,9 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 - [x] Add nested Job and actual Camera owner fixtures with a separate observer and sibling.
 - [x] Qualify first Chrome launch separately from the existing Linux asset and browser tests.
 - [ ] Confirm the nested kernel test on Windows and the first-launch measurement on Linux. Mirror the contract and run the Camera observer in Engine CI before accepting owner death.
+
+## PH2e.4c.7c.1 — Surviving owner restart (2026-12-15)
+
+- [x] Require a new scene and Camera identity, independent readiness and a clean second Stop/Join after Node host death.
+- [x] Verify that stale Stop cannot cancel the replacement build or runtime.
+- [ ] Qualify both actual sessions in the Engine's delegated Linux and Windows Job runners.

@@ -582,16 +582,30 @@ mod tests {
         mode: crate::infrastructure::game_live_qualification::CameraQualification,
     ) -> (crate::infrastructure::managed_game_worker::ManagedGameWorkerOwner,
           crate::application::managed_game_lifecycle::GameSessionId) {
+        let mut owner = crate::infrastructure::managed_game_worker::ManagedGameWorkerOwner::default();
+        let id = start_camera_worker(&mut owner, stage, generic_camera_snapshot(), mode,
+            crate::infrastructure::game_live_qualification::LeasePolicy::Maintain);
+        (owner, id)
+    }
+
+    fn start_camera_worker(
+        owner: &mut crate::infrastructure::managed_game_worker::ManagedGameWorkerOwner,
+        stage: TrustedGameStage,
+        snapshot: BuildSnapshot,
+        mode: crate::infrastructure::game_live_qualification::CameraQualification,
+        policy: crate::infrastructure::game_live_qualification::LeasePolicy,
+    ) -> crate::application::managed_game_lifecycle::GameSessionId {
         use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError};
-        use crate::infrastructure::managed_game_worker::{ManagedGameWorkerOwner, WorkerStartError};
+        use crate::infrastructure::managed_game_worker::WorkerStartError;
         use std::{thread, time::Instant};
 
-        let snapshot = generic_camera_snapshot();
         let expected = GameSceneBinding::capture(&snapshot, ManagedGameProfile::SingleCamera).unwrap();
         let expected_scene = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes));
-        let mut owner = ManagedGameWorkerOwner::default();
         let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
-            mode, crate::infrastructure::game_live_qualification::LeasePolicy::Maintain)).unwrap();
+            mode, policy)).unwrap();
+        assert_eq!(owner.phase(), Some(GameRuntimePhase::Building));
+        assert!(owner.ready_artifact().is_none());
+        assert!(owner.last_terminal().is_none());
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
@@ -605,7 +619,7 @@ mod tests {
         assert_eq!(owner.session(), Some(id));
         assert!(owner.quarantine().is_none());
         assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Busy)));
-        (owner, id)
+        id
     }
 
     #[cfg(windows)]
@@ -636,8 +650,6 @@ mod tests {
     }
 
     fn verify_persistent_worker_stop(mode: crate::infrastructure::game_live_qualification::CameraQualification) {
-        use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError, GameShutdownOutcome, GameTerminal};
-        use crate::infrastructure::managed_game_worker::WorkerStartError;
         use std::{thread, time::Instant};
 
         let stage = TrustedGameStage::from_host_environment().unwrap();
@@ -648,6 +660,17 @@ mod tests {
             assert!(owner.poll().is_none(), "Worker exited after readiness");
             thread::sleep(Duration::from_millis(20));
         }
+        stop_persistent_worker(&mut owner, id);
+    }
+
+    fn stop_persistent_worker(
+        owner: &mut crate::infrastructure::managed_game_worker::ManagedGameWorkerOwner,
+        id: crate::application::managed_game_lifecycle::GameSessionId,
+    ) {
+        use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError, GameShutdownOutcome, GameTerminal};
+        use crate::infrastructure::managed_game_worker::WorkerStartError;
+        use std::{thread, time::Instant};
+
         assert_eq!(owner.request_stop(id), Ok(true));
         assert!(owner.ready_artifact().is_none());
         assert_eq!(owner.phase(), Some(GameRuntimePhase::Stopping));
@@ -816,6 +839,32 @@ mod tests {
 
     #[cfg(any(target_os = "linux", windows))]
     fn verify_actual_runtime_failure(mode: crate::infrastructure::game_live_qualification::CameraQualification) {
+        use crate::application::managed_game_lifecycle::{GameFailure, GameTerminal};
+        use crate::infrastructure::game_live_qualification::CameraQualification;
+        use std::{thread, time::Instant};
+
+        let (mut owner, id, _) = run_camera_failure(TrustedGameStage::from_host_environment().unwrap(), mode);
+        if mode != CameraQualification::CrashProbeAuthored {
+            let next = owner.start(|_| Err(GameFailure::Build)).unwrap();
+            assert_ne!(id, next);
+            let deadline = Instant::now();
+            while owner.poll().is_none() {
+                assert!(deadline.elapsed() < Duration::from_secs(3));
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(owner.last_terminal(), Some((next, GameTerminal::Failed(GameFailure::Build))));
+        }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn run_camera_failure(
+        stage: TrustedGameStage,
+        mode: crate::infrastructure::game_live_qualification::CameraQualification,
+    ) -> (
+        crate::infrastructure::managed_game_worker::ManagedGameWorkerOwner,
+        crate::application::managed_game_lifecycle::GameSessionId,
+        crate::application::managed_game_lifecycle::GameArtifactIdentity,
+    ) {
         use crate::application::managed_game_lifecycle::{
             GameCleanupQuarantine, GameFailure, GameRuntimePhase, GameSessionError, GameTerminal,
         };
@@ -823,10 +872,6 @@ mod tests {
             managed_game_worker::{ManagedGameWorkerOwner, WorkerStartError}};
         use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, thread, time::Instant};
 
-        let stage = TrustedGameStage::from_host_environment().unwrap();
-        let snapshot = generic_camera_snapshot();
-        let expected = GameSceneBinding::capture(&snapshot, ManagedGameProfile::SingleCamera).unwrap();
-        let expected_scene = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&expected.bytes));
         let request = Arc::new(AtomicBool::new(false));
         let worker_request = Arc::clone(&request);
         let mut owner = ManagedGameWorkerOwner::default();
@@ -834,19 +879,9 @@ mod tests {
         let policy = if matches!(mode, CameraQualification::OuterScopeHostDeath | CameraQualification::WindowsJobHostDeath) {
             LeasePolicy::HostDeathOnRequest(worker_request)
         } else { LeasePolicy::CrashOnRequest(worker_request) };
-        let id = owner.start(move |context| stage.run_camera_qualification(snapshot, context, |_| {},
-            mode, policy)).unwrap();
+        let id = start_camera_worker(&mut owner, stage, generic_camera_snapshot(), mode, policy);
+        let admitted = owner.ready_artifact().unwrap().clone();
         let expected_failure = if recoverable { GameFailure::UnexpectedExit } else { GameFailure::Cleanup };
-        let start = Instant::now();
-        loop {
-            assert!(start.elapsed() < Duration::from_secs(390), "Worker readiness deadline");
-            if let Some(terminal) = owner.poll() { panic!("Worker ended before readiness: {terminal:?}"); }
-            if owner.phase() == Some(GameRuntimePhase::Running) { break; }
-            thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(owner.ready_artifact().unwrap().scene_sha256(), expected_scene);
-        assert_eq!(owner.session(), Some(id));
-        assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Busy)));
         // Only the test owner, after observing actual Running, may inject.
         request.store(true, Ordering::Release);
         let started = Instant::now();
@@ -870,20 +905,60 @@ mod tests {
         assert_eq!(owner.request_stop(id), Err(GameSessionError::StaleSession));
         if recoverable {
             assert_eq!(owner.quarantine(), None);
-            let next = owner.start(|_| Err(GameFailure::Build)).unwrap();
-            assert_ne!(id, next);
-            let deadline = Instant::now();
-            while owner.poll().is_none() {
-                assert!(deadline.elapsed() < Duration::from_secs(3));
-                thread::sleep(Duration::from_millis(20));
-            }
-            assert_eq!(owner.last_terminal(), Some((next, GameTerminal::Failed(GameFailure::Build))));
         } else {
             assert_eq!(owner.quarantine(), Some(GameCleanupQuarantine {
                 session: id, reason: GameFailure::Cleanup, initial_failure: Some(GameFailure::UnexpectedExit),
             }));
             assert_eq!(owner.start(|_| unreachable!()), Err(WorkerStartError::Session(GameSessionError::Quarantined)));
         }
+        (owner, id, admitted)
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    #[ignore = "requires trusted Engine, Chromium and a delegated Linux cgroup or Windows Job"]
+    fn actual_managed_camera_restart_after_host_death() {
+        use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionError};
+        use crate::infrastructure::game_live_qualification::{CameraQualification, LeasePolicy};
+        use std::{thread, time::Instant};
+
+        #[cfg(target_os = "linux")]
+        let (fault, restart) = (CameraQualification::OuterScopeHostDeath, CameraQualification::OuterScopePersistent);
+        #[cfg(windows)]
+        let (fault, restart) = (CameraQualification::WindowsJobHostDeath, CameraQualification::WindowsJobPersistent);
+
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        stage.check_contract("managed-game-host-restart-v1.md",
+            include_str!("../../docs/contracts/managed-game-host-restart-v1.md")).unwrap();
+        let (mut owner, previous, first) = run_camera_failure(stage.clone(), fault);
+
+        // Keep the same owner. Change both the scene and a value independently
+        // checked by the Engine camera oracle to reject stale browser content.
+        let mut snapshot = generic_camera_snapshot();
+        snapshot.scene.name = "Workshop Restart".into();
+        let camera = snapshot.scene.nodes()
+            .find(|node| node.components.iter().any(|component| component.type_id == "cc.Camera"))
+            .unwrap().id;
+        snapshot.scene.node_mut(camera).unwrap().position = Vec3::new(26., -11., 120.);
+        let current = start_camera_worker(&mut owner, stage, snapshot, restart, LeasePolicy::Maintain);
+        assert_ne!(current, previous);
+        let replacement = owner.ready_artifact().unwrap().clone();
+        assert_ne!(first.scene_sha256(), replacement.scene_sha256());
+        assert_ne!(first.receipt_sha256(), replacement.receipt_sha256());
+        assert_eq!(owner.request_stop(previous), Err(GameSessionError::StaleSession));
+
+        // The stale request must not reach the new cancellation token.
+        let ready = Instant::now();
+        while ready.elapsed() < Duration::from_secs(1) {
+            assert!(owner.poll().is_none());
+            assert_eq!(owner.phase(), Some(GameRuntimePhase::Running));
+            assert_eq!(owner.session(), Some(current));
+            assert_eq!(owner.ready_artifact(), Some(&replacement));
+            thread::sleep(Duration::from_millis(20));
+        }
+        stop_persistent_worker(&mut owner, current);
+        assert!(owner.quarantine().is_none());
+        assert!(owner.ready_artifact().is_none());
     }
 
     #[test]
