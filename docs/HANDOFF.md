@@ -924,3 +924,7 @@ Editor b75faf1 Verify 49453652706 passed 3/3. Engine 41c2503 Verify 49454041550 
 This revision adds a crate-only trusted start and session Stop to EditorApp. Read src/presentation/app/managed_game.rs and closing_frame in app.rs. Game and Physics share a reservation, preserved through Stop and retained after unconfirmed cleanup. Closing skips the message pump, vetoes repeated requests and waits for active workers, including Game, without waiting on an empty quarantine. Drop on forced shutdown may still block.
 
 Local scene checks, signing tests and diff checks passed. No local Cargo. Check Verify for the four presentation::app::managed_game::tests cases and the existing reverse Physics conflict test. Next qualify a real Camera snapshot from EditorApp via the private adapter. The tests here control Rust workers without launching Chrome. No production Play routing, quarantine reset, dependency, Dashboard, Engine, tag or release changes.
+
+## PH2e.4d.1a — Headless close frames (2026-12-15)
+
+Linux job 152473115315 on 5dac951 compiled and passed 277 library tests including snapshot isolation, quarantine and Physics conflicts. Both close cases panicked on dropping an unapplied egui TexturesDelta. Discard texture updates explicitly in the headless frame helper as in the existing EditorApp tests. Preserve the viewport command checks, queued preview assertions, real cancellation and Join. No production changes. Inspect both platform runs before accepting the close gate.

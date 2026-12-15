@@ -184,7 +184,9 @@ mod tests {
         if request {
             input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
         }
-        let output = gui.run_ui(input, |ui| app.draw(ui));
+        let mut output = gui.run_ui(input, |ui| app.draw(ui));
+        // The headless harness has no renderer to consume the font atlas.
+        output.textures_delta.clear();
         let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
         (commands.iter().any(|c| matches!(c, egui::ViewportCommand::CancelClose)),
          commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)))
