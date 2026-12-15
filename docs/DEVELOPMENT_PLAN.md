@@ -778,3 +778,9 @@ Editor 12d953a Verify 49348908645 passed all jobs. Engine fcdc0d5 Verify 4935201
 Add a separate actual_managed_camera_restart_after_host_death test. Keep the same owner after verified direct Node death cleanup and worker Join. Stage a new scene and Camera position with fresh session, scene and receipt digests. Reject stale Stop during Running and demand confirmed pause and close on the second session. Linux uses a new persistent outer scope mode with maintained lease and no death injection. Keep the original reservation-only and quarantine cases. A normal worker test checks both replacement cancellation flags after a stale request.
 
 Next mirror managed-game-host-restart-v1.md and pin this revision for the independent Windows and Linux Engine tests. Validate the Windows startup probe separately. Local Rust and desktop runtime are unavailable. CI must confirm the two real launches. Production Play, automatic relaunch, quarantine reset, Dashboard, dependencies, tags and releases stay unchanged.
+
+## PH2e.4d.1 — EditorApp admission and window close (2026-12-15)
+
+Editor b75faf1 Verify 49453652706 and Engine 41c2503 Verify 49454041550 and 49454041586 passed. This includes both real Camera restart cases, Linux supervisor, Windows Job owner loss and the Windows first Chrome launch. The app boundary now shares conflict checks, captures an authored snapshot, reserves runtime operations, stops by session and drains before closing. Four new ordinary tests use controlled workers, the real router and egui close events. They do not establish browser cleanup.
+
+Next require the actual Camera through EditorApp with a trusted adapter and an independent scene assertion. Verify normal Stop and window close on both platforms. Retain the earlier direct worker tests. Review qualification-only paths, shutdown uncertainty and project compatibility before authorizing production Play.

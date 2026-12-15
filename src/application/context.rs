@@ -85,6 +85,11 @@ pub struct Message {
     pub args: Json,
 }
 
+/// Exclusive runtime slot mirrored from the composition root. Quarantine
+/// survives worker Join but has no thread left for window close to wait on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RuntimeReservation { Physics, Game, GameQuarantined }
+
 pub struct EditorContext {
     pub scene: Scene,
     pub scene_url: Option<String>,
@@ -133,7 +138,7 @@ pub struct EditorContext {
     visual_preview: Option<EditorVisualPreview>,
     visual_preview_generation: u64,
     // App-owned session reservation, including startup and teardown.
-    physics_preview_reserved: bool,
+    runtime_reservation: Option<RuntimeReservation>,
     engine_tools: Option<Box<dyn super::engine::EngineTools>>,
     package_manager: Option<Box<dyn super::packages::PackageManager>>,
     pub package_status: Option<Result<super::packages::PackageStatus,String>>,
@@ -222,7 +227,7 @@ impl EditorContext {
             playing: false,
             visual_preview: None,
             visual_preview_generation: 0,
-            physics_preview_reserved: false,
+            runtime_reservation: None,
             engine_tools: None,
             package_manager: None,
             package_status: None,
@@ -1895,17 +1900,25 @@ impl EditorContext {
     // ---- build & preview ------------------------------------------------------------------------
 
     /// The composition root mirrors ownership, not the transient wire status.
-    pub(crate) fn set_physics_preview_reserved(&mut self, reserved: bool) {
-        self.physics_preview_reserved = reserved;
+    pub(crate) fn set_runtime_reservation(&mut self, state: Option<RuntimeReservation>) {
+        self.runtime_reservation = state;
     }
 
-    pub fn physics_preview_reserved(&self) -> bool { self.physics_preview_reserved }
+    pub fn physics_preview_reserved(&self) -> bool {
+        self.runtime_reservation == Some(RuntimeReservation::Physics)
+    }
+
+    pub fn runtime_reserved(&self) -> bool { self.runtime_reservation.is_some() }
 
     fn allow_runtime_operation(&mut self) -> bool {
-        if self.physics_preview_reserved {
-            self.console.warn("Stop the physics debug session and wait for cleanup first");
-            false
-        } else { true }
+        let warning = match self.runtime_reservation {
+            None => return true,
+            Some(RuntimeReservation::Physics) => "Stop the physics debug session and wait for cleanup first",
+            Some(RuntimeReservation::Game) => "Stop Game and wait for cleanup first",
+            Some(RuntimeReservation::GameQuarantined) => "Game cleanup unconfirmed. Runtime operations are blocked",
+        };
+        self.console.warn(warning);
+        false
     }
 
     /// Visual preview only. Capture once at admission and never apply

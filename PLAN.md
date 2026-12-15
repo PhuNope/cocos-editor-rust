@@ -634,10 +634,16 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 
 - [x] Add nested Job and actual Camera owner fixtures with a separate observer and sibling.
 - [x] Qualify first Chrome launch separately from the existing Linux asset and browser tests.
-- [ ] Confirm the nested kernel test on Windows and the first-launch measurement on Linux. Mirror the contract and run the Camera observer in Engine CI before accepting owner death.
+- [x] Nested Windows Job, Camera observer, Linux first launch and mirrored contract passed in Engine Verify 49454041550.
 
 ## PH2e.4c.7c.1 — Surviving owner restart (2026-12-15)
 
 - [x] Require a new scene and Camera identity, independent readiness and a clean second Stop/Join after Node host death.
 - [x] Verify that stale Stop cannot cancel the replacement build or runtime.
-- [ ] Qualify both actual sessions in the Engine's delegated Linux and Windows Job runners.
+- [x] Both actual sessions passed in the delegated Linux and Windows Job runners in Engine Verify 49454041550.
+
+## PH2e.4d.1 — EditorApp ownership and deferred close (2026-12-15)
+
+- [x] Capture a snapshot after admission and keep Game and Physics mutually exclusive through Join.
+- [x] Veto window close during cleanup, stop once, keep polling and retain failed cleanup quarantine.
+- [ ] Confirm the four headless EditorApp cases in Windows and Linux CI. Then qualify a real Camera worker through this boundary before connecting Play.

@@ -916,3 +916,11 @@ Editor 12d953a Verify 49348908645 passed all jobs. Engine fcdc0d5 Verify 4935201
 Add a separate actual_managed_camera_restart_after_host_death test. Keep the same owner after verified direct Node death cleanup and worker Join. Stage a new scene and Camera position with fresh session, scene and receipt digests. Reject stale Stop during Running and demand confirmed pause and close on the second session. Linux uses a new persistent outer scope mode with maintained lease and no death injection. Keep the original reservation-only and quarantine cases. A normal worker test checks both replacement cancellation flags after a stale request.
 
 Next mirror managed-game-host-restart-v1.md and pin this revision for the independent Windows and Linux Engine tests. Validate the Windows startup probe separately. Local Rust and desktop runtime are unavailable. CI must confirm the two real launches. Production Play, automatic relaunch, quarantine reset, Dashboard, dependencies, tags and releases stay unchanged.
+
+## PH2e.4d.1 — EditorApp owns Game through Join (2026-12-15)
+
+Editor b75faf1 Verify 49453652706 passed 3/3. Engine 41c2503 Verify 49454041550 passed 5/5 including same-owner Camera restart after Node death on Windows and Linux. Feature Plan 49454041586 passed 3/3. Those runs cover the previous worker boundary.
+
+This revision adds a crate-only trusted start and session Stop to EditorApp. Read src/presentation/app/managed_game.rs and closing_frame in app.rs. Game and Physics share a reservation, preserved through Stop and retained after unconfirmed cleanup. Closing skips the message pump, vetoes repeated requests and waits for active workers, including Game, without waiting on an empty quarantine. Drop on forced shutdown may still block.
+
+Local scene checks, signing tests and diff checks passed. No local Cargo. Check Verify for the four presentation::app::managed_game::tests cases and the existing reverse Physics conflict test. Next qualify a real Camera snapshot from EditorApp via the private adapter. The tests here control Rust workers without launching Chrome. No production Play routing, quarantine reset, dependency, Dashboard, Engine, tag or release changes.

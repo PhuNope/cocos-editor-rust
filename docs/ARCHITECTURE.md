@@ -432,3 +432,9 @@ The test-only game_windows_job/owner_death.rs observer owns the outer Job and th
 [Session diagram](diagrams/managed-game-restart.svg) · [Restart contract](contracts/managed-game-host-restart-v1.md)
 
 The restart qualification keeps one ManagedGameWorkerOwner and uses two independent trusted Camera stages. The failure path must finish verified cleanup and Join before starting the second stage. OuterScopePersistent creates a new Linux scope and maintains the lease without accepting a fault injection policy. Windows uses WindowsJobPersistent. No reservation or cleanup proof can be reused across sessions.
+
+## Managed Game inside EditorApp (PH2e.4d.1)
+
+The composition root owns one ManagedGameWorkerOwner for the app lifetime. The internal start method in src/presentation/app/managed_game.rs accepts a trusted worker function and passes it the snapshot captured at admission. It cannot be selected by project data, the message router or a panel. The application context mirrors one exclusive RuntimeReservation. Only Physics enables physics overlays. Game and GameQuarantined block the same runtime operations as Physics, including direct calls and routed browser previews. Physics polling cannot clear either Game state.
+
+Window close runs before message processing. An idle close skips the last command pump. With active work, the first request asks for cancellation, each request vetoes close, and subsequent frames poll every owner until Join. A frame without a close request can then send Close. The admission lock stays closed through platform exit. Quarantine blocks reuse but has no worker to wait for. Forced teardown can still block on the worker Drop safety net. No OS I/O latency guarantee or production Game launcher. See [close flow](diagrams/managed-game-close.svg).

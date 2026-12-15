@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" width="900" height="300" role="img" aria-labelledby="title">
+<title id="title">Đóng Editor khi Game đang chạy</title>
+<rect width="900" height="300" rx="18" fill="#f1f5fb"/>
+<g fill="#183552" font-family="DejaVu Sans, sans-serif">
+<text x="28" y="42" font-size="23" font-weight="bold">Đóng Editor khi Game đang chạy</text>
+<g stroke="#a4bad4" fill="white">
+<rect x="28" y="70" width="238" height="112" rx="12"/>
+<rect x="322" y="70" width="256" height="112" rx="12" fill="#fff3de" stroke="#dbaf62"/>
+<rect x="634" y="70" width="238" height="112" rx="12" fill="#dcf6ed" stroke="#5aad98"/>
+</g>
+<path d="M275 126h37m-9-8 9 8-9 8m284-8h37m-9-8 9 8-9 8" fill="none" stroke="#385a7b" stroke-width="3"/>
+<g text-anchor="middle" font-size="15">
+<g font-size="17" font-weight="bold">
+<text x="147" y="101">1. Yêu cầu đóng</text>
+<text x="450" y="101">2. Chờ dọn tiến trình</text>
+<text x="753" y="101">3. Đóng cửa sổ</text>
+</g>
+<text x="147" y="132">Hoãn đóng cửa sổ</text><text x="147" y="155">Gửi Stop đúng phiên</text>
+<text x="450" y="132">Kiểm tra mỗi khung hình</text><text x="450" y="155">Tạm ngừng xử lý lệnh mới</text>
+<text x="753" y="132">Đã thu hồi mọi worker</text><text x="753" y="155">Gửi lệnh Close</text>
+<rect x="28" y="208" width="844" height="65" rx="10" fill="#183552"/>
+<text x="450" y="235" fill="white" font-weight="bold">Nếu chưa xác nhận được việc dọn tiến trình</text>
+<text x="450" y="257" fill="white">Editor chặn phiên mới nhưng vẫn cho phép thoát sau khi worker kết thúc.</text>
+</g></g></svg>

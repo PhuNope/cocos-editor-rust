@@ -1,5 +1,9 @@
 //! The eframe application and the composition root (where every layer is wired together).
 
+mod managed_game;
+
+use crate::application::context::RuntimeReservation;
+use crate::infrastructure::managed_game_worker::ManagedGameWorkerOwner;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -39,8 +43,9 @@ pub struct EditorApp {
     project_root: PathBuf,
     /// Script editors version last registered.
     script_editors_applied: u64,
-    /// Defer normal close until build and debug worker cleanup finish.
+    /// Defer normal close until build, Game and debug worker cleanup finish.
     closing_after_cleanup: bool,
+    game: ManagedGameWorkerOwner,
     physics_debugger: SharedPhysicsDebugger,
     physics_preview_tools: Result<crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild, String>,
     physics_preview_mode: AuthoredPreviewMode,
@@ -126,7 +131,7 @@ impl EditorApp {
             crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild::from_host_environment()
         };
         let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
-        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, physics_debugger, physics_preview_tools,
+        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, game: ManagedGameWorkerOwner::default(), physics_debugger, physics_preview_tools,
             physics_preview_mode: AuthoredPreviewMode::Finite }
     }
 
@@ -163,7 +168,7 @@ impl EditorApp {
             }
             let playing = self.ctx.playing && target == "editor";
             let play = egui::Button::new(if playing { "⏹" } else { "▶" }).selected(playing);
-            if ui.add_enabled(!self.ctx.physics_preview_reserved(), play).on_hover_text("Preview (Ctrl+P)").clicked() {
+            if ui.add_enabled(!self.ctx.runtime_reserved(), play).on_hover_text("Preview (Ctrl+P)").clicked() {
                 self.ctx.post("preview", serde_json::json!({ "target": target }));
             }
             if ui.button("⚙ Build").on_hover_text("Build (Ctrl+Shift+B)").clicked() {
@@ -350,37 +355,51 @@ impl EditorApp {
 
 impl eframe::App for EditorApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        if ctx.input(|input| input.viewport().close_requested())
-            && (self.ctx.build_busy() || self.physics_debugger.borrow().busy())
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.closing_after_cleanup = true;
-            self.ctx.request_build_shutdown();
-            self.physics_debugger.borrow_mut().request_stop();
-        }
-        if self.closing_after_cleanup {
-            // Do not pump new commands or open new browser previews during shutdown.
-            ui.vertical_centered(|ui| {
-                ui.add(egui::Spinner::new());
-                ui.label("Closing after build/debug cleanup...");
-                if let Some(stage) = self.ctx.build_stage() { ui.label(stage.label()); }
-            });
-            let building = self.ctx.poll_build();
-            let debugging = self.poll_physics_debug_session();
-            if building || debugging {
-                ctx.request_repaint_after(std::time::Duration::from_millis(50));
-            } else {
-                self.closing_after_cleanup = false;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            return;
-        }
         self.draw(ui);
     }
 }
 
 impl EditorApp {
+    /// True consumes this frame. Do not pump commands while draining workers.
+    fn closing_frame(&mut self, ui: &mut Ui) -> bool {
+        let ctx = ui.ctx().clone();
+        let requested = ctx.input(|input| input.viewport().close_requested());
+        if requested {
+            if !self.closing_after_cleanup && !self.ctx.build_busy()
+                && !self.physics_debugger.borrow().busy() && self.game.session().is_none()
+            {
+                // An idle close must not launch queued work on its final frame.
+                return true;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if !self.closing_after_cleanup {
+                self.closing_after_cleanup = true;
+                self.ctx.request_build_shutdown();
+                self.physics_debugger.borrow_mut().request_stop();
+                if let Some(id) = self.game.session() {
+                    self.stop_managed_game(id).expect("current game session");
+                }
+            }
+        }
+        if !self.closing_after_cleanup { return false; }
+        ui.vertical_centered(|ui| {
+            ui.add(egui::Spinner::new());
+            ui.label("Closing after worker cleanup...");
+            if let Some(stage) = self.ctx.build_stage() { ui.label(stage.label()); }
+        });
+        let building = self.ctx.poll_build();
+        let debugging = self.poll_physics_debug_session();
+        let gaming = self.poll_managed_game();
+        if building || debugging || gaming || requested {
+            // Never send Close and CancelClose together on a repeated request.
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        } else {
+            // Keep admission closed until the platform consumes Close.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        true
+    }
+
     /// The editor's state (UI tests check what an interaction did).
     pub fn context(&self) -> &EditorContext {
         &self.ctx
@@ -392,13 +411,13 @@ impl EditorApp {
     pub fn attach_physics_debug_worker(&mut self, worker: crate::infrastructure::physics_debug_worker::PhysicsDebugWorker)
         -> Result<(), crate::infrastructure::physics_debug_worker::PhysicsDebugWorker>
     {
-        if self.check_physics_preview_admission().is_err() { return Err(worker); }
+        if self.check_runtime_admission().is_err() { return Err(worker); }
         self.physics_debugger.borrow_mut().attach(worker)?;
-        self.ctx.set_physics_preview_reserved(true);
+        self.ctx.set_runtime_reservation(Some(RuntimeReservation::Physics));
         Ok(())
     }
 
-    fn check_physics_preview_admission(&self) -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError> {
+    fn check_runtime_admission(&self) -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError> {
         use crate::presentation::physics_debug_session_owner::PreviewStartError;
         if self.closing_after_cleanup { return Err(PreviewStartError::Closing); }
         if self.screenshot.is_some() { return Err(PreviewStartError::Screenshot); }
@@ -406,12 +425,12 @@ impl EditorApp {
         if self.ctx.playing { return Err(PreviewStartError::PlayActive); }
         if self.ctx.packages_busy() { return Err(PreviewStartError::PackageActive); }
         if self.ctx.engine_job().is_some() { return Err(PreviewStartError::EngineActive); }
-        if self.physics_debugger.borrow().busy() { return Err(PreviewStartError::Busy); }
+        if self.ctx.runtime_reserved() || self.physics_debugger.borrow().busy() { return Err(PreviewStartError::Busy); }
         Ok(())
     }
 
     fn configured_physics_preview_admission(&self) -> Result<(), String> {
-        self.check_physics_preview_admission().map_err(|e| format!("Physics preview unavailable: {e:?}"))?;
+        self.check_runtime_admission().map_err(|e| format!("Physics preview unavailable: {e:?}"))?;
         if self.ctx.prefab_edit_url().is_some() {
             return Err("Exit Prefab Edit before starting Physics Preview".into());
         }
@@ -429,7 +448,9 @@ impl EditorApp {
     /// Release the application reservation only after worker cleanup/join.
     fn poll_physics_debug_session(&mut self) -> bool {
         let busy = self.physics_debugger.borrow_mut().poll();
-        self.ctx.set_physics_preview_reserved(busy);
+        if !busy && self.ctx.physics_preview_reserved() {
+            self.ctx.set_runtime_reservation(None);
+        }
         busy
     }
 
@@ -439,9 +460,9 @@ impl EditorApp {
         request: crate::infrastructure::physics_debug_preview_launch::TrustedCompiledPreview)
         -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError>
     {
-        self.check_physics_preview_admission()?;
+        self.check_runtime_admission()?;
         self.physics_debugger.borrow_mut().start_trusted_preview(request)?;
-        self.ctx.set_physics_preview_reserved(true);
+        self.ctx.set_runtime_reservation(Some(RuntimeReservation::Physics));
         Ok(())
     }
 
@@ -453,9 +474,9 @@ impl EditorApp {
         snapshot: crate::application::build::BuildSnapshot)
         -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError>
     {
-        self.check_physics_preview_admission()?;
+        self.check_runtime_admission()?;
         self.physics_debugger.borrow_mut().start_trusted_authored_preview(request, snapshot)?;
-        self.ctx.set_physics_preview_reserved(true);
+        self.ctx.set_runtime_reservation(Some(RuntimeReservation::Physics));
         Ok(())
     }
 
@@ -467,17 +488,19 @@ impl EditorApp {
         snapshot: crate::application::build::BuildSnapshot)
         -> Result<(), crate::presentation::physics_debug_session_owner::PreviewStartError>
     {
-        self.check_physics_preview_admission()?;
+        self.check_runtime_admission()?;
         self.physics_debugger.borrow_mut().start_build_authored_preview(request, self.project_root.clone(), snapshot)?;
-        self.ctx.set_physics_preview_reserved(true);
+        self.ctx.set_runtime_reservation(Some(RuntimeReservation::Physics));
         Ok(())
     }
 
     /// One frame of the whole editor (eframe calls it; UI tests drive it without a window).
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();
+        if self.closing_frame(ui) { return; }
         self.drive_screenshot(&ectx);
-        if self.poll_physics_debug_session() {
+        let gaming = self.poll_managed_game();
+        if self.poll_physics_debug_session() || gaming {
             ectx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         let dirty = if self.ctx.history.is_dirty() { " *" } else { "" };
@@ -893,12 +916,14 @@ mod physics_debugger_ui_tests {
         // and real message router without writing IDE/layout files.
         app.screenshot = None;
         app.ctx.playing = true;
-        assert_eq!(app.check_physics_preview_admission(), Err(PreviewStartError::PlayActive));
+        assert_eq!(app.check_runtime_admission(), Err(PreviewStartError::PlayActive));
         app.ctx.playing = false;
         let worker = crate::infrastructure::physics_debug_worker::single_frame_browser_worker_fixture();
         assert!(app.attach_physics_debug_worker(worker).is_ok());
         assert!(app.ctx.physics_preview_reserved());
-        assert_eq!(app.check_physics_preview_admission(), Err(PreviewStartError::Busy));
+        assert_eq!(app.check_runtime_admission(), Err(PreviewStartError::Busy));
+        assert_eq!(app.start_managed_game(|_, _| unreachable!()),
+            Err(super::managed_game::GameStartError::Conflict(PreviewStartError::Busy)));
         let assert_blocked = |app: &mut EditorApp| {
             app.ctx.post("preview", serde_json::json!({"target":"editor"}));
             app.ctx.post("preview", serde_json::json!({"target":"browser"}));
@@ -920,7 +945,7 @@ mod physics_debugger_ui_tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(!app.ctx.physics_preview_reserved());
-        assert_eq!(app.check_physics_preview_admission(), Ok(()));
+        assert_eq!(app.check_runtime_admission(), Ok(()));
         app.ctx.post("preview", serde_json::json!({"target":"editor"}));
         app.router.pump(&mut app.ctx);
         assert!(app.ctx.playing);

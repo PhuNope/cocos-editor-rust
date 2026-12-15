@@ -48,11 +48,11 @@ impl Panel for GamePanel {
             ui.checkbox(&mut self.stats, "Stats");
             ui.separator();
             let label = if env.ctx.playing { "⏹ Stop" } else { "▶ Visual Preview" };
-            if ui.add_enabled(!env.ctx.physics_preview_reserved(), egui::Button::new(label))
+            if ui.add_enabled(!env.ctx.runtime_reserved(), egui::Button::new(label))
                 .on_hover_text("Editor visual preview (Ctrl+P); no Engine scripts or physics").clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
             }
-            if ui.button("🌐 Preview in Browser").clicked() {
+            if ui.add_enabled(!env.ctx.runtime_reserved(), egui::Button::new("🌐 Preview in Browser")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
             }
         });
