@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="284" viewBox="0 0 900 284" role="img" aria-labelledby="title">
+<title id="title">Mở và đặt Prefab trong Editor</title>
+<rect width="900" height="284" rx="20" fill="#f4f7fc"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#183552">
+<text x="24" y="41" font-size="23" font-weight="bold">Prefab thường và Prefab Variant</text>
+<rect x="24" y="68" width="211" height="184" rx="12" fill="#193858"/>
+<g fill="white">
+<text x="44" y="100" font-size="17" font-weight="bold">Assets</text>
+<text x="44" y="151" font-size="16">Slime.prefab</text>
+<rect x="34" y="169" width="191" height="43" rx="7" fill="#305c8d"/>
+<text x="44" y="196" font-size="16">Big Slime.prefab</text>
+</g>
+<g stroke="#54759b" fill="none" stroke-width="2.2"><path d="M235 110h220m-9-8 9 8-9 8M235 210h220m-9-8 9 8-9 8"/></g>
+<g text-anchor="middle" font-size="16">
+<text x="345" y="98">Double-click</text><text x="345" y="198">Kéo thả vào Scene</text>
+<rect x="467" y="68" width="409" height="84" rx="12" fill="#dff5eb" stroke="#72b69f"/>
+<rect x="467" y="168" width="409" height="84" rx="12" fill="#e3edfc" stroke="#92b3dd"/>
+<text x="671" y="101" font-size="18" fill="#106349" font-weight="bold">Mở Prefab Edit</text>
+<text x="671" y="129">Scene và lịch sử Undo được giữ riêng</text>
+<text x="671" y="201" font-size="18" font-weight="bold">Tạo instance</text>
+<text x="671" y="229">Thêm đối tượng vào scene đang mở</text>
+</g></g></svg>

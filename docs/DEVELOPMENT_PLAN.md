@@ -786,3 +786,9 @@ Editor b75faf1 Verify 49453652706 and Engine 41c2503 Verify 49454041550 and 4945
 Next require the actual Camera through EditorApp with a trusted adapter and an independent scene assertion. Verify normal Stop and window close on both platforms. Retain the earlier direct worker tests. Review qualification-only paths, shutdown uncertainty and project compatibility before authorizing production Play.
 
 PH2e.4d.1a (2026-12-15). Linux job 152473115315 found two headless close frames dropping pending texture updates. Clear the renderer-only delta before inspecting the viewport commands. The two tests still require idle queue suppression and repeated close veto through worker Join. Windows and Linux verification pending.
+
+## 1.4a and PH2e.4d.2 (2026-12-16)
+
+Double-click opens the isolated prefab graph for both file kinds. Inspector exposes the root and Edit Prefab. Save a variant by diff with verified round trip. Keep drag/drop and Instantiate in Scene explicit. Cover single click, double click, Exit, repeated Save, missing and changed bases, Undo/Redo and parked scene history.
+
+Previous Editor c69644b Verify 49525850158 passed 3/3. Require actual_editor_camera_stop and actual_editor_camera_window_close in both Engine platform jobs with the new mirrored contract. Keep direct worker tests and avoid production Play until the real app path is qualified.

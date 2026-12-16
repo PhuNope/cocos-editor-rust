@@ -192,6 +192,9 @@ mod tests {
          commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)))
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    mod editor_camera;
+
     #[test]
     fn idle_close_does_not_launch_queued_preview() {
         let (_root, gui, mut app) = editor();

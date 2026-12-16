@@ -61,7 +61,7 @@ impl Panel for HierarchyPanel {
         ui.separator();
         if let Some(url) = env.ctx.prefab_edit_url().map(str::to_owned) {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Prefab {url}")).strong());
+                ui.label(RichText::new("Prefab").strong()).on_hover_text(&url);
                 if ui.button("Save").clicked() {
                     env.ctx.save_prefab_edit();
                 }
@@ -86,12 +86,20 @@ impl Panel for HierarchyPanel {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let root = env.ctx.scene.root;
-                let scene_name = env.ctx.scene.name.clone();
+                let editing = env.ctx.prefab_edit_url().is_some();
+                let scene_name = if editing {
+                    env.ctx.scene.node(root).map(|n| n.name.clone()).unwrap_or_default()
+                } else {
+                    env.ctx.scene.name.clone()
+                };
                 let dirty = if env.ctx.history.is_dirty() { " *" } else { "" };
                 let resp = ui.add(
                     egui::Label::new(RichText::new(format!("🎬 {scene_name}{dirty}")).strong())
                         .sense(Sense::click()),
                 );
+                if editing && resp.clicked() {
+                    env.ctx.selection.select_node(root);
+                }
                 resp.context_menu(|ui| menus::create_node_menu(ui, env.ctx));
                 if let Some(p) = crate::presentation::dnd::released::<NodeDrag>(&resp) {
                     drop = Some((p.0, Drop::Inside(root)));

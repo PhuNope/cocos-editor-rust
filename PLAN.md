@@ -95,9 +95,9 @@ Feature log and plan. New here? Read `AGENTS.md`, then `docs/HANDOFF.md` (curren
 1. [x] Undo/redo for ScriptableObject edits (`EditDataAsset` command in the shared history).
 2. [x] Prefabs (2026-12-03): drag a node onto Assets (or Hierarchy menu > Create Prefab) -> `.prefab`; drag to
        instantiate (Hierarchy, Scene, Inspector button); blue instances; Inspector bar with override count, Select / Apply
-       (updates other instances) / Revert / Unlink; all undoable. Prefab edit mode (2026-12-03): double-click a plain
-       prefab (or Inspector > Edit Prefab) opens it alone; Save writes the file; Exit restores the scene and its undo
-       stack. A variant still instantiates on double-click. Nested prefabs (2026-12-03): saving or instantiating
+       (updates other instances) / Revert / Unlink; all undoable. Prefab edit mode (2026-12-03): double-click a prefab or variant
+       (or Inspector > Edit Prefab) opens it alone; Save writes the file; Exit restores the scene and its undo
+       stack. A variant saves only changes against its immediate base. Nested prefabs (2026-12-03): saving or instantiating
        keeps an inner prefab link, and Apply on B rewrites plain host prefabs that embed B (one pass, no loop)
        then refreshes their scene instances. Per-property (2026-12-03): a field that differs from the prefab is
        drawn heavier; right-click Apply property / Revert property writes or restores that field only. Variant override list (2026-12-03): the asset Inspector lists each stored override (node, component, field) and can revert one; Apply still writes only the diff.
@@ -646,4 +646,11 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 
 - [x] Capture a snapshot after admission and keep Game and Physics mutually exclusive through Join.
 - [x] Veto window close during cleanup, stop once, keep polling and retain failed cleanup quarantine.
-- [ ] Confirm the four headless EditorApp cases in Windows and Linux CI. Then qualify a real Camera worker through this boundary before connecting Play.
+- [x] Confirm the four headless EditorApp cases in Windows and Linux CI (49525850158).
+
+## 1.4a and PH2e.4d.2 (2026-12-16)
+
+- [x] Open plain and variant prefabs through the same edit route. Preserve the scene, history, selection and variant format. Explicit drag or Instantiate still places an instance.
+- [x] Exercise both asset rows through real egui pointer input and verify Exit. Check stale base and Save through the application.
+- [x] Add EditorApp Camera tests for explicit Stop and window close with an independent native digest and an authoring edit after launch.
+- [ ] Verify these tests via Editor CI and the two Engine platform runners. Production Play remains separate.

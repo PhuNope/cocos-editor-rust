@@ -133,3 +133,67 @@ fn sample_prefabs_and_variant_drop_into_the_scene() {
         assert!(h.app.context().scene.len() > before, "{name} placed");
     }
 }
+
+impl Harness {
+    /// Locate the painted label, so the test follows the actual tree layout.
+    fn label_pos(&mut self, label: &str) -> Pos2 {
+        fn locate(shape: &egui::epaint::Shape, label: &str) -> Option<Pos2> {
+            match shape {
+                egui::epaint::Shape::Text(t) if t.galley.job.text == label =>
+                    Some(t.pos + t.galley.size() * 0.5),
+                egui::epaint::Shape::Vec(items) => items.iter().find_map(|s| locate(s, label)),
+                _ => None,
+            }
+        }
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.))),
+            ..Default::default()
+        };
+        let mut out = self.ctx.run_ui(input, |ui| self.app.draw(ui));
+        out.textures_delta.clear();
+        out.shapes.iter().find_map(|s| locate(&s.shape, label))
+            .unwrap_or_else(|| panic!("Missing painted label {label}"))
+    }
+
+    fn click(&mut self, pos: Pos2) {
+        self.move_to(pos);
+        for pressed in [true, false] {
+            self.frame(vec![Event::PointerButton {
+                pos, button: PointerButton::Primary, pressed, modifiers: Default::default(),
+            }]);
+        }
+    }
+}
+
+#[test]
+fn double_click_prefab_and_variant_edit_without_instantiating() {
+    for name in ["Big Slime", "Coin"] {
+        let mut h = Harness::new(name);
+        let scene = h.app.context().scene.clone();
+        let scene_url = h.app.context().scene_url.clone();
+        let history = h.app.context().history.labels();
+        let url = format!("db://assets/prefabs/{name}.prefab");
+        let row = h.label_pos(&format!("{name}.prefab"));
+        h.click(row);
+        assert_eq!(h.app.context().scene, scene);
+        assert!(h.app.context().prefab_edit_url().is_none());
+        h.click(row);
+        let ctx = h.app.context();
+        assert_eq!(ctx.prefab_edit_url(), Some(url.as_str()));
+        assert!(ctx.scene_url.is_none() && ctx.history.is_empty());
+        assert!(ctx.selection.is_node_selected(ctx.scene.root));
+        if name == "Big Slime" {
+            let root = ctx.scene.node(ctx.scene.root).unwrap();
+            assert_eq!(root.scale.x, 2.);
+            assert!(root.component("game.Enemy").is_some());
+        }
+        h.frame(vec![]);
+        let exit = h.label_pos("Exit");
+        h.click(exit);
+        let ctx = h.app.context();
+        assert!(ctx.prefab_edit_url().is_none());
+        assert_eq!(ctx.scene, scene);
+        assert_eq!(ctx.scene_url, scene_url);
+        assert_eq!(ctx.history.labels(), history);
+    }
+}

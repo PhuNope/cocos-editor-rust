@@ -281,14 +281,9 @@ impl AssetsPanel {
                 "script" => env
                     .ctx
                     .post("open-project-in-ide", serde_json::json!({ "file": a.url })),
-                "prefab" => {
-                    if env.ctx.prefab_base(&a.url).is_some() {
-                        env.ctx.instantiate_prefab(&a.url, None, None);
-                    } else {
-                        env.ctx
-                            .post("edit-prefab", serde_json::json!({ "url": a.url }));
-                    }
-                }
+                "prefab" => env
+                    .ctx
+                    .post("edit-prefab", serde_json::json!({ "url": a.url })),
                 _ => {}
             }
         }

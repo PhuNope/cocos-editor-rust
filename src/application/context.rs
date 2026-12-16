@@ -176,7 +176,12 @@ impl EditorVisualPreview {
     pub fn generation(&self) -> u64 { self.generation }
 }
 
+mod prefab_edit;
+
 struct PrefabEditSession {
+    source: String,
+    base: Option<prefab::PrefabAsset>,
+    selection: SelectionService,
     url: String,
     scene: Scene,
     scene_url: Option<String>,
@@ -659,6 +664,10 @@ impl EditorContext {
     }
 
     pub fn save_scene_as(&mut self, url: &str) {
+        if self.prefab_edit.is_some() {
+            self.console.error("Exit prefab edit mode before saving a scene as a new file");
+            return;
+        }
         match self.scenes.save(url, &self.scene) {
             Ok(()) => {
                 self.scene_url = Some(url.to_owned());
@@ -814,95 +823,6 @@ impl EditorContext {
     /// The prefab file open in edit mode, if any.
     pub fn prefab_edit_url(&self) -> Option<&str> {
         self.prefab_edit.as_ref().map(|s| s.url.as_str())
-    }
-
-    /// Open a plain `.prefab` as the whole graph. The scene that was open is kept and restored
-    /// by [`Self::exit_prefab_edit`]. A variant is refused: its changes stay overrides.
-    pub fn enter_prefab_edit(&mut self, url: &str) {
-        if self.prefab_edit.is_some() {
-            self.console
-                .error("Already editing a prefab. Save or exit first.");
-            return;
-        }
-        if self.playing {
-            self.console.error("Stop play mode before editing a prefab");
-            return;
-        }
-        let (info, file) = match self.prefab_file(url) {
-            Ok(v) => v,
-            Err(e) => {
-                self.console.error(e);
-                return;
-            }
-        };
-        let crate::domain::prefab::PrefabFile::Prefab(asset) = file else {
-            self.console.error(
-                "Prefab edit mode opens a prefab file. Edit a variant through its overrides.",
-            );
-            return;
-        };
-        let scene = match Scene::from_prefab(&info.name, asset.root, asset.nodes) {
-            Ok(s) => s,
-            Err(e) => {
-                self.console.error(e);
-                return;
-            }
-        };
-        let parked_scene = std::mem::replace(&mut self.scene, scene);
-        let parked_url = self.scene_url.take();
-        let parked_history = std::mem::replace(
-            &mut self.history,
-            History::new(
-                self.profile.history.limit,
-                self.profile.history.merge_window_ms,
-            ),
-        );
-        self.selection.clear();
-        self.prefab_edit = Some(PrefabEditSession {
-            url: info.url.clone(),
-            scene: parked_scene,
-            scene_url: parked_url,
-            history: parked_history,
-        });
-        self.console.info(format!("Editing prefab {}", info.url));
-    }
-
-    pub fn save_prefab_edit(&mut self) {
-        let Some(url) = self.prefab_edit.as_ref().map(|s| s.url.clone()) else {
-            return;
-        };
-        let (root, nodes) = self.scene.prefab_parts();
-        let asset = crate::domain::prefab::PrefabAsset {
-            kind: "prefab".into(),
-            root,
-            nodes,
-        };
-        match self.asset_repo.write_text(&url, &asset.to_json()) {
-            Ok(()) => {
-                self.history.mark_saved();
-                self.refresh_assets();
-                self.console.info(format!("Saved prefab {url}"));
-            }
-            Err(e) => self.console.error(format!("Can't save prefab {url}: {e}")),
-        }
-    }
-
-    /// Leave prefab edit mode. `save` writes the file first when the prefab is dirty.
-    pub fn exit_prefab_edit(&mut self, save: bool) {
-        if self.prefab_edit.is_none() {
-            return;
-        }
-        if save && self.history.is_dirty() {
-            self.save_prefab_edit();
-        }
-        let Some(session) = self.prefab_edit.take() else {
-            return;
-        };
-        self.scene = session.scene;
-        self.scene_url = session.scene_url;
-        self.history = session.history;
-        self.selection.clear();
-        self.console.info(format!("Closed prefab {}", session.url));
     }
 
     /// The root of the prefab instance a node belongs to.

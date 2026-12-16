@@ -928,3 +928,9 @@ Local scene checks, signing tests and diff checks passed. No local Cargo. Check 
 ## PH2e.4d.1a — Headless close frames (2026-12-15)
 
 Linux job 152473115315 on 5dac951 compiled and passed 277 library tests including snapshot isolation, quarantine and Physics conflicts. Both close cases panicked on dropping an unapplied egui TexturesDelta. Discard texture updates explicitly in the headless frame helper as in the existing EditorApp tests. Preserve the viewport command checks, queued preview assertions, real cancellation and Join. No production changes. Inspect both platform runs before accepting the close gate.
+
+## 1.4a and PH2e.4d.2 (2026-12-16)
+
+The old Assets branch directly instantiated a variant on double-click. Removed it. Both file kinds enter isolated edit mode with the root selected. Explicit placement stays available in Scene, Hierarchy and Inspector. Save preserves the immediate base and verifies a serialized diff. A changed file or base, missing base or unrepresentable edit is an error. Save before Exit to retain edits. Tests use Big Slime, Slime and Coin. Read src/application/context/prefab_edit.rs, tests/ui_drag.rs and tests/editor_flow.rs.
+
+Editor c69644b passed Verify 49525850158 including all four previous app tests. The new test-only adapter and two ignored editor_camera tests use real host paths and the app snapshot. Pin this revision in both Engine managed jobs, mirror managed-game-editor-camera-v1.md, allowlist both exact tests and verify Stop and window close independently. Local scene-format checks and diff checks passed. Rust and the actual browser need CI. No production Play change, automatic restart, Dashboard, tag or release.

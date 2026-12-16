@@ -234,8 +234,29 @@ impl TrustedGameStage {
     }
 }
 
+#[cfg(all(test, any(target_os = "linux", windows)))]
+pub(crate) use tests::generic_camera_snapshot;
+
 #[cfg(test)]
 impl TrustedGameStage {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn run_editor_camera(self, snapshot: BuildSnapshot,
+        worker: super::managed_game_worker::GameWorkerContext)
+        -> Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,
+            crate::application::managed_game_lifecycle::GameFailure>
+    {
+        use super::game_live_qualification::{CameraQualification, LeasePolicy};
+        self.check_contract("managed-game-editor-camera-v1.md",
+            include_str!("../../docs/contracts/managed-game-editor-camera-v1.md"))
+            .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
+        #[cfg(windows)]
+        let mode = CameraQualification::WindowsJobPersistent;
+        #[cfg(target_os = "linux")]
+        let mode = CameraQualification::OuterScopePersistent;
+        self.run_camera_qualification(snapshot, worker, |_| {}, mode, LeasePolicy::Maintain)
+    }
+
+
     /// The real stage and host run off-thread under the same worker session.
     /// Build errors are not converted to cancellation success: the existing
     /// string error does not prove compiler cleanup succeeded.
@@ -466,7 +487,7 @@ mod tests {
         qualify_owned_host(&stage.node, &stage.engine, &artifacts, CameraQualification::Fixture).unwrap();
     }
 
-    fn generic_camera_snapshot() -> BuildSnapshot {
+    pub(crate) fn generic_camera_snapshot() -> BuildSnapshot {
         let mut snapshot = camera_snapshot();
         snapshot.scene.name = "Workshop Level".into();
         snapshot.design = (960., 540.);

@@ -539,3 +539,77 @@ fn shader_input_profile_persists_explicitly_and_failed_save_keeps_previous_setti
     let (isolated, _, _) = editor(MemScenes::default());
     assert!(isolated.profile.project.shader_build.is_none());
 }
+
+fn prefab_edit_fixture() -> (EditorContext, MemAssets) {
+    let files = MemAssets::default();
+    // MemAssets uses URLs as UUIDs, exercising the base_url fallback.
+    files.0.borrow_mut().insert("db://assets/prefabs/Slime.prefab".into(),
+        include_str!("../sample-project/assets/prefabs/Slime.prefab").into());
+    files.0.borrow_mut().insert("db://assets/Big Slime.prefab".into(),
+        include_str!("../sample-project/assets/prefabs/Big Slime.prefab").into());
+    let mut ctx = EditorContext::new(EditorProfile::default(),
+        Box::new(MemScenes::default()), Box::new(files.clone()));
+    ctx.refresh_assets();
+    (ctx, files)
+}
+
+#[test]
+fn variant_edit_saves_only_overrides_and_restores_dirty_scene() {
+    use cocos_editor_rs::application::commands::{NodeField, SetNodeField};
+    use cocos_editor_rs::domain::prefab::PrefabFile;
+    let (mut ctx, files) = prefab_edit_fixture();
+    let variant = "db://assets/Big Slime.prefab";
+    let base = "db://assets/prefabs/Slime.prefab";
+    let original = files.read_text(base).unwrap();
+    ctx.execute(Box::new(SetNodeField::new(ctx.scene.root, NodeField::Name("Parked".into()))));
+    let parked = ctx.scene.clone();
+    ctx.enter_prefab_edit(variant);
+    assert_eq!(ctx.prefab_edit_url(), Some(variant));
+    assert!(!ctx.history.is_dirty());
+    let root = ctx.scene.root;
+    ctx.execute(Box::new(SetNodeField::new(root, NodeField::Name("Edited".into()))));
+    ctx.undo();
+    assert_eq!(ctx.scene.node(root).unwrap().name, "Big Slime");
+    ctx.redo();
+    ctx.save_scene();
+    assert!(!ctx.history.is_dirty());
+    assert!(matches!(ctx.prefab_file(variant).unwrap().1, PrefabFile::Variant(_)));
+    assert_eq!(files.read_text(base).unwrap(), original);
+    ctx.execute(Box::new(SetNodeField::new(root, NodeField::Active(false))));
+    ctx.exit_prefab_edit(true);
+    assert_eq!(ctx.scene, parked);
+    assert!(ctx.history.is_dirty());
+    let (_, asset) = ctx.load_prefab(variant).unwrap();
+    let node = asset.nodes.iter().find(|n| n.id == asset.root).unwrap();
+    assert!(!node.active);
+    assert_eq!(node.name, "Edited");
+    assert_eq!(node.scale.x, 2.);
+    assert!(node.component("game.Enemy").is_some());
+    assert_eq!(files.read_text(base).unwrap(), original);
+    ctx.undo();
+    assert!(!ctx.history.is_dirty());
+}
+
+#[test]
+fn missing_or_changed_base_never_inserts_or_overwrites_a_variant() {
+    use cocos_editor_rs::application::commands::{NodeField, SetNodeField};
+    let (mut ctx, files) = prefab_edit_fixture();
+    let variant = "db://assets/Big Slime.prefab";
+    let base = "db://assets/prefabs/Slime.prefab";
+    let original = files.read_text(variant).unwrap();
+    let scene = ctx.scene.clone();
+    ctx.enter_prefab_edit(variant);
+    ctx.execute(Box::new(SetNodeField::new(ctx.scene.root, NodeField::Name("Draft".into()))));
+    files.write_text(base, &files.read_text(base).unwrap().replace("Slime", "Changed")).unwrap();
+    ctx.exit_prefab_edit(true);
+    assert_eq!(ctx.prefab_edit_url(), Some(variant));
+    assert!(ctx.history.is_dirty());
+    assert_eq!(files.read_text(variant).unwrap(), original);
+    ctx.exit_prefab_edit(false);
+    files.delete(base).unwrap();
+    ctx.refresh_assets();
+    ctx.enter_prefab_edit(variant);
+    assert!(ctx.prefab_edit_url().is_none());
+    assert_eq!(ctx.scene, scene);
+    assert!(ctx.history.is_empty());
+}

@@ -114,14 +114,14 @@ impl Panel for InspectorPanel {
 impl InspectorPanel {
     fn node_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv, nodes: &[NodeId]) {
         let first = env.ctx.scene.node(nodes[0]).cloned().expect("filtered");
-        let is_root = first.id == env.ctx.scene.root;
+        let is_scene_root = first.id == env.ctx.scene.root && env.ctx.prefab_edit_url().is_none();
         let over_active = self.field_overridden(env.ctx, first.id, &PrefabField::Active);
         let over_name = self.field_overridden(env.ctx, first.id, &PrefabField::Name);
         let mut header_menus: Vec<(egui::Response, PrefabField)> = Vec::new();
         // Header: active toggle + name.
         ui.horizontal(|ui| {
             let mut active = first.active;
-            if !is_root {
+            if !is_scene_root {
                 if over_active {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
@@ -176,7 +176,7 @@ impl InspectorPanel {
         if let Some(root) = env.ctx.prefab_root_of(first.id) {
             self.prefab_bar(ui, env, root);
         }
-        if is_root {
+        if is_scene_root {
             ui.label(RichText::new("Scene root").weak());
             return;
         }
@@ -908,9 +908,7 @@ impl InspectorPanel {
                     }
                 }
                 ui.horizontal(|ui| {
-                    if env.ctx.prefab_base(&asset.url).is_none()
-                        && ui.button("Edit Prefab").clicked()
-                    {
+                    if ui.button("Edit Prefab").clicked() {
                         env.ctx.post(
                             "edit-prefab",
                             Json::from(serde_json::json!({ "url": asset.url })),
