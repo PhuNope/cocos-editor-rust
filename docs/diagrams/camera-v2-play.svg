@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="270" viewBox="0 0 900 270" role="img" aria-labelledby="title desc">
   <title id="title">Play Camera V2</title>
-  <desc id="desc">Chạy scene một Camera trong Chromium. Game View cập nhật khung hình mới nhất sau xác nhận. Stop Camera gỡ ảnh và đóng phiên.</desc>
+  <desc id="desc">Bấm vào ảnh Game View để điều khiển. Nhấn Esc để trả điều khiển về Editor.</desc>
   <rect width="900" height="270" rx="20" fill="#101b2d"/>
   <g fill="#edf4ff" font-family="DejaVu Sans, sans-serif">
-    <text x="32" y="43" font-weight="bold" font-size="22">Camera V2 · Live</text>
+    <text x="32" y="43" font-weight="bold" font-size="22">Camera V2 · Input</text>
     <text x="866" y="42" text-anchor="end" font-size="16" fill="#b4c9e4">runtime-camera.scene</text>
     <g fill="#1c3049">
       <rect x="30" y="68" width="230" height="114" rx="12"/>
@@ -12,17 +12,17 @@
     </g>
     <path d="M275 125h42m-10-9 10 9-10 9M583 125h42m-10-9 10 9-10 9" stroke="#71e6c0" stroke-width="3" fill="none" stroke-linejoin="round"/>
     <g text-anchor="middle" font-size="19" font-weight="bold">
-      <text x="145" y="115" fill="#71e6c0">Play Camera V2</text>
-      <text x="450" y="115">Engine · Chromium</text>
-      <text x="755" y="115">Game View</text>
+      <text x="145" y="115" fill="#71e6c0">Game View</text>
+      <text x="450" y="115">Chuột và bàn phím</text>
+      <text x="755" y="115">Cocos Engine</text>
     </g>
     <g text-anchor="middle" font-size="16">
-      <text x="145" y="147">Scene có 1 Camera</text>
-      <text x="450" y="147">Tối đa 10 ảnh/giây</text>
-      <text x="755" y="147">Cập nhật liên tục</text>
+      <text x="145" y="147">Bấm vào ảnh</text>
+      <text x="450" y="147">WASD · Mũi tên · Space</text>
+      <text x="755" y="147">cc.input</text>
     </g>
     <rect x="30" y="207" width="175" height="40" rx="8" fill="#51303e"/>
-    <text x="117" y="233" text-anchor="middle" font-size="17" font-weight="bold" fill="#ffb7be">Stop Camera</text>
-    <text x="228" y="233" font-size="17">Gỡ ảnh ngay, đóng Chromium rồi giải phóng phiên chạy.</text>
+    <text x="117" y="233" text-anchor="middle" font-size="17" font-weight="bold" fill="#ffb7be">Esc</text>
+    <text x="228" y="233" font-size="17">Nhả chuột và phím khi mất focus hoặc trở về Editor.</text>
   </g>
 </svg>

@@ -476,3 +476,18 @@ frames. The lifecycle channel is independent of images. GamePanel updates
 the same texture on new samples and keeps its aspect ratio. The Director
 value is sampled before capture. It is neither a measured FPS nor an exact
 presentation timestamp. A new session starts with an empty slot.
+
+## PH2e.4e.3 — Camera input (2026-12-16)
+
+[Input contract](contracts/managed-game-camera-input-v1.md) extends the
+single-Camera view. The Game panel normalizes pointer coordinates against
+the displayed image. EditorApp covers hidden panels and suspends shortcut
+routing for the duration of capture. The application queue coalesces
+adjacent moves and preserves button and key edges up to its 16-event limit.
+Overflow emits a reset. Each worker owns a new queue and one file slot.
+
+The worker writes one complete session-bound packet off the UI thread.
+The Engine validates the full batch and dispatches only allowlisted
+events on the captured Chromium target. Bounds are shared with capture.
+The host releases held state before pause. The input test observes Cocos
+callbacks before this teardown to distinguish blur from Stop.

@@ -664,5 +664,11 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 
 - [x] Stream the canvas to a reusable Game texture with a single pending packet and a latest-frame slot.
 - [x] Cover slow consumers, replay, wrong session, stalled delivery and Stop during capture.
-- [ ] Confirm three increasing Director samples per exit path on each platform in the paired jobs.
-- [ ] Design bounded input routing, focus loss and coordinate mapping before broadening Play.
+- [x] Confirm three increasing Director samples per exit path on each platform (49744208174).
+
+## PH2e.4e.3 — Camera input (2026-12-16)
+
+- [x] Opt in by clicking the active Game image. Route primary mouse, WASD, arrows and Space.
+- [x] Map the displayed image to the clipped canvas. Reset on Escape, hidden Game, blur, overflow and Stop.
+- [ ] Verify Cocos press and focus-loss release callbacks on both platforms in both exit cases.
+- [ ] Qualify input latency, more controls and a visible gameplay response before expanding the scene profile.

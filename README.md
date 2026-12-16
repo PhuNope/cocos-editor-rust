@@ -71,7 +71,7 @@ tools/          make-prefabs.js (sample prefabs)
 ## Play Camera V2 on Windows or Linux
 
 Use a trusted sibling checkout of cc-engine-custom with matching Camera
-frame and stream contracts. The following PowerShell example starts in the Editor repo
+frame, stream and input contracts. The following PowerShell example starts in the Editor repo
 with Rust MSVC, Node 22 and Chrome installed. Prepare the Engine once per
 dependency change.
 
@@ -93,14 +93,21 @@ uses a Job Object. Use only trusted tools and projects.
 
 1. In Assets, open `scenes/runtime-camera.scene`. Leave prefab editing first.
 2. Press **Play Camera V2**. Allow time for the Engine compile. Game shows
-   **Live · view only** and an advancing Director count. The sample has a
+   **Live · click image for input** and an advancing Director count. The sample has a
    solid blue background, so the image itself stays the same.
-3. Press **Stop Camera**. Change the Camera clear color and run again to see
+3. Click inside the image to capture input. A green outline marks capture.
+   Game receives primary mouse clicks, motion, WASD, arrow keys and Space.
+   The blank sample has no gameplay scripts so the Camera stays still.
+4. Press **Esc** or click outside the image to release controls. Capture also
+   ends when Game is hidden or the window loses focus. Editor shortcuts are
+   suspended during capture.
+5. Press **Stop Camera**. Change the Camera clear color and run again to see
    the new color. Editing the scene does not change the running snapshot.
 
 Only one active, enabled, solid-clear Camera with no other components or
 prefab links is supported. Check Console for errors. Game samples the canvas at most 10 times
 per second and skips intermediate updates. The Director count is sampled
-before each capture. Gameplay scripts and input are still unsupported. Ctrl+P keeps the existing preview target.
+before each capture. Gameplay scripts, text input and wheel events are not supported.
+Outside capture, Ctrl+P keeps the existing preview target.
 
 ![Camera V2](docs/diagrams/camera-v2-play.svg)

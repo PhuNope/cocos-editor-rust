@@ -367,7 +367,7 @@ impl CameraQualification {
         if self == Self::CancellableAuthored || self.persistent() { command.arg("--cancellable"); }
         if self.persistent() { command.arg("--persistent"); }
         if self == Self::EditorCamera {
-            command.arg(if cfg!(test) { "--editor-camera-ci" } else { "--editor-camera" });
+            command.arg(if cfg!(test) { "--editor-input-ci" } else { "--editor-camera" });
         }
         if self.crash_probe() { command.arg("--crash-probe"); }
         if self == Self::ScopedCrashProbeAuthored { command.arg("--linux-scope"); }
@@ -721,6 +721,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                 context.publish_frame(frame)?;
             }
             if context.runtime_ready(evidence)? {
+                let mut input = super::game_camera_input::InputWriter::default();
                 let mut stream = if mode == CameraQualification::EditorCamera {
                     Some(super::game_camera_frame::LiveFrames::subscribe(&host.control, context.session())?)
                 } else { None };
@@ -757,6 +758,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                         }
                     }
                     if let Some(stream) = &mut stream {
+                        input.flush(&host.control, context)?;
                         if let Some(frame) = stream.poll(&host.control)? {
                             context.publish_frame(frame)?;
                         }
@@ -912,7 +914,7 @@ mod tests {
         let mut command = Command::new("node");
         mode.configure(&mut command);
         assert!(command.get_args().eq(["--generic-camera", "--cancellable", "--persistent",
-            "--editor-camera-ci"].map(std::ffi::OsStr::new)));
+            "--editor-input-ci"].map(std::ffi::OsStr::new)));
     }
 
     #[test]

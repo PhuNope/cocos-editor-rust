@@ -814,3 +814,12 @@ one latest-frame slot and a reused texture. The paired tests require three
 increasing Director samples with texture updates, then Stop or deferred
 close. Next specify focus, pointer mapping across clipped canvases, bounded
 input and key release on focus loss. Single Camera remains view only.
+
+## PH2e.4e.3 — Camera mouse and keyboard (2026-12-16)
+
+Previous stream gates passed on Editor 8c18838 and Engine 24341c6.
+Click the live image to capture primary mouse, motion, WASD, arrows and
+Space. Escape, blur and hiding Game release capture. Verify actual
+cc.input events for both shutdown paths. Next measure input latency and
+add a constrained visible gameplay response. Keep broader scene support,
+gameplay scripts, text entry and wheel outside this gate.

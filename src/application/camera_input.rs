@@ -1,0 +1,76 @@
+//! Session-local, bounded editor-to-game input. No general command channel.
+use std::sync::{Arc, Mutex};
+use serde::Serialize;
+use super::managed_game_lifecycle::GameSessionId;
+
+const MAX_EVENTS: usize = 16;
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+pub(crate) enum CameraKey {
+    KeyW, KeyA, KeyS, KeyD, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub(crate) enum CameraEvent {
+    Move { x: u16, y: u16 },
+    Button { x: u16, y: u16, down: bool },
+    Key { code: CameraKey, down: bool },
+    Reset,
+}
+
+#[derive(Clone)]
+pub(crate) struct CameraInput {
+    session: GameSessionId,
+    pending: Arc<Mutex<Vec<CameraEvent>>>,
+}
+
+impl CameraInput {
+    pub(crate) fn new(session: GameSessionId) -> Self {
+        Self { session, pending: Arc::default() }
+    }
+
+    pub(crate) fn submit(&self, session: GameSessionId, event: CameraEvent) {
+        if session != self.session { return; }
+        let mut events = self.pending.lock().expect("camera input queue");
+        if matches!(event, CameraEvent::Move { .. })
+            && matches!(events.last(), Some(CameraEvent::Move { .. })) {
+            events.pop();
+        }
+        // Never drop just one release edge and leave the host holding a key.
+        if events.len() >= MAX_EVENTS {
+            events.clear();
+            events.push(CameraEvent::Reset);
+        } else {
+            events.push(event);
+        }
+    }
+
+    pub(crate) fn take(&self) -> Vec<CameraEvent> {
+        std::mem::take(&mut *self.pending.lock().expect("camera input queue"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::managed_game_lifecycle::ManagedGameLifecycle;
+
+    #[test]
+    fn preserves_taps_coalesces_moves_and_resets_on_overflow() {
+        let mut ledger = ManagedGameLifecycle::default();
+        let id = ledger.begin().unwrap();
+        let input = CameraInput::new(id);
+        for x in 1..500 { input.submit(id, CameraEvent::Move { x, y: 1 }); }
+        let button = |down| CameraEvent::Button { x: 3, y: 4, down };
+        input.submit(id, button(true));
+        input.submit(id, button(false));
+        assert_eq!(input.take(), [CameraEvent::Move { x: 499, y: 1 }, button(true), button(false)]);
+        for _ in 0..=MAX_EVENTS { input.submit(id, button(true)); }
+        assert_eq!(input.take(), [CameraEvent::Reset]);
+        ledger.worker_joined(id, Err(super::super::managed_game_lifecycle::GameFailure::Build)).unwrap();
+        let next = CameraInput::new(ledger.begin().unwrap());
+        next.submit(id, button(true));
+        assert!(next.take().is_empty());
+    }
+}

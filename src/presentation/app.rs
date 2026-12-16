@@ -513,11 +513,21 @@ impl EditorApp {
         });
         egui::Panel::top("toolbar").frame(egui::Frame::new().fill(pal.fill_important).inner_margin(egui::Margin::symmetric(4, 3))).show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status").frame(egui::Frame::new().fill(pal.fill_emphasis).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| self.status_bar(ui));
+        self.ctx.camera_visible = false;
+        let was_captured = self.ctx.camera_captured;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.border)).show(ui, |ui| {
             self.workbench.show(ui, &mut self.ctx, &self.reg);
         });
 
-        shortcuts::process(&ectx, self.workbench.focused.as_deref(), &mut self.ctx);
+        if self.ctx.camera_captured && !self.ctx.camera_visible {
+            if let (Some(frame), Some(input)) = (&self.ctx.camera_frame, &self.ctx.camera_input) {
+                input.submit(frame.session, crate::application::camera_input::CameraEvent::Reset);
+            }
+            self.ctx.camera_captured = false;
+        }
+        if !was_captured && !self.ctx.camera_captured {
+            shortcuts::process(&ectx, self.workbench.focused.as_deref(), &mut self.ctx);
+        }
         // Hot reload: notice scripts and files changed outside the editor.
         if self.screenshot.is_none() && self.project_checked.elapsed() > std::time::Duration::from_secs(2) && !ectx.input(|i| i.pointer.any_down()) {
             self.project_checked = std::time::Instant::now();

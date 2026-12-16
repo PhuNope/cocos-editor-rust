@@ -80,6 +80,91 @@ fn camera_button_refuses_screenshot_and_invalid_scene_without_starting_work() {
     assert!(!app.ctx.playing && !app.ctx.build_busy());
 }
 
+fn pointer(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary,
+        pressed, modifiers: Default::default() }
+}
+
+fn key(key: egui::Key, pressed: bool) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }
+}
+
+#[test]
+fn game_input_is_opt_in_and_escape_returns_control_to_the_editor() {
+    use crate::{
+        application::{camera_input::{CameraInput, CameraEvent, CameraKey},
+            managed_game_lifecycle::{CameraFrame, ManagedGameLifecycle}},
+        extension::api::{Panel, PanelEnv},
+        presentation::panels::game::GamePanel,
+    };
+    let (_root, gui, mut app) = editor();
+    let session = ManagedGameLifecycle::default().begin().unwrap();
+    let queue = CameraInput::new(session);
+    app.ctx.camera_input = Some(queue.clone());
+    app.ctx.game_phase = Some(GameRuntimePhase::Running);
+    app.ctx.camera_frame = Some(std::sync::Arc::new(CameraFrame {
+        session, director_frame: 1, size: [2, 1], rgba: vec![255; 8],
+    }));
+    let mut panel = GamePanel::default();
+    let mut draw = |events| {
+        let mut out = gui.run_ui(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500., 500.))),
+            events, focused: true, ..Default::default()
+        }, |ui| panel.ui(ui, &mut PanelEnv { ctx: &mut app.ctx, reg: &app.reg, focused: true }));
+        out.textures_delta.clear();
+        app.ctx.camera_captured
+    };
+    draw(vec![]);
+    draw(vec![]);
+    let image = gui.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("camera-target"))).unwrap();
+    let bar = image.center_top() - egui::vec2(0., 15.);
+    let center = image.center();
+    draw(vec![egui::Event::PointerMoved(bar)]);
+    assert!(!draw(vec![pointer(bar, true), key(egui::Key::W, true)]));
+    draw(vec![pointer(bar, false), key(egui::Key::W, false)]);
+    assert!(queue.take().is_empty());
+    draw(vec![egui::Event::PointerMoved(center)]);
+    assert!(draw(vec![pointer(center, true)]));
+    assert!(draw(vec![key(egui::Key::W, true)]));
+    assert!(!draw(vec![key(egui::Key::Escape, true)]));
+    assert_eq!(queue.take(), [
+        CameraEvent::Button { x: 32768, y: 32768, down: true },
+        CameraEvent::Key { code: CameraKey::KeyW, down: true },
+        CameraEvent::Reset,
+    ]);
+}
+
+fn exercise_live_input(gui: &egui::Context, app: &mut EditorApp) {
+    let center = gui.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("camera-target"))).unwrap().center();
+    let mut draw = |events, focused| {
+        app.project_checked = Instant::now();
+        app.engine_checked = Instant::now();
+        let mut out = gui.run_ui(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.))),
+            events, focused, ..Default::default()
+        }, |ui| app.draw(ui));
+        out.textures_delta.clear();
+        app.ctx.camera_captured
+    };
+    draw(vec![egui::Event::PointerMoved(center)], true);
+    assert!(draw(vec![pointer(center, true)], true));
+    assert!(draw(vec![key(egui::Key::W, true)], true));
+    // Neither a mouse release nor a key release is submitted. Only loss
+    // of focus may cause Cocos to observe both before the Stop request.
+    assert!(!draw(vec![], false));
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut last = app.ctx.camera_frame.as_ref().unwrap().director_frame;
+    for _ in 0..4 {
+        loop {
+            assert!(Instant::now() < deadline, "Camera stalled after input");
+            assert!(app.poll_managed_game(), "Game input failed: {:?}", app.game.last_terminal());
+            let current = app.ctx.camera_frame.as_ref().unwrap().director_frame;
+            if current > last { last = current; break; }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 fn verify(shutdown: Shutdown) {
     let (_root, gui, mut app) = editor();
     let authored = generic_camera_snapshot();
@@ -153,6 +238,7 @@ fn verify(shutdown: Shutdown) {
     println!("Camera V2 Game View painted {}x{} for session {}, Director frames {renders:?}",
         size[0], size[1], id.get());
 
+    exercise_live_input(&gui, &mut app);
     let deadline = Instant::now() + Duration::from_secs(20);
     match shutdown {
         Shutdown::Stop => {
@@ -182,6 +268,8 @@ fn verify(shutdown: Shutdown) {
         GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
     assert!(app.game.session().is_none() && app.game.quarantine().is_none());
     assert!(!app.ctx.runtime_reserved() && !app.ctx.playing);
+    assert!(app.ctx.camera_input.is_none() && !app.ctx.camera_captured);
+    println!("Camera V2 Cocos input confirmed mouse and W press with focus-loss releases");
     assert_eq!(scene_digest(&app), edited);
     assert_eq!(app.ctx.history.labels(), history);
     assert!(app.ctx.history.is_dirty());

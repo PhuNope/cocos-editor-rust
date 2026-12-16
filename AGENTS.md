@@ -227,4 +227,6 @@ Read docs/contracts/managed-game-camera-stream-v1.md alongside the frame
 contract. Keep capture and decode off the UI thread. Preserve the single
 pending packet and per-session latest frame. Verify both EditorApp exit
 tests in both paired Engine jobs. The sample has a static clear color and
-the Director count advances. This profile is view only.
+the Director count advances. For input see managed-game-camera-input-v1.md
+in docs/contracts. Preserve opt-in capture, the bounded queue and reset on
+loss of focus. Keep the actual cc.input assertions before Stop cleanup.

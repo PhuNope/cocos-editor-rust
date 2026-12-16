@@ -973,3 +973,21 @@ Local scene-format and signing checks passed. Use both CI platforms for
 Rust and verify three increasing Director counts, stable texture ID and
 shutdown in both editor_camera cases. Next design focus and input handling.
 Dashboard and ordinary Preview stay unchanged. No tag or release.
+
+## PH2e.4e.3 — Camera input (2026-12-16)
+
+Editor 8c18838 passed 49741910232. Engine 24341c6 passed 49744208189
+and 49744208174 after a Windows-only rerun. The separate cold Chromium
+check timed out at close on the first run and finished in 6292 ms on retry.
+Both live stream cases passed on both platforms.
+
+Use README setup with the matching Engine. Click inside the running image.
+The green border indicates capture. Esc releases. The sample stays blue
+without gameplay scripts. See application/camera_input.rs, panels/game/input.rs
+and infrastructure/game_camera_input.rs. The paired runners must mirror
+managed-game-camera-input-v1.md and support --editor-input-ci. In both
+real editor_camera tests W and the primary button remain pressed until blur.
+The host must observe both press and release through Cocos before Stop.
+Verify these tests on Windows and Linux, then measure latency and consider
+a visible interaction fixture. Local scene format and signing checks passed.
+No Dashboard, tags or releases.

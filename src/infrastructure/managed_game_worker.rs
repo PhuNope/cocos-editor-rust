@@ -7,6 +7,7 @@ use std::{
 };
 use crate::application::{
     build::BuildControl,
+    camera_input::CameraInput,
     managed_game_lifecycle::{CameraFrame, GameArtifactIdentity, GameCleanupQuarantine, GameFailure, GameRuntimePhase,
         GameSessionError, GameSessionId, GameShutdownOutcome, GameTerminal, ManagedGameLifecycle},
 };
@@ -42,6 +43,7 @@ enum Event {
 /// The adapter owns all launched resources and must finish cleanup before
 /// returning. A panic is not a successful cleanup acknowledgement.
 pub(crate) struct GameWorkerContext {
+    pub(super) input: CameraInput,
     frame: FrameSlot,
     session: GameSessionId,
     cancel: Arc<Cancellation>,
@@ -107,6 +109,7 @@ impl GameWorkerContext {
 }
 
 struct ActiveWorker {
+    input: CameraInput,
     frame: FrameSlot,
     session: GameSessionId,
     cancel: Arc<Cancellation>,
@@ -131,6 +134,10 @@ impl ManagedGameWorkerOwner {
     pub(crate) fn phase(&self) -> Option<GameRuntimePhase> { self.lifecycle.phase() }
     pub(crate) fn session(&self) -> Option<GameSessionId> { self.lifecycle.session() }
     pub(crate) fn ready_artifact(&self) -> Option<&GameArtifactIdentity> { self.lifecycle.ready_artifact() }
+    pub(crate) fn ready_input(&self) -> Option<CameraInput> {
+        self.ready_artifact()?;
+        Some(self.worker.as_ref()?.input.clone())
+    }
     pub(crate) fn ready_frame(&self) -> Option<Arc<CameraFrame>> {
         self.ready_artifact()?;
         self.worker.as_ref()?.frame.lock().ok()?.clone()
@@ -145,7 +152,8 @@ impl ManagedGameWorkerOwner {
         // At most one stage, one readiness, and one failure event.
         let (tx, events) = mpsc::sync_channel(3);
         let frame = FrameSlot::default();
-        let context = GameWorkerContext { frame: frame.clone(), session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false, failed: false };
+        let input = CameraInput::new(session);
+        let context = GameWorkerContext { input: input.clone(), frame: frame.clone(), session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false, failed: false };
         let thread = match thread::Builder::new().name("managed-game-runtime".into()).spawn(move || {
             if context.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
             run(context)
@@ -156,7 +164,7 @@ impl ManagedGameWorkerOwner {
                 return Err(WorkerStartError::Spawn);
             }
         };
-        self.worker = Some(ActiveWorker { frame, session, cancel, events, thread });
+        self.worker = Some(ActiveWorker { input, frame, session, cancel, events, thread });
         Ok(session)
     }
 

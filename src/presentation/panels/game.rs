@@ -3,9 +3,11 @@
 //! While visual preview runs, draw a detached authored graph/layout and
 //! simulate button highlighting only. Managed Camera uses a separate texture.
 
+mod input;
+
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use crate::application::managed_game_lifecycle::{CameraFrame, GameRuntimePhase, GameSessionId};
+use crate::application::managed_game_lifecycle::{GameRuntimePhase, GameSessionId};
 use crate::domain::{NodeId, Value, Vec2};
 use crate::extension::api::{Panel, PanelEnv, SceneDraw};
 use crate::presentation::theme;
@@ -37,7 +39,7 @@ pub struct GamePanel {
 impl Panel for GamePanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
         if let Some(phase) = env.ctx.game_phase {
-            self.draw_camera(ui, phase, env.ctx.camera_frame.as_deref());
+            self.draw_camera(ui, phase, env);
             return;
         }
         self.camera_texture = None;
@@ -192,14 +194,16 @@ impl Panel for GamePanel {
 impl GamePanel {
     fn draw_camera(&mut self, ui: &mut Ui,
         phase: GameRuntimePhase,
-        frame: Option<&CameraFrame>,
+        env: &mut PanelEnv,
     ) {
+        let frame = env.ctx.camera_frame.as_deref();
         ui.horizontal(|ui| {
             ui.strong("Camera V2");
             ui.label(match phase {
                 GameRuntimePhase::Building => "Compiling scene…",
                 GameRuntimePhase::Starting => "Starting Chromium…",
-                GameRuntimePhase::Running => "Live · view only",
+                GameRuntimePhase::Running if env.ctx.camera_captured => "Live · Esc to release",
+                GameRuntimePhase::Running => "Live · click image for input",
                 GameRuntimePhase::Stopping => "Stopping…",
             });
             if let Some(frame) = frame.filter(|f| f.director_frame > 0) {
@@ -237,5 +241,6 @@ impl GamePanel {
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-painted"),
             (frame.session.get(), frame.director_frame, texture.id(), texture.size(), target.is_positive())));
+        input::capture(ui, env.ctx, env.focused, target);
     }
 }
