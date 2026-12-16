@@ -1,4 +1,4 @@
-//! Qualification-only owner-held Linux cgroup v2 scope.
+//! Managed Camera owner-held Linux cgroup v2 scope.
 //! Trusted local subprocesses only; not a sandbox against same-user migration.
 use std::{
     ffi::OsStr, fs::{self, DirBuilder, OpenOptions}, io::{Read, Write},

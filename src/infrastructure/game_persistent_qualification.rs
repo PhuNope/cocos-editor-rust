@@ -1,4 +1,4 @@
-//! Test-only persistent host control. The lease is a liveness hint in a
+//! Managed Camera persistent host control. The lease is a liveness hint in a
 //! trusted private directory, not a remote credential or OS containment.
 use std::{fs, io::Write, path::{Path, PathBuf}, time::{Duration, Instant}};
 use serde::Deserialize;

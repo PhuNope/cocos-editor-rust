@@ -3,7 +3,7 @@ use crate::{
     application::commands::{NodeField, SetNodeField},
     domain::Vec3,
     infrastructure::{
-        game_runtime_stage::{TrustedGameStage, generic_camera_snapshot},
+        game_runtime_stage::{ManagedGameProfile, generic_camera_snapshot},
         scene_export::{export_scene, registry::ProjectRegistry},
     },
 };
@@ -30,6 +30,56 @@ fn scene_digest(app: &EditorApp) -> String {
     format!("{:x}", Sha256::digest(serde_json::to_vec_pretty(&scene.table).unwrap()))
 }
 
+fn click_camera(gui: &egui::Context, app: &mut EditorApp, control: &str) {
+    let mut frame = |events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.))),
+            focused: true, events, ..Default::default()
+        };
+        let mut output = gui.run_ui(input, |ui| { ui.horizontal(|ui| app.camera_control(ui)); });
+        output.textures_delta.clear();
+    };
+    frame(vec![]);
+    frame(vec![]);
+    let pos = gui.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(control))).unwrap().center();
+    frame(vec![egui::Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        frame(vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary,
+            pressed, modifiers: Default::default() }]);
+    }
+}
+
+#[test]
+fn sample_camera_uses_supported_profile_and_rejects_an_extra_component() {
+    let mut sample = generic_camera_snapshot();
+    sample.scene = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+        "/sample-project/assets/scenes/runtime-camera.scene"))).unwrap();
+    let profile = ManagedGameProfile::SingleCamera;
+    profile.validate_scene(&sample).unwrap();
+    let export = export_scene(&sample.scene, "db://assets/scenes/runtime-camera.scene",
+        &ProjectRegistry::default()).unwrap();
+    assert!(export.warnings.is_empty());
+    let id = sample.scene.nodes().find(|n| n.component("cc.Camera").is_some()).unwrap().id;
+    let node = sample.scene.node_mut(id).unwrap();
+    let mut extra = node.components[0].clone();
+    extra.type_id = "game.Player".into();
+    node.components.push(extra);
+    assert!(profile.validate_scene(&sample).is_err());
+}
+
+#[test]
+fn camera_button_refuses_screenshot_and_invalid_scene_without_starting_work() {
+    let (_root, gui, mut app) = editor();
+    click_camera(&gui, &mut app, "camera-play");
+    assert!(!app.ctx.runtime_reserved());
+    app.screenshot = None;
+    app.ctx.scene = crate::domain::Scene::new("No Camera");
+    click_camera(&gui, &mut app, "camera-play");
+    assert!(app.ctx.console.entries().iter().any(|e| e.text.contains("exactly one camera")));
+    assert!(app.game.session().is_none() && app.ctx.camera_frame.is_none());
+    assert!(!app.ctx.playing && !app.ctx.build_busy());
+}
+
 fn verify(shutdown: Shutdown) {
     let (_root, gui, mut app) = editor();
     let authored = generic_camera_snapshot();
@@ -41,8 +91,8 @@ fn verify(shutdown: Shutdown) {
     app.ctx.history.clear();
     app.ctx.selection.clear();
     let expected = scene_digest(&app);
-    let stage = TrustedGameStage::from_host_environment().unwrap();
-    let id = app.start_managed_game(move |snapshot, worker| stage.run_editor_camera(snapshot, worker)).unwrap();
+    click_camera(&gui, &mut app, "camera-play");
+    let id = app.game.session().expect("Play Camera V2 must reserve an actual session");
     assert_eq!(app.game.phase(), Some(GameRuntimePhase::Building));
     assert!(app.game.ready_artifact().is_none());
 
@@ -62,11 +112,34 @@ fn verify(shutdown: Shutdown) {
     assert_eq!(app.game.session(), Some(id));
     assert_eq!(app.game.ready_artifact().unwrap().scene_sha256(), expected);
     assert_blocked(&mut app);
+    let frame = app.ctx.camera_frame.as_ref().expect("Ready Camera frame");
+    assert_eq!(frame.session, id);
+    let size = frame.size;
+    assert_eq!(frame.rgba.len(), size[0] * size[1] * 4);
+    let pixel = ((size[1] / 2) * size[0] + size[0] / 2) * 4;
+    let center = &frame.rgba[pixel..pixel+4];
+    assert!(center[2] > center[1] && center[1] > center[0] && center[3] == 255,
+        "Expected the authored blue Camera clear, got {center:?}");
+    app.project_checked = Instant::now();
+    app.engine_checked = Instant::now();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.))),
+            ..Default::default()
+        };
+        let mut out = gui.run_ui(input, |ui| app.draw(ui));
+        out.textures_delta.clear();
+    }
+    let painted = gui.data(|d| d.get_temp::<(u64, [usize; 2], bool)>(egui::Id::unique("camera-painted")));
+    assert_eq!(painted, Some((id.get(), size, true)));
+    println!("Camera V2 Game View painted {}x{} for session {}", size[0], size[1], id.get());
 
     let deadline = Instant::now() + Duration::from_secs(20);
     match shutdown {
         Shutdown::Stop => {
-            assert_eq!(app.stop_managed_game(id), Ok(true));
+            click_camera(&gui, &mut app, "camera-stop");
+            assert_eq!(app.game.phase(), Some(GameRuntimePhase::Stopping));
+            assert!(app.ctx.camera_frame.is_none());
             assert!(app.ctx.runtime_reserved() && app.game.ready_artifact().is_none());
             while app.poll_managed_game() {
                 assert!(Instant::now() < deadline, "EditorApp Stop deadline");
@@ -77,7 +150,7 @@ fn verify(shutdown: Shutdown) {
         Shutdown::CloseWindow => {
             app.ctx.post("preview", serde_json::json!({"target":"editor"}));
             assert_eq!(close_frame(&gui, &mut app, true), (true, false));
-            assert!(app.game.ready_artifact().is_none());
+            assert!(app.game.ready_artifact().is_none() && app.ctx.camera_frame.is_none());
             while !close_frame(&gui, &mut app, false).1 {
                 assert!(Instant::now() < deadline, "EditorApp close deadline");
                 thread::sleep(Duration::from_millis(20));

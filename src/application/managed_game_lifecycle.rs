@@ -1,6 +1,6 @@
 //! Managed game runtime ownership policy, independent of egui, processes,
-//! filesystem and the physics diagnostic protocol. Not wired into Play yet.
-//! The future trusted adapter verifies artifacts, authenticates readiness,
+//! filesystem and the physics diagnostic protocol.
+//! The trusted adapter verifies artifacts, authenticates readiness,
 //! owns cleanup and reports join completion. This ledger is not that proof.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,6 +8,14 @@ pub struct GameSessionId(u64);
 
 impl GameSessionId {
     pub fn get(self) -> u64 { self.0 }
+}
+
+/// One immutable capture of the live Engine canvas. Visibility is controlled
+/// by the owning session and its authenticated Running state.
+pub(crate) struct CameraFrame {
+    pub session: GameSessionId,
+    pub size: [usize; 2],
+    pub rgba: Vec<u8>,
 }
 
 /// Identity of a verified game-purpose receipt and independently captured

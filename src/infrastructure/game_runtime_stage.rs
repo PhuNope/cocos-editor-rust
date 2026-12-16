@@ -30,7 +30,7 @@ impl ManagedGameProfile {
         }
     }
 
-    fn validate_scene(self, snapshot: &BuildSnapshot) -> Result<(), String> {
+    pub(crate) fn validate_scene(self, snapshot: &BuildSnapshot) -> Result<(), String> {
         let mut cameras = 0;
         for node in snapshot.scene.nodes() {
             if node.prefab.is_some() {
@@ -237,8 +237,20 @@ impl TrustedGameStage {
 #[cfg(all(test, any(target_os = "linux", windows)))]
 pub(crate) use tests::generic_camera_snapshot;
 
-#[cfg(test)]
+#[cfg(any(test, windows, target_os = "linux"))]
 impl TrustedGameStage {
+    /// Only explicit host configuration may select tools. File checks and
+    /// contract reads stay on the worker, never on the egui thread.
+    pub(crate) fn editor_tools() -> Result<Self, String> {
+        let stage = Self::from_host_environment()?;
+        let chrome = std::env::var_os("COCOS_MANAGED_GAME_CHROME").map(PathBuf::from)
+            .filter(|p| p.is_absolute());
+        if chrome.is_none() {
+            return Err("Configure COCOS_MANAGED_GAME_CHROME with an absolute Chrome path".into());
+        }
+        Ok(stage)
+    }
+
     #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn run_editor_camera(self, snapshot: BuildSnapshot,
         worker: super::managed_game_worker::GameWorkerContext)
@@ -249,10 +261,10 @@ impl TrustedGameStage {
         self.check_contract("managed-game-editor-camera-v1.md",
             include_str!("../../docs/contracts/managed-game-editor-camera-v1.md"))
             .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
-        #[cfg(windows)]
-        let mode = CameraQualification::WindowsJobPersistent;
-        #[cfg(target_os = "linux")]
-        let mode = CameraQualification::OuterScopePersistent;
+        self.check_contract("managed-game-camera-frame-v1.md",
+            include_str!("../../docs/contracts/managed-game-camera-frame-v1.md"))
+            .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
+        let mode = CameraQualification::EditorCamera;
         self.run_camera_qualification(snapshot, worker, |_| {}, mode, LeasePolicy::Maintain)
     }
 

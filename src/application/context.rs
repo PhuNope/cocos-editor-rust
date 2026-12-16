@@ -139,6 +139,8 @@ pub struct EditorContext {
     visual_preview_generation: u64,
     // App-owned session reservation, including startup and teardown.
     runtime_reservation: Option<RuntimeReservation>,
+    pub(crate) game_phase: Option<super::managed_game_lifecycle::GameRuntimePhase>,
+    pub(crate) camera_frame: Option<std::sync::Arc<super::managed_game_lifecycle::CameraFrame>>,
     engine_tools: Option<Box<dyn super::engine::EngineTools>>,
     package_manager: Option<Box<dyn super::packages::PackageManager>>,
     pub package_status: Option<Result<super::packages::PackageStatus,String>>,
@@ -233,6 +235,8 @@ impl EditorContext {
             visual_preview: None,
             visual_preview_generation: 0,
             runtime_reservation: None,
+            game_phase: None,
+            camera_frame: None,
             engine_tools: None,
             package_manager: None,
             package_status: None,

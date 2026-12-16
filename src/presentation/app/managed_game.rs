@@ -1,5 +1,5 @@
-//! Owner boundary for the trusted Game adapter. The normal Play commands
-//! still target visual / browser preview and cannot provide a worker.
+//! The Camera V2 button is a local, explicit launch. Messages and persisted
+//! visual preview preferences cannot provide a worker or select host tools.
 use super::{EditorApp, RuntimeReservation};
 use crate::{
     application::{
@@ -21,10 +21,68 @@ pub(crate) enum GameStartError {
 }
 
 impl EditorApp {
-    /// Only trusted crate code can supply the adapter. Capture the authored
-    /// scene once, after checking conflicts and before spawning the worker.
-    pub(crate) fn start_managed_game(
+    pub(super) fn camera_control(&mut self, ui: &mut egui::Ui) {
+        use crate::application::managed_game_lifecycle::GameRuntimePhase;
+        if let Some(id) = self.game.session() {
+            let stopping = self.game.phase() == Some(GameRuntimePhase::Stopping);
+            let stop = ui.add_enabled(!stopping, egui::Button::new(
+                if stopping { "Stopping Camera…" } else { "Stop Camera" }));
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-stop"), stop.rect));
+            if stop.clicked() {
+                if let Err(error) = self.stop_managed_game(id) {
+                    self.ctx.console.error(format!("Camera stop failed: {error:?}"));
+                }
+            }
+            return;
+        }
+        if self.game.quarantine().is_some() {
+            ui.label("Camera cleanup unconfirmed");
+            return;
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let available = self.check_runtime_admission().is_ok() && self.ctx.prefab_edit_url().is_none();
+            let play = ui.add_enabled(available, egui::Button::new("Play Camera V2"))
+                .on_hover_text("Run one Camera in Chromium and show a single rendered frame in Game")
+                .on_disabled_hover_text("Exit prefab editing and finish other previews or jobs first");
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-play"), play.rect));
+            if play.clicked() {
+                if let Err(message) = self.play_camera() {
+                    self.ctx.console.error(format!("Camera V2: {message}"));
+                    self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("console".into()));
+                }
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn play_camera(&mut self) -> Result<(), String> {
+        use crate::infrastructure::game_runtime_stage::{ManagedGameProfile, TrustedGameStage};
+        let snapshot = self.ctx.capture_build_snapshot();
+        ManagedGameProfile::SingleCamera.validate_scene(&snapshot)
+            .map_err(|why| format!("{why}. Try assets/scenes/runtime-camera.scene in the sample project"))?;
+        let stage = TrustedGameStage::editor_tools()?;
+        self.start_with_snapshot(snapshot, move |snapshot, worker| stage.run_editor_camera(snapshot, worker))
+            .map_err(|error| format!("Cannot start Camera: {error:?}"))?;
+        self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("game".into()));
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn start_managed_game(
         &mut self,
+        run: impl FnOnce(BuildSnapshot, GameWorkerContext) -> Result<GameShutdownOutcome, GameFailure>
+            + Send + 'static,
+    ) -> Result<GameSessionId, GameStartError> {
+        self.start_with_snapshot(self.ctx.capture_build_snapshot(), run)
+    }
+
+    /// Only trusted crate code can supply the adapter. Capture the authored
+    /// scene once before spawning the worker.
+    fn start_with_snapshot(
+        &mut self, snapshot: BuildSnapshot,
         run: impl FnOnce(BuildSnapshot, GameWorkerContext) -> Result<GameShutdownOutcome, GameFailure>
             + Send + 'static,
     ) -> Result<GameSessionId, GameStartError> {
@@ -35,15 +93,22 @@ impl EditorApp {
         if self.ctx.prefab_edit_url().is_some() {
             return Err(GameStartError::PrefabEdit);
         }
-        let snapshot = self.ctx.capture_build_snapshot();
         let id = self.game.start(move |worker| run(snapshot, worker))
             .map_err(GameStartError::Worker)?;
         self.ctx.set_runtime_reservation(Some(RuntimeReservation::Game));
+        self.sync_camera_view();
         Ok(id)
     }
 
+    fn sync_camera_view(&mut self) {
+        self.ctx.game_phase = self.game.phase();
+        self.ctx.camera_frame = self.game.ready_frame();
+    }
+
     pub(crate) fn stop_managed_game(&mut self, id: GameSessionId) -> Result<bool, GameSessionError> {
-        self.game.request_stop(id)
+        let first = self.game.request_stop(id)?;
+        self.sync_camera_view();
+        Ok(first)
     }
 
     /// Return whether another frame is needed, independently of the
@@ -52,6 +117,9 @@ impl EditorApp {
         if let Some(terminal) = self.game.poll() {
             let quarantine = self.game.quarantine();
             self.ctx.set_runtime_reservation(quarantine.map(|_| RuntimeReservation::GameQuarantined));
+            if quarantine.is_some() || matches!(&terminal, GameTerminal::Failed(_)) {
+                self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("console".into()));
+            }
             match (quarantine, terminal) {
                 (Some(q), _) => self.ctx.console.error(format!(
                     "Game {} cleanup unconfirmed ({:?}). Runtime operations are blocked",
@@ -65,6 +133,7 @@ impl EditorApp {
                 }
             }
         }
+        self.sync_camera_view();
         self.game.session().is_some()
     }
 }

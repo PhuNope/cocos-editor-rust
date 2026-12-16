@@ -171,6 +171,7 @@ impl EditorApp {
             if ui.add_enabled(!self.ctx.runtime_reserved(), play).on_hover_text("Preview (Ctrl+P)").clicked() {
                 self.ctx.post("preview", serde_json::json!({ "target": target }));
             }
+            self.camera_control(ui);
             if ui.button("⚙ Build").on_hover_text("Build (Ctrl+Shift+B)").clicked() {
                 self.ctx.post("open-panel", serde_json::json!({ "panel": "build" }));
             }

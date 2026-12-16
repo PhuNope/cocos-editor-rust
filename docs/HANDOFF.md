@@ -938,3 +938,20 @@ Editor c69644b passed Verify 49525850158 including all four previous app tests. 
 ### Ubuntu runner package sources (2026-12-16)
 
 Editor Linux job 153096747685 on 1ebc2a0 failed before Rust when the unrelated Microsoft apt feed returned HTTP 403. Use only the runner's Ubuntu sources for the X11 and Vulkan prerequisites. Restrict update and install per command, keep package signatures enforced and leave system source files intact. Check the Linux package step and subsequent tests separately.
+
+## PH2e.4e.1 — Camera action and initial frame (2026-12-16)
+
+Verified the previous prefab and EditorApp gates on Editor 40bb1a5 (49701002372)
+and Engine a0d54a3 (49703188900, 49703188805). See README for explicit host
+paths and sample-project/assets/scenes/runtime-camera.scene. The sample is
+intentionally a solid blue clear. Use the separate toolbar action. The
+frame is static, single Camera only. No prefab links, input or gameplay.
+
+Start at presentation/app/managed_game.rs and infrastructure/game_camera_frame.rs.
+Pair both Engine jobs with this Editor revision, mirror the frame contract and
+provide COCOS_MANAGED_GAME_CHROME in addition to Node and Engine. Verify both
+editor_camera tests on Linux and Windows for clicks, digest, center pixel,
+texture paint, Stop or deferred close, join and preserved authoring edits.
+Local checks cover scene format and signing. Rust and Chromium run on CI.
+Next cover repeated frames with bounded pending work and stale-session tests.
+Dashboard, Ctrl+P, tags and releases unchanged.

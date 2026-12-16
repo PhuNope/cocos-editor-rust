@@ -796,3 +796,12 @@ Previous Editor c69644b Verify 49525850158 passed 3/3. Require actual_editor_cam
 ### Ubuntu runner package sources (2026-12-16)
 
 Editor Linux job 153096747685 on 1ebc2a0 failed before Rust when the unrelated Microsoft apt feed returned HTTP 403. Use only the runner's Ubuntu sources for the X11 and Vulkan prerequisites. Restrict update and install per command, keep package signatures enforced and leave system source files intact. Check the Linux package step and subsequent tests separately.
+
+## PH2e.4e.1 — Single Camera toolbar and static frame (2026-12-16)
+
+PH2e.4d.2 passed on Editor 40bb1a5 and Engine a0d54a3. Added Play Camera V2
+and Stop Camera for the constrained Camera profile, plus a sample, frame
+contract, negative tests and actual pointer-driven host checks. Verify the
+new paired jobs before acceptance. Next design a bounded latest-frame
+transport, test slow consumers and session turnover, then qualify input and
+broader scene support. Existing preview targets and shortcuts are unchanged.

@@ -1,18 +1,20 @@
-//! One trusted game worker and one lifecycle reservation. No UI, browser
-//! adapter or Play routing yet. Only the crate's trusted adapter may publish
+//! One trusted game worker and one lifecycle reservation.
+//! Only the crate's trusted adapter may publish
 //! stage and admitted readiness evidence. Poll does not perform host I/O.
 use std::{
-    sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender}},
+    sync::{Arc, OnceLock, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender}},
     thread::{self, JoinHandle},
 };
 use crate::application::{
     build::BuildControl,
-    managed_game_lifecycle::{GameArtifactIdentity, GameCleanupQuarantine, GameFailure, GameRuntimePhase,
+    managed_game_lifecycle::{CameraFrame, GameArtifactIdentity, GameCleanupQuarantine, GameFailure, GameRuntimePhase,
         GameSessionError, GameSessionId, GameShutdownOutcome, GameTerminal, ManagedGameLifecycle},
 };
 use super::{game_runtime_artifacts::VerifiedGameArtifacts, managed_game_readiness::AdmittedGameReadiness};
 
 type Completion = Result<GameShutdownOutcome, GameFailure>;
+
+type FrameSlot = Arc<OnceLock<Arc<CameraFrame>>>;
 
 struct Cancellation {
     requested: AtomicBool,
@@ -39,6 +41,7 @@ enum Event {
 /// The adapter owns all launched resources and must finish cleanup before
 /// returning. A panic is not a successful cleanup acknowledgement.
 pub(crate) struct GameWorkerContext {
+    frame: FrameSlot,
     session: GameSessionId,
     cancel: Arc<Cancellation>,
     events: SyncSender<Event>,
@@ -72,6 +75,13 @@ impl GameWorkerContext {
         Ok(true)
     }
 
+    pub(crate) fn publish_frame(&self, frame: CameraFrame) -> Result<(), GameFailure> {
+        if self.staged.is_none() || self.ready || self.failed || frame.session != self.session {
+            return Err(GameFailure::Protocol);
+        }
+        self.frame.set(Arc::new(frame)).map_err(|_| GameFailure::Protocol)
+    }
+
     /// Adapter must perform its independent live transport check first.
     /// The admission token cannot be constructed from a raw hash or page marker.
     pub(crate) fn runtime_ready(&mut self, evidence: AdmittedGameReadiness) -> Result<bool, GameFailure> {
@@ -85,6 +95,7 @@ impl GameWorkerContext {
 }
 
 struct ActiveWorker {
+    frame: FrameSlot,
     session: GameSessionId,
     cancel: Arc<Cancellation>,
     events: Receiver<Event>,
@@ -108,6 +119,10 @@ impl ManagedGameWorkerOwner {
     pub(crate) fn phase(&self) -> Option<GameRuntimePhase> { self.lifecycle.phase() }
     pub(crate) fn session(&self) -> Option<GameSessionId> { self.lifecycle.session() }
     pub(crate) fn ready_artifact(&self) -> Option<&GameArtifactIdentity> { self.lifecycle.ready_artifact() }
+    pub(crate) fn ready_frame(&self) -> Option<Arc<CameraFrame>> {
+        self.ready_artifact()?;
+        self.worker.as_ref()?.frame.get().cloned()
+    }
     pub(crate) fn last_terminal(&self) -> Option<(GameSessionId, GameTerminal)> { self.lifecycle.last_terminal() }
 
     pub(crate) fn start(&mut self, run: impl FnOnce(GameWorkerContext) -> Completion + Send + 'static)
@@ -117,7 +132,8 @@ impl ManagedGameWorkerOwner {
         let cancel = Arc::new(Cancellation { requested: AtomicBool::new(false), build: BuildControl::default() });
         // At most one stage, one readiness, and one failure event.
         let (tx, events) = mpsc::sync_channel(3);
-        let context = GameWorkerContext { session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false, failed: false };
+        let frame = FrameSlot::default();
+        let context = GameWorkerContext { frame: frame.clone(), session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false, failed: false };
         let thread = match thread::Builder::new().name("managed-game-runtime".into()).spawn(move || {
             if context.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
             run(context)
@@ -128,7 +144,7 @@ impl ManagedGameWorkerOwner {
                 return Err(WorkerStartError::Spawn);
             }
         };
-        self.worker = Some(ActiveWorker { session, cancel, events, thread });
+        self.worker = Some(ActiveWorker { frame, session, cancel, events, thread });
         Ok(session)
     }
 
@@ -267,6 +283,9 @@ mod tests {
                 assert!(context.stage_verified(&assets)?);
                 wait.recv_timeout(WAIT).unwrap();
                 let proof = evidence(&context, assets.identity().clone());
+                let frame = || CameraFrame { session: context.session(), size: [1, 1], rgba: vec![1, 2, 3, 255] };
+                context.publish_frame(frame())?;
+                assert_eq!(context.publish_frame(frame()), Err(GameFailure::Protocol));
                 let accepted = context.runtime_ready(proof)?;
                 published.send(accepted).unwrap();
                 until(|| context.cancelled());
@@ -278,14 +297,17 @@ mod tests {
                 assert!(received.recv_timeout(WAIT).unwrap());
                 until(|| { owner.poll(); owner.phase() == Some(GameRuntimePhase::Running) });
                 assert!(owner.ready_artifact().is_some());
+                assert_eq!(owner.ready_frame().unwrap().session, id);
                 owner.request_stop(id).unwrap();
             } else {
                 // Queue readiness before owner polls it, then Stop wins.
                 go.send(()).unwrap();
                 assert!(received.recv_timeout(WAIT).unwrap());
+                assert!(owner.ready_frame().is_none());
                 owner.request_stop(id).unwrap();
             }
             assert!(owner.ready_artifact().is_none());
+            assert!(owner.ready_frame().is_none());
             until(|| owner.poll().is_some());
             assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Stopped(GameShutdownOutcome::ImmediateStopped))));
             let next = owner.start(|_| Err(GameFailure::Build)).unwrap();

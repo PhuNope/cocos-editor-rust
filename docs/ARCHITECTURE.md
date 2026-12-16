@@ -444,3 +444,20 @@ Window close runs before message processing. An idle close skips the last comman
 Assets double-click and Inspector Edit Prefab both post edit-prefab. The application opens a separate graph, history and selection in context/prefab_edit.rs. The document keeps its original text and the resolved immediate base for a variant. Saving verifies these inputs, serializes the override diff, then replays it and compares the complete graph by stable node ID before writing. Reparenting an inherited node can be unrepresentable. An error keeps the dirty graph open on save-and-exit. Explicit Exit discards unsaved edits. [Interaction diagram](diagrams/prefab-double-click.svg).
 
 The test-only EditorApp Camera adapter selects persistent delegated scope or Windows Job internally. The presentation tests independently export and hash the scene, edit the live Camera by command during the build, and require the admitted original and preserved edited graph through shutdown. See docs/contracts/managed-game-editor-camera-v1.md.
+
+## PH2e.4e.1 — Camera V2 presentation (2026-12-16)
+
+EditorApp selects a fixed managed Camera adapter on Windows and Linux. The
+UI checks admission, validates one immutable snapshot and reserves the worker.
+TrustedGameStage checks the paired contracts and compiles on the worker.
+The host requires a Windows Job or delegated Linux scope and the maintained
+lease. Normal editor builds cannot launch fault probes. Browser selection is
+host-only. The ordinary Preview message cannot start this adapter.
+
+The [frame contract](contracts/managed-game-camera-frame-v1.md) adds a
+private PNG alongside existing control files. The same worker checks
+readiness, decodes the bounded image and sets a session-local OnceLock.
+Only Running exposes a frame to the context. GamePanel caches one texture
+by session and draws it aspect-fitted. The active session clears its public
+image on Stop, close or failure regardless of queued events. Cleanup and
+quarantine still govern admission. See [flow](diagrams/camera-v2-play.svg).

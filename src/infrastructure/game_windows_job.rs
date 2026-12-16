@@ -1,5 +1,6 @@
-//! Qualification-only Windows 10+/Server 2016+ owned process tree.
+//! Managed Camera Windows 10+/Server 2016+ owned process tree.
 //! No inherited Job handle, no breakaway, no post-launch assignment fallback.
+#[cfg(test)]
 pub(super) mod owner_death;
 
 use std::{

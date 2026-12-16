@@ -653,4 +653,10 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 - [x] Open plain and variant prefabs through the same edit route. Preserve the scene, history, selection and variant format. Explicit drag or Instantiate still places an instance.
 - [x] Exercise both asset rows through real egui pointer input and verify Exit. Check stale base and Save through the application.
 - [x] Add EditorApp Camera tests for explicit Stop and window close with an independent native digest and an authoring edit after launch.
-- [ ] Verify these tests via Editor CI and the two Engine platform runners. Production Play remains separate.
+- [x] Editor Verify 49701002372 and Engine 49703188900 passed the previous gates on Windows and Linux.
+
+## PH2e.4e.1 — Explicit Camera Play (2026-12-16)
+
+- [x] Wire opt-in Play Camera V2 and Stop Camera to a contained, single-Camera session. Add a sample and show one captured frame after readiness.
+- [ ] Verify the UI, frame pixels and both shutdown paths on the paired Windows and Linux runners.
+- [ ] Define bounded live frame updates, backpressure and input routing before broadening Play.

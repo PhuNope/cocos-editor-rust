@@ -1,7 +1,7 @@
 //! Game panel (like Unity's Game view): the scene as the player sees it — design resolution,
 //! letterboxed in a chosen aspect, the camera's clear colour, no gizmos or editor icons.
 //! While visual preview runs, draw a detached authored graph/layout and
-//! simulate button highlighting only. This is not an Engine game runtime.
+//! simulate button highlighting only. Managed Camera uses a separate texture.
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
@@ -21,6 +21,7 @@ const ASPECTS: [(&str, Option<f32>); 7] = [
 
 #[derive(Default)]
 pub struct GamePanel {
+    camera_texture: Option<(crate::application::managed_game_lifecycle::GameSessionId, egui::TextureHandle)>,
     aspect: usize,
     stats: bool,
     last_click: Option<(u64, String)>,
@@ -28,6 +29,11 @@ pub struct GamePanel {
 
 impl Panel for GamePanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        if let Some(phase) = env.ctx.game_phase {
+            self.draw_camera(ui, phase, env.ctx.camera_frame.as_deref());
+            return;
+        }
+        self.camera_texture = None;
         let pal = theme::palette(ui);
         let project = &env.ctx.profile.project;
         let preview = env.ctx.visual_preview();
@@ -173,5 +179,44 @@ impl Panel for GamePanel {
         {
             painter.text(vp.right_bottom() - vec2(6.0, 4.0), Align2::RIGHT_BOTTOM, format!("clicked {c}"), FontId::proportional(11.0), pal.text_weak);
         }
+    }
+}
+
+impl GamePanel {
+    fn draw_camera(&mut self, ui: &mut Ui,
+        phase: crate::application::managed_game_lifecycle::GameRuntimePhase,
+        frame: Option<&crate::application::managed_game_lifecycle::CameraFrame>,
+    ) {
+        use crate::application::managed_game_lifecycle::GameRuntimePhase;
+        ui.horizontal(|ui| {
+            ui.strong("Camera V2");
+            ui.label(match phase {
+                GameRuntimePhase::Building => "Compiling scene…",
+                GameRuntimePhase::Starting => "Starting Chromium…",
+                GameRuntimePhase::Running => "Running · captured frame · no live input",
+                GameRuntimePhase::Stopping => "Stopping…",
+            });
+        });
+        let Some(frame) = frame.filter(|_| phase == GameRuntimePhase::Running) else {
+            self.camera_texture = None;
+            ui.add(egui::Spinner::new());
+            return;
+        };
+        if self.camera_texture.as_ref().map(|(id, _)| *id) != Some(frame.session) {
+            let image = egui::ColorImage::from_rgba_unmultiplied(frame.size, &frame.rgba);
+            self.camera_texture = Some((frame.session, ui.ctx().load_texture(
+                "camera-v2", image, egui::TextureOptions::LINEAR)));
+        }
+        let (_, texture) = self.camera_texture.as_ref().expect("uploaded frame");
+        let area = ui.available_rect_before_wrap();
+        let pixels = texture.size_vec2();
+        let scale = (area.width() / pixels.x).min(area.height() / pixels.y).max(0.);
+        let target = Rect::from_center_size(area.center(), pixels * scale);
+        ui.painter().rect_filled(area, 0., Color32::from_rgb(17, 17, 17));
+        ui.painter().image(texture.id(), target,
+            Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), Color32::WHITE);
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-painted"),
+            (frame.session.get(), texture.size(), target.is_positive())));
     }
 }

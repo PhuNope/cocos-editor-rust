@@ -53,19 +53,21 @@ pub mod game_runtime_stage;
 
 pub mod managed_game_readiness;
 
-#[cfg(test)]
+#[cfg(any(test, windows, target_os = "linux"))]
 mod game_live_qualification;
+#[cfg(any(test, windows, target_os = "linux"))]
+mod game_camera_frame;
 
 pub(crate) mod managed_game_worker;
 
-#[cfg(test)]
+#[cfg(any(test, windows, target_os = "linux"))]
 mod game_persistent_qualification;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 mod game_linux_scope;
 
-#[cfg(all(test, windows))]
+#[cfg(windows)]
 mod game_windows_job;
 
-#[cfg(all(test, windows))]
+#[cfg(windows)]
 mod game_windows_readiness_pipe;
