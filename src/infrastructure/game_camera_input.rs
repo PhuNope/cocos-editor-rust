@@ -10,6 +10,7 @@ pub(super) struct InputWriter {
 
 impl InputWriter {
     pub(super) fn flush(&mut self, dir: &Path, context: &GameWorkerContext) -> Result<(), GameFailure> {
+        if context.input.is_empty() { return Ok(()); }
         let slot = dir.join("editor-input.json");
         match fs::symlink_metadata(&slot) {
             Ok(meta) if meta.is_file() => return Ok(()),

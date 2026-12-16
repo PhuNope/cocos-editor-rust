@@ -12,13 +12,14 @@ impl GameSessionId {
 
 /// One immutable capture of the live Engine canvas. Visibility is controlled
 /// by the owning session and its authenticated Running state.
+#[derive(Clone)]
 pub(crate) struct CameraFrame {
     pub session: GameSessionId,
     /// Zero denotes the initial PNG. Subsequent values are sampled just
     /// before capture from the running Engine's Director.
     pub director_frame: u64,
     pub size: [usize; 2],
-    pub rgba: Vec<u8>,
+    pub rgba: std::sync::Arc<Vec<u8>>,
 }
 
 /// Identity of a verified game-purpose receipt and independently captured

@@ -19,13 +19,14 @@ pub(super) struct LiveFrames {
     session: GameSessionId,
     last: u64,
     received: Instant,
+    previous: Option<(Vec<u8>, CameraFrame)>,
 }
 
 impl LiveFrames {
     pub(super) fn subscribe(control: &Path, session: GameSessionId) -> Result<Self, GameFailure> {
         // Acknowledge the bootstrap only after admission and successful decode.
         fs::remove_file(control.join("editor-frame.png")).map_err(|_| GameFailure::Protocol)?;
-        Ok(Self { session, last: 0, received: Instant::now() })
+        Ok(Self { session, last: 0, received: Instant::now(), previous: None })
     }
 
     pub(super) fn poll(&mut self, control: &Path) -> Result<Option<CameraFrame>, GameFailure> {
@@ -42,7 +43,16 @@ impl LiveFrames {
         if session != self.session.get() || number <= self.last || number > ((1 << 53) - 1) {
             return Err(GameFailure::Protocol);
         }
-        let mut frame = decode(png, self.session)?;
+        // Only exact matches against the last successfully decoded PNG
+        // can reuse pixels. Session and monotonicity checks always run first.
+        let mut frame = match &self.previous {
+            Some((bytes, image)) if bytes.as_slice() == png => image.clone(),
+            _ => {
+                let image = decode(png, self.session)?;
+                self.previous = Some((png.to_vec(), image.clone()));
+                image
+            }
+        };
         frame.director_frame = number;
         fs::remove_file(path).map_err(|_| GameFailure::Protocol)?;
         self.last = number;
@@ -60,7 +70,7 @@ fn decode(bytes: &[u8], session: GameSessionId) -> Result<CameraFrame, GameFailu
     reader.limits(limits);
     let image = reader.decode().map_err(|_| GameFailure::Protocol)?.into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
-    Ok(CameraFrame { session, director_frame: 0, size, rgba: image.into_raw() })
+    Ok(CameraFrame { session, director_frame: 0, size, rgba: std::sync::Arc::new(image.into_raw()) })
 }
 
 #[cfg(test)]
@@ -105,7 +115,16 @@ mod tests {
             assert!(slot.exists());
         }
         fs::write(&slot, packet(id.get(), 38)).unwrap();
-        assert_eq!(stream.poll(dir).unwrap().unwrap().director_frame, 38);
+        let repeated = stream.poll(dir).unwrap().unwrap();
+        assert_eq!(repeated.director_frame, 38);
+        assert!(std::sync::Arc::ptr_eq(&live.rgba, &repeated.rgba));
+        let mut changed = packet(id.get(), 39);
+        changed.truncate(HEADER);
+        changed.extend(png(3));
+        fs::write(&slot, changed).unwrap();
+        let new_image = stream.poll(dir).unwrap().unwrap();
+        assert_eq!(new_image.size, [3, 1]);
+        assert!(!std::sync::Arc::ptr_eq(&repeated.rgba, &new_image.rgba));
         stream.received = Instant::now() - MAX_GAP;
         assert!(matches!(stream.poll(dir), Err(GameFailure::Protocol)));
     }
@@ -115,7 +134,7 @@ mod tests {
         let id = ManagedGameLifecycle::default().begin().unwrap();
         let frame = decode(&png(2), id).unwrap();
         assert_eq!(frame.size, [2, 1]);
-        assert_eq!(frame.rgba, [31, 42, 53, 255].repeat(2));
+        assert_eq!(*frame.rgba, [31, 42, 53, 255].repeat(2));
         assert!(decode(&png(MAX_SIDE + 1), id).is_err());
         assert!(decode(b"invalid", id).is_err());
     }

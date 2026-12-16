@@ -676,5 +676,12 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 
 - [x] Add a session-only Pilot demo with mouse positioning, drag, WASD, arrows and Space.
 - [x] Record input-to-Game image latency from actual captured pixels in both exit tests.
-- [ ] Confirm visual movement, toggle cleanup and both exits on both paired runners.
-- [ ] Investigate input latency and qualify real Sprite assets, materials and Canvas rendering separately.
+- [x] Confirm visual movement, toggle cleanup and both exits on both paired runners (Engine CI 49783352639).
+- [x] Investigate input latency (PH2e.4e.5).
+
+## PH2e.4e.5 — Camera response (2026-12-16)
+
+- [x] Wake on input and frame publication, pace capture by activity, reuse unchanged pixels.
+- [x] Exercise 12 alternating drag targets per exit and check Game texture updates.
+- [ ] Compare the two paired runner logs for response distributions and verify both exits.
+- [ ] Next qualify authored Sprite dependencies, materials and Canvas rendering separately.

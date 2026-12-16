@@ -24,16 +24,27 @@ pub(crate) enum CameraEvent {
 pub(crate) struct CameraInput {
     session: GameSessionId,
     pending: Arc<Mutex<Vec<CameraEvent>>>,
+    notify: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl CameraInput {
     pub(crate) fn new(session: GameSessionId) -> Self {
-        Self { session, pending: Arc::default() }
+        Self { session, pending: Arc::default(), notify: None }
+    }
+
+    pub(crate) fn with_notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.notify = Some(Arc::new(notify));
+        self
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pending.lock().expect("camera input queue").is_empty()
     }
 
     pub(crate) fn submit(&self, session: GameSessionId, event: CameraEvent) {
         if session != self.session { return; }
         let mut events = self.pending.lock().expect("camera input queue");
+        let wake = events.is_empty();
         if matches!(event, CameraEvent::Move { .. })
             && matches!(events.last(), Some(CameraEvent::Move { .. })) {
             events.pop();
@@ -50,6 +61,10 @@ impl CameraInput {
         } else {
             events.push(event);
         }
+        drop(events);
+        if wake {
+            if let Some(notify) = &self.notify { notify(); }
+        }
     }
 
     pub(crate) fn take(&self) -> Vec<CameraEvent> {
@@ -61,6 +76,26 @@ impl CameraInput {
 mod tests {
     use super::*;
     use crate::application::managed_game_lifecycle::ManagedGameLifecycle;
+
+    #[test]
+    fn submitting_an_empty_queue_wakes_once_per_batch_outside_the_lock() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let session = ManagedGameLifecycle::default().begin().unwrap();
+        let queue = CameraInput::new(session);
+        let reader = queue.clone();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        let input = queue.with_notify(move || {
+            assert!(!reader.is_empty());
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        input.submit(session, CameraEvent::Reset);
+        input.submit(session, CameraEvent::Reset);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        assert_eq!(input.take().len(), 2);
+        input.submit(session, CameraEvent::Reset);
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    }
 
     #[test]
     fn preserves_taps_coalesces_moves_and_resets_on_overflow() {

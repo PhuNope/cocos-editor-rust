@@ -236,3 +236,8 @@ Pilot demo is a trusted, opt-in WebGL sample in the isolated Engine. The
 authored Camera still starts with a solid clear. Read the camera pilot
 contract and preserve the paired pixel and focus-loss tests. Do not treat
 the temporary pilot as general cc.Sprite or project script support.
+
+## Camera V2 pacing (2026-12-16)
+Keep the stream contract identical across repos. Preserve the one-packet limit,
+per-session PNG validation and independent bootstrap. Pair the Editor commit
+with both Engine CI runners and check texture reuse plus alternating drag samples.

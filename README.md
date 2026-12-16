@@ -105,8 +105,9 @@ uses a Job Object. Use only trusted tools and projects.
    the new color. Editing the scene does not change the running snapshot.
 
 Only one active, enabled, solid-clear Camera with no other components or
-prefab links is supported. Check Console for errors. Game samples the canvas at most 10 times
-per second and skips intermediate updates. The Director count is sampled
+prefab links is supported. Check Console for errors. Game attempts up to 30 captures
+per second while interacting and up to 10 at rest. Actual rates depend on
+rendering and PNG transport. Repeated images reuse the texture. The Director count is sampled
 before each capture. Gameplay scripts, text input and wheel events are not supported.
 Outside capture, Ctrl+P keeps the existing preview target.
 

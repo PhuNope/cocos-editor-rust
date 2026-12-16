@@ -832,3 +832,10 @@ drag, Space and W via streamed pixels and record sample timings. Preserve
 the existing held-key blur and both shutdown checks. Next investigate
 input-to-image latency and qualify real Sprite dependencies independently.
 User scripts, general Canvas and Sprite scenes remain outside this profile.
+
+## PH2e.4e.5 — Camera response (2026-12-16)
+Pilot passed on Editor 777e57a and Engine 96e1689. Reduce accumulated waits,
+read at the render boundary and skip duplicate decodes and texture updates.
+Use alternating targets across Stop and CloseWindow runs to measure response
+without imposing a machine-dependent time threshold. The next functional
+gate is an authored Sprite with real asset references and material closure.

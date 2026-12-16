@@ -507,3 +507,14 @@ before presentation. Disabling removes the listeners and destroys the node.
 The editor receives ordinary live PNGs. The paired tests locate orange
 pixels in these captures and measure time from synthetic input to the
 observed Game image, including polling. No monitor latency claim.
+
+## Camera V2 frame delivery (PH2e.4e.5)
+The input queue signals a non-empty transition outside its mutex. The worker
+can park for 8 ms during streaming and wakes on input or cancellation. The
+Engine serializes supervision, input dispatch and capture, deducting elapsed
+work from each interval. The initial screenshot is independent of live WebGL
+readback. Only a byte-identical previous live PNG from the same stream may
+reuse its decoded Arc. The Game panel keeps a Weak identity for the uploaded
+pixels. New Director counts remain observable even on a static image. The
+worker requests an egui repaint after releasing the slot lock. Lifecycle
+polling stays available during startup, shutdown or missing notifications.

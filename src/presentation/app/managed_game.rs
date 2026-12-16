@@ -49,7 +49,7 @@ impl EditorApp {
             #[cfg(test)]
             ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-play"), play.rect));
             if play.clicked() {
-                if let Err(message) = self.play_camera() {
+                if let Err(message) = self.play_camera(ui.ctx().clone()) {
                     self.ctx.console.error(format!("Camera V2: {message}"));
                     self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("console".into()));
                 }
@@ -58,13 +58,16 @@ impl EditorApp {
     }
 
     #[cfg(any(windows, target_os = "linux"))]
-    fn play_camera(&mut self) -> Result<(), String> {
+    fn play_camera(&mut self, gui: egui::Context) -> Result<(), String> {
         use crate::infrastructure::game_runtime_stage::{ManagedGameProfile, TrustedGameStage};
         let snapshot = self.ctx.capture_build_snapshot();
         ManagedGameProfile::SingleCamera.validate_scene(&snapshot)
             .map_err(|why| format!("{why}. Try assets/scenes/runtime-camera.scene in the sample project"))?;
         let stage = TrustedGameStage::editor_tools()?;
-        self.start_with_snapshot(snapshot, move |snapshot, worker| stage.run_editor_camera(snapshot, worker))
+        self.start_with_snapshot(snapshot, move |snapshot, mut worker| {
+            worker.on_frame(move || gui.request_repaint());
+            stage.run_editor_camera(snapshot, worker)
+        })
             .map_err(|error| format!("Cannot start Camera: {error:?}"))?;
         self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("game".into()));
         Ok(())

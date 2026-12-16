@@ -103,7 +103,7 @@ fn game_input_is_opt_in_and_escape_returns_control_to_the_editor() {
     app.ctx.camera_input = Some(queue.clone());
     app.ctx.game_phase = Some(GameRuntimePhase::Running);
     app.ctx.camera_frame = Some(std::sync::Arc::new(CameraFrame {
-        session, director_frame: 1, size: [2, 1], rgba: vec![255; 8],
+        session, director_frame: 1, size: [2, 1], rgba: std::sync::Arc::new(vec![255; 8]),
     }));
     let mut panel = GamePanel::default();
     let mut draw = |events| {
@@ -134,6 +134,9 @@ fn game_input_is_opt_in_and_escape_returns_control_to_the_editor() {
     ]);
 }
 
+type Painted = (u64, u64, egui::TextureId, [usize; 2], bool);
+type Pixels = std::sync::Arc<Vec<u8>>;
+
 fn draw_live(gui: &egui::Context, app: &mut EditorApp, events: Vec<egui::Event>, focused: bool) -> bool {
     app.project_checked = Instant::now();
     app.engine_checked = Instant::now();
@@ -141,6 +144,14 @@ fn draw_live(gui: &egui::Context, app: &mut EditorApp, events: Vec<egui::Event>,
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.))),
         events, focused, ..Default::default()
     }, |ui| app.draw(ui));
+    let painted = gui.data(|data| data.get_temp::<Painted>(egui::Id::unique("camera-painted")));
+    if let Some((_, number, handle, _, true)) = painted {
+        if out.textures_delta.set.iter().any(|(id, _)| *id == handle) {
+            let frame = app.ctx.camera_frame.as_ref().unwrap();
+            assert_eq!(frame.director_frame, number);
+            gui.data_mut(|data| data.insert_temp(egui::Id::unique("pilot-pixels"), frame.rgba.clone()));
+        }
+    }
     out.textures_delta.clear();
     app.ctx.camera_captured
 }
@@ -170,6 +181,9 @@ fn await_pixels(gui: &egui::Context, app: &mut EditorApp, start: Instant, action
             last = frame.director_frame;
             let center = ship_center(frame);
             if accepted(center) {
+                let uploaded = gui.data(|data| data.get_temp::<Pixels>(egui::Id::unique("pilot-pixels")));
+                assert!(uploaded.is_some_and(|pixels| Pixels::ptr_eq(&pixels, &frame.rgba)),
+                    "Pilot pixels did not reach the Game texture for {action}");
                 println!("Camera pilot {action} to Game View {}ms, Director {last}, pixels {center:?}",
                     start.elapsed().as_millis());
                 return;
@@ -209,6 +223,12 @@ fn exercise_live_input(gui: &egui::Context, app: &mut EditorApp) {
     let start = Instant::now();
     draw_live(gui, app, vec![egui::Event::PointerMoved(point(0.75))], true);
     await_pixels(gui, app, start, "drag", |p| p.is_some_and(|(x,_)| (x-0.75).abs() < 0.08));
+    // Keep the button held and alternate targets. A stale image cannot pass the next sample.
+    for x in [0.3, 0.7].into_iter().cycle().take(12) {
+        let start = Instant::now();
+        assert!(draw_live(gui, app, vec![egui::Event::PointerMoved(point(x))], true));
+        await_pixels(gui, app, start, "sweep", |p| p.is_some_and(|(actual,_)| (actual-x).abs() < 0.08));
+    }
     let start = Instant::now();
     assert!(draw_live(gui, app, vec![key(egui::Key::Space, true)], true));
     draw_live(gui, app, vec![key(egui::Key::Space, false)], true);
@@ -273,9 +293,10 @@ fn verify(shutdown: Shutdown) {
     assert!(center[2] > center[1] && center[1] > center[0] && center[3] == 255,
         "Expected the authored blue Camera clear, got {center:?}");
     // Verify three different post-bootstrap renders use the same egui texture.
-    type Painted = (u64, u64, egui::TextureId, [usize; 2], bool);
     let mut texture = None;
     let mut renders = Vec::new();
+    let mut previous_pixels: Option<Pixels> = None;
+    let mut reused = 0;
     let paint_deadline = Instant::now() + Duration::from_secs(16);
     while renders.len() < 3 {
         assert!(Instant::now() < paint_deadline, "Live Camera frames stalled: {renders:?}");
@@ -295,13 +316,18 @@ fn verify(shutdown: Shutdown) {
                 assert_eq!(number, live.director_frame);
                 assert_eq!(live.session, id);
                 assert!(live.rgba[pixel+2] > live.rgba[pixel+1] && live.rgba[pixel+1] > live.rgba[pixel]);
-                assert!(out.textures_delta.set.iter().any(|(key, _)| *key == handle));
+                let same = previous_pixels.as_ref().is_some_and(|old| Pixels::ptr_eq(old, &live.rgba));
+                let uploaded = out.textures_delta.set.iter().any(|(key, _)| *key == handle);
+                assert_eq!(uploaded, !same);
+                if same { reused += 1; }
+                previous_pixels = Some(live.rgba.clone());
                 renders.push(number);
             }
         }
         out.textures_delta.clear();
         thread::sleep(Duration::from_millis(25));
     }
+    assert!(reused > 0, "Static Camera did not reuse its pixels");
     println!("Camera V2 Game View painted {}x{} for session {}, Director frames {renders:?}",
         size[0], size[1], id.get());
 

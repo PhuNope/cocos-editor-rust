@@ -44,6 +44,7 @@ enum Event {
 /// returning. A panic is not a successful cleanup acknowledgement.
 pub(crate) struct GameWorkerContext {
     pub(super) input: CameraInput,
+    repaint: Option<Box<dyn Fn() + Send + Sync>>,
     frame: FrameSlot,
     session: GameSessionId,
     cancel: Arc<Cancellation>,
@@ -54,6 +55,10 @@ pub(crate) struct GameWorkerContext {
 }
 
 impl GameWorkerContext {
+    pub(crate) fn on_frame(&mut self, notify: impl Fn() + Send + Sync + 'static) {
+        self.repaint = Some(Box::new(notify));
+    }
+
     pub(crate) fn session(&self) -> GameSessionId { self.session }
     pub(crate) fn cancelled(&self) -> bool { self.cancel.requested() }
     pub(crate) fn build_control(&self) -> &BuildControl { &self.cancel.build }
@@ -93,6 +98,7 @@ impl GameWorkerContext {
         let old = slot.replace(frame);
         drop(slot);
         drop(old);
+        if let Some(repaint) = &self.repaint { repaint(); }
         Ok(())
     }
 
@@ -153,7 +159,7 @@ impl ManagedGameWorkerOwner {
         let (tx, events) = mpsc::sync_channel(3);
         let frame = FrameSlot::default();
         let input = CameraInput::new(session);
-        let context = GameWorkerContext { input: input.clone(), frame: frame.clone(), session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false, failed: false };
+        let context = GameWorkerContext { repaint: None, input: input.clone(), frame: frame.clone(), session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false, failed: false };
         let thread = match thread::Builder::new().name("managed-game-runtime".into()).spawn(move || {
             if context.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
             run(context)
@@ -164,13 +170,18 @@ impl ManagedGameWorkerOwner {
                 return Err(WorkerStartError::Spawn);
             }
         };
+        let sleeper = thread.thread().clone();
+        let input = input.with_notify(move || sleeper.unpark());
         self.worker = Some(ActiveWorker { input, frame, session, cancel, events, thread });
         Ok(session)
     }
 
     pub(crate) fn request_stop(&mut self, session: GameSessionId) -> Result<bool, GameSessionError> {
         let first = self.lifecycle.request_stop(session)?;
-        if let Some(worker) = &self.worker { worker.cancel.request(); }
+        if let Some(worker) = &self.worker {
+            worker.cancel.request();
+            worker.thread.thread().unpark();
+        }
         Ok(first)
     }
 
@@ -298,13 +309,16 @@ mod tests {
             let mut owner = ManagedGameWorkerOwner::default();
             let (go, wait) = mpsc::sync_channel(1);
             let (published, received) = mpsc::sync_channel(1);
+            let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counter = wakes.clone();
             let id = owner.start(move |mut context| {
+                context.on_frame(move || { counter.fetch_add(1, Ordering::Relaxed); });
                 let assets = artifacts(context.build_control());
                 assert!(context.stage_verified(&assets)?);
                 wait.recv_timeout(WAIT).unwrap();
                 let proof = evidence(&context, assets.identity().clone());
                 let frame_id = context.session();
-                let frame = |director_frame| CameraFrame { session: frame_id, director_frame, size: [1, 1], rgba: vec![1, 2, 3, 255] };
+                let frame = |director_frame| CameraFrame { session: frame_id, director_frame, size: [1, 1], rgba: Arc::new(vec![1, 2, 3, 255]) };
                 context.publish_frame(frame(0))?;
                 assert_eq!(context.publish_frame(frame(0)), Err(GameFailure::Protocol));
                 assert_eq!(context.publish_frame(frame(1)), Err(GameFailure::Protocol));
@@ -333,6 +347,7 @@ mod tests {
                 assert!(owner.ready_frame().is_none());
                 owner.request_stop(id).unwrap();
             }
+            assert_eq!(wakes.load(Ordering::Relaxed), 257);
             assert!(owner.ready_artifact().is_none());
             assert!(owner.ready_frame().is_none());
             until(|| owner.poll().is_some());

@@ -24,7 +24,7 @@ const ASPECTS: [(&str, Option<f32>); 7] = [
 
 struct CameraTexture {
     session: GameSessionId,
-    director_frame: u64,
+    pixels: std::sync::Weak<Vec<u8>>,
     handle: egui::TextureHandle,
 }
 
@@ -229,19 +229,20 @@ impl GamePanel {
         if env.ctx.camera_pilot {
             ui.weak("Drag ship · WASD / arrows to fly · Space to center");
         }
-        let image = || egui::ColorImage::from_rgba_unmultiplied(frame.size, &frame.rgba);
+        let image = || egui::ColorImage::from_rgba_unmultiplied(frame.size, frame.rgba.as_slice());
+        let pixels = std::sync::Arc::downgrade(&frame.rgba);
         let options = egui::TextureOptions::LINEAR;
         let texture = match &mut self.camera_texture {
             Some(cache) if cache.session == frame.session => {
-                if cache.director_frame != frame.director_frame {
+                if !cache.pixels.ptr_eq(&pixels) {
                     cache.handle.set(image(), options);
-                    cache.director_frame = frame.director_frame;
+                    cache.pixels = pixels;
                 }
                 &cache.handle
             }
             slot => &slot.insert(CameraTexture {
                 session: frame.session,
-                director_frame: frame.director_frame,
+                pixels,
                 handle: ui.ctx().load_texture("camera-v2", image(), options),
             }).handle,
         };

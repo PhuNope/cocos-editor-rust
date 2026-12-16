@@ -783,7 +783,12 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                             return Err(GameFailure::Protocol);
                         }
                     }
-                    thread::sleep(TICK);
+                    if stream.is_some() {
+                        // UI submissions wake this worker even if they race the park.
+                        thread::park_timeout(Duration::from_millis(8));
+                    } else {
+                        thread::sleep(TICK);
+                    }
                 }
             }
         }

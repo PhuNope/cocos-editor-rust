@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="248" viewBox="0 0 920 248" role="img" aria-labelledby="title">
+<title id="title">Camera V2 • Từ input đến Game View</title>
+<rect width="920" height="248" rx="18" fill="#101c30"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#e4eefc">
+<text x="32" y="40" font-size="22" font-weight="bold">Camera V2</text><text x="197" y="39" font-size="17" fill="#9bb4d2">Từ thao tác đến hình ảnh</text>
+<g fill="#1d304b"><rect x="30" y="64" width="216" height="111" rx="12"/><rect x="294" y="64" width="328" height="111" rx="12"/><rect x="670" y="64" width="220" height="111" rx="12"/></g>
+<path d="M255 119h29l-7 -7m7 7-7 7m354 -7h29l-7 -7m7 7-7 7" fill="none" stroke="#5ce2cb" stroke-width="3"/>
+<g font-size="18" font-weight="bold" text-anchor="middle" fill="#5ce2cb"><text x="138" y="97">Editor • Rust</text><text x="458" y="97">Engine • WebGL</text><text x="780" y="97">Game View</text></g>
+<g font-size="16" text-anchor="middle">
+<text x="138" y="127">Chuột và phím</text><text x="138" y="151">đánh thức worker</text>
+<text x="458" y="127">Tương tác · tối đa 30 lần/s</text><text x="458" y="151">Chờ · tối đa 10 lần/s</text>
+<text x="780" y="127">Chỉ cập nhật texture</text><text x="780" y="151">khi PNG thay đổi</text>
+</g>
+<text x="32" y="216" font-size="16" fill="#a9c2df">Chỉ giữ 1 ảnh chờ. Tần suất chụp tối đa không đảm bảo FPS hiển thị.</text>
+</g></svg>

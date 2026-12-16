@@ -1008,3 +1008,15 @@ These are individual CI observations including frame capture and polling.
 Next qualify real Sprite material dependencies and measure latency over a
 larger sample. Local scene format and signing checks passed. CI runs Rust
 and Chromium. No Dashboard, tag or release.
+
+## PH2e.4e.5 — Camera response (2026-12-16)
+Pilot baseline passed Editor 49783060456 and Engine 49783352639. This change
+requires matching Engine main with the revised stream contract. Keep the
+independent first screenshot, one packet and the 10 s silence failure.
+The new worker wake path and immutable pixel reuse have Rust tests. Run
+Editor Verify and both paired Engine Camera exits. Look for three static
+Director advances without redundant uploads and 12 Camera pilot sweep lines
+per exit. Compare median and nearest-rank p95 separately per OS. Samples
+include egui polling and PNG transfer, excluding physical display latency.
+Next qualify an authored Sprite. Single Camera only, no gameplay scripts.
+No release or tag.
