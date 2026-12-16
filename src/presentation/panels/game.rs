@@ -5,6 +5,7 @@
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
+use crate::application::managed_game_lifecycle::{CameraFrame, GameRuntimePhase, GameSessionId};
 use crate::domain::{NodeId, Value, Vec2};
 use crate::extension::api::{Panel, PanelEnv, SceneDraw};
 use crate::presentation::theme;
@@ -19,9 +20,15 @@ const ASPECTS: [(&str, Option<f32>); 7] = [
     ("1:1", Some(1.0)),
 ];
 
+struct CameraTexture {
+    session: GameSessionId,
+    director_frame: u64,
+    handle: egui::TextureHandle,
+}
+
 #[derive(Default)]
 pub struct GamePanel {
-    camera_texture: Option<(crate::application::managed_game_lifecycle::GameSessionId, egui::TextureHandle)>,
+    camera_texture: Option<CameraTexture>,
     aspect: usize,
     stats: bool,
     last_click: Option<(u64, String)>,
@@ -184,30 +191,42 @@ impl Panel for GamePanel {
 
 impl GamePanel {
     fn draw_camera(&mut self, ui: &mut Ui,
-        phase: crate::application::managed_game_lifecycle::GameRuntimePhase,
-        frame: Option<&crate::application::managed_game_lifecycle::CameraFrame>,
+        phase: GameRuntimePhase,
+        frame: Option<&CameraFrame>,
     ) {
-        use crate::application::managed_game_lifecycle::GameRuntimePhase;
         ui.horizontal(|ui| {
             ui.strong("Camera V2");
             ui.label(match phase {
                 GameRuntimePhase::Building => "Compiling scene…",
                 GameRuntimePhase::Starting => "Starting Chromium…",
-                GameRuntimePhase::Running => "Running · captured frame · no live input",
+                GameRuntimePhase::Running => "Live · view only",
                 GameRuntimePhase::Stopping => "Stopping…",
             });
+            if let Some(frame) = frame.filter(|f| f.director_frame > 0) {
+                ui.monospace(format!("Director #{}", frame.director_frame));
+            }
         });
         let Some(frame) = frame.filter(|_| phase == GameRuntimePhase::Running) else {
             self.camera_texture = None;
             ui.add(egui::Spinner::new());
             return;
         };
-        if self.camera_texture.as_ref().map(|(id, _)| *id) != Some(frame.session) {
-            let image = egui::ColorImage::from_rgba_unmultiplied(frame.size, &frame.rgba);
-            self.camera_texture = Some((frame.session, ui.ctx().load_texture(
-                "camera-v2", image, egui::TextureOptions::LINEAR)));
-        }
-        let (_, texture) = self.camera_texture.as_ref().expect("uploaded frame");
+        let image = || egui::ColorImage::from_rgba_unmultiplied(frame.size, &frame.rgba);
+        let options = egui::TextureOptions::LINEAR;
+        let texture = match &mut self.camera_texture {
+            Some(cache) if cache.session == frame.session => {
+                if cache.director_frame != frame.director_frame {
+                    cache.handle.set(image(), options);
+                    cache.director_frame = frame.director_frame;
+                }
+                &cache.handle
+            }
+            slot => &slot.insert(CameraTexture {
+                session: frame.session,
+                director_frame: frame.director_frame,
+                handle: ui.ctx().load_texture("camera-v2", image(), options),
+            }).handle,
+        };
         let area = ui.available_rect_before_wrap();
         let pixels = texture.size_vec2();
         let scale = (area.width() / pixels.x).min(area.height() / pixels.y).max(0.);
@@ -217,6 +236,6 @@ impl GamePanel {
             Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), Color32::WHITE);
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-painted"),
-            (frame.session.get(), texture.size(), target.is_positive())));
+            (frame.session.get(), frame.director_frame, texture.id(), texture.size(), target.is_positive())));
     }
 }

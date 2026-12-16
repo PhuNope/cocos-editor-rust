@@ -264,6 +264,9 @@ impl TrustedGameStage {
         self.check_contract("managed-game-camera-frame-v1.md",
             include_str!("../../docs/contracts/managed-game-camera-frame-v1.md"))
             .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
+        self.check_contract("managed-game-camera-stream-v1.md",
+            include_str!("../../docs/contracts/managed-game-camera-stream-v1.md"))
+            .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
         let mode = CameraQualification::EditorCamera;
         self.run_camera_qualification(snapshot, worker, |_| {}, mode, LeasePolicy::Maintain)
     }

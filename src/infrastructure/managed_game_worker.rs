@@ -2,7 +2,7 @@
 //! Only the crate's trusted adapter may publish
 //! stage and admitted readiness evidence. Poll does not perform host I/O.
 use std::{
-    sync::{Arc, OnceLock, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender}},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender}},
     thread::{self, JoinHandle},
 };
 use crate::application::{
@@ -14,7 +14,8 @@ use super::{game_runtime_artifacts::VerifiedGameArtifacts, managed_game_readines
 
 type Completion = Result<GameShutdownOutcome, GameFailure>;
 
-type FrameSlot = Arc<OnceLock<Arc<CameraFrame>>>;
+// One immutable image per worker. Never decode, paint or perform I/O under the lock.
+type FrameSlot = Arc<Mutex<Option<Arc<CameraFrame>>>>;
 
 struct Cancellation {
     requested: AtomicBool,
@@ -76,10 +77,21 @@ impl GameWorkerContext {
     }
 
     pub(crate) fn publish_frame(&self, frame: CameraFrame) -> Result<(), GameFailure> {
-        if self.staged.is_none() || self.ready || self.failed || frame.session != self.session {
+        if self.staged.is_none() || self.failed || frame.session != self.session {
             return Err(GameFailure::Protocol);
         }
-        self.frame.set(Arc::new(frame)).map_err(|_| GameFailure::Protocol)
+        if self.cancelled() { return Ok(()); }
+        let frame = Arc::new(frame);
+        let mut slot = self.frame.lock().map_err(|_| GameFailure::Protocol)?;
+        let valid = match slot.as_ref() {
+            None => !self.ready && frame.director_frame == 0,
+            Some(previous) => self.ready && frame.director_frame > previous.director_frame,
+        };
+        if !valid { return Err(GameFailure::Protocol); }
+        let old = slot.replace(frame);
+        drop(slot);
+        drop(old);
+        Ok(())
     }
 
     /// Adapter must perform its independent live transport check first.
@@ -121,7 +133,7 @@ impl ManagedGameWorkerOwner {
     pub(crate) fn ready_artifact(&self) -> Option<&GameArtifactIdentity> { self.lifecycle.ready_artifact() }
     pub(crate) fn ready_frame(&self) -> Option<Arc<CameraFrame>> {
         self.ready_artifact()?;
-        self.worker.as_ref()?.frame.get().cloned()
+        self.worker.as_ref()?.frame.lock().ok()?.clone()
     }
     pub(crate) fn last_terminal(&self) -> Option<(GameSessionId, GameTerminal)> { self.lifecycle.last_terminal() }
 
@@ -283,10 +295,16 @@ mod tests {
                 assert!(context.stage_verified(&assets)?);
                 wait.recv_timeout(WAIT).unwrap();
                 let proof = evidence(&context, assets.identity().clone());
-                let frame = || CameraFrame { session: context.session(), size: [1, 1], rgba: vec![1, 2, 3, 255] };
-                context.publish_frame(frame())?;
-                assert_eq!(context.publish_frame(frame()), Err(GameFailure::Protocol));
+                let frame_id = context.session();
+                let frame = |director_frame| CameraFrame { session: frame_id, director_frame, size: [1, 1], rgba: vec![1, 2, 3, 255] };
+                context.publish_frame(frame(0))?;
+                assert_eq!(context.publish_frame(frame(0)), Err(GameFailure::Protocol));
+                assert_eq!(context.publish_frame(frame(1)), Err(GameFailure::Protocol));
                 let accepted = context.runtime_ready(proof)?;
+                // Simulate a slow UI. Frames never fill the lifecycle event channel.
+                for number in 1..=256 { context.publish_frame(frame(number))?; }
+                assert_eq!(context.publish_frame(frame(256)), Err(GameFailure::Protocol));
+                assert_eq!(context.publish_frame(frame(255)), Err(GameFailure::Protocol));
                 published.send(accepted).unwrap();
                 until(|| context.cancelled());
                 Ok(GameShutdownOutcome::ImmediateStopped)
@@ -297,7 +315,8 @@ mod tests {
                 assert!(received.recv_timeout(WAIT).unwrap());
                 until(|| { owner.poll(); owner.phase() == Some(GameRuntimePhase::Running) });
                 assert!(owner.ready_artifact().is_some());
-                assert_eq!(owner.ready_frame().unwrap().session, id);
+                let latest = owner.ready_frame().unwrap();
+                assert_eq!((latest.session, latest.director_frame), (id, 256));
                 owner.request_stop(id).unwrap();
             } else {
                 // Queue readiness before owner polls it, then Stop wins.
@@ -312,6 +331,7 @@ mod tests {
             assert_eq!(owner.last_terminal(), Some((id, GameTerminal::Stopped(GameShutdownOutcome::ImmediateStopped))));
             let next = owner.start(|_| Err(GameFailure::Build)).unwrap();
             assert_ne!(id, next);
+            assert!(owner.ready_frame().is_none());
             assert_eq!(owner.request_stop(id), Err(GameSessionError::StaleSession));
             until(|| owner.poll().is_some());
             assert_eq!(owner.last_terminal(), Some((next, GameTerminal::Failed(GameFailure::Build))));

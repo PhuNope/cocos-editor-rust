@@ -658,5 +658,11 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 ## PH2e.4e.1 — Explicit Camera Play (2026-12-16)
 
 - [x] Wire opt-in Play Camera V2 and Stop Camera to a contained, single-Camera session. Add a sample and show one captured frame after readiness.
-- [ ] Verify the UI, frame pixels and both shutdown paths on the paired Windows and Linux runners.
-- [ ] Define bounded live frame updates, backpressure and input routing before broadening Play.
+- [x] Confirm the first frame and both shutdown paths on Windows and Linux (49717541034, 49717711750).
+
+## PH2e.4e.2 — Live Camera frames (2026-12-16)
+
+- [x] Stream the canvas to a reusable Game texture with a single pending packet and a latest-frame slot.
+- [x] Cover slow consumers, replay, wrong session, stalled delivery and Stop during capture.
+- [ ] Confirm three increasing Director samples per exit path on each platform in the paired jobs.
+- [ ] Design bounded input routing, focus loss and coordinate mapping before broadening Play.

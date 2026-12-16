@@ -120,19 +120,38 @@ fn verify(shutdown: Shutdown) {
     let center = &frame.rgba[pixel..pixel+4];
     assert!(center[2] > center[1] && center[1] > center[0] && center[3] == 255,
         "Expected the authored blue Camera clear, got {center:?}");
-    app.project_checked = Instant::now();
-    app.engine_checked = Instant::now();
-    for _ in 0..3 {
+    // Verify three different post-bootstrap renders use the same egui texture.
+    type Painted = (u64, u64, egui::TextureId, [usize; 2], bool);
+    let mut texture = None;
+    let mut renders = Vec::new();
+    let paint_deadline = Instant::now() + Duration::from_secs(16);
+    while renders.len() < 3 {
+        assert!(Instant::now() < paint_deadline, "Live Camera frames stalled: {renders:?}");
+        app.project_checked = Instant::now();
+        app.engine_checked = Instant::now();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.))),
             ..Default::default()
         };
         let mut out = gui.run_ui(input, |ui| app.draw(ui));
+        let painted = gui.data(|d| d.get_temp::<Painted>(egui::Id::unique("camera-painted")));
+        if let Some((session, number, handle, dimensions, visible)) = painted {
+            assert_eq!((session, dimensions, visible), (id.get(), size, true));
+            assert_eq!(*texture.get_or_insert(handle), handle);
+            if number > renders.last().copied().unwrap_or(0) {
+                let live = app.ctx.camera_frame.as_ref().expect("Live Camera texture");
+                assert_eq!(number, live.director_frame);
+                assert_eq!(live.session, id);
+                assert!(live.rgba[pixel+2] > live.rgba[pixel+1] && live.rgba[pixel+1] > live.rgba[pixel]);
+                assert!(out.textures_delta.set.iter().any(|(key, _)| *key == handle));
+                renders.push(number);
+            }
+        }
         out.textures_delta.clear();
+        thread::sleep(Duration::from_millis(25));
     }
-    let painted = gui.data(|d| d.get_temp::<(u64, [usize; 2], bool)>(egui::Id::unique("camera-painted")));
-    assert_eq!(painted, Some((id.get(), size, true)));
-    println!("Camera V2 Game View painted {}x{} for session {}", size[0], size[1], id.get());
+    println!("Camera V2 Game View painted {}x{} for session {}, Director frames {renders:?}",
+        size[0], size[1], id.get());
 
     let deadline = Instant::now() + Duration::from_secs(20);
     match shutdown {

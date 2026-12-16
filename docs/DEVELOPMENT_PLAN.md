@@ -805,3 +805,12 @@ contract, negative tests and actual pointer-driven host checks. Verify the
 new paired jobs before acceptance. Next design a bounded latest-frame
 transport, test slow consumers and session turnover, then qualify input and
 broader scene support. Existing preview targets and shortcuts are unchanged.
+
+## PH2e.4e.2 — Live Camera Game View (2026-12-16)
+
+PH2e.4e.1 passed Editor 49717541034 and Engine 49717711750 on both platforms.
+The next increment delivers live PNG updates with a single pending packet,
+one latest-frame slot and a reused texture. The paired tests require three
+increasing Director samples with texture updates, then Stop or deferred
+close. Next specify focus, pointer mapping across clipped canvases, bounded
+input and key release on focus loss. Single Camera remains view only.

@@ -721,6 +721,9 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                 context.publish_frame(frame)?;
             }
             if context.runtime_ready(evidence)? {
+                let mut stream = if mode == CameraQualification::EditorCamera {
+                    Some(super::game_camera_frame::LiveFrames::subscribe(&host.control, context.session())?)
+                } else { None };
                 shutdown = binding;
                 scope_binding = scoped;
                 let mut crash_requested: Option<Instant> = None;
@@ -751,6 +754,11 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                     if !matches!(&lease_policy, LeasePolicy::AbandonAfterFirstPulse) {
                         if let Some(lease) = &mut lease {
                             lease.pulse_if_due(Instant::now()).map_err(|_| GameFailure::Protocol)?;
+                        }
+                    }
+                    if let Some(stream) = &mut stream {
+                        if let Some(frame) = stream.poll(&host.control)? {
+                            context.publish_frame(frame)?;
                         }
                     }
                     if let LeasePolicy::CrashOnRequest(request) = &lease_policy {

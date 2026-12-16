@@ -44,7 +44,7 @@ impl EditorApp {
         {
             let available = self.check_runtime_admission().is_ok() && self.ctx.prefab_edit_url().is_none();
             let play = ui.add_enabled(available, egui::Button::new("Play Camera V2"))
-                .on_hover_text("Run one Camera in Chromium and show a single rendered frame in Game")
+                .on_hover_text("Run one Camera in Chromium and stream the rendered canvas to Game")
                 .on_disabled_hover_text("Exit prefab editing and finish other previews or jobs first");
             #[cfg(test)]
             ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-play"), play.rect));

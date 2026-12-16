@@ -70,8 +70,8 @@ tools/          make-prefabs.js (sample prefabs)
 
 ## Play Camera V2 on Windows or Linux
 
-Use a trusted sibling checkout of cc-engine-custom with the matching Camera
-frame contract. The following PowerShell example starts in the Editor repo
+Use a trusted sibling checkout of cc-engine-custom with matching Camera
+frame and stream contracts. The following PowerShell example starts in the Editor repo
 with Rust MSVC, Node 22 and Chrome installed. Prepare the Engine once per
 dependency change.
 
@@ -93,12 +93,14 @@ uses a Job Object. Use only trusted tools and projects.
 
 1. In Assets, open `scenes/runtime-camera.scene`. Leave prefab editing first.
 2. Press **Play Camera V2**. Allow time for the Engine compile. Game shows
-   one captured frame with a solid blue background after readiness.
+   **Live · view only** and an advancing Director count. The sample has a
+   solid blue background, so the image itself stays the same.
 3. Press **Stop Camera**. Change the Camera clear color and run again to see
-   a new capture. Editing the scene does not change the running snapshot.
+   the new color. Editing the scene does not change the running snapshot.
 
 Only one active, enabled, solid-clear Camera with no other components or
-prefab links is supported. Check Console for errors. This action has no live
-stream, gameplay scripts or input. Ctrl+P keeps the existing preview target.
+prefab links is supported. Check Console for errors. Game samples the canvas at most 10 times
+per second and skips intermediate updates. The Director count is sampled
+before each capture. Gameplay scripts and input are still unsupported. Ctrl+P keeps the existing preview target.
 
 ![Camera V2](docs/diagrams/camera-v2-play.svg)

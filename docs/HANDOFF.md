@@ -955,3 +955,21 @@ texture paint, Stop or deferred close, join and preserved authoring edits.
 Local checks cover scene format and signing. Rust and Chromium run on CI.
 Next cover repeated frames with bounded pending work and stale-session tests.
 Dashboard, Ctrl+P, tags and releases unchanged.
+
+## PH2e.4e.2 — Live Camera (2026-12-16)
+
+Editor aea78f2 and Engine dc1d1d2 passed the first image gates, including
+both shutdown paths (Editor 49717541034, Engine 49717711750, 49717711842).
+Use the README setup with the new paired Engine and check the Director count
+in Game. The sample color is constant. Capture is capped at 10 Hz. There is
+no input, script, general component or prefab support in this action.
+
+Read game_camera_frame.rs, managed_game_worker.rs and panels/game.rs.
+The compatibility contract managed-game-camera-stream-v1.md is mandatory.
+Removing the bootstrap file starts live updates. Each packet carries the
+admitted ID and a Director count, with a 10 s missing-frame timeout. Only
+one image waits on disk and one latest frame is shared with the UI.
+Local scene-format and signing checks passed. Use both CI platforms for
+Rust and verify three increasing Director counts, stable texture ID and
+shutdown in both editor_camera cases. Next design focus and input handling.
+Dashboard and ordinary Preview stay unchanged. No tag or release.

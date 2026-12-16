@@ -461,3 +461,18 @@ Only Running exposes a frame to the context. GamePanel caches one texture
 by session and draws it aspect-fitted. The active session clears its public
 image on Stop, close or failure regardless of queued events. Cleanup and
 quarantine still govern admission. See [flow](diagrams/camera-v2-play.svg).
+
+## PH2e.4e.2 — Live Camera updates (2026-12-16)
+
+The [stream extension](contracts/managed-game-camera-stream-v1.md) replaces
+the OnceLock and single-capture limit above. After readiness the worker
+acknowledges the initial PNG. The serial host loop skips capture while a
+packet is pending. The worker checks the admitted session ID and strictly
+increasing Director sample, decodes a bounded PNG, then unlinks the file.
+A ten-second gap fails the stream through the normal cleanup path.
+
+Only Arc replacement and cloning use a short mutex. The UI never queues
+frames. The lifecycle channel is independent of images. GamePanel updates
+the same texture on new samples and keeps its aspect ratio. The Director
+value is sampled before capture. It is neither a measured FPS nor an exact
+presentation timestamp. A new session starts with an empty slot.

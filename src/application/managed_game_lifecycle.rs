@@ -14,6 +14,9 @@ impl GameSessionId {
 /// by the owning session and its authenticated Running state.
 pub(crate) struct CameraFrame {
     pub session: GameSessionId,
+    /// Zero denotes the initial PNG. Subsequent values are sampled just
+    /// before capture from the running Engine's Director.
+    pub director_frame: u64,
     pub size: [usize; 2],
     pub rgba: Vec<u8>,
 }
