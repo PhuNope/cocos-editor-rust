@@ -792,3 +792,7 @@ PH2e.4d.1a (2026-12-15). Linux job 152473115315 found two headless close frames 
 Double-click opens the isolated prefab graph for both file kinds. Inspector exposes the root and Edit Prefab. Save a variant by diff with verified round trip. Keep drag/drop and Instantiate in Scene explicit. Cover single click, double click, Exit, repeated Save, missing and changed bases, Undo/Redo and parked scene history.
 
 Previous Editor c69644b Verify 49525850158 passed 3/3. Require actual_editor_camera_stop and actual_editor_camera_window_close in both Engine platform jobs with the new mirrored contract. Keep direct worker tests and avoid production Play until the real app path is qualified.
+
+### Ubuntu runner package sources (2026-12-16)
+
+Editor Linux job 153096747685 on 1ebc2a0 failed before Rust when the unrelated Microsoft apt feed returned HTTP 403. Use only the runner's Ubuntu sources for the X11 and Vulkan prerequisites. Restrict update and install per command, keep package signatures enforced and leave system source files intact. Check the Linux package step and subsequent tests separately.

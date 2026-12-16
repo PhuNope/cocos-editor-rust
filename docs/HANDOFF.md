@@ -934,3 +934,7 @@ Linux job 152473115315 on 5dac951 compiled and passed 277 library tests includin
 The old Assets branch directly instantiated a variant on double-click. Removed it. Both file kinds enter isolated edit mode with the root selected. Explicit placement stays available in Scene, Hierarchy and Inspector. Save preserves the immediate base and verifies a serialized diff. A changed file or base, missing base or unrepresentable edit is an error. Save before Exit to retain edits. Tests use Big Slime, Slime and Coin. Read src/application/context/prefab_edit.rs, tests/ui_drag.rs and tests/editor_flow.rs.
 
 Editor c69644b passed Verify 49525850158 including all four previous app tests. The new test-only adapter and two ignored editor_camera tests use real host paths and the app snapshot. Pin this revision in both Engine managed jobs, mirror managed-game-editor-camera-v1.md, allowlist both exact tests and verify Stop and window close independently. Local scene-format checks and diff checks passed. Rust and the actual browser need CI. No production Play change, automatic restart, Dashboard, tag or release.
+
+### Ubuntu runner package sources (2026-12-16)
+
+Editor Linux job 153096747685 on 1ebc2a0 failed before Rust when the unrelated Microsoft apt feed returned HTTP 403. Use only the runner's Ubuntu sources for the X11 and Vulkan prerequisites. Restrict update and install per command, keep package signatures enforced and leave system source files intact. Check the Linux package step and subsequent tests separately.

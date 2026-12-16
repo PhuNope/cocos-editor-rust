@@ -152,10 +152,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Install X11 and OpenGL headers
+      - name: Install Ubuntu X11, OpenGL and Vulkan packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libgl1-mesa-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev dbus-daemon
+          bash .github/scripts/install-ubuntu-packages.sh pkg-config libgl1-mesa-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev dbus-daemon glslang-tools spirv-cross libvulkan-dev mesa-vulkan-drivers g++
       - name: Install and record Rust
         run: |
           rustup toolchain install 1.100.1 --profile minimal
@@ -215,7 +214,6 @@ jobs:
           test "$worker_status" -eq 0
       - name: Install Vulkan shader host tools
         run: |
-          sudo apt-get install -y --no-install-recommends glslang-tools spirv-cross libvulkan-dev mesa-vulkan-drivers g++
           npm ci --prefix .shader-engine/scripts/shader-precompile --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
       - name: Build pinned Engine Vulkan acceptance probe
         run: |
