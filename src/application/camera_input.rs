@@ -16,6 +16,7 @@ pub(crate) enum CameraEvent {
     Move { x: u16, y: u16 },
     Button { x: u16, y: u16, down: bool },
     Key { code: CameraKey, down: bool },
+    Pilot { enabled: bool },
     Reset,
 }
 
@@ -39,8 +40,13 @@ impl CameraInput {
         }
         // Never drop just one release edge and leave the host holding a key.
         if events.len() >= MAX_EVENTS {
+            // A toggle is persistent session state. Preserve its latest value
+            // even when the transient movement queue has to be discarded.
+            let pilot = std::iter::once(&event).chain(events.iter().rev())
+                .find(|item| matches!(item, CameraEvent::Pilot { .. })).copied();
             events.clear();
             events.push(CameraEvent::Reset);
+            events.extend(pilot);
         } else {
             events.push(event);
         }
@@ -68,6 +74,12 @@ mod tests {
         assert_eq!(input.take(), [CameraEvent::Move { x: 499, y: 1 }, button(true), button(false)]);
         for _ in 0..=MAX_EVENTS { input.submit(id, button(true)); }
         assert_eq!(input.take(), [CameraEvent::Reset]);
+        input.submit(id, CameraEvent::Pilot { enabled: true });
+        for _ in 0..MAX_EVENTS { input.submit(id, button(true)); }
+        assert_eq!(input.take(), [CameraEvent::Reset, CameraEvent::Pilot { enabled: true }]);
+        for _ in 0..MAX_EVENTS { input.submit(id, button(true)); }
+        input.submit(id, CameraEvent::Pilot { enabled: false });
+        assert_eq!(input.take(), [CameraEvent::Reset, CameraEvent::Pilot { enabled: false }]);
         ledger.worker_joined(id, Err(super::super::managed_game_lifecycle::GameFailure::Build)).unwrap();
         let next = CameraInput::new(ledger.begin().unwrap());
         next.submit(id, button(true));

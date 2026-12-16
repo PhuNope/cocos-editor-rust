@@ -197,8 +197,19 @@ impl GamePanel {
         env: &mut PanelEnv,
     ) {
         let frame = env.ctx.camera_frame.as_deref();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong("Camera V2");
+            if let (Some(frame), Some(input)) = (frame, &env.ctx.camera_input) {
+                let toggle = ui.checkbox(&mut env.ctx.camera_pilot, "Pilot demo")
+                    .on_hover_text("Temporary ship in this session only. Drag or use WASD / arrows. Space centers it.");
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-pilot"), toggle.rect));
+                if toggle.changed() {
+                    input.submit(frame.session, crate::application::camera_input::CameraEvent::Pilot {
+                        enabled: env.ctx.camera_pilot,
+                    });
+                }
+            }
             ui.label(match phase {
                 GameRuntimePhase::Building => "Compiling scene…",
                 GameRuntimePhase::Starting => "Starting Chromium…",
@@ -215,6 +226,9 @@ impl GamePanel {
             ui.add(egui::Spinner::new());
             return;
         };
+        if env.ctx.camera_pilot {
+            ui.weak("Drag ship · WASD / arrows to fly · Space to center");
+        }
         let image = || egui::ColorImage::from_rgba_unmultiplied(frame.size, &frame.rgba);
         let options = egui::TextureOptions::LINEAR;
         let texture = match &mut self.camera_texture {

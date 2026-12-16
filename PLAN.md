@@ -670,5 +670,11 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 
 - [x] Opt in by clicking the active Game image. Route primary mouse, WASD, arrows and Space.
 - [x] Map the displayed image to the clipped canvas. Reset on Escape, hidden Game, blur, overflow and Stop.
-- [ ] Verify Cocos press and focus-loss release callbacks on both platforms in both exit cases.
-- [ ] Qualify input latency, more controls and a visible gameplay response before expanding the scene profile.
+- [x] Verify Cocos press and focus-loss release callbacks on both platforms in both exit cases (49773548778).
+
+## PH2e.4e.4 — Interactive pilot sample (2026-12-16)
+
+- [x] Add a session-only Pilot demo with mouse positioning, drag, WASD, arrows and Space.
+- [x] Record input-to-Game image latency from actual captured pixels in both exit tests.
+- [ ] Confirm visual movement, toggle cleanup and both exits on both paired runners.
+- [ ] Investigate input latency and qualify real Sprite assets, materials and Canvas rendering separately.

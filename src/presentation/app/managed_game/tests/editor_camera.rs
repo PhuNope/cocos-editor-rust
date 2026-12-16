@@ -134,24 +134,91 @@ fn game_input_is_opt_in_and_escape_returns_control_to_the_editor() {
     ]);
 }
 
+fn draw_live(gui: &egui::Context, app: &mut EditorApp, events: Vec<egui::Event>, focused: bool) -> bool {
+    app.project_checked = Instant::now();
+    app.engine_checked = Instant::now();
+    let mut out = gui.run_ui(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.))),
+        events, focused, ..Default::default()
+    }, |ui| app.draw(ui));
+    out.textures_delta.clear();
+    app.ctx.camera_captured
+}
+
+// Locate the orange wing and engine pixels in the actual Chromium capture.
+// The authored blue clear has none. Never read a host-reported position.
+fn ship_center(frame: &crate::application::managed_game_lifecycle::CameraFrame) -> Option<(f32, f32)> {
+    let [width, height] = frame.size;
+    let (mut count, mut x, mut y) = (0usize, 0usize, 0usize);
+    for (index, p) in frame.rgba.chunks_exact(4).enumerate() {
+        if p[0] > 215 && (85..=180).contains(&p[1]) && p[2] < 95 && p[3] == 255 {
+            count += 1;
+            x += index % width;
+            y += index / width;
+        }
+    }
+    (count >= 10).then(|| (x as f32 / (width * count) as f32, y as f32 / (height * count) as f32))
+}
+
+fn await_pixels(gui: &egui::Context, app: &mut EditorApp, start: Instant, action: &str,
+    accepted: impl Fn(Option<(f32, f32)>) -> bool) {
+    let mut last = 0;
+    loop {
+        draw_live(gui, app, vec![], true);
+        let frame = app.ctx.camera_frame.as_ref().expect("Camera failed during pilot demo");
+        if frame.director_frame > last {
+            last = frame.director_frame;
+            let center = ship_center(frame);
+            if accepted(center) {
+                println!("Camera pilot {action} to Game View {}ms, Director {last}, pixels {center:?}",
+                    start.elapsed().as_millis());
+                return;
+            }
+        }
+        assert!(start.elapsed() < Duration::from_secs(10),
+            "Missing pilot response for {action}, last center {:?}", ship_center(frame));
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn toggle_pilot(gui: &egui::Context, app: &mut EditorApp, enabled: bool) {
+    let pos = gui.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("camera-pilot"))).unwrap().center();
+    draw_live(gui, app, vec![egui::Event::PointerMoved(pos)], true);
+    draw_live(gui, app, vec![pointer(pos, true)], true);
+    let start = Instant::now();
+    draw_live(gui, app, vec![pointer(pos, false)], true);
+    assert_eq!(app.ctx.camera_pilot, enabled);
+    await_pixels(gui, app, start, if enabled { "enable" } else { "disable" }, |center| {
+        if enabled { center.is_some_and(|(x,y)| (x-0.5).abs() < 0.08 && (y-0.5).abs() < 0.1) }
+        else { center.is_none() }
+    });
+}
+
 fn exercise_live_input(gui: &egui::Context, app: &mut EditorApp) {
-    let center = gui.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("camera-target"))).unwrap().center();
-    let mut draw = |events, focused| {
-        app.project_checked = Instant::now();
-        app.engine_checked = Instant::now();
-        let mut out = gui.run_ui(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.))),
-            events, focused, ..Default::default()
-        }, |ui| app.draw(ui));
-        out.textures_delta.clear();
-        app.ctx.camera_captured
-    };
-    draw(vec![egui::Event::PointerMoved(center)], true);
-    assert!(draw(vec![pointer(center, true)], true));
-    assert!(draw(vec![key(egui::Key::W, true)], true));
+    assert!(!app.ctx.camera_pilot);
+    assert!(ship_center(app.ctx.camera_frame.as_ref().unwrap()).is_none());
+    toggle_pilot(gui, app, true);
+    toggle_pilot(gui, app, false);
+    toggle_pilot(gui, app, true);
+    let target = gui.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("camera-target"))).unwrap();
+    let point = |x: f32| egui::pos2(target.left() + target.width() * x, target.center().y);
+    draw_live(gui, app, vec![egui::Event::PointerMoved(point(0.25))], true);
+    let start = Instant::now();
+    assert!(draw_live(gui, app, vec![pointer(point(0.25), true)], true));
+    await_pixels(gui, app, start, "click", |p| p.is_some_and(|(x,_)| (x-0.25).abs() < 0.08));
+    let start = Instant::now();
+    draw_live(gui, app, vec![egui::Event::PointerMoved(point(0.75))], true);
+    await_pixels(gui, app, start, "drag", |p| p.is_some_and(|(x,_)| (x-0.75).abs() < 0.08));
+    let start = Instant::now();
+    assert!(draw_live(gui, app, vec![key(egui::Key::Space, true)], true));
+    draw_live(gui, app, vec![key(egui::Key::Space, false)], true);
+    await_pixels(gui, app, start, "Space", |p| p.is_some_and(|(x,_)| (x-0.5).abs() < 0.08));
+    let start = Instant::now();
+    assert!(draw_live(gui, app, vec![key(egui::Key::W, true)], true));
+    await_pixels(gui, app, start, "W", |p| p.is_some_and(|(_,y)| y < 0.45));
     // Neither a mouse release nor a key release is submitted. Only loss
     // of focus may cause Cocos to observe both before the Stop request.
-    assert!(!draw(vec![], false));
+    assert!(!draw_live(gui, app, vec![], false));
     let deadline = Instant::now() + Duration::from_secs(12);
     let mut last = app.ctx.camera_frame.as_ref().unwrap().director_frame;
     for _ in 0..4 {
@@ -268,7 +335,7 @@ fn verify(shutdown: Shutdown) {
         GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
     assert!(app.game.session().is_none() && app.game.quarantine().is_none());
     assert!(!app.ctx.runtime_reserved() && !app.ctx.playing);
-    assert!(app.ctx.camera_input.is_none() && !app.ctx.camera_captured);
+    assert!(app.ctx.camera_input.is_none() && !app.ctx.camera_captured && !app.ctx.camera_pilot);
     println!("Camera V2 Cocos input confirmed mouse and W press with focus-loss releases");
     assert_eq!(scene_digest(&app), edited);
     assert_eq!(app.ctx.history.labels(), history);

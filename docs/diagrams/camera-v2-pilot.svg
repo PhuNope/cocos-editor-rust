@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="334" viewBox="0 0 900 334" role="img" aria-labelledby="title desc">
+  <title id="title">Camera V2 · Pilot demo</title>
+  <desc id="desc">Minh họa Game View và cách điều khiển tàu pixel trong phiên Camera V2.</desc>
+  <rect width="900" height="334" rx="18" fill="#101b2d"/>
+  <g fill="#ecf4ff" font-family="DejaVu Sans,sans-serif">
+    <text x="28" y="40" font-size="21" font-weight="bold">Camera V2</text>
+    <rect x="189" y="23" width="19" height="19" rx="4" fill="#68e7bf"/>
+    <path d="m193 32 4 5 7-9" fill="none" stroke="#103041" stroke-width="2.5"/>
+    <text x="218" y="39" font-size="17">Pilot demo</text>
+    <text x="529" y="39" font-size="16" fill="#68e7bf" text-anchor="end">Game View</text>
+    <rect x="28" y="62" width="500" height="244" rx="4" fill="#256aa6" stroke="#47dcae" stroke-width="3"/>
+    <g transform="translate(275 186) scale(6)" shape-rendering="crispEdges">
+      <rect x="-3" y="-6" width="7" height="12" fill="#162942"/>
+      <rect x="-2" y="-8" width="5" height="2" fill="#162942"/>
+      <rect x="-1" y="-10" width="3" height="2" fill="#162942"/>
+      <rect x="-5" y="-1" width="11" height="6" fill="#162942"/>
+      <rect x="-7" y="1" width="15" height="5" fill="#162942"/>
+      <rect x="-8" y="3" width="17" height="3" fill="#162942"/>
+      <rect x="-2" y="5" width="5" height="3" fill="#f57d38"/>
+      <rect x="-1" y="5" width="3" height="4" fill="#ffdf72"/>
+      <rect x="0" y="5" width="1" height="3" fill="#fff7d7"/>
+      <rect x="-7" y="3" width="15" height="2" fill="#84bfdf"/>
+      <rect x="-6" y="2" width="13" height="1" fill="#e9f7fd"/>
+      <rect x="-5" y="0" width="11" height="2" fill="#e9f7fd"/>
+      <rect x="-7" y="2" width="2" height="3" fill="#f57d38"/>
+      <rect x="6" y="2" width="2" height="3" fill="#f57d38"/>
+      <rect x="-3" y="0" width="7" height="5" fill="#162942"/>
+      <rect x="-2" y="-5" width="5" height="9" fill="#84bfdf"/>
+      <rect x="-2" y="-5" width="5" height="5" fill="#e9f7fd"/>
+      <rect x="-1" y="-7" width="3" height="2" fill="#e9f7fd"/>
+      <rect x="0" y="-9" width="1" height="2" fill="#ffdf72"/>
+      <rect x="0" y="-1" width="1" height="4" fill="#ffffff"/>
+      <rect x="-1" y="-4" width="3" height="4" fill="#162942"/>
+      <rect x="-1" y="-3" width="3" height="2" fill="#35e3cc"/>
+      <rect x="-1" y="-3" width="1" height="1" fill="#d2fffa"/>
+    </g>
+    <text x="568" y="42" font-size="20" font-weight="bold">Điều khiển tàu</text>
+    <g font-size="16">
+      <text x="568" y="88" fill="#68e7bf" font-weight="bold">Chuột trái</text>
+      <text x="568" y="112">Bấm hoặc kéo tàu trong ảnh</text>
+      <text x="568" y="155" fill="#68e7bf" font-weight="bold">WASD hoặc phím mũi tên</text>
+      <text x="568" y="179">Di chuyển theo hướng chọn</text>
+      <text x="568" y="222" fill="#68e7bf" font-weight="bold">Space</text>
+      <text x="568" y="246">Đưa tàu về giữa</text>
+      <text x="568" y="294" fill="#68e7bf" font-weight="bold">Esc</text>
+      <text x="614" y="294">Trả điều khiển cho Editor</text>
+    </g>
+  </g>
+</svg>

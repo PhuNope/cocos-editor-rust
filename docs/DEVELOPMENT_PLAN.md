@@ -823,3 +823,12 @@ Space. Escape, blur and hiding Game release capture. Verify actual
 cc.input events for both shutdown paths. Next measure input latency and
 add a constrained visible gameplay response. Keep broader scene support,
 gameplay scripts, text entry and wheel outside this gate.
+
+## PH2e.4e.4 — Camera pilot demo (2026-12-16)
+
+Editor 9c6da03 and Engine 55ec5b2 passed input CI on Windows and Linux.
+Added an opt-in pilot to the bounded Camera profile. Verify toggle, click,
+drag, Space and W via streamed pixels and record sample timings. Preserve
+the existing held-key blur and both shutdown checks. Next investigate
+input-to-image latency and qualify real Sprite dependencies independently.
+User scripts, general Canvas and Sprite scenes remain outside this profile.

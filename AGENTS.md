@@ -230,3 +230,9 @@ tests in both paired Engine jobs. The sample has a static clear color and
 the Director count advances. For input see managed-game-camera-input-v1.md
 in docs/contracts. Preserve opt-in capture, the bounded queue and reset on
 loss of focus. Keep the actual cc.input assertions before Stop cleanup.
+
+## Camera V2 pilot (2026-12-16)
+Pilot demo is a trusted, opt-in WebGL sample in the isolated Engine. The
+authored Camera still starts with a solid clear. Read the camera pilot
+contract and preserve the paired pixel and focus-loss tests. Do not treat
+the temporary pilot as general cc.Sprite or project script support.

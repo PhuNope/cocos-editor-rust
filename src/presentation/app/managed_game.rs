@@ -104,7 +104,10 @@ impl EditorApp {
         self.ctx.game_phase = self.game.phase();
         self.ctx.camera_frame = self.game.ready_frame();
         self.ctx.camera_input = self.game.ready_input();
-        if self.ctx.camera_frame.is_none() { self.ctx.camera_captured = false; }
+        if self.ctx.camera_frame.is_none() {
+            self.ctx.camera_captured = false;
+            self.ctx.camera_pilot = false;
+        }
     }
 
     pub(crate) fn stop_managed_game(&mut self, id: GameSessionId) -> Result<bool, GameSessionError> {

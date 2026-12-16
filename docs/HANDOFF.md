@@ -991,3 +991,20 @@ The host must observe both press and release through Cocos before Stop.
 Verify these tests on Windows and Linux, then measure latency and consider
 a visible interaction fixture. Local scene format and signing checks passed.
 No Dashboard, tags or releases.
+
+## PH2e.4e.4 — Camera pilot demo (2026-12-16)
+
+Editor 9c6da03 passed 49773293612. Engine 55ec5b2 passed 49773548778 and
+49773548984 including both Cocos focus-loss tests. Use the paired Engine
+with managed-game-camera-pilot-v1.md. Open runtime-camera.scene, Play
+Camera V2, enable Pilot demo and click inside the image. See README.
+The ship is drawn by a trusted Camera-only module on the WebGL canvas.
+The authoring graph, history and project scripts are untouched.
+
+Inspect application/camera_input.rs, presentation/panels/game.rs and the
+two actual editor_camera tests. Check the Camera pilot timing lines in
+both Engine jobs for the click, drag, Space, W and enable/disable cases.
+These are individual CI observations including frame capture and polling.
+Next qualify real Sprite material dependencies and measure latency over a
+larger sample. Local scene format and signing checks passed. CI runs Rust
+and Chromium. No Dashboard, tag or release.

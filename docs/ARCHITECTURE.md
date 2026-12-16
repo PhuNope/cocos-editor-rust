@@ -491,3 +491,19 @@ The Engine validates the full batch and dispatches only allowlisted
 events on the captured Chromium target. Bounds are shared with capture.
 The host releases held state before pause. The input test observes Cocos
 callbacks before this teardown to distinguish blur from Stop.
+
+## PH2e.4e.4 — Temporary Camera pilot (2026-12-16)
+
+The [pilot contract](contracts/managed-game-camera-pilot-v1.md) adds an
+explicit boolean toggle to the bounded input queue. The latest requested
+state survives overflow after a reset. The Game panel exposes it only when
+the admitted frame and input handle exist. Revocation clears it. No project
+command or undoable edit creates a pilot.
+
+Only the Camera stage contains the fixed module. The host uses the current
+browser target to toggle a transient Cocos node. Its Director callbacks
+update movement in visible canvas coordinates and paint pixel art via WebGL
+before presentation. Disabling removes the listeners and destroys the node.
+The editor receives ordinary live PNGs. The paired tests locate orange
+pixels in these captures and measure time from synthetic input to the
+observed Game image, including polling. No monitor latency claim.
