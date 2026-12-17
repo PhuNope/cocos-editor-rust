@@ -262,3 +262,7 @@ actual_editor_camera_render_objects in both paired Engine jobs.
 Use the paired Sprite stack contract. Material uses Assets UUID and
 Effect uses .effect.meta. Keep worker-only source reads, mode 0..2
 compatibility and the independent actual_editor_camera_material test.
+
+## PH2e.4f.5 · RO2b
+Read the updated Sprite stack contract. Preserve the canonical PNG set,
+worker-only chunk reads and independent Aurora and Prism pixel checks.

@@ -865,3 +865,9 @@ RO2a selects a .mtl, checks its Effect dependency and stages a selected
 Sprite fragment pass. Require actual Game View pixel tests for pass 1
 and independent mode 0..2 coverage. Continue with RO2b in
 [Render Objects](RENDER_OBJECTS_ROADMAP.md).
+
+## PH2e.4f.5 · RO2b (2026-12-17)
+Camera V2 now captures nested shader chunks, per-pass RO_ numeric
+variants and one detail sampler. Use the Prism scene and paired
+pixel checks. RO2c remains for general property reflection, additional
+samplers and variant cache reuse before RO3 renderer feature ordering.

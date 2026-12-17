@@ -240,12 +240,6 @@ impl TrustedGameStage {
         let root = run.0.canonicalize().map_err(|e| e.to_string())?;
         let scene_path = root.join("native-scene.json");
         fs::write(&scene_path, &binding.bytes).map_err(|e| e.to_string())?;
-        let sprite_path = root.join("sprite.rgba");
-        let sprite = if profile.uses_sprites() {
-            let packet = self.sprite.as_ref().ok_or("Missing Sprite asset binding")?.packet(&snapshot.scene, control)?;
-            fs::write(&sprite_path, &packet).map_err(|e| e.to_string())?;
-            Some(packet)
-        } else { None };
         let material_path = root.join("sprite-material.json");
         let material = self.material.as_ref()
             .map(|source| source.packet(&snapshot.scene, control)).transpose()?;
@@ -255,6 +249,17 @@ impl TrustedGameStage {
         if let Some(bytes) = &material {
             fs::write(&material_path, bytes).map_err(|e| e.to_string())?;
         }
+        let sprite_path = root.join("sprite.rgba");
+        let sprite = if profile.uses_sprites() {
+            let source = self.sprite.as_ref().ok_or("Missing Sprite asset binding")?;
+            let detail = material.as_deref().map(super::game_material::detail_id).transpose()?.flatten();
+            let packet = match detail {
+                Some(id) => source.with_detail(&snapshot.scene, &id, control)?,
+                None => source.packet(&snapshot.scene, control)?,
+            };
+            fs::write(&sprite_path, &packet).map_err(|e| e.to_string())?;
+            Some(packet)
+        } else { None };
         let stdout = root.join("stage.stdout");
         let stderr = root.join("stage.stderr");
         control.advance(BuildStage::WritingArtifacts)?;

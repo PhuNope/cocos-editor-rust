@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 enum Shutdown { Stop, CloseWindow }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Override { None, Solid, Material }
+enum Override { None, Solid, Material, Prism }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
@@ -50,6 +50,12 @@ fn actual_editor_camera_material() {
     verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::Material);
 }
 
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_prism() {
+    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::Prism);
+}
+
 fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame, profile: ManagedGameProfile, effect: Override) {
     if profile == ManagedGameProfile::SingleCamera { return; }
     // Locate both asymmetric halves, without reading a runtime position or assuming
@@ -69,6 +75,15 @@ fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame
     };
     let top = locate([220, 55, 235]);
     let bottom = locate([22, 245, 193]);
+    if effect == Override::Prism {
+        let yellow = locate([242, 231, 65]);
+        let mint = locate([48, 235, 152]);
+        assert!(top.0 < yellow.0 && bottom.0 < mint.0 && yellow.1 < mint.1);
+        let area = yellow.2 + mint.2;
+        assert!(area > 2 * top.2 && area < 4 * top.2);
+        println!("Prism flipped detail left={top:?} yellow={yellow:?} mint={mint:?}");
+        return;
+    }
     if effect == Override::Material {
         let cyan = locate([45, 234, 255]);
         let pink = locate([255, 45, 234]);
@@ -347,7 +362,16 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
         let (name, data) = if profile == ManagedGameProfile::SpriteStack {
             fs::write(root.0.join("assets/panel.png"), include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/sample-project/assets/panel.png"))).unwrap();
-            if effect == Override::Material {
+            if effect == Override::Prism {
+                let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project/assets");
+                fs::create_dir_all(root.0.join("assets/chunks")).unwrap();
+                for file in ["prism.mtl", "prism.effect", "prism.effect.meta", "prism.png",
+                    "chunks/prism.chunk", "chunks/flip.chunk"] {
+                    fs::copy(assets.join(file), root.0.join("assets").join(file)).unwrap();
+                }
+                ("runtime-prism.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+                    "/sample-project/assets/scenes/runtime-prism.scene")))
+            } else if effect == Override::Material {
                 let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project/assets");
                 for file in ["aurora.mtl", "aurora.effect", "aurora.effect.meta"] {
                     fs::copy(assets.join(file), root.0.join("assets").join(file)).unwrap();

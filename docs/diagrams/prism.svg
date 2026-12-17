@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="280" viewBox="0 0 880 280" role="img" aria-labelledby="title">
+<title id="title">Prism · Cùng một Material với hai pass trên nửa phải của Signal</title>
+<defs>
+<g id="scene">
+<rect x="-112" y="-73" width="224" height="146" rx="17" fill="#17c5b8"/>
+<rect x="-102" y="-60" width="141" height="120" rx="16" fill="#7748d2"/>
+<rect y="-60" width="112" height="120" rx="16" fill="#244295"/>
+<path d="M0-54 54 0 0 54-54 0Z" fill="#f0f4ff"/>
+<path d="M0 0V-47L-47 0Z" fill="#dc37eb"/><path d="M0 0V-47L47 0Z" fill="#9946fa"/>
+<path d="M0 0V47L-47 0Z" fill="#16f5c1"/><path d="M0 0V47L47 0Z" fill="#37b8ff"/>
+<path d="M0-14 14 0 0 14-14 0Z" fill="#1b1d44"/>
+</g>
+</defs>
+<rect width="880" height="280" rx="20" fill="#101a2d"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#f2f5fc">
+<text x="36" y="38" font-size="21" font-weight="bold">prism.mtl</text>
+<text x="842" y="37" text-anchor="end" font-size="16" fill="#acbfd8">Render Objects · Stencil Equal</text>
+<g transform="translate(150 142)"><use href="#scene"/></g>
+<g transform="translate(440 142)"><use href="#scene"/><path d="M0-54 54 0H0Z" fill="#30eb98"/><path d="M0 54 54 0H0Z" fill="#f2e741"/></g>
+<g transform="translate(730 142)"><use href="#scene"/><path d="M0-54 54 0H0Z" fill="#f2e741"/><path d="M0 54 54 0H0Z" fill="#30eb98"/></g>
+<g font-size="17" text-anchor="middle"><text x="150" y="250">Sprite gốc</text><text x="440" y="250" fill="#8dfbe0">Pass 0 · RO_FLIP = 0</text><text x="730" y="250" fill="#f2e741">Pass 1 · RO_FLIP = 1</text></g>
+</g></svg>

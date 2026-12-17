@@ -713,3 +713,8 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 - [x] RO2a Material picker, Pass Index, project Effect binding, source fingerprints and two-pass sample.
 - [ ] Confirm actual_editor_camera_material in the paired Engine jobs.
 - [ ] RO2b extend shader dependency discovery to includes, variants and additional samplers.
+
+## PH2e.4f.5 · Prism (2026-12-17)
+- [x] RO2a verified on Windows and Linux (Engine 50010899052).
+- [x] Add RO2b include graph, pass variants, detail PNG and paired Prism test.
+- [ ] Verify both runners then extend reflected bindings in RO2c.

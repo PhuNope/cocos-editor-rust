@@ -1061,3 +1061,9 @@ actual_editor_camera_material on both OSes for cyan over pink in the
 right half, with the left intact. The sample program consumes a single
 mainColor and the original Sprite texture. RO2b includes, variants,
 extra textures and general Material support remain open. No tag or release.
+
+## PH2e.4f.5 · RO2b (2026-12-17)
+RO2a passed 50010308270 and 50010899052. See README for Prism.
+Verify actual_editor_camera_prism against the paired Engine. Pass 1
+must flip the detail with yellow above mint while Signal stays intact
+on the left. Keep Aurora working. See RO2c for remaining scope. No tag.

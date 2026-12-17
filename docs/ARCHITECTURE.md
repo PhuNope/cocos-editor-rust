@@ -551,3 +551,9 @@ The scene identifies the selection. The sealed receipt separately
 binds the material sources and derived Sprite pass. Engine selects
 and compiles the GLSL. Source assets and native serialization stay
 unchanged.
+
+## PH2e.4f.5 · Sprite dependencies
+game_chunks captures bounded include sources through shader_catalog.
+game_material identifies the selected detail UUID on the worker.
+game_sprite includes its indexed PNG once in the existing sorted packet.
+Engine owns macro expansion and GL state.

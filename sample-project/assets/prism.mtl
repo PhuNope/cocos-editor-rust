@@ -1,0 +1,45 @@
+{
+  "__type__": "cc.Material",
+  "_name": "Prism",
+  "_effectAsset": {
+    "__uuid__": "64dfabcf-29bd-42d1-9fb8-547ca5d21217",
+    "__expectedType__": "cc.EffectAsset"
+  },
+  "_techIdx": 0,
+  "_defines": [
+    {
+      "RO_FLIP": false
+    },
+    {
+      "RO_FLIP": true
+    }
+  ],
+  "_props": [
+    {
+      "mainColor": {
+        "__type__": "cc.Color",
+        "r": 255,
+        "g": 255,
+        "b": 255,
+        "a": 255
+      },
+      "detailTexture": {
+        "__uuid__": "0aca759f-ceec-820f-ecf7-5f50d3a6d238",
+        "__expectedType__": "cc.Texture2D"
+      }
+    },
+    {
+      "mainColor": {
+        "__type__": "cc.Color",
+        "r": 255,
+        "g": 255,
+        "b": 255,
+        "a": 255
+      },
+      "detailTexture": {
+        "__uuid__": "0aca759f-ceec-820f-ecf7-5f50d3a6d238",
+        "__expectedType__": "cc.Texture2D"
+      }
+    }
+  ]
+}

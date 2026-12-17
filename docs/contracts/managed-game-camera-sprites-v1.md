@@ -75,3 +75,23 @@ the tinted Sprite sample. RGB is straight alpha and output alpha
 multiplies source coverage. Apply the selected program only to the
 filtered redraw. Reject unsupported settings or failed compilation.
 The base, stencil writer, sorting and texture bindings stay unchanged.
+
+## RO2b · Sprite variants
+
+Extend RO2a with optional pass-local detailTexture (cc.Texture2D UUID
+from the Editor Assets URL) and up to 16 boolean or signed 16-bit integer
+defines per pass named RO_[A-Z0-9_]+ (max 64 characters). Emit sorted
+numeric macros, including 0 for false. Use them in GLSL expressions.
+The selected detail PNG joins the same canonical sprite.rgba UUID set,
+limits and upload cache. Bind on unit one with the Sprite sampler and
+restore texture and sampler after drawing, even on error.
+
+The material packet now carries chunks, an object mapping include ID
+to exact UTF-8 source. Use standalone #include <id> lines under the
+fixed assets/chunks root, e.g. <fx/blend> loads fx/blend.chunk.
+IDs contain slash-separated ASCII alphanumeric, underscore or hyphen
+segments, up to 128 characters total. Capture the Effect-wide graph
+with at most 32 files, 8 nested levels, 32 KiB per file, 128 KiB total.
+Expand selected pass dependencies once in first-use order, reject
+cycles, missing or surplus chunks and other preprocessing directives.
+The sealed receipt covers chunks and pixels. Host recomputes the pass.

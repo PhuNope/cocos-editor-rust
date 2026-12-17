@@ -1,0 +1,4 @@
+#include <flip>
+vec4 prismColor(vec2 point) {
+    return texture(detailTexture, detailUV(point));
+}

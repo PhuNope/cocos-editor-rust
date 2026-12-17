@@ -153,3 +153,11 @@ Pass Index to 0 and play to see a rose half. Disable the feature to see
 the original. Keep aurora.effect.meta next to the Effect. This uses the
 [Sprite fragment subset](docs/contracts/managed-game-camera-sprites-v1.md)
 and a trusted project shader. Edit the .mtl or .effect, then restart Play.
+
+### Prism · Camera V2
+Open sample-project/assets/scenes/runtime-prism.scene. Main Camera →
+v2.RenderObjects uses prism.mtl. Play Camera V2 with Pass Index 1 to see
+yellow above mint on the right. Stop, select 0 and play to reverse them.
+Both use the same fragment program. The RO_FLIP define changes the UV
+in chunks/flip.chunk, included through chunks/prism.chunk. The texture
+comes from prism.png. See the [binding rules](docs/contracts/managed-game-camera-sprites-v1.md).

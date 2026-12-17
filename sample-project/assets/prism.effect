@@ -1,0 +1,16 @@
+CCEffect %{
+{
+  "techniques": [{
+    "passes": [
+      { "vert": "sprite-vs:vert", "frag": "prism:frag" },
+      { "vert": "sprite-vs:vert", "frag": "prism:frag" }
+    ]
+  }]
+}
+}%
+CCProgram prism %{
+#include <prism>
+vec4 frag(vec4 source, vec4 mainColor) {
+    return prismColor(uv) * mainColor;
+}
+}%

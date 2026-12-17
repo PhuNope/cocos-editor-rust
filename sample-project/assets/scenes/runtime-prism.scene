@@ -1,0 +1,546 @@
+{
+  "name": "Prism",
+  "root": 1,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "name": "Prism",
+      "active": true,
+      "parent": null,
+      "children": [
+        2,
+        4,
+        8,
+        12,
+        16
+      ],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [],
+      "tag": "",
+      "prefab": null
+    },
+    "2": {
+      "id": 2,
+      "name": "Main Camera",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 100
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 3,
+          "type_id": "cc.Camera",
+          "enabled": true,
+          "props": {
+            "clearColor": {
+              "t": "color",
+              "v": {
+                "r": 37,
+                "g": 106,
+                "b": 166,
+                "a": 255
+              }
+            },
+            "clearFlags": {
+              "t": "enum",
+              "v": 7
+            },
+            "far": {
+              "t": "float",
+              "v": 1000.0
+            },
+            "near": {
+              "t": "float",
+              "v": 1.0
+            },
+            "orthoHeight": {
+              "t": "float",
+              "v": 180.0
+            },
+            "priority": {
+              "t": "int",
+              "v": 0
+            },
+            "projection": {
+              "t": "enum",
+              "v": 0
+            },
+            "visibility": {
+              "t": "int",
+              "v": 1115684864
+            }
+          }
+        },
+        {
+          "id": 20,
+          "type_id": "v2.RenderObjects",
+          "enabled": true,
+          "props": {
+            "filterLayers": {
+              "t": "int",
+              "v": 8388608
+            },
+            "overrideMaterial": {
+              "t": "enum",
+              "v": 3
+            },
+            "overrideColor": {
+              "t": "color",
+              "v": {
+                "r": 130,
+                "g": 255,
+                "b": 67,
+                "a": 255
+              }
+            },
+            "stencil": {
+              "t": "enum",
+              "v": 1
+            },
+            "stencilLayers": {
+              "t": "int",
+              "v": 1073741824
+            },
+            "materialAsset": {
+              "t": "asset",
+              "v": "651f719f-70c7-7ac7-6853-4b986d8bb66c"
+            },
+            "passIndex": {
+              "t": "int",
+              "v": 1
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "4": {
+      "id": 4,
+      "name": "Signal",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 8388608,
+      "components": [
+        {
+          "id": 5,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 140,
+                "y": 140
+              }
+            },
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            }
+          }
+        },
+        {
+          "id": 6,
+          "type_id": "cc.Sprite",
+          "enabled": true,
+          "props": {
+            "spriteFrame": {
+              "t": "asset",
+              "v": "96147cf7-8132-48a0-8ee4-738e0f228439"
+            },
+            "type": {
+              "t": "enum",
+              "v": 0
+            },
+            "sizeMode": {
+              "t": "enum",
+              "v": 0
+            },
+            "color": {
+              "t": "color",
+              "v": {
+                "r": 255,
+                "g": 255,
+                "b": 255,
+                "a": 255
+              }
+            },
+            "grayscale": {
+              "t": "bool",
+              "v": false
+            },
+            "trim": {
+              "t": "bool",
+              "v": true
+            }
+          }
+        },
+        {
+          "id": 7,
+          "type_id": "cc.Sorting2D",
+          "enabled": true,
+          "props": {
+            "sortingLayer": {
+              "t": "enum",
+              "v": 2
+            },
+            "sortingOrder": {
+              "t": "int",
+              "v": -10
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "8": {
+      "id": 8,
+      "name": "Blue",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 80,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 1073741824,
+      "components": [
+        {
+          "id": 9,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 160,
+                "y": 170
+              }
+            },
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            }
+          }
+        },
+        {
+          "id": 10,
+          "type_id": "cc.Sprite",
+          "enabled": true,
+          "props": {
+            "spriteFrame": {
+              "t": "asset",
+              "v": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f"
+            },
+            "type": {
+              "t": "enum",
+              "v": 0
+            },
+            "sizeMode": {
+              "t": "enum",
+              "v": 0
+            },
+            "color": {
+              "t": "color",
+              "v": {
+                "r": 36,
+                "g": 66,
+                "b": 149,
+                "a": 255
+              }
+            },
+            "grayscale": {
+              "t": "bool",
+              "v": false
+            },
+            "trim": {
+              "t": "bool",
+              "v": true
+            }
+          }
+        },
+        {
+          "id": 11,
+          "type_id": "cc.Sorting2D",
+          "enabled": true,
+          "props": {
+            "sortingLayer": {
+              "t": "enum",
+              "v": 0
+            },
+            "sortingOrder": {
+              "t": "int",
+              "v": 10
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "12": {
+      "id": 12,
+      "name": "Violet",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": -36,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 13,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 210,
+                "y": 170
+              }
+            },
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            }
+          }
+        },
+        {
+          "id": 14,
+          "type_id": "cc.Sprite",
+          "enabled": true,
+          "props": {
+            "spriteFrame": {
+              "t": "asset",
+              "v": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f"
+            },
+            "type": {
+              "t": "enum",
+              "v": 0
+            },
+            "sizeMode": {
+              "t": "enum",
+              "v": 0
+            },
+            "color": {
+              "t": "color",
+              "v": {
+                "r": 119,
+                "g": 72,
+                "b": 210,
+                "a": 255
+              }
+            },
+            "grayscale": {
+              "t": "bool",
+              "v": false
+            },
+            "trim": {
+              "t": "bool",
+              "v": true
+            }
+          }
+        },
+        {
+          "id": 15,
+          "type_id": "cc.Sorting2D",
+          "enabled": true,
+          "props": {
+            "sortingLayer": {
+              "t": "enum",
+              "v": 0
+            },
+            "sortingOrder": {
+              "t": "int",
+              "v": -10
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "16": {
+      "id": 16,
+      "name": "Mint",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 17,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 320,
+                "y": 220
+              }
+            },
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            }
+          }
+        },
+        {
+          "id": 18,
+          "type_id": "cc.Sprite",
+          "enabled": true,
+          "props": {
+            "spriteFrame": {
+              "t": "asset",
+              "v": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f"
+            },
+            "type": {
+              "t": "enum",
+              "v": 0
+            },
+            "sizeMode": {
+              "t": "enum",
+              "v": 0
+            },
+            "color": {
+              "t": "color",
+              "v": {
+                "r": 23,
+                "g": 197,
+                "b": 184,
+                "a": 255
+              }
+            },
+            "grayscale": {
+              "t": "bool",
+              "v": false
+            },
+            "trim": {
+              "t": "bool",
+              "v": true
+            }
+          }
+        },
+        {
+          "id": 19,
+          "type_id": "cc.Sorting2D",
+          "enabled": true,
+          "props": {
+            "sortingLayer": {
+              "t": "enum",
+              "v": 1
+            },
+            "sortingOrder": {
+              "t": "int",
+              "v": 100
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    }
+  },
+  "next_id": 21
+}

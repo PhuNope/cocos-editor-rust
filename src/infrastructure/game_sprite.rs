@@ -84,6 +84,7 @@ pub(super) struct SpriteSource {
     root: PathBuf,
     // One indexed source per UUID in canonical packet order.
     textures: BTreeMap<String, String>,
+    candidates: Vec<AssetInfo>,
 }
 
 impl SpriteSource {
@@ -93,7 +94,10 @@ impl SpriteSource {
             let relative = Self::relative_path(&id, assets)?;
             textures.insert(id, relative);
         }
-        Ok(Self { root: root.join("assets"), textures })
+        let candidates = if super::game_render_objects::selection(scene)?.is_some() {
+            assets.iter().filter(|a| !a.is_dir && a.asset_type == "texture").cloned().collect()
+        } else { Vec::new() };
+        Ok(Self { root: root.join("assets"), textures, candidates })
     }
 
     fn relative_path(id: &str, assets: &[AssetInfo]) -> Result<String, String> {
@@ -112,8 +116,20 @@ impl SpriteSource {
 
     pub(super) fn packet(&self, scene: &Scene, control: &BuildControl) -> Result<Vec<u8>, String> {
         if !validate(scene)?.iter().eq(self.textures.keys()) { return Err("Sprite snapshot changed".into()); }
+        self.pack(&self.textures, control)
+    }
+
+    pub(super) fn with_detail(&self, scene: &Scene, id: &str, control: &BuildControl) -> Result<Vec<u8>, String> {
+        if !validate(scene)?.iter().eq(self.textures.keys()) { return Err("Sprite snapshot changed".into()); }
+        let mut textures = self.textures.clone();
+        textures.insert(id.to_owned(), Self::relative_path(id, &self.candidates)?);
+        if textures.len() > MAX_TEXTURES { return Err("Detail texture exceeds Camera texture budget".into()); }
+        self.pack(&textures, control)
+    }
+
+    fn pack(&self, textures: &BTreeMap<String, String>, control: &BuildControl) -> Result<Vec<u8>, String> {
         let mut packet = Vec::new();
-        for (uuid, relative) in &self.textures {
+        for (uuid, relative) in textures {
             control.checkpoint()?;
             let image = self.decode(relative)?;
             if packet.len() + 44 + image.as_raw().len() > MAX_PACKET {

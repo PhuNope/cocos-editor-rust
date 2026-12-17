@@ -76,11 +76,23 @@ impl MaterialSource {
         let effect = String::from_utf8(read_plain(&path, EFFECT_LIMIT)?)
             .map_err(|_| "Effect must be UTF-8")?;
         if effect_uuid(&path)? != id { return Err("Effect identity changed during capture".into()); }
-        serde_json::to_vec(&json!({
+        let chunks = super::game_chunks::capture(&self.root, &effect, control)?;
+        let packet = serde_json::to_vec(&json!({
+            "chunks": chunks,
             "uuid": uuid, "passIndex": pass, "material": material, "effectUuid": id, "effect": effect,
             "materialSha256": digest(material.as_bytes()), "effectSha256": digest(effect.as_bytes())
-        })).map_err(|e| e.to_string())
+        })).map_err(|e| e.to_string())?;
+        if packet.len() > 1024 * 1024 { return Err("Material packet exceeds 1 MiB".into()); }
+        Ok(packet)
     }
+}
+
+pub(super) fn detail_id(packet: &[u8]) -> Result<Option<String>, String> {
+    let data: Json = serde_json::from_slice(packet).map_err(|e| e.to_string())?;
+    let record: Json = serde_json::from_str(data["material"].as_str().ok_or("Missing Material")?)
+        .map_err(|e| e.to_string())?;
+    let pass = data["passIndex"].as_u64().ok_or("Missing pass")? as usize;
+    Ok(record["_props"][pass]["detailTexture"]["__uuid__"].as_str().map(str::to_owned))
 }
 
 #[cfg(test)]

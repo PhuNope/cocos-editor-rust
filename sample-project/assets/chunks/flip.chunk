@@ -1,0 +1,3 @@
+vec2 detailUV(vec2 point) {
+    return RO_FLIP == 1 ? vec2(point.x, 1.0 - point.y) : point;
+}

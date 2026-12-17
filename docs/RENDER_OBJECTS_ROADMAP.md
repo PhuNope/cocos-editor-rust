@@ -10,7 +10,7 @@ profile and diagnostics in Play, Preview and Build as those targets land.
 | --- | --- | --- |
 | RO1 · PH2e.4f.3 | Camera feature in Play Camera V2. Select world Sprites by Layer Mask and redraw after transparents using Original, Solid Color or Grayscale. Optional writer layers and inside/outside stencil. | One WebGL2 Camera. Verify the half-diamond sample, untouched pixels, draw counts, alpha, sorting and GL state on failure. |
 | RO2a · PH2e.4f.4 | Project .mtl, Effect UUID and Pass Index with the Camera V2 Sprite vertex stage and custom GLSL fragment programs. | Verify typed pass color, source hashes, two-pass selection and masked output. |
-| RO2b · next | Assign a project Material and pass index. Resolve effect, chunks, properties, texture dependencies and shader variants through R12 and SP. Distinguish material replacement from shader replacement preserving compatible properties. | Reject missing or incompatible inputs before play. Track hashes, reuse compiled variants and show which material breaks batching. Preserve source assets after stop. |
+| RO2b · PH2e.4f.5 | Assign a project Material and pass index. Resolve effect, chunks, properties, texture dependencies and shader variants through R12 and SP. Distinguish material replacement from shader replacement preserving compatible properties. | Reject missing or incompatible inputs before play. Track hashes, reuse compiled variants and show which material breaks batching. Preserve source assets after stop. |
 | RO3 | Ordered Renderer Features on renderer assets with camera selection, enabled state, names, duplicate, reorder and undo. Select injection points before/after opaque, skybox, transparent and post passes. | Stable event and list order. Declare color, depth, stencil reads/writes and reject invalid dependencies or target formats. |
 | RO4 | Filter Objects by opaque/transparent queue, range, layers and shader pass tags. Support Mesh, SkinnedMesh and Sprite. Expose independent base-pass inclusion. | Only camera-visible matches draw. Show exclusions and pass order in Frame Debugger. Test occluded silhouettes and transparent ordering. |
 | RO5 | Depth compare/write and full stencil reference, read/write masks, compare, pass/fail/depth-fail operations. Reserve bits per target with Canvas masks. | Two cameras, nested masks, portal, inverse mask, clear/load/store, MSAA and resize tests. Prevent state leaks even when a pass aborts. |
@@ -19,5 +19,11 @@ profile and diagnostics in Play, Preview and Build as those targets land.
 RO1 passed Engine 50004557672. RO2a is scoped to one camera feature
 with a fixed vertex interface and JSON-form CCEffect metadata. Material
 source and pass settings apply at the next Play. Arbitrary Cocos material
-states, additional texture bindings, chunks, variants and cross-session
+states, multiple additional samplers and cross-session
 caching remain planned. See the [paired contract](contracts/managed-game-camera-sprites-v1.md).
+
+## PH2e.4f.5 · RO2b (2026-12-17)
+Camera V2 now captures nested shader chunks, per-pass RO_ numeric
+variants and one detail sampler. Use the Prism scene and paired
+pixel checks. RO2c remains for general property reflection, additional
+samplers and variant cache reuse before RO3 renderer feature ordering.
