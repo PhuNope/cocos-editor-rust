@@ -6,6 +6,31 @@ use serde_json::{Value as Json, json};
 
 pub(super) const TYPE: &str = "v2.RenderObjects";
 
+fn project_pass(feature: &Component) -> Result<Option<(&str, i64)>, String> {
+    let pass = match feature.get("passIndex") {
+        None => 0,
+        Some(Value::Int(index @ 0..=15)) => *index,
+        _ => return Err("Material Pass Index must be in 0..15".into()),
+    };
+    let asset = match feature.get("materialAsset") {
+        Some(Value::Asset(id)) => id.as_deref(),
+        None => None,
+        _ => return Err("Invalid Material asset".into()),
+    };
+    if !feature.enabled || !matches!(feature.get("overrideMaterial"), Some(Value::Enum(3))) {
+        return Ok(None);
+    }
+    let id = asset.filter(|id| !id.is_empty()).ok_or("Assign a Material asset for Render Objects")?;
+    Ok(Some((id, pass)))
+}
+
+pub(super) fn selection(scene: &Scene) -> Result<Option<(&str, i64)>, String> {
+    match scene.nodes().find_map(|node| node.component(TYPE)) {
+        Some(feature) => project_pass(feature),
+        None => Ok(None),
+    }
+}
+
 fn settings(feature: &Component) -> Result<Json, String> {
     let mask = |key: &str| match feature.get(key) {
         Some(Value::Int(n)) if u32::try_from(*n).is_ok() => Ok(*n),
@@ -18,17 +43,27 @@ fn settings(feature: &Component) -> Result<Json, String> {
     let Some(Value::Color(color)) = feature.get("overrideColor") else {
         return Err("Render Objects needs an override color".into());
     };
-    if feature.props.len() != 5 {
+    if feature.props.keys().any(|key| !matches!(key.as_str(),
+        "filterLayers" | "stencilLayers" | "overrideColor" | "overrideMaterial" | "stencil"
+        | "materialAsset" | "passIndex")) {
         return Err("Unexpected Render Objects fields".into());
     }
     let filter = mask("filterLayers")?;
     let writer = mask("stencilLayers")?;
-    let material = mode("overrideMaterial")?;
+    let material = match feature.get("overrideMaterial") {
+        Some(Value::Enum(3)) => 3,
+        _ => mode("overrideMaterial")?,
+    };
     let stencil = mode("stencil")?;
-    Ok(json!({
+    let mut settings = json!({
         "filter": filter, "writer": writer, "material": material, "stencil": stencil,
         "color": [color.r, color.g, color.b, color.a]
-    }))
+    });
+    if let Some((id, index)) = project_pass(feature)? {
+        settings["materialUuid"] = json!(id);
+        settings["passIndex"] = json!(index);
+    }
+    Ok(settings)
 }
 
 pub(super) fn validate(scene: &Scene) -> Result<(), String> {

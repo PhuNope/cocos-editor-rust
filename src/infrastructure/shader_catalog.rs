@@ -40,7 +40,7 @@ fn program_name(s:&str)->bool {
             bytes.all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-')||(i>0&&b==b'.'))
     })
 }
-fn resolve_file(root:&Path,relative_path:&str)->Result<PathBuf,String>{
+pub(super) fn resolve_file(root:&Path,relative_path:&str)->Result<PathBuf,String>{
     let rel=relative(relative_path,false)?;
     let parent=rel.parent().ok_or("Missing shader file parent")?;
     let dir=resolve_dir(root,parent)?;
@@ -170,7 +170,7 @@ fn chunk_id(path:&Path,root:&Path)->Result<String,String>{
     }
     Ok(id)
 }
-fn effect_uuid(path:&Path)->Result<String,String>{
+pub(super) fn effect_uuid(path:&Path)->Result<String,String>{
     let mut name=path.as_os_str().to_os_string();name.push(".meta");
     let bytes=read_plain(Path::new(&name),MAX_META)?;
     let meta:Value=serde_json::from_slice(&bytes).map_err(|e|format!("Effect metadata: {e}"))?;

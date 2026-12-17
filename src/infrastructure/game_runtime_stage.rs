@@ -177,6 +177,7 @@ pub struct TrustedGameStage {
     node: PathBuf,
     engine: PathBuf,
     sprite: Option<super::game_sprite::SpriteSource>,
+    material: Option<super::game_material::MaterialSource>,
 }
 
 impl TrustedGameStage {
@@ -184,7 +185,7 @@ impl TrustedGameStage {
         if !node.is_absolute() || !engine.is_absolute() {
             return Err("Managed game stage requires absolute trusted Node and Engine paths".into());
         }
-        Ok(Self { node, engine, sprite: None })
+        Ok(Self { node, engine, sprite: None, material: None })
     }
 
     pub fn from_host_environment() -> Result<Self, String> {
@@ -245,6 +246,15 @@ impl TrustedGameStage {
             fs::write(&sprite_path, &packet).map_err(|e| e.to_string())?;
             Some(packet)
         } else { None };
+        let material_path = root.join("sprite-material.json");
+        let material = self.material.as_ref()
+            .map(|source| source.packet(&snapshot.scene, control)).transpose()?;
+        if material.is_some() != game_render_objects::selection(&snapshot.scene)?.is_some() {
+            return Err("Render Objects Material binding mismatch".into());
+        }
+        if let Some(bytes) = &material {
+            fs::write(&material_path, bytes).map_err(|e| e.to_string())?;
+        }
         let stdout = root.join("stage.stdout");
         let stderr = root.join("stage.stderr");
         control.advance(BuildStage::WritingArtifacts)?;
@@ -257,6 +267,7 @@ impl TrustedGameStage {
             if sprite.is_some() {
                 let option = if profile == ManagedGameProfile::SpriteStack { "--camera-sprites" } else { "--camera-sprite" };
                 command.arg(option).arg(&sprite_path);
+                if material.is_some() { command.arg("--material").arg(&material_path); }
             } else if profile == ManagedGameProfile::SingleCamera {
                 command.arg("--camera");
             }
@@ -277,6 +288,10 @@ impl TrustedGameStage {
             control.checkpoint()
         })?;
         verify_profile(&artifacts, binding.design, profile)?;
+        if artifacts.asset("sprite-material.json") != material.as_deref()
+            || artifacts.asset("sprite-pass.json").is_some() != material.is_some() {
+            return Err("Staged Material differs from the verified snapshot".into());
+        }
         if artifacts.asset("sprite.rgba") != sprite.as_deref() {
             return Err("Staged Sprite differs from the independently decoded PNG".into());
         }
@@ -298,6 +313,7 @@ impl TrustedGameStage {
         profile.validate_scene(snapshot)?;
         let mut stage = Self::from_host_environment()?;
         if profile.uses_sprites() {
+            stage.material = super::game_material::MaterialSource::resolve(&snapshot.scene, root, assets)?;
             stage.sprite = Some(super::game_sprite::SpriteSource::resolve(&snapshot.scene, root, assets)?);
         }
         let chrome = std::env::var_os("COCOS_MANAGED_GAME_CHROME").map(PathBuf::from)

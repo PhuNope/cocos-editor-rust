@@ -142,3 +142,14 @@ to the original image. Set Camera visibility to include all Sprite layers.
 Filter Objects uses node layer bits independently of Sorting Layer.
 The [roadmap](docs/RENDER_OBJECTS_ROADMAP.md) covers project materials
 and broader renderer features.
+
+### Material Asset · Camera V2
+
+Open sample-project/assets/scenes/runtime-sprite-material.scene. In
+Main Camera → v2.RenderObjects choose Override Material → Material Asset.
+Drag aurora.mtl from Assets to Material or use the picker. Play Camera V2.
+Pass Index 1 colors the right half cyan above and pink below. Stop, set
+Pass Index to 0 and play to see a rose half. Disable the feature to see
+the original. Keep aurora.effect.meta next to the Effect. This uses the
+[Sprite fragment subset](docs/contracts/managed-game-camera-sprites-v1.md)
+and a trusted project shader. Edit the .mtl or .effect, then restart Play.

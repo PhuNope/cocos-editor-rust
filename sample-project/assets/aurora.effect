@@ -1,0 +1,21 @@
+CCEffect %{
+{
+  "techniques": [{
+    "passes": [
+      { "vert": "sprite-vs:vert", "frag": "rose:frag" },
+      { "vert": "sprite-vs:vert", "frag": "split:frag" }
+    ]
+  }]
+}
+}%
+CCProgram rose %{
+vec4 frag(vec4 source, vec4 mainColor) {
+    return mainColor;
+}
+}%
+CCProgram split %{
+vec4 frag(vec4 source, vec4 mainColor) {
+    vec3 rgb = uv.y < 0.5 ? mainColor.rgb : mainColor.brg;
+    return vec4(rgb, mainColor.a);
+}
+}%

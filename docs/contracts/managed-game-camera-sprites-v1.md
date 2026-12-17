@@ -49,3 +49,29 @@ Require a stencil attachment for a masked redraw. Empty filters do
 nothing. No writer means the bit stays zero. Solid replaces RGB and
 multiplies effective alpha by color alpha. Grayscale uses tinted RGB.
 Reuse texture uploads but never join batches across pass boundaries.
+
+## Project Material · RO2a
+
+Mode 3 additionally requires materialUuid (canonical Assets URL UUID)
+and passIndex (0..15). Absent passIndex in the editor defaults to zero.
+Disabled features and modes 0..2 emit neither field nor material files.
+Only --camera-sprites accepts the optional --material <packet> suffix.
+The worker resolves a runtime .mtl (64 KiB) and a unique .effect
+(128 KiB) by .effect.meta importer and UUID, up to 256 indexed runtime
+Effects. The exact UTF-8 JSON packet is at most 1 MiB and contains
+uuid, passIndex, material, effectUuid, effect, materialSha256, effectSha256.
+Both sources are strings hashed as UTF-8. Seal it as sprite-material.json
+and verify bytes against the worker copy. Recompute sprite-pass.json
+from this packet before admitting the Game View host.
+
+The cc.Material subset uses _effectAsset, _techIdx and one _props entry
+per pass containing mainColor as cc.Color RGBA8. Optional _defines
+entries must be empty. CCEffect uses JSON-form metadata with techniques
+and passes. Select a zero-based pass in the chosen technique (1..16
+techniques and 1..16 passes per technique). Use sprite-vs:vert and a
+local CCProgram named by <id>:frag. No external includes or defines.
+Use vec4 frag(vec4 source, vec4 mainColor) and top-left uv. Source is
+the tinted Sprite sample. RGB is straight alpha and output alpha
+multiplies source coverage. Apply the selected program only to the
+filtered redraw. Reject unsupported settings or failed compilation.
+The base, stencil writer, sorting and texture bindings stay unchanged.

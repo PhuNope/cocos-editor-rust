@@ -11,37 +11,46 @@ use sha2::{Digest, Sha256};
 
 enum Shutdown { Stop, CloseWindow }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Override { None, Solid, Material }
+
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_stop() {
-    verify(Shutdown::Stop, ManagedGameProfile::SingleCamera, false);
+    verify(Shutdown::Stop, ManagedGameProfile::SingleCamera, Override::None);
 }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_window_close() {
-    verify(Shutdown::CloseWindow, ManagedGameProfile::SingleCamera, false);
+    verify(Shutdown::CloseWindow, ManagedGameProfile::SingleCamera, Override::None);
 }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_sprite() {
-    verify(Shutdown::Stop, ManagedGameProfile::SingleSprite, false);
+    verify(Shutdown::Stop, ManagedGameProfile::SingleSprite, Override::None);
 }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_sprite_layers() {
-    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, false);
+    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::None);
 }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_render_objects() {
-    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, true);
+    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::Solid);
 }
 
-fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame, profile: ManagedGameProfile, render_objects: bool) {
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_material() {
+    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::Material);
+}
+
+fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame, profile: ManagedGameProfile, effect: Override) {
     if profile == ManagedGameProfile::SingleCamera { return; }
     // Locate both asymmetric halves, without reading a runtime position or assuming
     // a fixed viewport. The clear color and the Pilot contain neither reference color.
@@ -60,7 +69,18 @@ fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame
     };
     let top = locate([220, 55, 235]);
     let bottom = locate([22, 245, 193]);
-    if render_objects {
+    if effect == Override::Material {
+        let cyan = locate([45, 234, 255]);
+        let pink = locate([255, 45, 234]);
+        let blue = locate([36, 66, 149]);
+        assert!(top.0 < cyan.0 && bottom.0 < pink.0 && cyan.0 < blue.0 && cyan.1 < pink.1);
+        let area = cyan.2 + pink.2;
+        assert!(area > 2 * top.2 && area < 4 * top.2, "Wrong Material coverage {area}");
+        assert!(!frame.rgba.chunks_exact(4).any(|p| p[..3] == [255, 75, 158]));
+        println!("Material pass 1 pixels left={top:?} cyan={cyan:?} pink={pink:?}");
+        return;
+    }
+    if effect == Override::Solid {
         // Signal is centered. Blue writes stencil on its right half only.
         // A missed alpha discard would color the entire half-quad.
         let green = locate([130, 255, 67]);
@@ -318,7 +338,7 @@ fn exercise_live_input(gui: &egui::Context, app: &mut EditorApp) {
     }
 }
 
-fn verify(shutdown: Shutdown, profile: ManagedGameProfile, render_objects: bool) {
+fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
     let (root, gui, mut app) = editor();
     let mut authored = generic_camera_snapshot();
     if profile != ManagedGameProfile::SingleCamera {
@@ -327,7 +347,14 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, render_objects: bool)
         let (name, data) = if profile == ManagedGameProfile::SpriteStack {
             fs::write(root.0.join("assets/panel.png"), include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/sample-project/assets/panel.png"))).unwrap();
-            if render_objects {
+            if effect == Override::Material {
+                let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project/assets");
+                for file in ["aurora.mtl", "aurora.effect", "aurora.effect.meta"] {
+                    fs::copy(assets.join(file), root.0.join("assets").join(file)).unwrap();
+                }
+                ("runtime-sprite-material.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+                    "/sample-project/assets/scenes/runtime-sprite-material.scene")))
+            } else if effect == Override::Solid {
                 ("runtime-render-objects.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                     "/sample-project/assets/scenes/runtime-render-objects.scene")))
             } else {
@@ -377,8 +404,8 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, render_objects: bool)
     assert_eq!(frame.session, id);
     let size = frame.size;
     assert_eq!(frame.rgba.len(), size[0] * size[1] * 4);
-    let pixel = if render_objects { 0 } else { ((size[1] / 2) * size[0] + size[0] / 2) * 4 };
-    assert_signal(frame, profile, render_objects);
+    let pixel = if effect != Override::None { 0 } else { ((size[1] / 2) * size[0] + size[0] / 2) * 4 };
+    assert_signal(frame, profile, effect);
     let center = &frame.rgba[pixel..pixel+4];
     assert!(center[2] > center[1] && center[1] > center[0] && center[3] == 255,
         "Expected the authored blue Camera clear, got {center:?}");
@@ -406,7 +433,7 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, render_objects: bool)
                 assert_eq!(number, live.director_frame);
                 assert_eq!(live.session, id);
                 assert!(live.rgba[pixel+2] > live.rgba[pixel+1] && live.rgba[pixel+1] > live.rgba[pixel]);
-                assert_signal(live, profile, render_objects);
+                assert_signal(live, profile, effect);
                 let same = previous_pixels.as_ref().is_some_and(|old| Pixels::ptr_eq(old, &live.rgba));
                 let uploaded = out.textures_delta.set.iter().any(|(key, _)| *key == handle);
                 assert_eq!(uploaded, !same);

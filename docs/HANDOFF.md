@@ -1052,3 +1052,12 @@ redraw and its right half turns lime. The original Sprite layer test
 remains independent. Pair the updated Sprite contract with the Engine
 and check actual_editor_camera_render_objects on both systems.
 Continue with RO2 in RENDER_OBJECTS_ROADMAP.md. No release or tag.
+
+## PH2e.4f.4 · Project Material (2026-12-17)
+RO1 passed Editor 50004092652 and Engine 50004557672. See README,
+game_material.rs and runtime-sprite-material.scene. RO2a uses the
+existing Material ObjectField and the paired Sprite contract. Verify
+actual_editor_camera_material on both OSes for cyan over pink in the
+right half, with the left intact. The sample program consumes a single
+mainColor and the original Sprite texture. RO2b includes, variants,
+extra textures and general Material support remain open. No tag or release.

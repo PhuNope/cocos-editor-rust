@@ -257,3 +257,8 @@ sort draws by texture alone or confuse camera mask bits with layer ranks.
 Read docs/RENDER_OBJECTS_ROADMAP.md. Keep renderObjectsV1 scoped to
 the managed Sprite stack. Preserve the unmodified source and verify
 actual_editor_camera_render_objects in both paired Engine jobs.
+
+## PH2e.4f.4 · Project Material (2026-12-17)
+Use the paired Sprite stack contract. Material uses Assets UUID and
+Effect uses .effect.meta. Keep worker-only source reads, mode 0..2
+compatibility and the independent actual_editor_camera_material test.

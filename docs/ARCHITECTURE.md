@@ -542,3 +542,12 @@ SceneAsset metadata in the managed snapshot only. Native tables are
 exported from a temporary scene copy. Engine owns filtering, pass
 scheduling, stencil state and shader behavior. See R13 in
 [Render Objects](RENDER_OBJECTS_ROADMAP.md).
+
+## PH2e.4f.4 · Project Material
+game_render_objects.rs validates the mode and selects a zero-based
+pass. game_material.rs captures only indexed paths on the UI side,
+then reuses shader_catalog path and metadata checks on the worker.
+The scene identifies the selection. The sealed receipt separately
+binds the material sources and derived Sprite pass. Engine selects
+and compiles the GLSL. Source assets and native serialization stay
+unchanged.

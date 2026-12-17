@@ -704,6 +704,12 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 
 - [x] RO1 Camera authoring and play snapshot for Sprite filters, built-in material overrides and stencil.
 - [x] Add a half-diamond sample and paired EditorApp assertions.
-- [ ] Verify actual Engine WebGL2 jobs for both platforms.
+- [x] Verified Engine WebGL2 on both platforms in 50004557672.
 - [ ] RO2–RO6 project material dependencies, renderer features, queue/pass filters,
   depth/stencil and portable qualification in [the roadmap](docs/RENDER_OBJECTS_ROADMAP.md).
+
+## PH2e.4f.4 · Project Material (2026-12-17)
+
+- [x] RO2a Material picker, Pass Index, project Effect binding, source fingerprints and two-pass sample.
+- [ ] Confirm actual_editor_camera_material in the paired Engine jobs.
+- [ ] RO2b extend shader dependency discovery to includes, variants and additional samplers.

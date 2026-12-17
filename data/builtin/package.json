@@ -1678,11 +1678,34 @@
               {
                 "name": "Grayscale",
                 "value": 2
+              },
+              {
+                "name": "Material Asset",
+                "value": 3
               }
             ]
           },
           {
+            "name": "materialAsset",
+            "display_name": "Material",
+            "kind": "asset",
+            "asset_type": "material",
+            "visible_if": { "property": "overrideMaterial", "equals": 3 },
+            "tooltip": "Drop a Camera V2 .mtl with a Sprite fragment effect."
+          },
+          {
+            "name": "passIndex",
+            "display_name": "Pass Index",
+            "kind": "int",
+            "default": 0,
+            "min": 0,
+            "max": 15,
+            "visible_if": { "property": "overrideMaterial", "equals": 3 },
+            "tooltip": "Zero-based pass in the Material technique. Stop and play to apply."
+          },
+          {
             "name": "overrideColor",
+            "visible_if": { "property": "overrideMaterial", "equals": 1 },
             "display_name": "Solid Color",
             "kind": "color",
             "default": [

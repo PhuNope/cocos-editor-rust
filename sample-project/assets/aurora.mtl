@@ -1,0 +1,14 @@
+{
+  "__type__": "cc.Material",
+  "_name": "Aurora",
+  "_effectAsset": {
+    "__uuid__": "56d7fefb-52d9-468c-a98f-8b2408a81c41",
+    "__expectedType__": "cc.EffectAsset"
+  },
+  "_techIdx": 0,
+  "_defines": [{}, {}],
+  "_props": [
+    { "mainColor": { "__type__": "cc.Color", "r": 255, "g": 75, "b": 158, "a": 255 } },
+    { "mainColor": { "__type__": "cc.Color", "r": 45, "g": 234, "b": 255, "a": 255 } }
+  ]
+}
