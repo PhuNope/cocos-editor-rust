@@ -730,3 +730,7 @@ suite including real pointer movement, placement and prefab edit mode.
 - [x] RO2b paired runs passed Editor 50016701986 and Engine 50015919100.
 - [x] Edit existing Material colors, detail PNG and typed RO_ values per pass with guarded history.
 - [ ] Reflect additional Effect properties, bind multiple samplers and reuse compiled variants.
+
+### RO2c.1 headless Inspector regression test
+The egui test clears texture deltas after each frame because it has no renderer.
+This fixes the c850e1b Linux test panic before pass selection. Production rendering is unchanged.

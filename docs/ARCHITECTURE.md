@@ -571,3 +571,7 @@ one typed value. Inspector caches one document by URL and history version.
 EditorContext checks texture identity and EditMaterial compares the exact
 source before write, undo or redo. History retains failed commands on the
 original stack. The read and write are separate file operations.
+
+### RO2c.1 headless Inspector regression test
+The egui test clears texture deltas after each frame because it has no renderer.
+This fixes the c850e1b Linux test panic before pass selection. Production rendering is unchanged.

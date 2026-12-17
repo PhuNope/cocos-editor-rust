@@ -1083,3 +1083,7 @@ detailTexture and RO_ defines only. The source is cached until a history
 change, another material selection or Reload. An externally changed file
 blocks undo until the matching content is restored. Next extend Effect
 reflection and renderer bindings together. No tag or release.
+
+### RO2c.1 headless Inspector regression test
+The egui test clears texture deltas after each frame because it has no renderer.
+This fixes the c850e1b Linux test panic before pass selection. Production rendering is unchanged.

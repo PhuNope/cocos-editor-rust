@@ -885,3 +885,7 @@ values. Edit mainColor, detailTexture and RO_ boolean or signed int16
 defines. Test selection, field isolation, undo, redo and external conflicts.
 RO2c.2 still needs general Effect metadata reflection, more samplers
 and variant cache reuse. Engine 4a522d4 remains compatible.
+
+### RO2c.1 headless Inspector regression test
+The egui test clears texture deltas after each frame because it has no renderer.
+This fixes the c850e1b Linux test panic before pass selection. Production rendering is unchanged.

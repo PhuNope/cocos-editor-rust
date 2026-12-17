@@ -278,3 +278,7 @@ suite including real pointer movement, placement and prefab edit mode.
 Keep material edits in the typed domain projection and EditMaterial.
 Check material_inspector_switches_pass_and_edits_only_the_selected_variant
 on both platforms. Preserve unrelated metadata and history on conflicts.
+
+### RO2c.1 headless Inspector regression test
+The egui test clears texture deltas after each frame because it has no renderer.
+This fixes the c850e1b Linux test panic before pass selection. Production rendering is unchanged.

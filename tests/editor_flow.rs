@@ -645,10 +645,15 @@ fn material_inspector_switches_pass_and_edits_only_the_selected_variant() {
             _ => None,
         }
     }
-    let mut frame = |events| gui.run_ui(RawInput {
-        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 900.))),
-        focused: true, events, ..Default::default()
-    }, |ui| panel.ui(ui, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }));
+    let mut frame = |events| {
+        let mut output = gui.run_ui(RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 900.))),
+            focused: true, events, ..Default::default()
+        }, |ui| panel.ui(ui, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }));
+        // This headless test inspects shapes without a texture backend.
+        output.textures_delta.clear();
+        output
+    };
     frame(vec![]);
     for name in ["Pass 1", "RO_FLIP"] {
         let output = frame(vec![]);
