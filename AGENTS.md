@@ -246,3 +246,9 @@ with both Engine CI runners and check texture reuse plus alternating drag sample
 Keep the default and plain Camera profiles strict. Read the mirrored
 managed-game-camera-sprite-v1 contract. Use the paired actual_editor_camera_sprite
 test on both OSes. Preserve exact asset comparisons and worker-only disk access.
+
+## PH2e.4f.2 — Sprite layers (2026-12-17)
+Read managed-game-camera-sprites-v1 alongside the single-Sprite contract.
+Keep single-image admission strict. Check actual_editor_camera_sprite_layers
+in both Engine jobs, including the initial image and live captures. Never
+sort draws by texture alone or confuse camera mask bits with layer ranks.

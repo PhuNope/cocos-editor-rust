@@ -1,20 +1,50 @@
-//! One explicit full-image SpriteFrame dependency for a private game stage.
+//! Bounded full-image SpriteFrame dependencies for a private game stage.
 //! Resolve identity in memory. Only the worker opens and decodes project data.
-use std::{fs, io::Cursor, path::{Path, PathBuf}};
-use crate::domain::{Scene, Value, asset::{AssetInfo, EDITOR_ONLY_MARKER, is_editor_folder_name, uuid_for_url}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::Cursor, path::{Path, PathBuf}};
+use crate::application::build::BuildControl;
+use crate::domain::{Node, Scene, Value, asset::{AssetInfo, EDITOR_ONLY_MARKER, is_editor_folder_name, uuid_for_url}};
 use super::{scene_export::registry::{AssetMapping, ProjectRegistry}, web_compilation::read_plain};
 
 const MAX_PNG: u64 = 4 * 1024 * 1024;
 const MAX_SIDE: u32 = 1024;
 
-pub(super) fn validate(scene: &Scene) -> Result<&str, String> {
-    let mut sprites = scene.nodes().filter(|node| node.component("cc.Sprite").is_some());
-    let node = sprites.next().ok_or("Missing Sprite")?;
-    if sprites.next().is_some() || node.parent != Some(scene.root) || !node.active
-        || node.components.len() != 2 || node.components.iter().any(|c| !c.enabled)
-        || scene.nodes().any(|n| n.id != node.id && n.component("cc.UITransform").is_some()) {
-        return Err("Use one active root child with only UITransform and Sprite".into());
+const MAX_SPRITES: usize = 64;
+const MAX_TEXTURES: usize = 16;
+const MAX_PACKET: usize = 16 * 1024 * 1024;
+
+pub(crate) fn validate(scene: &Scene) -> Result<BTreeSet<String>, String> {
+    let camera = scene.nodes().find_map(|n| n.component("cc.Camera")).ok_or("Missing Camera")?;
+    let Some(Value::Int(mask)) = camera.get("visibility") else { return Err("Missing Camera visibility".into()); };
+    let mut uuids = BTreeSet::new();
+    let mut count = 0;
+    for node in scene.nodes() {
+        let sorting = node.component("cc.Sorting2D");
+        if node.component("cc.Sprite").is_none() {
+            if sorting.is_some() || node.component("cc.UITransform").is_some() {
+                return Err("UITransform and Sorting2D require a Sprite in Camera V2".into());
+            }
+            continue;
+        }
+        count += 1;
+        if count > MAX_SPRITES { return Err("Camera V2 supports up to 64 Sprites".into()); }
+        if node.parent != Some(scene.root) || !node.active || node.components.iter().any(|c| !c.enabled)
+            || node.components.len() != (if sorting.is_some() { 3 } else { 2 }) {
+            return Err("Each Sprite needs an active root child with UITransform and optional Sorting2D".into());
+        }
+        if let Some(sort) = sorting {
+            if !matches!(sort.get("sortingLayer"), Some(Value::Enum(0..=2)))
+                || !matches!(sort.get("sortingOrder"), Some(Value::Int(-32768..=32767))) {
+                return Err("Use Background, Default or Foreground and a signed 16-bit sorting order".into());
+            }
+        }
+        uuids.insert(texture_id(node, *mask)?.to_owned());
+        if uuids.len() > MAX_TEXTURES { return Err("Camera V2 supports up to 16 distinct PNGs".into()); }
     }
+    if count == 0 { return Err("Missing Sprite".into()); }
+    Ok(uuids)
+}
+
+fn texture_id(node: &Node, visibility: i64) -> Result<&str, String> {
     let ui = node.component("cc.UITransform").ok_or("Sprite needs UITransform")?;
     let sprite = node.component("cc.Sprite").unwrap();
     if !matches!(ui.get("contentSize"), Some(Value::Vec2(v))
@@ -29,8 +59,7 @@ pub(super) fn validate(scene: &Scene) -> Result<&str, String> {
         || !matches!(sprite.get("grayscale"), None | Some(Value::Bool(false))) {
         return Err("Sprite V2 requires SIMPLE, CUSTOM size, tint and no grayscale".into());
     }
-    let camera = scene.nodes().find_map(|n| n.component("cc.Camera")).ok_or("Missing Camera")?;
-    if !matches!(camera.get("visibility"), Some(Value::Int(mask)) if *mask & node.layer != 0) {
+    if visibility & node.layer == 0 {
         return Err("Camera visibility excludes the Sprite layer".into());
     }
     match sprite.get("spriteFrame") {
@@ -39,25 +68,35 @@ pub(super) fn validate(scene: &Scene) -> Result<&str, String> {
     }
 }
 
-pub(crate) fn registry(uuid: &str) -> ProjectRegistry {
+pub(crate) fn registry(uuids: BTreeSet<String>) -> ProjectRegistry {
     let mut assets = ProjectRegistry::default();
-    assets.assets.insert(uuid.to_owned(), AssetMapping {
-        runtime_uuid: uuid.to_owned(), asset_class: "cc.SpriteFrame".into(),
-    });
-    assets.restrict_assets([uuid.to_owned()].into_iter().collect());
+    for id in &uuids {
+        assets.assets.insert(id.clone(), AssetMapping {
+            runtime_uuid: id.clone(), asset_class: "cc.SpriteFrame".into(),
+        });
+    }
+    assets.restrict_assets(uuids);
     assets
 }
 
 #[derive(Clone)]
 pub(super) struct SpriteSource {
     root: PathBuf,
-    relative: String,
-    uuid: String,
+    // One indexed source per UUID in canonical packet order.
+    textures: BTreeMap<String, String>,
 }
 
 impl SpriteSource {
     pub(super) fn resolve(scene: &Scene, root: &Path, assets: &[AssetInfo]) -> Result<Self, String> {
-        let id = validate(scene)?;
+        let mut textures = BTreeMap::new();
+        for id in validate(scene)? {
+            let relative = Self::relative_path(&id, assets)?;
+            textures.insert(id, relative);
+        }
+        Ok(Self { root: root.join("assets"), textures })
+    }
+
+    fn relative_path(id: &str, assets: &[AssetInfo]) -> Result<String, String> {
         let mut matches = assets.iter().filter(|a| a.uuid == id);
         let info = matches.next().ok_or("Sprite Frame texture is missing from Assets")?;
         let relative = info.url.strip_prefix("db://assets/").ok_or("Invalid Sprite URL")?;
@@ -68,13 +107,29 @@ impl SpriteSource {
                 || is_editor_folder_name(s) || s.chars().any(char::is_control)) {
             return Err("Use one unambiguous project PNG up to 4 MiB outside editor folders".into());
         }
-        Ok(Self { root: root.join("assets"), relative: relative.into(), uuid: id.into() })
+        Ok(relative.into())
     }
 
-    pub(super) fn packet(&self, scene: &Scene) -> Result<Vec<u8>, String> {
-        if validate(scene)? != self.uuid { return Err("Sprite snapshot changed".into()); }
+    pub(super) fn packet(&self, scene: &Scene, control: &BuildControl) -> Result<Vec<u8>, String> {
+        if !validate(scene)?.iter().eq(self.textures.keys()) { return Err("Sprite snapshot changed".into()); }
+        let mut packet = Vec::new();
+        for (uuid, relative) in &self.textures {
+            control.checkpoint()?;
+            let image = self.decode(relative)?;
+            if packet.len() + 44 + image.as_raw().len() > MAX_PACKET {
+                return Err("Decoded Sprite packet exceeds 16 MiB".into());
+            }
+            packet.extend_from_slice(uuid.as_bytes());
+            packet.extend(image.width().to_be_bytes());
+            packet.extend(image.height().to_be_bytes());
+            packet.extend_from_slice(image.as_raw());
+        }
+        Ok(packet)
+    }
+
+    fn decode(&self, relative: &str) -> Result<image::RgbaImage, String> {
         let mut path = self.root.clone();
-        for name in self.relative.split('/') {
+        for name in relative.split('/') {
             if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir())
                 || path.join(EDITOR_ONLY_MARKER).try_exists().map_err(|e| e.to_string())? {
                 return Err("Sprite must stay inside plain runtime asset directories".into());
@@ -89,11 +144,7 @@ impl SpriteSource {
         limits.max_alloc = Some(32 * 1024 * 1024);
         reader.limits(limits);
         let image = reader.decode().map_err(|_| "Invalid Sprite PNG or dimensions over 1024")?.into_rgba8();
-        let mut packet = self.uuid.as_bytes().to_vec();
-        packet.extend(image.width().to_be_bytes());
-        packet.extend(image.height().to_be_bytes());
-        packet.extend_from_slice(image.as_raw());
-        Ok(packet)
+        Ok(image)
     }
 }
 
@@ -120,18 +171,18 @@ mod tests {
         fs::create_dir(&assets).unwrap();
         let path = assets.join("signal.png");
         let source = SpriteSource::resolve(&scene, &root.0, &[info.clone()]).unwrap();
-        assert!(source.packet(&scene).is_err());
+        assert!(source.packet(&scene, &BuildControl::default()).is_err());
         fs::write(&path, b"invalid").unwrap();
-        assert!(source.packet(&scene).is_err());
+        assert!(source.packet(&scene, &BuildControl::default()).is_err());
         image::RgbaImage::new(1025, 1).save(&path).unwrap();
-        assert!(source.packet(&scene).is_err());
+        assert!(source.packet(&scene, &BuildControl::default()).is_err());
         fs::write(&path, include_bytes!("../../sample-project/assets/signal.png")).unwrap();
-        let packet = source.packet(&scene).unwrap();
+        let packet = source.packet(&scene, &BuildControl::default()).unwrap();
         assert_eq!(&packet[..36], info.uuid.as_bytes());
         assert_eq!(&packet[36..44], &[0, 0, 0, 32, 0, 0, 0, 32]);
         assert_eq!(packet.len(), 44 + 32 * 32 * 4);
         fs::write(assets.join(EDITOR_ONLY_MARKER), "").unwrap();
-        assert!(source.packet(&scene).is_err());
+        assert!(source.packet(&scene, &BuildControl::default()).is_err());
     }
 
     #[test]
@@ -145,6 +196,33 @@ mod tests {
         let id = scene.nodes().find(|n| n.component("cc.Sprite").is_some()).unwrap().id;
         let sprite = scene.node_mut(id).unwrap().components.iter_mut().find(|c| c.type_id == "cc.Sprite").unwrap();
         sprite.props.insert("type".into(), Value::Enum(1));
+        assert!(validate(&scene).is_err());
+    }
+
+    #[test]
+    fn four_sprites_pack_two_sorted_textures_and_reject_a_changed_dependency() {
+        let mut scene: Scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-sprite-layers.scene")).unwrap();
+        let (_, signal) = sample();
+        let mut panel = signal.clone();
+        panel.url = "db://assets/panel.png".into();
+        panel.uuid = uuid_for_url(&panel.url);
+        let root = RunDirectory::create().unwrap();
+        let assets = root.0.join("assets");
+        fs::create_dir(&assets).unwrap();
+        fs::write(assets.join("signal.png"), include_bytes!("../../sample-project/assets/signal.png")).unwrap();
+        fs::write(assets.join("panel.png"), include_bytes!("../../sample-project/assets/panel.png")).unwrap();
+        let source = SpriteSource::resolve(&scene, &root.0, &[signal.clone(), panel.clone()]).unwrap();
+        let control = BuildControl::default();
+        let packet = source.packet(&scene, &control).unwrap();
+        let second = 44 + 16 * 16 * 4;
+        assert_eq!(packet.len(), second + 44 + 32 * 32 * 4);
+        assert_eq!(&packet[..36], panel.uuid.as_bytes());
+        assert_eq!(&packet[second..second+36], signal.uuid.as_bytes());
+        let id = scene.nodes().find(|n| n.name == "Signal").unwrap().id;
+        let owner = scene.node_mut(id).unwrap();
+        owner.components[1].props.insert("spriteFrame".into(), Value::Asset(Some(panel.uuid)));
+        assert!(source.packet(&scene, &control).is_err());
+        scene.node_mut(id).unwrap().components[2].props.insert("sortingOrder".into(), Value::Int(32768));
         assert!(validate(&scene).is_err());
     }
 }

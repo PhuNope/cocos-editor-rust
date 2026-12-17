@@ -1092,6 +1092,34 @@
         ]
       },
       {
+        "id": "cc.Sorting2D",
+        "category": "2D",
+        "disallow_multiple": true,
+        "requires": ["cc.Sprite"],
+        "properties": [
+          {
+            "name": "sortingLayer",
+            "display_name": "Sorting Layer",
+            "kind": "enum",
+            "default": 0,
+            "enum_list": [
+              { "name": "Background", "value": 1 },
+              { "name": "Default", "value": 0 },
+              { "name": "Foreground", "value": 2 }
+            ]
+          },
+          {
+            "name": "sortingOrder",
+            "display_name": "Order in Layer",
+            "kind": "int",
+            "default": 0,
+            "min": -32768,
+            "max": 32767,
+            "tooltip": "Lower orders draw first. Equal orders follow sibling order."
+          }
+        ]
+      },
+      {
         "id": "cc.Sprite",
         "category": "2D",
         "disallow_multiple": true,

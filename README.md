@@ -109,8 +109,20 @@ authored image on WebGL2, open **scenes/runtime-sprite.scene** and press
 **Play Camera V2**. Game should show a multicolor diamond on blue. Stop,
 move Signal or change its tint, then play again. To use another image,
 assign a project PNG to Signal → Sprite Frame. Keep SIMPLE, CUSTOM size,
-one active direct child with UITransform and Sprite, and a layer included
-by the Camera. Use a single PNG up to 4 MiB and 1024 pixels per side.
+one active direct child per Sprite with UITransform, and a layer included
+by the Camera. Use PNGs up to 4 MiB and 1024 pixels per side.
+
+Open **scenes/runtime-sprite-layers.scene** and press **Play Camera V2**.
+The Signal diamond appears above three panels sharing panel.png. Stop,
+select Violet, set **Sorting2D → Order in Layer** to 20 and play again.
+Violet now covers Blue while Signal remains in front. Add Sorting2D to
+a Sprite for Background, Default or Foreground. A higher order wins
+within a layer. For ties the later sibling wins. Without Sorting2D a
+Sprite uses Default and zero. This preview allows 64 Sprites, 16 distinct
+PNGs and 16 MiB of decoded data including headers.
+
+![Sprite layers example](docs/diagrams/camera-v2-sprite-layers.svg)
+
 Canvas, custom materials, grayscale and atlases are unsupported.
 Check Console for errors. Game attempts up to 30 captures
 per second while interacting and up to 10 at rest. Actual rates depend on

@@ -526,3 +526,11 @@ the worker and creates a one-entry export registry. The private producer
 receives a fixed UUID/size/RGBA packet, never the project path. Verify the
 sealed packet against the original. The Engine owns projection, WebGL2
 drawing and the SpriteFrame. Game paints the regular Camera stream.
+
+## PH2e.4f.2 — Sprite layers (2026-12-17)
+The built-in Sorting2D schema exports native sortingLayer and sortingOrder
+fields. SpriteStack uses the same private stage with a separate profile and
+contract. The asset registry includes only referenced texture UUIDs. An
+ordered map gives the worker one decode per texture and a stable byte order.
+The Engine sorts the draws by layer rank, signed order and actual sibling
+index. Texture order in the packet is independent of draw order.

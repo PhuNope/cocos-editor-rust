@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="326" viewBox="0 0 920 326" role="img" aria-labelledby="t">
+<title id="t">Camera V2 — Thứ tự vẽ bốn Sprite từ hai texture</title>
+<rect width="920" height="326" rx="20" fill="#111c30"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#ebf3ff">
+<text x="30" y="42" font-size="22" font-weight="bold">Camera V2</text><text x="193" y="41" font-size="18" fill="#aec7eb">4 Sprite · 2 texture · 2 lượt vẽ</text>
+<rect x="30" y="66" width="396" height="226" rx="13" fill="#256aa6"/>
+<g transform="translate(228 179) scale(.83)">
+<rect x="-160" y="-110" width="320" height="220" rx="39" fill="#17c5b8"/>
+<rect x="-141" y="-85" width="210" height="170" rx="32" fill="#7748d2"/>
+<rect x="-69" y="-85" width="210" height="170" rx="32" fill="#244295"/>
+<path d="M0-68L68 0 0 68-68 0Z" fill="#eff4fe"/>
+<path d="M0-59V0H-59Z" fill="#dc37eb"/><path d="M0-59V0H59Z" fill="#9946fa"/>
+<path d="M0 59V0H-59Z" fill="#16f5c1"/><path d="M0 59V0H59Z" fill="#37b8ff"/>
+<path d="M0-17L17 0 0 17-17 0Z" fill="#1b1d44"/>
+</g>
+<g font-size="15" fill="#adc4df"><text x="464" y="88">Thứ tự vẽ</text><text x="631" y="88">Sorting Layer</text><text x="877" y="88" text-anchor="end">Order</text></g>
+<path d="M464 101H879M464 256H879" stroke="#3a506c"/>
+<g font-size="17">
+<circle cx="473" cy="124" r="7" fill="#17c5b8"/><text x="493" y="130">Mint</text><text x="631" y="130">Background</text>
+<circle cx="473" cy="160" r="7" fill="#9462ff"/><text x="493" y="166">Violet</text><text x="631" y="166">Default</text>
+<circle cx="473" cy="196" r="7" fill="#244295" stroke="#7e99ee"/><text x="493" y="202">Blue</text><text x="631" y="202">Default</text>
+<path d="M473 223L482 232 473 241 464 232Z" fill="#dc37eb"/><text x="493" y="238">Signal</text><text x="631" y="238">Foreground</text>
+<g text-anchor="end"><text x="877" y="130">100</text><text x="877" y="166">−10</text><text x="877" y="202">10</text><text x="877" y="238">−10</text></g>
+</g>
+<text x="464" y="288" fill="#75e4cc" font-size="15">Ba tấm nền dùng chung panel.png</text>
+</g></svg>

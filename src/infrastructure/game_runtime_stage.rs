@@ -21,6 +21,7 @@ pub enum ManagedGameProfile {
     ComponentFree,
     SingleCamera,
     SingleSprite,
+    SpriteStack,
 }
 
 impl ManagedGameProfile {
@@ -29,18 +30,34 @@ impl ManagedGameProfile {
             Self::ComponentFree => "managed-game-webgl-scene-v1",
             Self::SingleCamera => "managed-game-webgl-camera-v1",
             Self::SingleSprite => "managed-game-webgl-camera-sprite-v1",
+            Self::SpriteStack => "managed-game-webgl-camera-sprites-v1",
         }
     }
 
+    fn uses_sprites(self) -> bool { matches!(self, Self::SingleSprite | Self::SpriteStack) }
+
+    fn camera_profile(scene: &crate::domain::Scene) -> Self {
+        let mut sprites = scene.nodes().filter(|n| n.component("cc.Sprite").is_some());
+        let Some(first) = sprites.next() else { return Self::SingleCamera; };
+        if first.component("cc.Sorting2D").is_some() || sprites.next().is_some() {
+            Self::SpriteStack
+        } else { Self::SingleSprite }
+    }
+
     pub(crate) fn validate_scene(self, snapshot: &BuildSnapshot) -> Result<(), String> {
-        if self == Self::SingleSprite { super::game_sprite::validate(&snapshot.scene)?; }
+        if self.uses_sprites() {
+            super::game_sprite::validate(&snapshot.scene)?;
+            if self != Self::camera_profile(&snapshot.scene) {
+                return Err("Sprite count or sorting does not match the selected profile".into());
+            }
+        }
         let mut cameras = 0;
         for node in snapshot.scene.nodes() {
             if node.prefab.is_some() {
                 return Err("Managed game profiles do not support prefab links".into());
             }
             for component in &node.components {
-                if self == Self::SingleSprite && matches!(component.type_id.as_str(), "cc.UITransform" | "cc.Sprite") {
+                if self.uses_sprites() && matches!(component.type_id.as_str(), "cc.UITransform" | "cc.Sprite" | "cc.Sorting2D") {
                     continue;
                 }
                 if self == Self::ComponentFree || component.type_id != "cc.Camera"
@@ -107,7 +124,7 @@ impl GameSceneBinding {
         let design = Design { width: dimension(snapshot.design.0)?, height: dimension(snapshot.design.1)? };
         profile.validate_scene(snapshot)?;
         let namespace = snapshot.scene_url.clone().unwrap_or_else(|| format!("unsaved:{}", snapshot.scene.name));
-        let registry = if profile == ManagedGameProfile::SingleSprite {
+        let registry = if profile.uses_sprites() {
             super::game_sprite::registry(super::game_sprite::validate(&snapshot.scene)?)
         } else { ProjectRegistry::default() };
         let exported = export_scene(&snapshot.scene, &namespace, &registry)
@@ -178,7 +195,11 @@ impl TrustedGameStage {
             return Err("Missing trusted managed game Node, Engine or stage script".into());
         }
         self.check_contract("managed-game-stage-v1.md", CONTRACT)?;
-        if profile == ManagedGameProfile::SingleSprite {
+        if profile == ManagedGameProfile::SpriteStack {
+            self.check_contract("managed-game-camera-sprites-v1.md",
+                include_str!("../../docs/contracts/managed-game-camera-sprites-v1.md"))?;
+        }
+        if profile.uses_sprites() {
             self.check_contract("managed-game-camera-sprite-v1.md",
                 include_str!("../../docs/contracts/managed-game-camera-sprite-v1.md"))?;
         }
@@ -215,8 +236,8 @@ impl TrustedGameStage {
         let scene_path = root.join("native-scene.json");
         fs::write(&scene_path, &binding.bytes).map_err(|e| e.to_string())?;
         let sprite_path = root.join("sprite.rgba");
-        let sprite = if profile == ManagedGameProfile::SingleSprite {
-            let packet = self.sprite.as_ref().ok_or("Missing Sprite asset binding")?.packet(&snapshot.scene)?;
+        let sprite = if profile.uses_sprites() {
+            let packet = self.sprite.as_ref().ok_or("Missing Sprite asset binding")?.packet(&snapshot.scene, control)?;
             fs::write(&sprite_path, &packet).map_err(|e| e.to_string())?;
             Some(packet)
         } else { None };
@@ -230,7 +251,8 @@ impl TrustedGameStage {
             command.arg(&script).arg(&scene_path).arg(&assets)
                 .arg(binding.design.width.to_string()).arg(binding.design.height.to_string());
             if sprite.is_some() {
-                command.arg("--camera-sprite").arg(&sprite_path);
+                let option = if profile == ManagedGameProfile::SpriteStack { "--camera-sprites" } else { "--camera-sprite" };
+                command.arg(option).arg(&sprite_path);
             } else if profile == ManagedGameProfile::SingleCamera {
                 command.arg("--camera");
             }
@@ -268,11 +290,10 @@ impl TrustedGameStage {
     /// contract reads stay on the worker, never on the egui thread.
     pub(crate) fn editor_tools(snapshot: &BuildSnapshot, root: &Path,
         assets: &[crate::domain::asset::AssetInfo]) -> Result<Self, String> {
-        let sprite = snapshot.scene.nodes().any(|n| n.component("cc.Sprite").is_some());
-        let profile = if sprite { ManagedGameProfile::SingleSprite } else { ManagedGameProfile::SingleCamera };
+        let profile = ManagedGameProfile::camera_profile(&snapshot.scene);
         profile.validate_scene(snapshot)?;
         let mut stage = Self::from_host_environment()?;
-        if sprite {
+        if profile.uses_sprites() {
             stage.sprite = Some(super::game_sprite::SpriteSource::resolve(&snapshot.scene, root, assets)?);
         }
         let chrome = std::env::var_os("COCOS_MANAGED_GAME_CHROME").map(PathBuf::from)
@@ -323,7 +344,7 @@ impl TrustedGameStage {
     {
         use crate::application::managed_game_lifecycle::{GameFailure, GameShutdownOutcome};
         if context.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
-        let profile = if self.sprite.is_some() { ManagedGameProfile::SingleSprite } else { ManagedGameProfile::SingleCamera };
+        let profile = if self.sprite.is_some() { ManagedGameProfile::camera_profile(&snapshot.scene) } else { ManagedGameProfile::SingleCamera };
         let artifacts = self.prepare_with_profile(&snapshot, context.build_control(), profile)
             .map_err(|_| GameFailure::Build)?;
         if !context.stage_verified(&artifacts)? { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
@@ -556,6 +577,21 @@ mod tests {
         owner.position = Vec3::new(-12.5, 6.25, 80.);
         owner.components[0].props.insert("clearColor".into(), Value::Color(Color::rgba(83, 101, 149, 255)));
         snapshot
+    }
+
+    #[test]
+    fn layer_sample_keeps_authored_sorting_and_cannot_enter_single_sprite_profile() {
+        let mut sample = generic_camera_snapshot();
+        sample.scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-sprite-layers.scene")).unwrap();
+        let profile = ManagedGameProfile::camera_profile(&sample.scene);
+        assert_eq!(profile, ManagedGameProfile::SpriteStack);
+        assert!(ManagedGameProfile::SingleSprite.validate_scene(&sample).is_err());
+        let binding = GameSceneBinding::capture(&sample, profile).unwrap();
+        let table: Vec<serde_json::Value> = serde_json::from_slice(&binding.bytes).unwrap();
+        let sort: Vec<_> = table.iter().filter(|c| c["__type__"] == "cc.Sorting2D").collect();
+        assert_eq!(sort.len(), 4);
+        assert!(sort.iter().any(|c| c["_sortingLayer"] == 2 && c["_sortingOrder"] == -10));
+        assert!(sort.iter().any(|c| c["_sortingLayer"] == 1 && c["_sortingOrder"] == 100));
     }
 
     #[test]

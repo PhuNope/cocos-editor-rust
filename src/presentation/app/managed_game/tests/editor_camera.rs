@@ -14,22 +14,29 @@ enum Shutdown { Stop, CloseWindow }
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_stop() {
-    verify(Shutdown::Stop, false);
+    verify(Shutdown::Stop, ManagedGameProfile::SingleCamera);
 }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_window_close() {
-    verify(Shutdown::CloseWindow, false);
+    verify(Shutdown::CloseWindow, ManagedGameProfile::SingleCamera);
 }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_sprite() {
-    verify(Shutdown::Stop, true);
+    verify(Shutdown::Stop, ManagedGameProfile::SingleSprite);
 }
 
-fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame) {
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_sprite_layers() {
+    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack);
+}
+
+fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame, profile: ManagedGameProfile) {
+    if profile == ManagedGameProfile::SingleCamera { return; }
     // Locate both asymmetric halves, without reading a runtime position or assuming
     // a fixed viewport. The clear color and the Pilot contain neither reference color.
     let [width, height] = frame.size;
@@ -43,18 +50,30 @@ fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame
             }
         }
         assert!(sum.2 > 20, "Sprite reference color {target:?} missing, found {} pixels", sum.2);
-        (sum.0 / sum.2, sum.1 / sum.2)
+        (sum.0 / sum.2, sum.1 / sum.2, sum.2)
     };
     let top = locate([220, 55, 235]);
     let bottom = locate([22, 245, 193]);
     let right = locate([153, 70, 250]);
     assert!(top.1 < bottom.1 && top.0 < right.0 && bottom.1 < height);
+    if profile == ManagedGameProfile::SpriteStack {
+        let mint = locate([23, 197, 184]);
+        let violet = locate([119, 72, 210]);
+        let blue = locate([36, 66, 149]);
+        // The blue panel wins the overlap even though Violet comes later
+        // in the scene. Mint has the highest numeric order but is behind both.
+        assert!(violet.0 < top.0 && top.0 < blue.0 && blue.2 > violet.2,
+            "Wrong Sprite overlap: violet={violet:?} blue={blue:?}");
+        assert!(mint.0 > violet.0 && mint.0 < blue.0);
+        println!("Camera layer pixels mint={mint:?} violet={violet:?} blue={blue:?}");
+    }
     println!("Camera Sprite pixels {top:?} {bottom:?} {right:?}, Director {}", frame.director_frame);
 }
 
 fn scene_digest(app: &EditorApp) -> String {
+    let ids = app.ctx.assets.iter().filter(|a| a.asset_type == "texture").map(|a| a.uuid.clone()).collect();
     let scene = export_scene(&app.ctx.scene, app.ctx.scene_url.as_deref().unwrap(),
-        &crate::infrastructure::game_sprite::registry(&crate::domain::asset::uuid_for_url("db://assets/signal.png"))).unwrap();
+        &crate::infrastructure::game_sprite::registry(ids)).unwrap();
     assert!(scene.warnings.is_empty());
     format!("{:x}", Sha256::digest(serde_json::to_vec_pretty(&scene.table).unwrap()))
 }
@@ -281,17 +300,25 @@ fn exercise_live_input(gui: &egui::Context, app: &mut EditorApp) {
     }
 }
 
-fn verify(shutdown: Shutdown, sprite: bool) {
+fn verify(shutdown: Shutdown, profile: ManagedGameProfile) {
     let (root, gui, mut app) = editor();
     let mut authored = generic_camera_snapshot();
-    if sprite {
+    if profile != ManagedGameProfile::SingleCamera {
         fs::write(root.0.join("assets/signal.png"), include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
             "/sample-project/assets/signal.png"))).unwrap();
+        let (name, data) = if profile == ManagedGameProfile::SpriteStack {
+            fs::write(root.0.join("assets/panel.png"), include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
+                "/sample-project/assets/panel.png"))).unwrap();
+            ("runtime-sprite-layers.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+                "/sample-project/assets/scenes/runtime-sprite-layers.scene")))
+        } else {
+            ("runtime-sprite.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+                "/sample-project/assets/scenes/runtime-sprite.scene")))
+        };
         app.ctx.refresh_assets();
-        authored.scene = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
-            "/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
-        authored.scene_url = Some("db://assets/scenes/runtime-sprite.scene".into());
-        ManagedGameProfile::SingleSprite.validate_scene(&authored).unwrap();
+        authored.scene = serde_json::from_str(data).unwrap();
+        authored.scene_url = Some(format!("db://assets/scenes/{name}"));
+        profile.validate_scene(&authored).unwrap();
         assert!(ManagedGameProfile::SingleCamera.validate_scene(&authored).is_err());
     }
     app.screenshot = None;
@@ -328,7 +355,7 @@ fn verify(shutdown: Shutdown, sprite: bool) {
     let size = frame.size;
     assert_eq!(frame.rgba.len(), size[0] * size[1] * 4);
     let pixel = ((size[1] / 2) * size[0] + size[0] / 2) * 4;
-    if sprite { assert_signal(frame); }
+    assert_signal(frame, profile);
     let center = &frame.rgba[pixel..pixel+4];
     assert!(center[2] > center[1] && center[1] > center[0] && center[3] == 255,
         "Expected the authored blue Camera clear, got {center:?}");
@@ -356,7 +383,7 @@ fn verify(shutdown: Shutdown, sprite: bool) {
                 assert_eq!(number, live.director_frame);
                 assert_eq!(live.session, id);
                 assert!(live.rgba[pixel+2] > live.rgba[pixel+1] && live.rgba[pixel+1] > live.rgba[pixel]);
-                if sprite { assert_signal(live); }
+                assert_signal(live, profile);
                 let same = previous_pixels.as_ref().is_some_and(|old| Pixels::ptr_eq(old, &live.rgba));
                 let uploaded = out.textures_delta.set.iter().any(|(key, _)| *key == handle);
                 assert_eq!(uploaded, !same);

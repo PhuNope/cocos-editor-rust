@@ -690,5 +690,12 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 
 - [x] Bind one indexed PNG to one typed native SpriteFrame and stage immutable RGBA.
 - [x] Add runtime-sprite.scene and a paired EditorApp pixel test.
-- [ ] Verify WebGL2 rendering, orientation, Pilot input and shutdown on both systems.
-- [ ] Next cover multi-Sprite ordering, material dependencies and Canvas separately.
+- [x] Verify WebGL2 rendering, orientation, Pilot input and shutdown on both systems (49963725157).
+- [x] Multi-Sprite ordering moved to PH2e.4f.2.
+
+## PH2e.4f.2 — Sprite layers (2026-12-17)
+
+- [x] Add Sorting2D authoring, deterministic UUID packing and a four-Sprite scene.
+- [x] Verify overlap from captured colors in an additional paired EditorApp test.
+- [ ] Check the paired Windows and Linux logs with the new Engine pin.
+- [ ] Next qualify effect/material dependencies and Canvas separately.

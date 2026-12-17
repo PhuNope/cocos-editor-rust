@@ -105,6 +105,10 @@
         "bit": 32
       }
     },
+    "cc.Sorting2D": {
+      "sortingLayer": { "target": "_sortingLayer", "kind": "enum" },
+      "sortingOrder": { "target": "_sortingOrder", "kind": "int" }
+    },
     "cc.Sprite": {
       "spriteFrame": {
         "target": "_spriteFrame",

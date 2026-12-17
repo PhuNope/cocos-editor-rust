@@ -55,6 +55,8 @@ function checkContract(map,manifest,fixtures){
 }
 const mapping=read('data/export/cocos38-mapping.json');
 const fixtures=Object.fromEntries(["scene-2d.scene","Sprite.prefab","Label.prefab","Button.prefab","Layout.prefab"].map(name=>[name,read('tests/fixtures/cocos38/'+name)]));
+// Source-audited Sorting2D extension, kept separate from upstream fixture files.
+fixtures['sorting.prefab'] = read('tests/fixtures/managed-game/sorting.prefab');
 console.log(JSON.stringify(checkContract(mapping,read('data/builtin/package.json'),fixtures),null,2));
 
 // Source-audited custom Engine physics contract, separate from original Cocos fixtures.

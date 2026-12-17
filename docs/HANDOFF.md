@@ -1032,3 +1032,14 @@ at bootstrap and live, stable texture reuse, focus-loss releases, Stop and
 an unchanged authoring history. Run the old Camera-only tests too.
 Local scene-format and signing checks passed. Rust and actual WebGL2
 checks run in CI. No Canvas, general materials, Dashboard, tag or release.
+
+## PH2e.4f.2 — Sprite layers (2026-12-17)
+Prior Verify 49960994784 and Engine 49963725157 passed. Pair the new
+Editor with the matching Engine --camera-sprites profile. Compare both
+Sprite contracts. See game_sprite.rs, game_runtime_stage.rs and the new
+runtime-sprite-layers.scene. Its hierarchy deliberately opposes painter
+order. The new paired test requires visible mint and violet, more blue
+than violet and an oriented diamond above both. The earlier Camera and
+one-Sprite gates remain required. The local fixture and signing tests pass.
+Use CI for actual Rust and WebGL2. Next address material closure. No
+Dashboard, release or tag.

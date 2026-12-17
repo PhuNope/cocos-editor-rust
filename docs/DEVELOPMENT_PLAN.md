@@ -846,3 +846,10 @@ median/p95 in ms for 24 targets per platform was 171/486 on Windows,
 87.5/128 on Linux. W had a 1637 ms outlier on Windows. This gate adds
 one direct Sprite with custom size and a full PNG. Require real pixels
 before extending to multiple draws, general materials or Canvas.
+
+## PH2e.4f.2 — Sprite layers (2026-12-17)
+Editor f476a95 and Engine c2158f1 passed Camera-only and Sprite gates.
+Expand direct children to 64 Sprites with three fixed sorting layers.
+Bind at most 16 unique textures within a 16 MiB packet. Qualify the order
+of overlapping tinted Sprites with a separate real pixel test. Keep custom
+materials, named project layer tables, nesting and Canvas for later gates.
