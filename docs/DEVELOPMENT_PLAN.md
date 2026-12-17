@@ -839,3 +839,10 @@ read at the render boundary and skip duplicate decodes and texture updates.
 Use alternating targets across Stop and CloseWindow runs to measure response
 without imposing a machine-dependent time threshold. The next functional
 gate is an authored Sprite with real asset references and material closure.
+
+## PH2e.4f.1 — Single Sprite (2026-12-17)
+Editor 884c1c4 and Engine ca703f2 passed both Camera exits. Latest drag
+median/p95 in ms for 24 targets per platform was 171/486 on Windows,
+87.5/128 on Linux. W had a 1637 ms outlier on Windows. This gate adds
+one direct Sprite with custom size and a full PNG. Require real pixels
+before extending to multiple draws, general materials or Canvas.

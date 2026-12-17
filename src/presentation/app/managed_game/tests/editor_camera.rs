@@ -14,18 +14,47 @@ enum Shutdown { Stop, CloseWindow }
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_stop() {
-    verify(Shutdown::Stop);
+    verify(Shutdown::Stop, false);
 }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_window_close() {
-    verify(Shutdown::CloseWindow);
+    verify(Shutdown::CloseWindow, false);
+}
+
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_sprite() {
+    verify(Shutdown::Stop, true);
+}
+
+fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame) {
+    // Locate both asymmetric halves, without reading a runtime position or assuming
+    // a fixed viewport. The clear color and the Pilot contain neither reference color.
+    let [width, height] = frame.size;
+    let locate = |target: [u8; 3]| {
+        let mut sum = (0usize, 0usize, 0usize);
+        for (index, pixel) in frame.rgba.chunks_exact(4).enumerate() {
+            if target.iter().zip(pixel).all(|(a, b)| a.abs_diff(*b) <= 5) {
+                sum.0 += index % width;
+                sum.1 += index / width;
+                sum.2 += 1;
+            }
+        }
+        assert!(sum.2 > 20, "Sprite reference color {target:?} missing, found {} pixels", sum.2);
+        (sum.0 / sum.2, sum.1 / sum.2)
+    };
+    let top = locate([220, 55, 235]);
+    let bottom = locate([22, 245, 193]);
+    let right = locate([153, 70, 250]);
+    assert!(top.1 < bottom.1 && top.0 < right.0 && bottom.1 < height);
+    println!("Camera Sprite pixels {top:?} {bottom:?} {right:?}, Director {}", frame.director_frame);
 }
 
 fn scene_digest(app: &EditorApp) -> String {
     let scene = export_scene(&app.ctx.scene, app.ctx.scene_url.as_deref().unwrap(),
-        &ProjectRegistry::default()).unwrap();
+        &crate::infrastructure::game_sprite::registry(&crate::domain::asset::uuid_for_url("db://assets/signal.png"))).unwrap();
     assert!(scene.warnings.is_empty());
     format!("{:x}", Sha256::digest(serde_json::to_vec_pretty(&scene.table).unwrap()))
 }
@@ -252,9 +281,19 @@ fn exercise_live_input(gui: &egui::Context, app: &mut EditorApp) {
     }
 }
 
-fn verify(shutdown: Shutdown) {
-    let (_root, gui, mut app) = editor();
-    let authored = generic_camera_snapshot();
+fn verify(shutdown: Shutdown, sprite: bool) {
+    let (root, gui, mut app) = editor();
+    let mut authored = generic_camera_snapshot();
+    if sprite {
+        fs::write(root.0.join("assets/signal.png"), include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
+            "/sample-project/assets/signal.png"))).unwrap();
+        app.ctx.refresh_assets();
+        authored.scene = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+            "/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
+        authored.scene_url = Some("db://assets/scenes/runtime-sprite.scene".into());
+        ManagedGameProfile::SingleSprite.validate_scene(&authored).unwrap();
+        assert!(ManagedGameProfile::SingleCamera.validate_scene(&authored).is_err());
+    }
     app.screenshot = None;
     app.ctx.scene = authored.scene;
     app.ctx.scene_url = authored.scene_url;
@@ -289,6 +328,7 @@ fn verify(shutdown: Shutdown) {
     let size = frame.size;
     assert_eq!(frame.rgba.len(), size[0] * size[1] * 4);
     let pixel = ((size[1] / 2) * size[0] + size[0] / 2) * 4;
+    if sprite { assert_signal(frame); }
     let center = &frame.rgba[pixel..pixel+4];
     assert!(center[2] > center[1] && center[1] > center[0] && center[3] == 255,
         "Expected the authored blue Camera clear, got {center:?}");
@@ -316,6 +356,7 @@ fn verify(shutdown: Shutdown) {
                 assert_eq!(number, live.director_frame);
                 assert_eq!(live.session, id);
                 assert!(live.rgba[pixel+2] > live.rgba[pixel+1] && live.rgba[pixel+1] > live.rgba[pixel]);
+                if sprite { assert_signal(live); }
                 let same = previous_pixels.as_ref().is_some_and(|old| Pixels::ptr_eq(old, &live.rgba));
                 let uploaded = out.textures_delta.set.iter().any(|(key, _)| *key == handle);
                 assert_eq!(uploaded, !same);

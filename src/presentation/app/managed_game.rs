@@ -59,11 +59,10 @@ impl EditorApp {
 
     #[cfg(any(windows, target_os = "linux"))]
     fn play_camera(&mut self, gui: egui::Context) -> Result<(), String> {
-        use crate::infrastructure::game_runtime_stage::{ManagedGameProfile, TrustedGameStage};
+        use crate::infrastructure::game_runtime_stage::TrustedGameStage;
         let snapshot = self.ctx.capture_build_snapshot();
-        ManagedGameProfile::SingleCamera.validate_scene(&snapshot)
-            .map_err(|why| format!("{why}. Try assets/scenes/runtime-camera.scene in the sample project"))?;
-        let stage = TrustedGameStage::editor_tools()?;
+        let stage = TrustedGameStage::editor_tools(&snapshot, &self.project_root, &self.ctx.assets)
+            .map_err(|why| format!("{why}. Try runtime-camera.scene or runtime-sprite.scene in the sample project"))?;
         self.start_with_snapshot(snapshot, move |snapshot, mut worker| {
             worker.on_frame(move || gui.request_repaint());
             stage.run_editor_camera(snapshot, worker)

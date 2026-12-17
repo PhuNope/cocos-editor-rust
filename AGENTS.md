@@ -241,3 +241,8 @@ the temporary pilot as general cc.Sprite or project script support.
 Keep the stream contract identical across repos. Preserve the one-packet limit,
 per-session PNG validation and independent bootstrap. Pair the Editor commit
 with both Engine CI runners and check texture reuse plus alternating drag samples.
+
+## PH2e.4f.1 — Single Sprite (2026-12-17)
+Keep the default and plain Camera profiles strict. Read the mirrored
+managed-game-camera-sprite-v1 contract. Use the paired actual_editor_camera_sprite
+test on both OSes. Preserve exact asset comparisons and worker-only disk access.

@@ -518,3 +518,11 @@ reuse its decoded Arc. The Game panel keeps a Weak identity for the uploaded
 pixels. New Director counts remain observable even on a static image. The
 worker requests an egui repaint after releasing the slot lock. Lifecycle
 polling stays available during startup, shutdown or missing notifications.
+
+## PH2e.4f.1 — Single Sprite (2026-12-17)
+The Camera action explicitly requests the Sprite stage for a Sprite snapshot.
+game_sprite resolves the single texture from AssetInfo, limits decoding on
+the worker and creates a one-entry export registry. The private producer
+receives a fixed UUID/size/RGBA packet, never the project path. Verify the
+sealed packet against the original. The Engine owns projection, WebGL2
+drawing and the SpriteFrame. Game paints the regular Camera stream.

@@ -14,12 +14,13 @@ use super::{
 const CONTRACT: &str = include_str!("../../docs/contracts/managed-game-stage-v1.md");
 const CAMERA_CONTRACT: &str = include_str!("../../docs/contracts/managed-game-camera-profile-v1.md");
 
-/// Explicit staging capabilities. Never infer a broader profile from scene data.
+/// Explicit staging capabilities. Plain Camera and component-free stages never widen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ManagedGameProfile {
     #[default]
     ComponentFree,
     SingleCamera,
+    SingleSprite,
 }
 
 impl ManagedGameProfile {
@@ -27,17 +28,22 @@ impl ManagedGameProfile {
         match self {
             Self::ComponentFree => "managed-game-webgl-scene-v1",
             Self::SingleCamera => "managed-game-webgl-camera-v1",
+            Self::SingleSprite => "managed-game-webgl-camera-sprite-v1",
         }
     }
 
     pub(crate) fn validate_scene(self, snapshot: &BuildSnapshot) -> Result<(), String> {
+        if self == Self::SingleSprite { super::game_sprite::validate(&snapshot.scene)?; }
         let mut cameras = 0;
         for node in snapshot.scene.nodes() {
             if node.prefab.is_some() {
                 return Err("Managed game profiles do not support prefab links".into());
             }
             for component in &node.components {
-                if self != Self::SingleCamera || component.type_id != "cc.Camera"
+                if self == Self::SingleSprite && matches!(component.type_id.as_str(), "cc.UITransform" | "cc.Sprite") {
+                    continue;
+                }
+                if self == Self::ComponentFree || component.type_id != "cc.Camera"
                     || !component.enabled || node.id == snapshot.scene.root {
                     return Err("Unsupported component for managed game profile".into());
                 }
@@ -68,7 +74,7 @@ impl ManagedGameProfile {
                 }
             }
         }
-        if self == Self::SingleCamera && cameras != 1 {
+        if self != Self::ComponentFree && cameras != 1 {
             return Err("Managed game Camera profile requires exactly one camera".into());
         }
         Ok(())
@@ -101,7 +107,10 @@ impl GameSceneBinding {
         let design = Design { width: dimension(snapshot.design.0)?, height: dimension(snapshot.design.1)? };
         profile.validate_scene(snapshot)?;
         let namespace = snapshot.scene_url.clone().unwrap_or_else(|| format!("unsaved:{}", snapshot.scene.name));
-        let exported = export_scene(&snapshot.scene, &namespace, &ProjectRegistry::default())
+        let registry = if profile == ManagedGameProfile::SingleSprite {
+            super::game_sprite::registry(super::game_sprite::validate(&snapshot.scene)?)
+        } else { ProjectRegistry::default() };
+        let exported = export_scene(&snapshot.scene, &namespace, &registry)
             .map_err(|error| format!("Managed game native export: {error}"))?;
         if !exported.warnings.is_empty() {
             return Err("Managed game native export would lose authored data".into());
@@ -146,6 +155,7 @@ fn verify_profile(artifacts: &VerifiedGameArtifacts, design: Design, profile: Ma
 pub struct TrustedGameStage {
     node: PathBuf,
     engine: PathBuf,
+    sprite: Option<super::game_sprite::SpriteSource>,
 }
 
 impl TrustedGameStage {
@@ -153,7 +163,7 @@ impl TrustedGameStage {
         if !node.is_absolute() || !engine.is_absolute() {
             return Err("Managed game stage requires absolute trusted Node and Engine paths".into());
         }
-        Ok(Self { node, engine })
+        Ok(Self { node, engine, sprite: None })
     }
 
     pub fn from_host_environment() -> Result<Self, String> {
@@ -168,7 +178,11 @@ impl TrustedGameStage {
             return Err("Missing trusted managed game Node, Engine or stage script".into());
         }
         self.check_contract("managed-game-stage-v1.md", CONTRACT)?;
-        if profile == ManagedGameProfile::SingleCamera {
+        if profile == ManagedGameProfile::SingleSprite {
+            self.check_contract("managed-game-camera-sprite-v1.md",
+                include_str!("../../docs/contracts/managed-game-camera-sprite-v1.md"))?;
+        }
+        if profile != ManagedGameProfile::ComponentFree {
             self.check_contract("managed-game-camera-profile-v1.md", CAMERA_CONTRACT)?;
         }
         Ok(script)
@@ -200,6 +214,12 @@ impl TrustedGameStage {
         let root = run.0.canonicalize().map_err(|e| e.to_string())?;
         let scene_path = root.join("native-scene.json");
         fs::write(&scene_path, &binding.bytes).map_err(|e| e.to_string())?;
+        let sprite_path = root.join("sprite.rgba");
+        let sprite = if profile == ManagedGameProfile::SingleSprite {
+            let packet = self.sprite.as_ref().ok_or("Missing Sprite asset binding")?.packet(&snapshot.scene)?;
+            fs::write(&sprite_path, &packet).map_err(|e| e.to_string())?;
+            Some(packet)
+        } else { None };
         let stdout = root.join("stage.stdout");
         let stderr = root.join("stage.stderr");
         control.advance(BuildStage::WritingArtifacts)?;
@@ -209,7 +229,9 @@ impl TrustedGameStage {
             let mut command = Command::new(&self.node);
             command.arg(&script).arg(&scene_path).arg(&assets)
                 .arg(binding.design.width.to_string()).arg(binding.design.height.to_string());
-            if profile == ManagedGameProfile::SingleCamera {
+            if sprite.is_some() {
+                command.arg("--camera-sprite").arg(&sprite_path);
+            } else if profile == ManagedGameProfile::SingleCamera {
                 command.arg("--camera");
             }
             let mut child = command.current_dir(&self.engine).stdin(Stdio::null())
@@ -229,6 +251,9 @@ impl TrustedGameStage {
             control.checkpoint()
         })?;
         verify_profile(&artifacts, binding.design, profile)?;
+        if artifacts.asset("sprite.rgba") != sprite.as_deref() {
+            return Err("Staged Sprite differs from the independently decoded PNG".into());
+        }
         control.checkpoint()?;
         Ok(artifacts)
     }
@@ -241,8 +266,15 @@ pub(crate) use tests::generic_camera_snapshot;
 impl TrustedGameStage {
     /// Only explicit host configuration may select tools. File checks and
     /// contract reads stay on the worker, never on the egui thread.
-    pub(crate) fn editor_tools() -> Result<Self, String> {
-        let stage = Self::from_host_environment()?;
+    pub(crate) fn editor_tools(snapshot: &BuildSnapshot, root: &Path,
+        assets: &[crate::domain::asset::AssetInfo]) -> Result<Self, String> {
+        let sprite = snapshot.scene.nodes().any(|n| n.component("cc.Sprite").is_some());
+        let profile = if sprite { ManagedGameProfile::SingleSprite } else { ManagedGameProfile::SingleCamera };
+        profile.validate_scene(snapshot)?;
+        let mut stage = Self::from_host_environment()?;
+        if sprite {
+            stage.sprite = Some(super::game_sprite::SpriteSource::resolve(&snapshot.scene, root, assets)?);
+        }
         let chrome = std::env::var_os("COCOS_MANAGED_GAME_CHROME").map(PathBuf::from)
             .filter(|p| p.is_absolute());
         if chrome.is_none() {
@@ -291,7 +323,8 @@ impl TrustedGameStage {
     {
         use crate::application::managed_game_lifecycle::{GameFailure, GameShutdownOutcome};
         if context.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
-        let artifacts = self.prepare_with_profile(&snapshot, context.build_control(), ManagedGameProfile::SingleCamera)
+        let profile = if self.sprite.is_some() { ManagedGameProfile::SingleSprite } else { ManagedGameProfile::SingleCamera };
+        let artifacts = self.prepare_with_profile(&snapshot, context.build_control(), profile)
             .map_err(|_| GameFailure::Build)?;
         if !context.stage_verified(&artifacts)? { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
         super::game_live_qualification::run_worker_host(&self.node, &self.engine, &artifacts, &mut context, before_challenge, mode, lease_policy)

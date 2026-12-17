@@ -1,0 +1,191 @@
+{
+  "name": "Runtime Sprite",
+  "root": 1,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "name": "Runtime Sprite",
+      "active": true,
+      "parent": null,
+      "children": [
+        2,
+        4
+      ],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [],
+      "tag": "",
+      "prefab": null
+    },
+    "2": {
+      "id": 2,
+      "name": "Main Camera",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 100
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 3,
+          "type_id": "cc.Camera",
+          "enabled": true,
+          "props": {
+            "clearColor": {
+              "t": "color",
+              "v": {
+                "r": 37,
+                "g": 106,
+                "b": 166,
+                "a": 255
+              }
+            },
+            "clearFlags": {
+              "t": "enum",
+              "v": 7
+            },
+            "far": {
+              "t": "float",
+              "v": 1000.0
+            },
+            "near": {
+              "t": "float",
+              "v": 1.0
+            },
+            "orthoHeight": {
+              "t": "float",
+              "v": 180.0
+            },
+            "priority": {
+              "t": "int",
+              "v": 0
+            },
+            "projection": {
+              "t": "enum",
+              "v": 0
+            },
+            "visibility": {
+              "t": "int",
+              "v": 33554432
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "4": {
+      "id": 4,
+      "name": "Signal",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 5,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 160.0,
+                "y": 160.0
+              }
+            },
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            }
+          }
+        },
+        {
+          "id": 6,
+          "type_id": "cc.Sprite",
+          "enabled": true,
+          "props": {
+            "spriteFrame": {
+              "t": "asset",
+              "v": "96147cf7-8132-48a0-8ee4-738e0f228439"
+            },
+            "type": {
+              "t": "enum",
+              "v": 0
+            },
+            "sizeMode": {
+              "t": "enum",
+              "v": 0
+            },
+            "color": {
+              "t": "color",
+              "v": {
+                "r": 255,
+                "g": 255,
+                "b": 255,
+                "a": 255
+              }
+            },
+            "grayscale": {
+              "t": "bool",
+              "v": false
+            },
+            "trim": {
+              "t": "bool",
+              "v": true
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    }
+  },
+  "next_id": 7
+}

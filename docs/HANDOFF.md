@@ -1020,3 +1020,15 @@ per exit. Compare median and nearest-rank p95 separately per OS. Samples
 include egui polling and PNG transfer, excluding physical display latency.
 Next qualify an authored Sprite. Single Camera only, no gameplay scripts.
 No release or tag.
+
+## PH2e.4f.1 — Single Sprite (2026-12-17)
+Prior Verify 49845337166 and Engine 49849404174 passed. Pair this
+change with Engine supporting --camera-sprite and the identical contract.
+Read game_sprite.rs and game_runtime_stage.rs. Open runtime-sprite.scene,
+press Play Camera V2 and check the asymmetric diamond before enabling
+Pilot. The additional exact test actual_editor_camera_sprite requires
+the ordinary EditorApp Camera environment. Expect three oriented colors
+at bootstrap and live, stable texture reuse, focus-loss releases, Stop and
+an unchanged authoring history. Run the old Camera-only tests too.
+Local scene-format and signing checks passed. Rust and actual WebGL2
+checks run in CI. No Canvas, general materials, Dashboard, tag or release.

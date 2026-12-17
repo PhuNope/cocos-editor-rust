@@ -104,8 +104,15 @@ uses a Job Object. Use only trusted tools and projects.
 5. Press **Stop Camera**. Change the Camera clear color and run again to see
    the new color. Editing the scene does not change the running snapshot.
 
-Only one active, enabled, solid-clear Camera with no other components or
-prefab links is supported. Check Console for errors. Game attempts up to 30 captures
+Use one active solid-clear Camera, with no prefab links. To test an
+authored image on WebGL2, open **scenes/runtime-sprite.scene** and press
+**Play Camera V2**. Game should show a multicolor diamond on blue. Stop,
+move Signal or change its tint, then play again. To use another image,
+assign a project PNG to Signal → Sprite Frame. Keep SIMPLE, CUSTOM size,
+one active direct child with UITransform and Sprite, and a layer included
+by the Camera. Use a single PNG up to 4 MiB and 1024 pixels per side.
+Canvas, custom materials, grayscale and atlases are unsupported.
+Check Console for errors. Game attempts up to 30 captures
 per second while interacting and up to 10 at rest. Actual rates depend on
 rendering and PNG transport. Repeated images reuse the texture. The Director count is sampled
 before each capture. Gameplay scripts, text input and wheel events are not supported.

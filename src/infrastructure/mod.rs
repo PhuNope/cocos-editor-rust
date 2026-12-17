@@ -50,6 +50,7 @@ mod physics_debug_playback_mailbox;
 pub mod game_runtime_artifacts;
 
 pub mod game_runtime_stage;
+pub(crate) mod game_sprite;
 
 pub mod managed_game_readiness;
 

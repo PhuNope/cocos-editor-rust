@@ -683,5 +683,12 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 
 - [x] Wake on input and frame publication, pace capture by activity, reuse unchanged pixels.
 - [x] Exercise 12 alternating drag targets per exit and check Game texture updates.
-- [ ] Compare the two paired runner logs for response distributions and verify both exits.
-- [ ] Next qualify authored Sprite dependencies, materials and Canvas rendering separately.
+- [x] Compare paired runner logs and verify both exits (Engine 49849404174).
+- [x] Begin authored Sprite asset qualification in PH2e.4f.1.
+
+## PH2e.4f.1 — Single Sprite (2026-12-17)
+
+- [x] Bind one indexed PNG to one typed native SpriteFrame and stage immutable RGBA.
+- [x] Add runtime-sprite.scene and a paired EditorApp pixel test.
+- [ ] Verify WebGL2 rendering, orientation, Pilot input and shutdown on both systems.
+- [ ] Next cover multi-Sprite ordering, material dependencies and Canvas separately.

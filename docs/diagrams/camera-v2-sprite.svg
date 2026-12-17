@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="250" viewBox="0 0 920 250" role="img" aria-labelledby="t">
+<title id="t">Camera V2 — Sprite từ PNG trong project</title>
+<rect width="920" height="250" rx="18" fill="#101c30"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#e9f2ff">
+<text x="30" y="40" font-size="22" font-weight="bold">Camera V2</text><text x="194" y="39" font-size="18" fill="#aac5e4">Một Sprite từ PNG trong project</text>
+<g fill="#1e334f"><rect x="30" y="65" width="232" height="118" rx="10"/><rect x="308" y="65" width="268" height="118" rx="10"/><rect x="622" y="65" width="268" height="118" rx="10" fill="#256aa6"/></g>
+<path d="M269 124h30l-7 -7m7 7-7 7m291 -7h30l-7 -7m7 7-7 7" fill="none" stroke="#5de8ce" stroke-width="3"/>
+<g font-size="18" font-weight="bold" text-anchor="middle" fill="#5de8ce"><text x="146" y="99">Editor • Rust</text><text x="442" y="99">Engine • WebGL2</text></g>
+<g font-size="16" text-anchor="middle"><text x="146" y="132">UUID → signal.png</text><text x="146" y="156">Giải mã RGBA8</text>
+<text x="442" y="132">Texture2D → SpriteFrame</text><text x="442" y="156">Camera và vị trí Node</text></g>
+<g transform="translate(756 124)"><path d="M0-46L46 0 0 46-46 0Z" fill="#f0f4ff"/><path d="M0-39V0H-39Z" fill="#dc37eb"/><path d="M0-39V0H39Z" fill="#9946fa"/><path d="M0 39V0H-39Z" fill="#16f5c1"/><path d="M0 39V0H39Z" fill="#37b8ff"/><path d="M0-12L12 0 0 12-12 0Z" fill="#1b1d44"/></g>
+<text x="30" y="222" fill="#aac5e4" font-size="16">runtime-sprite.scene</text><text x="442" y="222" fill="#aac5e4" font-size="16" text-anchor="middle">SIMPLE · CUSTOM</text><text x="756" y="222" fill="#aac5e4" font-size="16" text-anchor="middle">Game View · minh họa</text>
+</g></svg>
