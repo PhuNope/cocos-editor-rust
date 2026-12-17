@@ -564,3 +564,10 @@ exposed an obsolete hardcoded drag origin. The UI test now locates
 the painted Coin.prefab label with the same helper as double-click.
 Runtime and the Engine pin 7d5be00 are unchanged. Verify the full drag
 suite including real pointer movement, placement and prefab edit mode.
+
+## PH2e.4f.6 · RO2c.1
+domain/material.rs projects cc.Material JSON into pass fields and patches
+one typed value. Inspector caches one document by URL and history version.
+EditorContext checks texture identity and EditMaterial compares the exact
+source before write, undo or redo. History retains failed commands on the
+original stack. The read and write are separate file operations.

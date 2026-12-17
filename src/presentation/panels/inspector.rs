@@ -1,6 +1,7 @@
 //! Inspector panel: node header and transform, then each component with its custom editors
 //! (header / body / footer slots), "Add Component", and asset inspectors for assets.
 
+mod material;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
@@ -20,6 +21,7 @@ use crate::presentation::theme;
 #[derive(Default)]
 pub struct InspectorPanel {
     pinned: Option<Selection>,
+    material: material::MaterialEditor,
     add_filter: String,
     /// The Add Component search box takes focus on the frame the popup opens.
     add_focus: bool,
@@ -855,6 +857,7 @@ impl InspectorPanel {
             i.ui(ui, &asset, env.ctx);
         }
         match asset.asset_type.as_str() {
+            "material" => self.material.ui(ui, env, &asset.url),
             "scriptable" => self.scriptable_ui(ui, env, &asset.url),
             "texture" => self.image_preview(ui, env.ctx, &asset.url),
             "script" | "json" | "text" | "effect" => {

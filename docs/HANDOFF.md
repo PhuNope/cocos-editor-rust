@@ -1074,3 +1074,12 @@ exposed an obsolete hardcoded drag origin. The UI test now locates
 the painted Coin.prefab label with the same helper as double-click.
 Runtime and the Engine pin 7d5be00 are unchanged. Verify the full drag
 suite including real pointer movement, placement and prefab edit mode.
+
+## PH2e.4f.6 · RO2c.1 (2026-12-17)
+RO2b passed Editor 50016701986 and Engine 50015919100. Editor-only change.
+Select prism.mtl in Assets. See README and tests/editor_flow.rs for the
+pass selection, guarded undo and redo flow. Existing mainColor, optional
+detailTexture and RO_ defines only. The source is cached until a history
+change, another material selection or Reload. An externally changed file
+blocks undo until the matching content is restored. Next extend Effect
+reflection and renderer bindings together. No tag or release.

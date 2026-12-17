@@ -161,3 +161,12 @@ yellow above mint on the right. Stop, select 0 and play to reverse them.
 Both use the same fragment program. The RO_FLIP define changes the UV
 in chunks/flip.chunk, included through chunks/prism.chunk. The texture
 comes from prism.png. See the [binding rules](docs/contracts/managed-game-camera-sprites-v1.md).
+
+### Material Inspector · Camera V2
+Select prism.mtl in Assets and choose Pass 1 in Inspector. Toggle RO_FLIP
+to change the detail UV, or edit Main Color and drag a runtime PNG onto
+Detail Texture. Changes save to the shared .mtl immediately. Undo and
+Redo also update the file. Use Reload after editing in another program.
+The pass tabs select what to edit. The Camera's Render Objects Pass Index
+selects what to draw. Stop and restart Play Camera V2 in runtime-prism.scene
+to see the change. The Inspector shows existing Camera V2 fields only.

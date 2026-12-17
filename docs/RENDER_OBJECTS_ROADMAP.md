@@ -27,3 +27,10 @@ Camera V2 now captures nested shader chunks, per-pass RO_ numeric
 variants and one detail sampler. Use the Prism scene and paired
 pixel checks. RO2c remains for general property reflection, additional
 samplers and variant cache reuse before RO3 renderer feature ordering.
+
+## PH2e.4f.6 · RO2c.1 (2026-12-17)
+The Material Inspector derives controls from existing cc.Material pass
+values. Edit mainColor, detailTexture and RO_ boolean or signed int16
+defines. Test selection, field isolation, undo, redo and external conflicts.
+RO2c.2 still needs general Effect metadata reflection, more samplers
+and variant cache reuse. Engine 4a522d4 remains compatible.

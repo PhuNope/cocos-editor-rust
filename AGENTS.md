@@ -273,3 +273,8 @@ exposed an obsolete hardcoded drag origin. The UI test now locates
 the painted Coin.prefab label with the same helper as double-click.
 Runtime and the Engine pin 7d5be00 are unchanged. Verify the full drag
 suite including real pointer movement, placement and prefab edit mode.
+
+## PH2e.4f.6 · Material Inspector
+Keep material edits in the typed domain projection and EditMaterial.
+Check material_inspector_switches_pass_and_edits_only_the_selected_variant
+on both platforms. Preserve unrelated metadata and history on conflicts.

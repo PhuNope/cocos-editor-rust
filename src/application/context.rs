@@ -287,11 +287,12 @@ impl EditorContext {
     }
 
     pub fn undo(&mut self) {
-        match self.history.undo(&mut self.scene) {
-            Some(l) => self
+        match self.history.try_undo(&mut self.scene) {
+            Err(error) => self.console.warn(error),
+            Ok(Some(l)) => self
                 .console
                 .push(LogLevel::Log, "history", format!("Undo: {l}")),
-            None => self
+            Ok(None) => self
                 .console
                 .push(LogLevel::Log, "history", "Nothing to undo"),
         }
@@ -299,11 +300,12 @@ impl EditorContext {
     }
 
     pub fn redo(&mut self) {
-        match self.history.redo(&mut self.scene) {
-            Some(l) => self
+        match self.history.try_redo(&mut self.scene) {
+            Err(error) => self.console.warn(error),
+            Ok(Some(l)) => self
                 .console
                 .push(LogLevel::Log, "history", format!("Redo: {l}")),
-            None => self
+            Ok(None) => self
                 .console
                 .push(LogLevel::Log, "history", "Nothing to redo"),
         }
@@ -2712,5 +2714,32 @@ fn merge_json(a: &mut Json, b: Json) {
             }
         }
         (a, b) => *a = b,
+    }
+}
+
+impl EditorContext {
+    pub fn edit_material(&mut self, url: &str, before: &str, pass: usize, key: &str,
+        value: &crate::domain::Value, gesture: Option<u64>) -> Result<String, String> {
+        use crate::domain::{Value, material::Material};
+        if !self.asset(url).is_some_and(|a| a.url == url && a.asset_type == "material" && !a.is_dir) {
+            return Err("Select a project Material".into());
+        }
+        if let Value::Asset(id) = value {
+            let id = id.as_deref().ok_or("A detail texture is required")?;
+            let mut matches = self.assets.iter().filter(|a| a.uuid == id);
+            if !matches.next().is_some_and(|a| a.asset_type == "texture" && !a.editor_only
+                && !a.is_dir && a.url.to_ascii_lowercase().ends_with(".png") && a.size <= 4 * 1024 * 1024)
+                || matches.next().is_some() {
+                return Err("Choose one runtime PNG up to 4 MiB".into());
+            }
+        }
+        let after = Material::parse(before)?.edited(pass, key, value)?;
+        let cmd = super::commands::EditMaterial {
+            repo: self.asset_repo.clone(), url: url.into(), before: before.into(), after: after.clone(),
+        };
+        if !self.execute_gesture(Box::new(cmd), gesture) {
+            return Err("Could not save Material. Check Console and reload.".into());
+        }
+        Ok(after)
     }
 }

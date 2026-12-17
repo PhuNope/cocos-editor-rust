@@ -12,6 +12,11 @@ pub trait Command: Any {
     fn label(&self) -> String;
     fn apply(&mut self, scene: &mut Scene) -> CmdResult;
     fn revert(&mut self, scene: &mut Scene);
+    /// Asset commands may fail if the underlying file changed outside the editor.
+    fn try_revert(&mut self, scene: &mut Scene) -> CmdResult {
+        self.revert(scene);
+        Ok(())
+    }
     /// Whether a following command can be folded into this one (continuous drags become one undo step).
     fn can_merge(&self, _next: &dyn Command) -> bool {
         false
@@ -532,6 +537,46 @@ impl Command for WriteAssetText {
         if let Some(b) = &self.before {
             let _ = self.repo.write_text(&self.url, b);
         }
+    }
+    any_impl!();
+}
+
+/// Incremental edits may merge only across contiguous versions of one file.
+pub(super) struct EditMaterial {
+    pub repo: std::rc::Rc<dyn crate::application::ports::AssetRepository>,
+    pub url: String,
+    pub before: String,
+    pub after: String,
+}
+
+impl Command for EditMaterial {
+    fn label(&self) -> String { format!("Edit {}", self.url.rsplit('/').next().unwrap_or(&self.url)) }
+
+    fn apply(&mut self, _: &mut Scene) -> CmdResult {
+        if self.repo.read_text(&self.url)? != self.before {
+            return Err("Material changed on disk. Reload before editing.".into());
+        }
+        self.repo.write_text(&self.url, &self.after)
+    }
+
+    fn revert(&mut self, scene: &mut Scene) {
+        let _ = self.try_revert(scene);
+    }
+
+    fn try_revert(&mut self, _: &mut Scene) -> CmdResult {
+        if self.repo.read_text(&self.url)? != self.after {
+            return Err(format!("Cannot undo: {} changed on disk", self.url));
+        }
+        self.repo.write_text(&self.url, &self.before)
+    }
+
+    fn can_merge(&self, next: &dyn Command) -> bool {
+        next.as_any().downcast_ref::<Self>()
+            .is_some_and(|n| self.url == n.url && self.after == n.before)
+    }
+
+    fn merge(&mut self, next: &dyn Command) {
+        if let Some(n) = next.as_any().downcast_ref::<Self>() { self.after.clone_from(&n.after); }
     }
     any_impl!();
 }

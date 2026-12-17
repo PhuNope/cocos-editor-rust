@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="318" viewBox="0 0 860 318" role="img" aria-labelledby="t">
+<title id="t">Chỉnh RO_FLIP trên Pass 1 của prism.mtl và chạy lại Camera V2</title>
+<rect width="860" height="318" rx="18" fill="#101a2d"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#edf3ff">
+<rect x="20" y="20" width="332" height="278" rx="14" fill="#1a2b44"/>
+<text x="42" y="57" font-size="21" font-weight="bold">prism.mtl</text>
+<text x="322" y="55" font-size="14" text-anchor="end" fill="#abbdd9">Inspector</text>
+<rect x="144" y="77" width="88" height="33" rx="7" fill="#266bd9"/>
+<g font-size="16"><text x="55" y="99">Pass 0</text><text x="162" y="99">Pass 1</text>
+<text x="42" y="149">Main Color</text><rect x="196" y="131" width="124" height="22" rx="5" fill="white"/>
+<text x="42" y="198">Detail Texture</text><text x="195" y="198" fill="#8fdcff">prism.png</text>
+<rect x="42" y="233" width="23" height="23" rx="5" fill="#266bd9"/><path d="M47 244l5 5 9-11" stroke="white" stroke-width="2.5" fill="none"/>
+<text x="78" y="251">RO_FLIP</text></g>
+<text x="392" y="56" font-size="20" font-weight="bold">Game View</text>
+<text x="821" y="55" font-size="14" text-anchor="end" fill="#abbdd9">Sau khi chạy lại</text>
+<defs><g id="signal"><rect x="-91" y="-74" width="182" height="148" rx="14" fill="#244295"/><path d="M0-74H-77Q-91-74-91-60V60Q-91 74-77 74H0Z" fill="#7748d2"/><path d="M0-58-58 0H0Z" fill="#dc37eb"/><path d="M0 58-58 0H0Z" fill="#16f5c1"/></g></defs>
+<g transform="translate(483 160)"><use href="#signal"/><path d="M0-58 58 0H0Z" fill="#30eb98"/><path d="M0 58 58 0H0Z" fill="#f2e741"/></g>
+<g transform="translate(730 160)"><use href="#signal"/><path d="M0-58 58 0H0Z" fill="#f2e741"/><path d="M0 58 58 0H0Z" fill="#30eb98"/></g>
+<path d="M589 160h35l-9-9m9 9-9 9" fill="none" stroke="#adc6ed" stroke-width="3"/>
+<g font-size="16" text-anchor="middle"><text x="483" y="270">Tắt RO_FLIP</text><text x="730" y="270" fill="#8cedc2">Bật RO_FLIP</text></g>
+</g></svg>

@@ -82,25 +82,37 @@ impl History {
     }
 
     pub fn undo(&mut self, scene: &mut Scene) -> Option<String> {
-        let mut e = self.undo.pop()?;
-        e.cmd.revert(scene);
+        self.try_undo(scene).ok().flatten()
+    }
+
+    pub fn try_undo(&mut self, scene: &mut Scene) -> Result<Option<String>, String> {
+        let Some(mut e) = self.undo.pop() else { return Ok(None) };
+        if let Err(error) = e.cmd.try_revert(scene) {
+            self.undo.push(e);
+            return Err(error);
+        }
         self.version += 1;
         let label = e.cmd.label();
         self.redo.push(e);
-        Some(label)
+        Ok(Some(label))
     }
 
     pub fn redo(&mut self, scene: &mut Scene) -> Option<String> {
-        let mut e = self.redo.pop()?;
-        if e.cmd.apply(scene).is_err() {
-            return None;
+        self.try_redo(scene).ok().flatten()
+    }
+
+    pub fn try_redo(&mut self, scene: &mut Scene) -> Result<Option<String>, String> {
+        let Some(mut e) = self.redo.pop() else { return Ok(None) };
+        if let Err(error) = e.cmd.apply(scene) {
+            self.redo.push(e);
+            return Err(error);
         }
         self.version += 1;
         let label = e.cmd.label();
         e.gesture = None;
         e.at = Instant::now();
         self.undo.push(e);
-        Some(label)
+        Ok(Some(label))
     }
 
     pub fn can_undo(&self) -> bool {

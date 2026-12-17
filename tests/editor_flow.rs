@@ -150,6 +150,8 @@ impl AssetRepository for MemAssets {
                 let name = url.rsplit('/').next().unwrap().to_owned();
                 let (asset_type, sub_type) = if url.ends_with(".ts") {
                     ("script".to_owned(), None)
+                } else if url.ends_with(".mtl") {
+                    ("material".to_owned(), None)
                 } else if url.ends_with(".prefab") {
                     ("prefab".to_owned(), None)
                 } else {
@@ -612,4 +614,66 @@ fn missing_or_changed_base_never_inserts_or_overwrites_a_variant() {
     assert!(ctx.prefab_edit_url().is_none());
     assert_eq!(ctx.scene, scene);
     assert!(ctx.history.is_empty());
+}
+
+#[test]
+fn material_inspector_switches_pass_and_edits_only_the_selected_variant() {
+    use cocos_editor_rs::{
+        application::Selection,
+        extension::api::{Panel, PanelEnv},
+        presentation::{core_extension::CoreExtension, panels::inspector::InspectorPanel},
+    };
+    use egui::{Event, PointerButton, Pos2, RawInput, Rect, vec2};
+    let files = MemAssets::default();
+    let url = "db://assets/prism.mtl";
+    let original = include_str!("../sample-project/assets/prism.mtl");
+    files.0.borrow_mut().insert(url.into(), original.into());
+    let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(MemScenes::default()), Box::new(files.clone()));
+    let mut reg = Registries::default();
+    let mut router = MessageRouter::default();
+    let extensions: Vec<Box<dyn EditorExtension>> = vec![Box::new(CoreExtension)];
+    activate_all(&extensions, &mut reg, &mut router, &mut ctx);
+    ctx.refresh_assets();
+    ctx.selection.set(Selection::Asset(url.into()));
+    let initial = ctx.scene.clone();
+    let mut panel = InspectorPanel::default();
+    let gui = egui::Context::default();
+    fn locate(shape: &egui::epaint::Shape, name: &str) -> Option<Pos2> {
+        match shape {
+            egui::epaint::Shape::Text(t) if t.galley.job.text == name => Some(t.pos + t.galley.size() * 0.5),
+            egui::epaint::Shape::Vec(items) => items.iter().find_map(|s| locate(s, name)),
+            _ => None,
+        }
+    }
+    let mut frame = |events| gui.run_ui(RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 900.))),
+        focused: true, events, ..Default::default()
+    }, |ui| panel.ui(ui, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }));
+    frame(vec![]);
+    for name in ["Pass 1", "RO_FLIP"] {
+        let output = frame(vec![]);
+        let pos = output.shapes.iter().find_map(|s| locate(&s.shape, name)).expect(name);
+        frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }]);
+        }
+    }
+    let saved = files.read_text(url).unwrap();
+    let mut expected: serde_json::Value = serde_json::from_str(original).unwrap();
+    expected["_defines"][1]["RO_FLIP"] = false.into();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&saved).unwrap(), expected);
+    assert_eq!(ctx.scene, initial);
+    ctx.undo();
+    assert_eq!(files.read_text(url).unwrap(), original);
+    ctx.redo();
+    assert_eq!(files.read_text(url).unwrap(), saved);
+
+    files.write_text(url, "external edit").unwrap();
+    assert!(ctx.edit_material(url, &saved, 0, "RO_FLIP", &Value::Bool(true), None).is_err());
+    ctx.undo();
+    assert_eq!(files.read_text(url).unwrap(), "external edit");
+    assert!(ctx.history.can_undo());
+    files.write_text(url, &saved).unwrap();
+    ctx.undo();
+    assert_eq!(files.read_text(url).unwrap(), original);
 }

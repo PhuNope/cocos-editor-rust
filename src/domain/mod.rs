@@ -2,6 +2,7 @@
 
 pub mod asset;
 pub mod math;
+pub mod material;
 pub mod prefab;
 pub mod physics;
 pub mod scene;

@@ -878,3 +878,10 @@ exposed an obsolete hardcoded drag origin. The UI test now locates
 the painted Coin.prefab label with the same helper as double-click.
 Runtime and the Engine pin 7d5be00 are unchanged. Verify the full drag
 suite including real pointer movement, placement and prefab edit mode.
+
+## PH2e.4f.6 · RO2c.1 (2026-12-17)
+The Material Inspector derives controls from existing cc.Material pass
+values. Edit mainColor, detailTexture and RO_ boolean or signed int16
+defines. Test selection, field isolation, undo, redo and external conflicts.
+RO2c.2 still needs general Effect metadata reflection, more samplers
+and variant cache reuse. Engine 4a522d4 remains compatible.
