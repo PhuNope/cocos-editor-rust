@@ -119,11 +119,13 @@ impl SpriteSource {
         self.pack(&self.textures, control)
     }
 
-    pub(super) fn with_detail(&self, scene: &Scene, id: &str, control: &BuildControl) -> Result<Vec<u8>, String> {
+    pub(super) fn with_samplers(&self, scene: &Scene, ids: &[String], control: &BuildControl) -> Result<Vec<u8>, String> {
         if !validate(scene)?.iter().eq(self.textures.keys()) { return Err("Sprite snapshot changed".into()); }
         let mut textures = self.textures.clone();
-        textures.insert(id.to_owned(), Self::relative_path(id, &self.candidates)?);
-        if textures.len() > MAX_TEXTURES { return Err("Detail texture exceeds Camera texture budget".into()); }
+        for id in ids {
+            textures.insert(id.clone(), Self::relative_path(id, &self.candidates)?);
+        }
+        if textures.len() > MAX_TEXTURES { return Err("Material exceeds Camera texture budget".into()); }
         self.pack(&textures, control)
     }
 
@@ -230,6 +232,9 @@ mod tests {
         let source = SpriteSource::resolve(&scene, &root.0, &[signal.clone(), panel.clone()]).unwrap();
         let control = BuildControl::default();
         let packet = source.packet(&scene, &control).unwrap();
+        let shared = [panel.uuid.clone(), panel.uuid.clone(), signal.uuid.clone()];
+        assert_eq!(source.with_samplers(&scene, &shared, &control).unwrap(), packet);
+        assert!(source.with_samplers(&scene, &["missing".into()], &control).is_err());
         let second = 44 + 16 * 16 * 4;
         assert_eq!(packet.len(), second + 44 + 32 * 32 * 4);
         assert_eq!(&packet[..36], panel.uuid.as_bytes());

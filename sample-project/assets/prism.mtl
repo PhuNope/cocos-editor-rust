@@ -26,6 +26,10 @@
       "detailTexture": {
         "__uuid__": "0aca759f-ceec-820f-ecf7-5f50d3a6d238",
         "__expectedType__": "cc.Texture2D"
+      },
+      "maskTexture": {
+        "__uuid__": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f",
+        "__expectedType__": "cc.Texture2D"
       }
     },
     {
@@ -38,6 +42,10 @@
       },
       "detailTexture": {
         "__uuid__": "0aca759f-ceec-820f-ecf7-5f50d3a6d238",
+        "__expectedType__": "cc.Texture2D"
+      },
+      "maskTexture": {
+        "__uuid__": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f",
         "__expectedType__": "cc.Texture2D"
       }
     }

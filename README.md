@@ -170,3 +170,10 @@ Redo also update the file. Use Reload after editing in another program.
 The pass tabs select what to edit. The Camera's Render Objects Pass Index
 selects what to draw. Stop and restart Play Camera V2 in runtime-prism.scene
 to see the change. The Inspector shows existing Camera V2 fields only.
+
+### Multiple sampler inputs
+Use the matching Camera V2 Engine for the updated Prism project.
+Select prism.mtl → Pass 1. The white panel.png in Mask Texture preserves
+the original detail colors. Drag signal.png onto Mask Texture, then restart
+Play Camera V2 to multiply the right half by the signal colors. Undo restores
+panel.png. The other pass keeps its own values.

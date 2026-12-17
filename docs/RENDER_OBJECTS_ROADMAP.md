@@ -34,3 +34,11 @@ values. Edit mainColor, detailTexture and RO_ boolean or signed int16
 defines. Test selection, field isolation, undo, redo and external conflicts.
 RO2c.2 still needs general Effect metadata reflection, more samplers
 and variant cache reuse. Engine 4a522d4 remains compatible.
+
+## PH2e.4f.7 · RO2c.2a (2026-12-17)
+Prism now combines detailTexture with the panel PNG as maskTexture.
+Inspector derives up to four texture fields per pass from the Material.
+Stage checks the selected Effect properties, and redraw binds in name
+order. See docs/contracts/managed-game-camera-sprites-v1.md in both repos.
+Check actual_editor_camera_prism and sprite-material.test.mjs after changes.
+Next extend reflection to non-texture uniforms and reuse compiled programs.

@@ -252,9 +252,8 @@ impl TrustedGameStage {
         let sprite_path = root.join("sprite.rgba");
         let sprite = if profile.uses_sprites() {
             let source = self.sprite.as_ref().ok_or("Missing Sprite asset binding")?;
-            let detail = material.as_deref().map(super::game_material::detail_id).transpose()?.flatten();
-            let packet = match detail {
-                Some(id) => source.with_detail(&snapshot.scene, &id, control)?,
+            let packet = match material.as_deref() {
+                Some(data) => source.with_samplers(&snapshot.scene, &super::game_material::texture_ids(data)?, control)?,
                 None => source.packet(&snapshot.scene, control)?,
             };
             fs::write(&sprite_path, &packet).map_err(|e| e.to_string())?;

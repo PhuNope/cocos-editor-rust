@@ -2,8 +2,10 @@ CCEffect %{
 {
   "techniques": [{
     "passes": [
-      { "vert": "sprite-vs:vert", "frag": "prism:frag" },
-      { "vert": "sprite-vs:vert", "frag": "prism:frag" }
+      { "vert": "sprite-vs:vert", "frag": "prism:frag",
+        "properties": { "detailTexture": { "type": "sampler2D" }, "maskTexture": { "type": "sampler2D" } } },
+      { "vert": "sprite-vs:vert", "frag": "prism:frag",
+        "properties": { "detailTexture": { "type": "sampler2D" }, "maskTexture": { "type": "sampler2D" } } }
     ]
   }]
 }

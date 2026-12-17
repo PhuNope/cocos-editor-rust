@@ -87,12 +87,11 @@ impl MaterialSource {
     }
 }
 
-pub(super) fn detail_id(packet: &[u8]) -> Result<Option<String>, String> {
+pub(super) fn texture_ids(packet: &[u8]) -> Result<Vec<String>, String> {
     let data: Json = serde_json::from_slice(packet).map_err(|e| e.to_string())?;
-    let record: Json = serde_json::from_str(data["material"].as_str().ok_or("Missing Material")?)
-        .map_err(|e| e.to_string())?;
+    let material = crate::domain::material::Material::parse(data["material"].as_str().ok_or("Missing Material")?)?;
     let pass = data["passIndex"].as_u64().ok_or("Missing pass")? as usize;
-    Ok(record["_props"][pass]["detailTexture"]["__uuid__"].as_str().map(str::to_owned))
+    material.texture_ids(pass)
 }
 
 #[cfg(test)]

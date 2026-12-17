@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="790" height="212" viewBox="0 0 790 212" role="img" aria-labelledby="title">
+<title id="title">Prism kết hợp hai texture trong pass vẽ lại</title>
+<rect width="790" height="212" rx="16" fill="#101a2d"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#eff6ff" font-size="16">
+<text x="24" y="34" font-size="19" font-weight="bold">Prism · Pass 1</text>
+<text x="600" y="34">Render Objects</text>
+<rect x="24" y="52" width="306" height="58" rx="8" fill="#21334d"/>
+<rect x="24" y="128" width="306" height="58" rx="8" fill="#21334d"/>
+<path fill="#30eb98" d="M37 63h36v18H37z"/><path fill="#f2e741" d="M37 81h36v18H37z"/>
+<rect x="37" y="139" width="36" height="36" rx="6" fill="white"/>
+<text x="88" y="77">detailTexture</text><text x="88" y="98" fill="#91dbff">prism.png · Unit 1</text>
+<text x="88" y="153">maskTexture</text><text x="88" y="174" fill="#91dbff">panel.png · Unit 2</text>
+<path d="M330 81H370V119H410M330 157H370V119M546 119H595l-9-9m9 9-9 9" stroke="#9db5d5" stroke-width="2" fill="none"/>
+<rect x="410" y="89" width="136" height="60" rx="8" fill="#235cc4"/>
+<text x="478" y="114" text-anchor="middle">Nhân màu</text><text x="478" y="135" text-anchor="middle">RO_FLIP bật</text>
+<path fill="#dc37eb" d="M680 52v67h-67z"/><path fill="#16f5c1" d="M680 186v-67h-67z"/>
+<path fill="#f2e741" d="M680 52v67h67z"/><path fill="#30eb98" d="M680 186v-67h67z"/>
+</g></svg>

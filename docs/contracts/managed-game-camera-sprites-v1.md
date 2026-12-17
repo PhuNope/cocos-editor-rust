@@ -95,3 +95,19 @@ with at most 32 files, 8 nested levels, 32 KiB per file, 128 KiB total.
 Expand selected pass dependencies once in first-use order, reject
 cycles, missing or surplus chunks and other preprocessing directives.
 The sealed receipt covers chunks and pixels. Host recomputes the pass.
+
+## RO2c.2a · Effect sampler bindings
+A JSON CCEffect pass can declare a properties map such as
+`"properties": {"maskTexture": {"type": "sampler2D"}}`.
+Declare all auxiliary samplers together. Without this map, existing
+single-detail passes may still use detailTexture. Names start with a
+lowercase ASCII letter, contain only ASCII letters and digits, end in
+Texture, are at most 48 characters and exclude imageTexture. Limit four.
+Each must occur in the expanded fragment and have a matching cc.Texture2D
+in the selected Material pass. The stage rejects missing or surplus bindings.
+The sealed pass uses samplers [{name, uuid}] in ASCII name order.
+Variant identity includes the ordered names and expanded shader source.
+Texture UUIDs affect packet identity only. Resolve each unique PNG once
+within the existing 16-image and 16 MiB budgets. Unit zero belongs to
+the Sprite. Units 1–4 are temporarily bound during redraw and restored
+on failure as well as success. Update Engine and Editor together.

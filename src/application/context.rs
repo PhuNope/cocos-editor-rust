@@ -2725,7 +2725,7 @@ impl EditorContext {
             return Err("Select a project Material".into());
         }
         if let Value::Asset(id) = value {
-            let id = id.as_deref().ok_or("A detail texture is required")?;
+            let id = id.as_deref().ok_or("A Material texture is required")?;
             let mut matches = self.assets.iter().filter(|a| a.uuid == id);
             if !matches.next().is_some_and(|a| a.asset_type == "texture" && !a.editor_only
                 && !a.is_dir && a.url.to_ascii_lowercase().ends_with(".png") && a.size <= 4 * 1024 * 1024)

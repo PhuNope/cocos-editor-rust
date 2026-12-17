@@ -26,6 +26,12 @@ fn uuid(value: &Json) -> Result<String, String> {
     })).map(str::to_owned).ok_or_else(|| "Invalid Material reference".into())
 }
 
+// Mirrors the Camera V2 sampler namespace. The stage checks the Effect declaration.
+fn sampler_name(name: &str) -> bool {
+    name != "imageTexture" && name.ends_with("Texture") && name.len() <= 48
+        && name.as_bytes()[0].is_ascii_lowercase() && name.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 impl Material {
     pub fn parse(text: &str) -> Result<Self, String> {
         if text.len() > MAX_BYTES { return Err("Material exceeds 64 KiB".into()); }
@@ -43,9 +49,13 @@ impl Material {
             if color["__type__"] != "cc.Color" { return Err(format!("Pass {i} needs mainColor")); }
             let rgba: Color = serde_json::from_value(color.clone()).map_err(|_| "Invalid RGBA8 mainColor")?;
             let mut fields = vec![Field { name: "mainColor".into(), value: Value::Color(rgba) }];
-            if let Some(texture) = prop.get("detailTexture") {
+            let mut samplers: Vec<_> = prop.as_object().ok_or("Invalid pass")?.iter()
+                .filter(|(name, _)| sampler_name(name)).collect();
+            if samplers.len() > 4 { return Err("At most four Material samplers".into()); }
+            samplers.sort_by(|a, b| a.0.cmp(b.0));
+            for (name, texture) in samplers {
                 if texture["__expectedType__"] != "cc.Texture2D" { return Err("Expected cc.Texture2D".into()); }
-                fields.push(Field { name: "detailTexture".into(),
+                fields.push(Field { name: name.to_owned(),
                     value: Value::Asset(Some(uuid(&texture["__uuid__"])?)) });
             }
             if let Some(all) = defines {
@@ -66,6 +76,14 @@ impl Material {
             passes.push(fields);
         }
         Ok(Self { raw, technique, effect, passes })
+    }
+
+    pub fn texture_ids(&self, pass: usize) -> Result<Vec<String>, String> {
+        let fields = self.passes.get(pass).ok_or("Missing Material pass")?;
+        Ok(fields.iter().filter_map(|field| match &field.value {
+            Value::Asset(id) => id.clone(),
+            _ => None,
+        }).collect())
     }
 
     pub fn edited(&self, pass: usize, key: &str, value: &Value) -> Result<String, String> {
@@ -96,6 +114,23 @@ impl Material {
 mod tests {
     use super::*;
     const SAMPLE: &str = include_str!("../../sample-project/assets/prism.mtl");
+
+    #[test]
+    fn samplers_are_pass_local_and_bounded() {
+        let mut raw: Json = serde_json::from_str(SAMPLE).unwrap();
+        let doc = Material::parse(SAMPLE).unwrap();
+        let ids = doc.texture_ids(1).unwrap();
+        assert_eq!(ids.len(), 2);
+        let text = doc.edited(1, "maskTexture", &Value::Asset(Some(ids[0].clone()))).unwrap();
+        let updated = Material::parse(&text).unwrap();
+        assert_eq!(updated.texture_ids(0).unwrap(), ids);
+        assert_eq!(updated.texture_ids(1).unwrap(), vec![ids[0].clone(), ids[0].clone()]);
+        assert!(updated.texture_ids(2).is_err());
+        for name in ["aTexture", "bTexture", "cTexture"] {
+            raw["_props"][0][name] = raw["_props"][0]["maskTexture"].clone();
+        }
+        assert!(Material::parse(&raw.to_string()).is_err());
+    }
 
     #[test]
     fn edit_one_pass_preserving_all_other_properties() {

@@ -889,3 +889,11 @@ and variant cache reuse. Engine 4a522d4 remains compatible.
 ### RO2c.1 headless Inspector regression test
 The egui test clears texture deltas after each frame because it has no renderer.
 This fixes the c850e1b Linux test panic before pass selection. Production rendering is unchanged.
+
+## PH2e.4f.7 · RO2c.2a (2026-12-17)
+Prism now combines detailTexture with the panel PNG as maskTexture.
+Inspector derives up to four texture fields per pass from the Material.
+Stage checks the selected Effect properties, and redraw binds in name
+order. See docs/contracts/managed-game-camera-sprites-v1.md in both repos.
+Check actual_editor_camera_prism and sprite-material.test.mjs after changes.
+Next extend reflection to non-texture uniforms and reuse compiled programs.
