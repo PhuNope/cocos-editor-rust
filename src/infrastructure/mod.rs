@@ -51,6 +51,7 @@ pub mod game_runtime_artifacts;
 
 pub mod game_runtime_stage;
 pub(crate) mod game_sprite;
+pub(crate) mod game_render_objects;
 
 pub mod managed_game_readiness;
 

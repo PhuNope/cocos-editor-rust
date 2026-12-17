@@ -1625,6 +1625,125 @@
         ]
       },
       {
+        "id": "v2.RenderObjects",
+        "category": "Rendering",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.Camera"
+        ],
+        "properties": [
+          {
+            "name": "filterLayers",
+            "display_name": "Filter Objects • Layer Mask",
+            "kind": "int",
+            "ui": "layer-mask",
+            "default": 33554432,
+            "enum_list": [
+              {
+                "name": "DEFAULT",
+                "value": 1073741824
+              },
+              {
+                "name": "UI_2D",
+                "value": 33554432
+              },
+              {
+                "name": "UI_3D",
+                "value": 8388608
+              },
+              {
+                "name": "GIZMOS",
+                "value": 2097152
+              },
+              {
+                "name": "EDITOR",
+                "value": 1048576
+              }
+            ]
+          },
+          {
+            "name": "overrideMaterial",
+            "display_name": "Override Material",
+            "kind": "enum",
+            "default": 0,
+            "enum_list": [
+              {
+                "name": "Original",
+                "value": 0
+              },
+              {
+                "name": "Solid Color",
+                "value": 1
+              },
+              {
+                "name": "Grayscale",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "overrideColor",
+            "display_name": "Solid Color",
+            "kind": "color",
+            "default": [
+              130,
+              255,
+              67,
+              255
+            ]
+          },
+          {
+            "name": "stencil",
+            "display_name": "Stencil",
+            "kind": "enum",
+            "default": 0,
+            "enum_list": [
+              {
+                "name": "Off",
+                "value": 0
+              },
+              {
+                "name": "Equal (Inside)",
+                "value": 1
+              },
+              {
+                "name": "Not Equal (Outside)",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "stencilLayers",
+            "display_name": "Stencil Writer Layers",
+            "kind": "int",
+            "ui": "layer-mask",
+            "default": 1073741824,
+            "enum_list": [
+              {
+                "name": "DEFAULT",
+                "value": 1073741824
+              },
+              {
+                "name": "UI_2D",
+                "value": 33554432
+              },
+              {
+                "name": "UI_3D",
+                "value": 8388608
+              },
+              {
+                "name": "GIZMOS",
+                "value": 2097152
+              },
+              {
+                "name": "EDITOR",
+                "value": 1048576
+              }
+            ]
+          }
+        ]
+      },
+      {
         "id": "cc.Camera",
         "category": "Rendering",
         "disallow_multiple": true,

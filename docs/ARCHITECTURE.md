@@ -534,3 +534,11 @@ contract. The asset registry includes only referenced texture UUIDs. An
 ordered map gives the worker one decode per texture and a stable byte order.
 The Engine sorts the draws by layer rank, signed order and actual sibling
 index. Texture order in the packet is independent of draw order.
+
+## PH2e.4f.3 · Render Objects
+The built-in data schema owns v2.RenderObjects. game_render_objects.rs
+validates the single Camera association and projects the feature onto
+SceneAsset metadata in the managed snapshot only. Native tables are
+exported from a temporary scene copy. Engine owns filtering, pass
+scheduling, stencil state and shader behavior. See R13 in
+[Render Objects](RENDER_OBJECTS_ROADMAP.md).

@@ -697,5 +697,13 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 
 - [x] Add Sorting2D authoring, deterministic UUID packing and a four-Sprite scene.
 - [x] Verify overlap from captured colors in an additional paired EditorApp test.
-- [ ] Check the paired Windows and Linux logs with the new Engine pin.
+- [x] Verified Windows and Linux captures and draw counts (Engine 49976750289).
 - [ ] Next qualify effect/material dependencies and Canvas separately.
+
+## PH2e.4f.3 — Render Objects (2026-12-17)
+
+- [x] RO1 Camera authoring and play snapshot for Sprite filters, built-in material overrides and stencil.
+- [x] Add a half-diamond sample and paired EditorApp assertions.
+- [ ] Verify actual Engine WebGL2 jobs for both platforms.
+- [ ] RO2–RO6 project material dependencies, renderer features, queue/pass filters,
+  depth/stencil and portable qualification in [the roadmap](docs/RENDER_OBJECTS_ROADMAP.md).

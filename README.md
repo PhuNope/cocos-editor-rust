@@ -131,3 +131,14 @@ before each capture. Gameplay scripts, text input and wheel events are not suppo
 Outside capture, Ctrl+P keeps the existing preview target.
 
 ![Camera V2 Pilot controls](docs/diagrams/camera-v2-pilot.svg)
+
+### Render Objects · Play Camera V2
+
+Open sample-project/assets/scenes/runtime-render-objects.scene and select
+Main Camera → v2.RenderObjects. Play Camera V2 shows the right half of
+Signal in lime. Stop, select Not Equal (Outside) and play again to swap
+sides. Off covers the entire diamond. Disable the component to return
+to the original image. Set Camera visibility to include all Sprite layers.
+Filter Objects uses node layer bits independently of Sorting Layer.
+The [roadmap](docs/RENDER_OBJECTS_ROADMAP.md) covers project materials
+and broader renderer features.

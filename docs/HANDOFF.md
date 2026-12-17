@@ -1043,3 +1043,12 @@ than violet and an oriented diamond above both. The earlier Camera and
 one-Sprite gates remain required. The local fixture and signing tests pass.
 Use CI for actual Rust and WebGL2. Next address material closure. No
 Dashboard, release or tag.
+
+## PH2e.4f.3 · Render Objects (2026-12-17)
+PH2e.4f.2 passed Editor 49976215664 and Engine 49976750289. RO1
+adds v2.RenderObjects to Camera in the Sprite stack. See README for
+runtime-render-objects.scene. Blue writes bit 0, Signal is the only
+redraw and its right half turns lime. The original Sprite layer test
+remains independent. Pair the updated Sprite contract with the Engine
+and check actual_editor_camera_render_objects on both systems.
+Continue with RO2 in RENDER_OBJECTS_ROADMAP.md. No release or tag.

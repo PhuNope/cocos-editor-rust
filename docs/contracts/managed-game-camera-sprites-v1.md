@@ -27,3 +27,25 @@ the worker's packet. Each unique UUID gets one decoded texture and one
 shared SpriteFrame per session. Batch adjacent draws with equal texture
 only, up to 32 instances in one WebGL2 draw. Do not regroup across another
 texture. Release shared resources once when the page closes.
+
+## Render Objects v1
+
+A single optional v2.RenderObjects on the Camera selects the stack
+profile even with a single Sprite. Remove this editor descriptor from a
+copy before native export. When enabled, put exactly the following
+renderObjectsV1 object on table[0] in the verified play snapshot. Consume
+it before native deserialization. Other profiles reject this field.
+
+- filter and writer are uint32 layer masks, independent of Sorting2D.
+- material is 0 original, 1 solid color or 2 grayscale. color is RGBA8.
+- stencil is 0 off, 1 Equal or 2 NotEqual.
+
+After the original transparent draws, redraw visible filter matches
+in painter order. With stencil on, first clear reserved bit 0, then
+write a 1 for visible writer fragments with positive effective alpha,
+without color writes. Test only that bit on the redraw and clear it
+afterwards. Preserve other bits and restore front and back state.
+Require a stencil attachment for a masked redraw. Empty filters do
+nothing. No writer means the bit stays zero. Solid replaces RGB and
+multiplies effective alpha by color alpha. Grayscale uses tinted RGB.
+Reuse texture uploads but never join batches across pass boundaries.

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="292" viewBox="0 0 900 292" role="img" aria-labelledby="t">
+<title id="t">Render Objects — Stencil chỉ tô phần Signal nằm trong Blue</title>
+<defs>
+<path id="diamond" d="M0-61 61 0 0 61-61 0Z"/>
+<g id="signal">
+<use href="#diamond" fill="#f0f4ff"/>
+<path d="M0 0V-53L-53 0Z" fill="#dc37eb"/><path d="M0 0V-53L53 0Z" fill="#9946fa"/>
+<path d="M0 0V53L-53 0Z" fill="#16f5c1"/><path d="M0 0V53L53 0Z" fill="#37b8ff"/>
+<path d="M0-15 15 0 0 15-15 0Z" fill="#1b1d44"/>
+</g>
+<g id="base"><rect x="-117" y="-80" width="234" height="160" rx="18" fill="#17c5b8"/>
+<rect x="-105" y="-69" width="154" height="138" rx="14" fill="#7748d2"/>
+<rect y="-69" width="117" height="138" rx="14" fill="#244295"/></g>
+</defs>
+<rect width="900" height="292" rx="18" fill="#101a2d"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#f5f9ff">
+<text x="34" y="37" font-size="21" font-weight="bold">Render Objects</text>
+<text x="864" y="36" font-size="15" text-anchor="end" fill="#bbccdf">Camera V2 · Solid Color · Equal</text>
+<g transform="translate(155 150)"><use href="#base"/><use href="#signal"/></g>
+<g transform="translate(450 150)"><rect x="-117" y="-80" width="234" height="160" rx="18" fill="#253653"/><rect y="-69" width="117" height="138" rx="14" fill="#4766c2"/>
+<use href="#diamond" fill="none" stroke="#d7ecff" stroke-dasharray="5 4" stroke-width="2"/>
+<g font-size="18" font-weight="bold"><text x="-90" y="7">0</text><text x="79" y="7">1</text></g></g>
+<g transform="translate(745 150)"><use href="#base"/><use href="#signal"/><path d="M0-61 61 0 0 61Z" fill="#82ff43"/></g>
+<g stroke="#91a9c2" fill="none" stroke-width="2"><path d="M289 150h25l-7-7m7 7-7 7M584 150h25l-7-7m7 7-7 7"/></g>
+<g text-anchor="middle" font-size="16"><text x="155" y="265">Chọn Sprite Signal</text><text x="450" y="265">Blue ghi Stencil</text><text x="745" y="265" fill="#acff8c">Tô màu phần giao nhau</text></g>
+</g></svg>

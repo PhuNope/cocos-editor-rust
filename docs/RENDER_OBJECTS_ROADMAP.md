@@ -1,0 +1,21 @@
+# Render Objects and renderer features · V2
+
+Editor 10.4 / 13.16 and Engine R12, R13, R19. Scope is a reusable
+renderer feature workflow for V2. The reference is
+[Unity 6 URP Render Objects](https://docs.unity3d.com/6000.0/Documentation/Manual/urp/renderer-features/renderer-feature-render-objects.html).
+Use Cocos assets, component types and pass tags. Keep the same renderer
+profile and diagnostics in Play, Preview and Build as those targets land.
+
+| Step | User workflow | Acceptance |
+| --- | --- | --- |
+| RO1 · PH2e.4f.3 | Camera feature in Play Camera V2. Select world Sprites by Layer Mask and redraw after transparents using Original, Solid Color or Grayscale. Optional writer layers and inside/outside stencil. | One WebGL2 Camera. Verify the half-diamond sample, untouched pixels, draw counts, alpha, sorting and GL state on failure. |
+| RO2 · next | Assign a project Material and pass index. Resolve effect, chunks, properties, texture dependencies and shader variants through R12 and SP. Distinguish material replacement from shader replacement preserving compatible properties. | Reject missing or incompatible inputs before play. Track hashes, reuse compiled variants and show which material breaks batching. Preserve source assets after stop. |
+| RO3 | Ordered Renderer Features on renderer assets with camera selection, enabled state, names, duplicate, reorder and undo. Select injection points before/after opaque, skybox, transparent and post passes. | Stable event and list order. Declare color, depth, stencil reads/writes and reject invalid dependencies or target formats. |
+| RO4 | Filter Objects by opaque/transparent queue, range, layers and shader pass tags. Support Mesh, SkinnedMesh and Sprite. Expose independent base-pass inclusion. | Only camera-visible matches draw. Show exclusions and pass order in Frame Debugger. Test occluded silhouettes and transparent ordering. |
+| RO5 | Depth compare/write and full stencil reference, read/write masks, compare, pass/fail/depth-fail operations. Reserve bits per target with Canvas masks. | Two cameras, nested masks, portal, inverse mask, clear/load/store, MSAA and resize tests. Prevent state leaks even when a pass aborts. |
+| RO6 | Ship typed feature registration and capability reports for WebGL2, WebGPU and native backends. | Compare actual captures and draw traces in Editor and player. Diagnose missing support per target. No silent fallback. |
+
+RO1 is the first bounded implementation. RO2 through RO6 remain planned.
+One feature per Camera, snapshot settings, three built-in modes and one
+reserved stencil bit. No user shader execution or arbitrary material assets yet.
+See the [paired contract](contracts/managed-game-camera-sprites-v1.md).

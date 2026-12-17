@@ -252,3 +252,8 @@ Read managed-game-camera-sprites-v1 alongside the single-Sprite contract.
 Keep single-image admission strict. Check actual_editor_camera_sprite_layers
 in both Engine jobs, including the initial image and live captures. Never
 sort draws by texture alone or confuse camera mask bits with layer ranks.
+
+## PH2e.4f.3 · Render Objects (2026-12-17)
+Read docs/RENDER_OBJECTS_ROADMAP.md. Keep renderObjectsV1 scoped to
+the managed Sprite stack. Preserve the unmodified source and verify
+actual_editor_camera_render_objects in both paired Engine jobs.

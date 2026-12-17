@@ -7,7 +7,7 @@ use crate::domain::Value;
 use super::{
     game_runtime_artifacts::{prepare_game_artifacts, VerifiedGameArtifacts},
     host_process::{RunDirectory, diagnostics, wait_controlled_checked},
-    scene_export::{export_scene, registry::ProjectRegistry},
+    game_render_objects, scene_export::registry::ProjectRegistry,
     web_compilation::read_plain,
 };
 
@@ -39,7 +39,8 @@ impl ManagedGameProfile {
     fn camera_profile(scene: &crate::domain::Scene) -> Self {
         let mut sprites = scene.nodes().filter(|n| n.component("cc.Sprite").is_some());
         let Some(first) = sprites.next() else { return Self::SingleCamera; };
-        if first.component("cc.Sorting2D").is_some() || sprites.next().is_some() {
+        if first.component("cc.Sorting2D").is_some() || sprites.next().is_some()
+            || scene.nodes().any(|n| n.component(game_render_objects::TYPE).is_some()) {
             Self::SpriteStack
         } else { Self::SingleSprite }
     }
@@ -51,12 +52,16 @@ impl ManagedGameProfile {
                 return Err("Sprite count or sorting does not match the selected profile".into());
             }
         }
+        if self == Self::SpriteStack { game_render_objects::validate(&snapshot.scene)?; }
         let mut cameras = 0;
         for node in snapshot.scene.nodes() {
             if node.prefab.is_some() {
                 return Err("Managed game profiles do not support prefab links".into());
             }
             for component in &node.components {
+                if self == Self::SpriteStack && component.type_id == game_render_objects::TYPE {
+                    continue;
+                }
                 if self.uses_sprites() && matches!(component.type_id.as_str(), "cc.UITransform" | "cc.Sprite" | "cc.Sorting2D") {
                     continue;
                 }
@@ -127,8 +132,7 @@ impl GameSceneBinding {
         let registry = if profile.uses_sprites() {
             super::game_sprite::registry(super::game_sprite::validate(&snapshot.scene)?)
         } else { ProjectRegistry::default() };
-        let exported = export_scene(&snapshot.scene, &namespace, &registry)
-            .map_err(|error| format!("Managed game native export: {error}"))?;
+        let exported = game_render_objects::export(&snapshot.scene, &namespace, &registry)?;
         if !exported.warnings.is_empty() {
             return Err("Managed game native export would lose authored data".into());
         }
@@ -577,6 +581,33 @@ mod tests {
         owner.position = Vec3::new(-12.5, 6.25, 80.);
         owner.components[0].props.insert("clearColor".into(), Value::Color(Color::rgba(83, 101, 149, 255)));
         snapshot
+    }
+
+    #[test]
+    fn render_objects_is_scoped_to_camera_and_validated_before_staging() {
+        let mut sample = generic_camera_snapshot();
+        sample.scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-render-objects.scene")).unwrap();
+        let profile = ManagedGameProfile::SpriteStack;
+        let capture = |s: &BuildSnapshot| {
+            let binding = GameSceneBinding::capture(s, profile).unwrap();
+            serde_json::from_slice::<Vec<serde_json::Value>>(&binding.bytes).unwrap()
+        };
+        let table = capture(&sample);
+        assert_eq!(table[0]["renderObjectsV1"], serde_json::json!({
+            "filter": 8388608, "writer": 1073741824, "stencil": 1, "material": 1, "color": [130,255,67,255]
+        }));
+        assert!(!table.iter().any(|c| c["__type__"] == game_render_objects::TYPE));
+        let id = sample.scene.nodes().find(|n| n.component("cc.Camera").is_some()).unwrap().id;
+        let mut invalid = generic_camera_snapshot();
+        invalid.scene = sample.scene.clone();
+        invalid.scene.node_mut(id).unwrap().components[1].props.insert("filterLayers".into(), Value::Int(-1));
+        assert!(profile.validate_scene(&invalid).is_err());
+        let node = sample.scene.node_mut(id).unwrap();
+        node.components[1].enabled = false;
+        assert!(capture(&sample)[0].get("renderObjectsV1").is_none());
+        let node = sample.scene.node_mut(id).unwrap();
+        node.components.push(node.components[1].clone());
+        assert!(profile.validate_scene(&sample).is_err());
     }
 
     #[test]

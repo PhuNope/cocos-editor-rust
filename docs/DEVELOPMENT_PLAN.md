@@ -853,3 +853,9 @@ Expand direct children to 64 Sprites with three fixed sorting layers.
 Bind at most 16 unique textures within a 16 MiB packet. Qualify the order
 of overlapping tinted Sprites with a separate real pixel test. Keep custom
 materials, named project layer tables, nesting and Canvas for later gates.
+
+## PH2e.4f.3 · Render Objects (2026-12-17)
+[RO1–RO6](RENDER_OBJECTS_ROADMAP.md) extends R13. Start with the
+Camera V2 world Sprite redraw, layer filters, built-in overrides and
+stencil. Next qualify real Material and effect dependencies before
+generalizing renderer assets, queue and pass filters and render state.
