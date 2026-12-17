@@ -100,8 +100,7 @@ fn prefab_dropped_on_hierarchy_is_instantiated() {
 fn prefab_really_dragged_from_assets_onto_scene() {
     let mut h = Harness::new("real");
     let before = h.app.context().scene.len();
-    // The Enemy.prefab row in the Assets panel (assets / data / Slime / editor / Enemy.prefab).
-    let start = pos2(110.0, 633.0);
+    let start = h.label_pos("Coin.prefab");
     h.move_to(start);
     h.frame(vec![Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
     for i in 1..=12 {

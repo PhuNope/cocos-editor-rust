@@ -1067,3 +1067,10 @@ RO2a passed 50010308270 and 50010899052. See README for Prism.
 Verify actual_editor_camera_prism against the paired Engine. Pass 1
 must flip the detail with yellow above mint while Signal stays intact
 on the left. Keep Aurora working. See RO2c for remaining scope. No tag.
+
+## PH2e.4f.5 · Assets drag regression (2026-12-17)
+The Prism chunks directory shifted the sample tree. Run 50015465347
+exposed an obsolete hardcoded drag origin. The UI test now locates
+the painted Coin.prefab label with the same helper as double-click.
+Runtime and the Engine pin 7d5be00 are unchanged. Verify the full drag
+suite including real pointer movement, placement and prefab edit mode.

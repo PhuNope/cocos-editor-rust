@@ -871,3 +871,10 @@ Camera V2 now captures nested shader chunks, per-pass RO_ numeric
 variants and one detail sampler. Use the Prism scene and paired
 pixel checks. RO2c remains for general property reflection, additional
 samplers and variant cache reuse before RO3 renderer feature ordering.
+
+## PH2e.4f.5 · Assets drag regression (2026-12-17)
+The Prism chunks directory shifted the sample tree. Run 50015465347
+exposed an obsolete hardcoded drag origin. The UI test now locates
+the painted Coin.prefab label with the same helper as double-click.
+Runtime and the Engine pin 7d5be00 are unchanged. Verify the full drag
+suite including real pointer movement, placement and prefab edit mode.

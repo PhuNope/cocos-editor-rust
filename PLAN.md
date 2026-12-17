@@ -718,3 +718,10 @@ Local path arithmetic and diff checks passed. Rust and actual Chrome require CI.
 - [x] RO2a verified on Windows and Linux (Engine 50010899052).
 - [x] Add RO2b include graph, pass variants, detail PNG and paired Prism test.
 - [ ] Verify both runners then extend reflected bindings in RO2c.
+
+## PH2e.4f.5 · Assets drag regression (2026-12-17)
+The Prism chunks directory shifted the sample tree. Run 50015465347
+exposed an obsolete hardcoded drag origin. The UI test now locates
+the painted Coin.prefab label with the same helper as double-click.
+Runtime and the Engine pin 7d5be00 are unchanged. Verify the full drag
+suite including real pointer movement, placement and prefab edit mode.

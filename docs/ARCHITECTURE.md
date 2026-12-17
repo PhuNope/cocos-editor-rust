@@ -557,3 +557,10 @@ game_chunks captures bounded include sources through shader_catalog.
 game_material identifies the selected detail UUID on the worker.
 game_sprite includes its indexed PNG once in the existing sorted packet.
 Engine owns macro expansion and GL state.
+
+## PH2e.4f.5 · Assets drag regression (2026-12-17)
+The Prism chunks directory shifted the sample tree. Run 50015465347
+exposed an obsolete hardcoded drag origin. The UI test now locates
+the painted Coin.prefab label with the same helper as double-click.
+Runtime and the Engine pin 7d5be00 are unchanged. Verify the full drag
+suite including real pointer movement, placement and prefab edit mode.
