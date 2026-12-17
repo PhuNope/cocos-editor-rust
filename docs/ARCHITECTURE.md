@@ -583,3 +583,8 @@ Stage checks the selected Effect properties, and redraw binds in name
 order. See docs/contracts/managed-game-camera-sprites-v1.md in both repos.
 Check actual_editor_camera_prism and sprite-material.test.mjs after changes.
 Next extend reflection to non-texture uniforms and reuse compiled programs.
+
+### RO2c.2a · packet regression coverage
+Use runtime-prism.scene for sampler packing. Only a selected project Material
+indexes extra texture candidates. The test expects one additional 2×2 PNG,
+shared panel reuse and rejection of an unresolved UUID. Runtime unchanged.

@@ -218,6 +218,31 @@ mod tests {
     }
 
     #[test]
+    fn prism_material_shares_panel_with_sprites_and_adds_one_png() {
+        let scene: Scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-prism.scene")).unwrap();
+        let (_, signal) = sample();
+        let assets = ["signal.png", "panel.png", "prism.png"].map(|name| {
+            let mut asset = signal.clone();
+            asset.url = format!("db://assets/{name}");
+            asset.uuid = uuid_for_url(&asset.url);
+            asset.name = name.into();
+            asset
+        });
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project");
+        let source = SpriteSource::resolve(&scene, &root, &assets).unwrap();
+        let control = BuildControl::default();
+        let base = source.packet(&scene, &control).unwrap();
+        let doc = crate::domain::material::Material::parse(include_str!("../../sample-project/assets/prism.mtl")).unwrap();
+        let mut ids = doc.texture_ids(1).unwrap();
+        let packet = source.with_samplers(&scene, &ids, &control).unwrap();
+        assert_eq!(packet.len(), base.len() + 44 + 2 * 2 * 4);
+        ids.push(assets[2].uuid.clone());
+        assert_eq!(source.with_samplers(&scene, &ids, &control).unwrap(), packet);
+        ids.push("missing".into());
+        assert!(source.with_samplers(&scene, &ids, &control).is_err());
+    }
+
+    #[test]
     fn four_sprites_pack_two_sorted_textures_and_reject_a_changed_dependency() {
         let mut scene: Scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-sprite-layers.scene")).unwrap();
         let (_, signal) = sample();
@@ -232,9 +257,6 @@ mod tests {
         let source = SpriteSource::resolve(&scene, &root.0, &[signal.clone(), panel.clone()]).unwrap();
         let control = BuildControl::default();
         let packet = source.packet(&scene, &control).unwrap();
-        let shared = [panel.uuid.clone(), panel.uuid.clone(), signal.uuid.clone()];
-        assert_eq!(source.with_samplers(&scene, &shared, &control).unwrap(), packet);
-        assert!(source.with_samplers(&scene, &["missing".into()], &control).is_err());
         let second = 44 + 16 * 16 * 4;
         assert_eq!(packet.len(), second + 44 + 32 * 32 * 4);
         assert_eq!(&packet[..36], panel.uuid.as_bytes());
