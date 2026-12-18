@@ -773,10 +773,11 @@ Assets. See RENDER_OBJECTS_ROADMAP.md under docs.
 ## RO3c · Mixed-material Game View gate (2026-12-18)
 
 - [x] Add EditorApp Play/Stop test for Aurora outside and Prism inside, with source-file preservation.
-- [ ] Confirm paired live acceptance on Windows Job and delegated Linux.
+- [x] Confirm Mixed Material Stack live on Windows and Linux (Engine CI 50233608378).
 - [ ] RO3d: reusable Renderer Assets and Camera selection.
 
 ### RO3c follow-up · Ordered Features / Pilot
 
 - [x] Reproduce the false-positive Coral color and isolate Pilot from the immutable scene baseline.
+- [x] Reproduce changed-Coral centroid bias; verify the exact teal cockpit marker through Chromium WebGL → PNG.
 - [ ] Confirm both paired Windows/Linux Ordered Features jobs pass after repinning.

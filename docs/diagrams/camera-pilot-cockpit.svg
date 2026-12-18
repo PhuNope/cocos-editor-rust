@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="260" viewBox="0 0 840 260">
+<rect width="840" height="260" rx="20" fill="#121a2a"/>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="28" y="42" fill="#fff" font-size="24" font-weight="bold">Camera Pilot · đọc điểm ảnh Game View</text>
+<rect x="28" y="70" width="376" height="138" rx="12" fill="#243d74"/>
+<rect x="436" y="70" width="376" height="138" rx="12" fill="#243d74"/>
+<g fill="#fff" font-size="17"><text x="46" y="99">Cũ: gom mọi pixel cam đã đổi</text><text x="454" y="99">Mới: đo tâm buồng lái màu teal</text></g>
+<g fill="#f57d38"><path d="M98 154h23v-15h14v15h25v12H98z"/><path d="M506 154h23v-15h14v15h25v12H506z"/></g>
+<g fill="#ff5a4e"><rect x="225" y="131" width="105" height="38"/><rect x="633" y="131" width="105" height="38"/></g>
+<g fill="#35e3cc"><rect x="124" y="151" width="9" height="10"/><rect x="532" y="151" width="9" height="10"/></g>
+<circle cx="244" cy="150" r="11" fill="none" stroke="#fff" stroke-width="3"/>
+<circle cx="536.5" cy="156" r="15" fill="none" stroke="#fff" stroke-width="3"/>
+<text x="28" y="238" fill="#b8c7e6" font-size="16">WebGL → PNG: click lệch về Coral với cách cũ; marker teal cho x = 0.250.</text>
+</g></svg>

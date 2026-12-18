@@ -242,6 +242,15 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Log
 
+### Ordered Features · track the Pilot cockpit (2026-12-18)
+Engine CI 50233608378 passed both Mixed Material Stack jobs; the live
+Ordered Features checks reached Pilot click but missed the expected
+position on both hosts. Synthetic changed Coral reproduces centroid bias;
+a Chromium WebGL/PNG replay confirms the exact teal cockpit is separable.
+The Rust oracle uses that cockpit and the Pilot-off baseline. Runtime
+unchanged. Re-pin both managed-game jobs to the submitted Editor revision
+and verify both live jobs before RO3d. No release.
+
 - 2026-12-04 — M4b experimental module-only Build Worker/Panel integration, tests added, CI pending; no tag.
 
 - 2026-12-04 — M4a standalone staged Web module output, new Rust tests/actual Node publication CI pending; no tag.

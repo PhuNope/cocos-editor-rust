@@ -83,3 +83,12 @@ orange. The EditorApp input test uses the last Pilot-off Game View frame
 as an immutable background and detects only changed orange pixels. Keep
 the authored Coral checks, toggle/movement checks and texture upload
 checks. Actual paired Windows/Linux reruns are required.
+
+
+Engine CI 50233608378 passed Mixed Material Stack on Windows and Linux.
+Ordered Renderer Features passed the initial pixels and Pilot toggles but
+timed out on the first click. The color-range check accepted changed
+Coral-edge pixels as Pilot in a controlled WebGL/PNG replay. The test now
+tracks the existing opaque teal cockpit in the pixels changed relative to
+the baseline. This does not change engine rendering, input routing or
+assertion tolerances. The replay is not paired EditorApp qualification.

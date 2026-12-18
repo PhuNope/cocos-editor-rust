@@ -309,12 +309,15 @@ fn await_pixels(gui: &egui::Context, app: &mut EditorApp, background: &PilotBack
     start: Instant, action: &str,
     accepted: impl Fn(Option<(f32, f32)>) -> bool) {
     let mut last = 0;
+    let mut measured = Vec::new();
     loop {
         draw_live(gui, app, vec![], true);
         let frame = app.ctx.camera_frame.as_ref().expect("Camera failed during pilot demo");
         if frame.director_frame > last {
             last = frame.director_frame;
             let center = background.ship_center(frame);
+            if measured.len() == 8 { measured.remove(0); }
+            measured.push((last, center));
             if accepted(center) {
                 let uploaded = gui.data(|data| data.get_temp::<Pixels>(egui::Id::unique("pilot-pixels")));
                 assert!(uploaded.is_some_and(|pixels| Pixels::ptr_eq(&pixels, &frame.rgba)),
@@ -325,7 +328,7 @@ fn await_pixels(gui: &egui::Context, app: &mut EditorApp, background: &PilotBack
             }
         }
         assert!(start.elapsed() < Duration::from_secs(10),
-            "Missing pilot response for {action}, last center {:?}", background.ship_center(frame));
+            "Missing pilot response for {action}; last Director frames and cockpit centers: {measured:?}");
         thread::sleep(Duration::from_millis(20));
     }
 }
