@@ -27,17 +27,17 @@ fn project_pass(feature: &Component) -> Result<Option<(&str, i64)>, String> {
     Ok(Some((id, pass)))
 }
 
-pub(super) fn selection(scene: &Scene) -> Result<Option<(&str, i64)>, String> {
-    let mut selected = None;
+/// Packet order follows first use in authored order, before event scheduling.
+pub(super) fn selection(scene: &Scene) -> Result<Vec<(&str, i64)>, String> {
+    let mut selected = Vec::new();
     for feature in scene.nodes().flat_map(features) {
-        if let Some(pair) = project_pass(feature)? {
-            if selected.is_some_and(|other| other != pair) {
-                return Err(
-                    "Use the same Material and Pass Index for all enabled Material Asset features"
-                        .into(),
-                );
+        if let Some(pair) = project_pass(feature)?
+            && !selected.contains(&pair)
+        {
+            if selected.len() == LIMIT {
+                return Err(format!("Expected at most {LIMIT} Material passes"));
             }
-            selected = Some(pair);
+            selected.push(pair);
         }
     }
     Ok(selected)
@@ -108,7 +108,6 @@ pub(super) fn validate(scene: &Scene) -> Result<(), String> {
             settings(feature)?;
         }
     }
-    selection(scene)?;
     Ok(())
 }
 

@@ -610,3 +610,14 @@ V2 in component order, omitting disabled drafts. An empty V2 list keeps
 the stack profile valid for one unsorted Sprite. Engine 12bfad0 groups
 entries by event. The paired contract's V1-only Editor note describes
 the earlier RO3a milestone.
+
+## RO3c · Camera project Material packets
+
+game_render_objects::selection returns unique enabled (UUID, pass)
+pairs in first-use order before event sorting. MaterialSource snapshots
+the identities, indexes Effect metadata once on the worker and captures
+each selected Material once. A changed selection invalidates the capture.
+Single pairs retain the original object format. Multiple pairs form one
+array with a combined byte limit. game_sprite consumes the union of
+selected sampler IDs. Engine verifies all derived passes and binds draws
+by identity. The paired contract defines the wire shapes.

@@ -917,3 +917,10 @@ two Sprite events, shared Material validation and ordered V2 Play export.
 Pair with Engine 12bfad0. See docs/RENDER_OBJECTS_ROADMAP.md in the
 repository. Next qualify live Play and extend to independent Material/pass
 packets. Reusable Renderer Assets and other injection points remain open.
+
+## PH2e.4f.12 · RO3c (2026-12-18)
+
+Implemented independent Material and Pass Index per feature with
+Engine ea5d4b5. Added Aurora + Prism sample and a cross-repository
+packet test. Next qualify live Play and implement reusable Renderer
+Assets. See RENDER_OBJECTS_ROADMAP.md under docs.

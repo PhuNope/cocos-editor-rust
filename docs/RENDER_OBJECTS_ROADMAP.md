@@ -59,3 +59,10 @@ support. See runtime-render-features.scene. RO3 remains open for reusable
 Renderer Assets, independent project Material/pass packets, additional
 pipeline events and resource validation. Qualify actual_editor_camera_render_features
 in a paired runtime before claiming end-to-end Play coverage.
+
+### RO3c · 2026-12-18
+
+Independent project overrides landed with Engine ea5d4b5 and
+runtime-material-stack.scene. Verify live mixed-material Play next.
+RO3 still needs reusable Renderer Assets, camera selection, resource
+validation and other injection points.

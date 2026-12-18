@@ -94,7 +94,7 @@ impl SpriteSource {
             let relative = Self::relative_path(&id, assets)?;
             textures.insert(id, relative);
         }
-        let candidates = if super::game_render_objects::selection(scene)?.is_some() {
+        let candidates = if !super::game_render_objects::selection(scene)?.is_empty() {
             assets.iter().filter(|a| !a.is_dir && a.asset_type == "texture").cloned().collect()
         } else { Vec::new() };
         Ok(Self { root: root.join("assets"), textures, candidates })

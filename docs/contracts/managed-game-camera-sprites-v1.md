@@ -138,8 +138,7 @@ pass packet and are uploaded on redraw with cached program locations.
 
 The Engine accepts an optional renderObjectsV2 array on table[0] in the
 stack profile. Omit renderObjectsV1 when sending V2. Both fields are
-snapshot metadata consumed before native deserialization. The current
-Editor still sends V1, equivalent to one enabled afterTransparent entry.
+snapshot metadata consumed before native deserialization. A legacy V1 snapshot is equivalent to one enabled afterTransparent entry.
 
 ```json
 {
@@ -157,8 +156,7 @@ Editor still sends V1, equivalent to one enabled afterTransparent entry.
 Accept 0–16 entries. Require exactly these four fields and validate
 settings as a V1 descriptor even when disabled. Names may repeat and
 must be nonblank strings of at most 64 UTF-16 code units. Skip disabled
-entries for resources and draws. Active project overrides must agree on
-one materialUuid and passIndex because the stage seals one packet.
+entries for resources and draws. Active project overrides use the RO3c packet below.
 
 Execute beforeTransparent entries in array order, the sorted world
 Sprite base once, then afterTransparent entries in array order. Both
@@ -167,3 +165,21 @@ skybox, post and depth events are unavailable. Each matched feature
 leases its program separately. Color blends with existing color. Depth
 is off. Masked entries clear, write, test and release stencil bit zero
 independently. Check stencil availability before any Sprite submission.
+
+
+## RO3c · independent project overrides (2026-12-18)
+
+Collect distinct (materialUuid, passIndex) pairs from enabled Material
+Asset entries in first authored occurrence order, before event sorting
+or layer filtering. Zero pairs require no material files. One pair uses
+the existing object format. For 2–16 pairs sprite-material.json is an
+array of the existing source records and sprite-pass.json is an array
+of the corresponding derived passes in the same order. The combined
+source packet stays within 1 MiB. Verify count, order, identities,
+dependency digests and exact derived bytes before admitting the host.
+
+The Editor reads each selected Material once per capture and packs the
+union of Sprite and selected sampler UUIDs in sprite.rgba within the
+existing 16 texture and 16 MiB limits. Bind draws by pair after event
+ordering. Each feature retains independent uniforms, texture bindings
+and a program lease, including when another feature uses the same shader.

@@ -1124,3 +1124,24 @@ snapshot and spriteGroups produced base then Lime and Coral writer/redraw
 pairs. No delegated cgroup here. Run actual_editor_camera_render_features
 and actual_editor_camera_prism on the paired host. Next address independent
 Material/pass packets and renderer assets. No tag or release.
+
+## PH2e.4f.12 · RO3c (2026-12-18)
+
+Use Engine ea5d4b5b0ec188d05e9ccf0ec35645e9a754662d with this Editor.
+Both compare the Camera Sprite stack contract by content. Keep copies
+identical. See README.md for runtime-material-stack.scene and
+docs/ARCHITECTURE.md for selection order and budgets. The prior
+one-Material restriction is removed.
+
+Rust 1.100.1 locked X11 workspace tests passed 365 with 70 ignored.
+Separately ran paired_material_stack_matches_engine_stage successfully
+with COCOS_MANAGED_GAME_NODE and COCOS_MANAGED_GAME_ENGINE set to
+absolute paths. Reproduce with cargo test --locked --features eframe/x11
+--lib paired_material_stack -- --ignored. The test exercises actual
+Editor packing, Engine staging and verification with a stub module
+compiler. Engine tests passed 84 with one skipped, including Chrome
+Headless Shell WebGL2 A/B/A, texture and uniform switches.
+
+No delegated cgroup here. Qualify live Camera V2 Play with the mixed
+sample on a supported host. Next RO3 work includes reusable Renderer
+Assets, Camera selection and resource validation. No tag or release.

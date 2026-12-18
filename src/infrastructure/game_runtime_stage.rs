@@ -243,7 +243,7 @@ impl TrustedGameStage {
         let material_path = root.join("sprite-material.json");
         let material = self.material.as_ref()
             .map(|source| source.packet(&snapshot.scene, control)).transpose()?;
-        if material.is_some() != game_render_objects::selection(&snapshot.scene)?.is_some() {
+        if material.is_none() != game_render_objects::selection(&snapshot.scene)?.is_empty() {
             return Err("Render Objects Material binding mismatch".into());
         }
         if let Some(bytes) = &material {
@@ -604,6 +604,46 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires COCOS_MANAGED_GAME_NODE and COCOS_MANAGED_GAME_ENGINE"]
+    fn paired_material_stack_matches_engine_stage() {
+        use crate::domain::asset::{AssetInfo, uuid_for_url};
+        use crate::infrastructure::{game_material, game_sprite};
+        let mut snapshot = generic_camera_snapshot();
+        snapshot.scene = serde_json::from_str(include_str!(
+            "../../sample-project/assets/scenes/runtime-material-stack.scene"
+        )).unwrap();
+        let profile = ManagedGameProfile::SpriteStack;
+        let stage = TrustedGameStage::from_host_environment().unwrap();
+        let script = stage.check_tools(profile).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project");
+        let assets = [
+            ("aurora.mtl", "material"), ("prism.mtl", "material"),
+            ("aurora.effect", "effect"), ("prism.effect", "effect"),
+            ("panel.png", "texture"), ("signal.png", "texture"), ("prism.png", "texture"),
+        ].map(|(name, kind)| {
+            let url = format!("db://assets/{name}");
+            AssetInfo { uuid: uuid_for_url(&url), url, name: name.into(), asset_type: kind.into(),
+                is_dir: false, size: 0, children: Vec::new(), sub_type: None, editor_only: false }
+        });
+        let scene = &snapshot.scene;
+        let control = BuildControl::default();
+        let materials = game_material::MaterialSource::resolve(scene, &root, &assets).unwrap().unwrap()
+            .packet(scene, &control).unwrap();
+        let ids = game_material::texture_ids(&materials).unwrap();
+        let sprites = game_sprite::SpriteSource::resolve(scene, &root, &assets).unwrap()
+            .with_samplers(scene, &ids, &control).unwrap();
+        let run = RunDirectory::create().unwrap();
+        let dir = run.0.canonicalize().unwrap();
+        fs::write(dir.join("scene.json"), GameSceneBinding::capture(&snapshot, profile).unwrap().bytes).unwrap();
+        fs::write(dir.join("sprite-material.json"), materials).unwrap();
+        fs::write(dir.join("sprite.rgba"), sprites).unwrap();
+        let output = Command::new(&stage.node).current_dir(script.parent().unwrap())
+            .args(["--input-type=module", "--eval", include_str!("paired_material_stack.mjs")])
+            .arg(dir).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
     fn render_features_export_preserves_order_events_and_source() {
         let mut sample = generic_camera_snapshot();
         sample.scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-render-features.scene")).unwrap();
@@ -646,10 +686,13 @@ mod tests {
         let last = |scene: &mut Scene, key: &str, value| {
             scene.node_mut(id).unwrap().components.last_mut().unwrap().props.insert(key.into(), value);
         };
+        assert_eq!(game_render_objects::selection(&scene).unwrap().len(), 1);
         last(&mut scene, "passIndex", Value::Int(0));
-        assert!(game_render_objects::validate(&scene).is_err());
+        game_render_objects::validate(&scene).unwrap();
+        let pairs = game_render_objects::selection(&scene).unwrap();
+        assert_eq!((pairs[0].1, pairs[1].1), (1, 0));
         scene.node_mut(id).unwrap().components[1].enabled = false;
-        assert_eq!(game_render_objects::selection(&scene).unwrap().unwrap().1, 0);
+        assert_eq!(game_render_objects::selection(&scene).unwrap()[0].1, 0);
         for invalid in [" ".to_string(), "🌈".repeat(33)] {
             last(&mut scene, "featureName", Value::String(invalid));
             assert!(game_render_objects::validate(&scene).is_err());

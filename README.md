@@ -188,7 +188,7 @@ pass independently of the Inspector tab. See the [property syntax](docs/contract
 
 ### Ordered Renderer Features · Camera V2
 
-Use cc-engine-custom 12bfad0 or a later checkout with the matching
+Use cc-engine-custom ea5d4b5 or a later checkout with the matching
 Sprite stack contract. Open sample-project/assets/scenes/runtime-render-features.scene
 and select Main Camera. In Play Camera V2, Coral covers Lime on the
 right half of Signal. Stop, move Coral up, then play again to see Lime.
@@ -199,4 +199,16 @@ header to rename, duplicate, move or remove it. Its checkbox controls
 participation. Before Transparent runs before the world Sprite base,
 After Transparent runs after it. Within each event, the list runs from
 top to bottom. Stop and restart Play after edits. Up to 16 features are
-supported. Enabled Material Asset entries share one Material and Pass Index.
+supported. Each Material Asset entry selects its own Material and Pass Index.
+
+### Multiple project Materials · Camera V2
+
+Open sample-project/assets/scenes/runtime-material-stack.scene and select
+Main Camera. Aurora outside uses Pass 0 with Not Equal to tint the left
+half rose. Prism inside uses Pass 1 with Equal to sample a flipped detail
+texture on the right. Stop, change Aurora to Pass 1 and restart Play.
+The left half should split into cyan and pink while Prism stays unchanged.
+
+Repeated Material/pass pairs share one packet record. The combined
+Material source packet must fit 1 MiB. Sprites and shader samplers share
+the limit of 16 unique PNGs and a 16 MiB decoded texture packet.

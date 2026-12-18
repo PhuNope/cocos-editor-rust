@@ -1,5 +1,6 @@
 //! Keep asset selection on the editor side and bounded reads on the stage worker.
 //! Material identity uses the Assets URL. Effects use their Cocos .meta identity.
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use serde_json::{Value as Json, json};
 use crate::{application::build::BuildControl, domain::{Scene, asset::{AssetInfo, uuid_for_url}}};
@@ -15,8 +16,8 @@ const MAX_EFFECTS: usize = 256;
 #[derive(Clone)]
 pub(super) struct MaterialSource {
     root: PathBuf,
-    uuid: String,
-    material: String,
+    materials: BTreeMap<String, String>,
+    passes: Vec<(String, i64)>,
     effects: Vec<String>,
 }
 
@@ -30,68 +31,99 @@ fn relative(info: &AssetInfo) -> Result<String, String> {
 
 impl MaterialSource {
     pub fn resolve(scene: &Scene, root: &Path, assets: &[AssetInfo]) -> Result<Option<Self>, String> {
-        let Some((id, _)) = selection(scene)? else { return Ok(None) };
-        let mut matches = assets.iter().filter(|asset| asset.uuid == id);
-        let info = matches.next().ok_or("Missing Render Objects Material in Assets")?;
-        if matches.next().is_some() || info.asset_type != "material"
-            || !info.url.to_ascii_lowercase().ends_with(".mtl") || info.size > MATERIAL_LIMIT {
-            return Err("Assign one unambiguous .mtl up to 64 KiB".into());
+        let passes = selection(scene)?;
+        if passes.is_empty() { return Ok(None); }
+        let mut materials = BTreeMap::new();
+        for &(id, _) in &passes {
+            if materials.contains_key(id) { continue; }
+            let mut matches = assets.iter().filter(|asset| asset.uuid == id);
+            let info = matches.next().ok_or("Missing Render Objects Material in Assets")?;
+            if matches.next().is_some() || info.asset_type != "material"
+                || !info.url.to_ascii_lowercase().ends_with(".mtl") || info.size > MATERIAL_LIMIT {
+                return Err("Assign one unambiguous .mtl up to 64 KiB".into());
+            }
+            materials.insert(id.to_owned(), relative(info)?);
         }
-        let material = relative(info)?;
+        let passes = passes.into_iter().map(|(id, pass)| (id.to_owned(), pass)).collect();
         let mut effects = Vec::new();
         for entry in assets.iter().filter(|a| !a.editor_only && !a.is_dir && a.asset_type == "effect") {
             if effects.len() >= MAX_EFFECTS { return Err("Camera V2 supports up to 256 indexed Effects".into()); }
             if !entry.url.to_ascii_lowercase().ends_with(".effect") { return Err("Invalid Effect extension".into()); }
             effects.push(relative(entry)?);
         }
-        Ok(Some(Self { root: root.join("assets"), uuid: id.into(), material, effects }))
+        Ok(Some(Self { root: root.join("assets"), materials, passes, effects }))
     }
 
-    fn effect(&self, id: &str, control: &BuildControl) -> Result<PathBuf, String> {
-        let mut found = None;
+    fn effect_index(&self, control: &BuildControl) -> Result<BTreeMap<String, Vec<PathBuf>>, String> {
+        let mut index = BTreeMap::<String, Vec<PathBuf>>::new();
         for relative in &self.effects {
             control.checkpoint()?;
             let path = resolve_file(&self.root, relative)?;
             let mut meta = path.as_os_str().to_owned();
             meta.push(".meta");
             if !Path::new(&meta).try_exists().map_err(|e| e.to_string())? { continue; }
-            if effect_uuid(&path)? == id && found.replace(path).is_some() {
-                return Err(format!("Duplicate Effect UUID {id}"));
-            }
+            index.entry(effect_uuid(&path)?).or_default().push(path);
         }
-        found.ok_or_else(|| format!("No runtime .effect.meta for Material effect {id}"))
+        Ok(index)
     }
 
     pub fn packet(&self, scene: &Scene, control: &BuildControl) -> Result<Vec<u8>, String> {
-        let (uuid, pass) = selection(scene)?.ok_or("Missing Material selection")?;
-        if uuid != self.uuid { return Err("Material snapshot changed".into()); }
-        control.checkpoint()?;
-        let path = resolve_file(&self.root, &self.material)?;
+        if !selection(scene)?.into_iter().eq(self.passes.iter().map(|(id, pass)| (id.as_str(), *pass))) {
+            return Err("Material snapshot changed".into());
+        }
+        let effects = self.effect_index(control)?;
+        let mut sources = BTreeMap::new();
+        let mut packet = Vec::new();
+        let multiple = self.passes.len() > 1;
+        if multiple { packet.push(b'['); }
+        for (index, (uuid, pass)) in self.passes.iter().enumerate() {
+            control.checkpoint()?;
+            let record = match sources.entry(uuid) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => entry.insert(self.capture(uuid, &effects, control)?),
+            };
+            record["passIndex"] = json!(pass);
+            if index > 0 { packet.push(b','); }
+            serde_json::to_writer(&mut packet, record).map_err(|e| e.to_string())?;
+            if packet.len() + usize::from(multiple) > 1024 * 1024 {
+                return Err("Combined Material packet exceeds 1 MiB".into());
+            }
+        }
+        if multiple { packet.push(b']'); }
+        Ok(packet)
+    }
+
+    fn capture(&self, uuid: &str, effects: &BTreeMap<String, Vec<PathBuf>>, control: &BuildControl) -> Result<Json, String> {
+        let path = resolve_file(&self.root, self.materials.get(uuid).ok_or("Missing Material binding")?)?;
         let material = String::from_utf8(read_plain(&path, MATERIAL_LIMIT)?)
             .map_err(|_| "Material must be UTF-8")?;
         let record: Json = serde_json::from_str(&material).map_err(|e| format!("Invalid Material JSON: {e}"))?;
         if record["__type__"] != "cc.Material" { return Err("Expected cc.Material".into()); }
         let id = record["_effectAsset"]["__uuid__"].as_str().ok_or("Missing Material Effect UUID")?;
-        let path = self.effect(id, control)?;
-        let effect = String::from_utf8(read_plain(&path, EFFECT_LIMIT)?)
+        let paths = effects.get(id).ok_or_else(|| format!("No runtime .effect.meta for Material effect {id}"))?;
+        let [path] = paths.as_slice() else { return Err(format!("Duplicate Effect UUID {id}")); };
+        let effect = String::from_utf8(read_plain(path, EFFECT_LIMIT)?)
             .map_err(|_| "Effect must be UTF-8")?;
-        if effect_uuid(&path)? != id { return Err("Effect identity changed during capture".into()); }
+        if effect_uuid(path)? != id { return Err("Effect identity changed during capture".into()); }
         let chunks = super::game_chunks::capture(&self.root, &effect, control)?;
-        let packet = serde_json::to_vec(&json!({
+        Ok(json!({
             "chunks": chunks,
-            "uuid": uuid, "passIndex": pass, "material": material, "effectUuid": id, "effect": effect,
+            "uuid": uuid, "material": material, "effectUuid": id, "effect": effect,
             "materialSha256": digest(material.as_bytes()), "effectSha256": digest(effect.as_bytes())
-        })).map_err(|e| e.to_string())?;
-        if packet.len() > 1024 * 1024 { return Err("Material packet exceeds 1 MiB".into()); }
-        Ok(packet)
+        }))
     }
 }
 
 pub(super) fn texture_ids(packet: &[u8]) -> Result<Vec<String>, String> {
     let data: Json = serde_json::from_slice(packet).map_err(|e| e.to_string())?;
-    let material = crate::domain::material::Material::parse(data["material"].as_str().ok_or("Missing Material")?)?;
-    let pass = data["passIndex"].as_u64().ok_or("Missing pass")? as usize;
-    material.texture_ids(pass)
+    let records = data.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(&data));
+    let mut ids = BTreeSet::new();
+    for record in records {
+        let material = crate::domain::material::Material::parse(record["material"].as_str().ok_or("Missing Material")?)?;
+        let pass = record["passIndex"].as_u64().ok_or("Missing pass")? as usize;
+        ids.extend(material.texture_ids(pass)?);
+    }
+    Ok(ids.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -138,5 +170,52 @@ mod tests {
         scene.node_mut(camera).unwrap().components[1].props.insert("passIndex".into(), Value::Int(0));
         scene.node_mut(camera).unwrap().components[1].enabled = false;
         assert!(MaterialSource::resolve(&scene, &root.0, &[]).unwrap().is_none());
+    }
+
+    fn stack() -> (Scene, MaterialSource) {
+        let scene: Scene = serde_json::from_str(include_str!(
+            "../../sample-project/assets/scenes/runtime-material-stack.scene"
+        )).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project");
+        let assets = [asset("aurora.mtl", "material"), asset("prism.mtl", "material"),
+            asset("aurora.effect", "effect"), asset("prism.effect", "effect")];
+        assert!(MaterialSource::resolve(&scene, &root, &assets[1..]).is_err());
+        let source = MaterialSource::resolve(&scene, &root, &assets).unwrap().unwrap();
+        (scene, source)
+    }
+
+    #[test]
+    fn material_stack_collects_selected_textures_and_rejects_stale_bindings() {
+        let (mut scene, source) = stack();
+        let control = BuildControl::default();
+        let bytes = source.packet(&scene, &control).unwrap();
+        let records: Vec<Json> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["passIndex"], 0);
+        assert_eq!(records[1]["passIndex"], 1);
+        assert_eq!(texture_ids(&bytes).unwrap().len(), 2);
+        let node = scene.node_mut(crate::domain::NodeId(2)).unwrap();
+        node.components[2].enabled = false;
+        assert!(source.packet(&scene, &control).is_err());
+    }
+
+    #[test]
+    fn distinct_passes_of_one_source_share_capture_and_repeated_pairs_are_deduplicated() {
+        let (mut scene, _) = stack();
+        let node = scene.node_mut(crate::domain::NodeId(2)).unwrap();
+        let mut other = node.components[1].clone();
+        other.id = node.components[2].id;
+        other.props.insert("passIndex".into(), Value::Int(1));
+        node.components[2] = other.clone();
+        other.id = crate::domain::ComponentId(22);
+        node.components.push(other);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project");
+        let assets = [asset("aurora.mtl", "material"), asset("aurora.effect", "effect")];
+        let source = MaterialSource::resolve(&scene, &root, &assets).unwrap().unwrap();
+        let bytes = source.packet(&scene, &BuildControl::default()).unwrap();
+        let records: Vec<Json> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["materialSha256"], records[1]["materialSha256"]);
+        assert_ne!(records[0]["passIndex"], records[1]["passIndex"]);
     }
 }
