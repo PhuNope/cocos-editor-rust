@@ -775,3 +775,8 @@ Assets. See RENDER_OBJECTS_ROADMAP.md under docs.
 - [x] Add EditorApp Play/Stop test for Aurora outside and Prism inside, with source-file preservation.
 - [ ] Confirm paired live acceptance on Windows Job and delegated Linux.
 - [ ] RO3d: reusable Renderer Assets and Camera selection.
+
+### RO3c follow-up · Ordered Features / Pilot
+
+- [x] Reproduce the false-positive Coral color and isolate Pilot from the immutable scene baseline.
+- [ ] Confirm both paired Windows/Linux Ordered Features jobs pass after repinning.

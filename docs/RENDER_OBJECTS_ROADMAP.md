@@ -75,3 +75,11 @@ and oriented Prism Pass 1 on the interior from Game View pixels, then stops
 and compares the authored scene and copied material dependencies byte for
 byte. Run it on the paired Engine's delegated Linux and Windows Job hosts.
 Compilation and packet-stage tests alone are not live acceptance.
+
+#### Ordered Features · Pilot pixel regression
+
+Coral in the ordered sample falls in the same color range as the Pilot's
+orange. The EditorApp input test uses the last Pilot-off Game View frame
+as an immutable background and detects only changed orange pixels. Keep
+the authored Coral checks, toggle/movement checks and texture upload
+checks. Actual paired Windows/Linux reruns are required.

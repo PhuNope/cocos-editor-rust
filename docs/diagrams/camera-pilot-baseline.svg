@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 690 194" role="img" aria-labelledby="t">
+  <title id="t">Compare live Game View with the Pilot-off baseline</title>
+  <rect width="690" height="194" rx="16" fill="#101a2d"/>
+  <g font-family="system-ui,sans-serif" fill="#e2e8f0" font-size="15">
+    <text x="24" y="31" font-size="22" font-weight="bold">Camera V2 · Pilot pixel test</text>
+    <rect x="24" y="49" width="200" height="99" rx="8" fill="#244295"/>
+    <rect x="245" y="49" width="200" height="99" rx="8" fill="#244295"/>
+    <rect x="466" y="49" width="200" height="99" rx="8" fill="#192941"/>
+    <path d="M145 68l30 30-30 30zM366 68l30 30-30 30z" fill="#ff5a4e"/>
+    <path d="M317 80l14 21h-28zM538 80l14 21h-28z" fill="#f57d38"/>
+    <text x="24" y="175">Pilot off: Coral exists</text>
+    <text x="245" y="175">Live: Pilot + Coral</text>
+    <text x="466" y="175">Changed pixels: only Pilot</text>
+  </g>
+</svg>

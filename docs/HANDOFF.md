@@ -1155,3 +1155,13 @@ pixel oracle with missing, misplaced and inverted colors. The paired Engine
 workflow should call the live case with the exact matching Editor revision;
 do not mark either platform accepted without the job result. No runtime or
 contract change. Renderer Assets remain the next feature.
+
+## Ordered Renderer Features · Pilot pixel oracle (2026-12-18)
+
+Engine CI 50226833069 passed Mixed Material Stack on both platforms.
+Ordered Features reached the Pilot test, but the old orange detector
+also matched the authored Coral color [255, 90, 78, 255]. Capture a
+Pilot-off Game View baseline and ignore unchanged pixels. The regression
+covers static Coral, Pilot overlapping it and Pilot movement. No runtime
+or mirrored contract changes. Repin the two managed-game CI jobs to
+this Editor revision and rerun both exact Ordered Features cases.
