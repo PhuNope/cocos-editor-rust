@@ -696,3 +696,25 @@ fn material_inspector_switches_pass_and_edits_only_the_selected_variant() {
     ctx.undo();
     assert_eq!(files.read_text(url).unwrap(), original);
 }
+
+#[test]
+fn render_objects_schema_creates_one_camera_and_caps_undoable_features() {
+    let (mut ctx, _, _) = editor(MemScenes::default());
+    let id = ctx.scene.root;
+    let kind = "v2.RenderObjects";
+    let count = |ctx: &EditorContext| ctx.scene.node(id).unwrap().components.iter()
+        .filter(|c| c.type_id == kind).count();
+    for _ in 0..17 {
+        ctx.add_component(id, kind);
+    }
+    assert_eq!(count(&ctx), 16);
+    let node = ctx.scene.node(id).unwrap();
+    assert_eq!(node.components.iter().filter(|c| c.type_id == "cc.Camera").count(), 1);
+    let feature = node.component(kind).unwrap();
+    assert_eq!(feature.get("featureName"), Some(&Value::String("Render Objects".into())));
+    assert_eq!(feature.get("injectionPoint"), Some(&Value::Enum(0)));
+    ctx.undo();
+    assert_eq!(count(&ctx), 15);
+    ctx.redo();
+    assert_eq!(count(&ctx), 16);
+}

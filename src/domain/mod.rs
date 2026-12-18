@@ -4,6 +4,7 @@ pub mod asset;
 pub mod math;
 pub mod material;
 pub mod prefab;
+pub(crate) mod render_objects;
 pub mod physics;
 pub mod scene;
 pub mod scriptable;

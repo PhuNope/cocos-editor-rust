@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 enum Shutdown { Stop, CloseWindow }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Override { None, Solid, Material, Prism }
+enum Override { None, Solid, Ordered, Material, Prism }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
@@ -42,6 +42,12 @@ fn actual_editor_camera_sprite_layers() {
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_render_objects() {
     verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::Solid);
+}
+
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_render_features() {
+    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::Ordered);
 }
 
 #[test]
@@ -95,16 +101,21 @@ fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame
         println!("Material pass 1 pixels left={top:?} cyan={cyan:?} pink={pink:?}");
         return;
     }
-    if effect == Override::Solid {
+    if matches!(effect, Override::Solid | Override::Ordered) {
         // Signal is centered. Blue writes stencil on its right half only.
         // A missed alpha discard would color the entire half-quad.
-        let green = locate([130, 255, 67]);
+        let overlay = if effect == Override::Ordered {
+            assert!(!frame.rgba.chunks_exact(4).any(|p| p[..3] == [130, 255, 67]));
+            locate([255, 90, 78])
+        } else {
+            locate([130, 255, 67])
+        };
         let blue = locate([36, 66, 149]);
         let violet = locate([119, 72, 210]);
-        assert!(top.1 < bottom.1 && violet.0 < top.0 && top.0 < green.0 && green.0 < blue.0);
-        assert!(green.2 > 2 * top.2 && green.2 < 4 * top.2, "Unexpected mask area {green:?} vs {top:?}");
+        assert!(top.1 < bottom.1 && violet.0 < top.0 && top.0 < overlay.0 && overlay.0 < blue.0);
+        assert!(overlay.2 > 2 * top.2 && overlay.2 < 4 * top.2, "Unexpected mask area {overlay:?} vs {top:?}");
         assert!(!frame.rgba.chunks_exact(4).any(|p| p[..3] == [153, 70, 250]));
-        println!("Render Objects pixels left={top:?} right={green:?} writer={blue:?}");
+        println!("Render Objects pixels left={top:?} right={overlay:?} writer={blue:?}");
         return;
     }
     let right = locate([153, 70, 250]);
@@ -378,6 +389,9 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
                 }
                 ("runtime-sprite-material.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                     "/sample-project/assets/scenes/runtime-sprite-material.scene")))
+            } else if effect == Override::Ordered {
+                ("runtime-render-features.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+                    "/sample-project/assets/scenes/runtime-render-features.scene")))
             } else if effect == Override::Solid {
                 ("runtime-render-objects.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                     "/sample-project/assets/scenes/runtime-render-objects.scene")))

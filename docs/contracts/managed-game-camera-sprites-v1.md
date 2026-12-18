@@ -133,3 +133,37 @@ keys. Reload after external edits. Stage verifies the selected pass and
 the host checks the derived uniforms [{name,type,value}] in ASCII order.
 Variant identity includes ordered names and types. Values belong to the
 pass packet and are uploaded on redraw with cached program locations.
+
+## RO3a · ordered Sprite features (2026-12-18)
+
+The Engine accepts an optional renderObjectsV2 array on table[0] in the
+stack profile. Omit renderObjectsV1 when sending V2. Both fields are
+snapshot metadata consumed before native deserialization. The current
+Editor still sends V1, equivalent to one enabled afterTransparent entry.
+
+```json
+{
+  "renderObjectsV2": [
+    {
+      "name": "Highlight",
+      "enabled": true,
+      "event": "afterTransparent",
+      "settings": { "filter": 2, "writer": 4, "material": 1, "color": [255, 180, 0, 255], "stencil": 1 }
+    }
+  ]
+}
+```
+
+Accept 0–16 entries. Require exactly these four fields and validate
+settings as a V1 descriptor even when disabled. Names may repeat and
+must be nonblank strings of at most 64 UTF-16 code units. Skip disabled
+entries for resources and draws. Active project overrides must agree on
+one materialUuid and passIndex because the stage seals one packet.
+
+Execute beforeTransparent entries in array order, the sorted world
+Sprite base once, then afterTransparent entries in array order. Both
+events are local to the Sprite hook inside EVENT_AFTER_RENDER. Opaque,
+skybox, post and depth events are unavailable. Each matched feature
+leases its program separately. Color blends with existing color. Depth
+is off. Masked entries clear, write, test and release stencil bit zero
+independently. Check stencil availability before any Sprite submission.

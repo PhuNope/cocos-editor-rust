@@ -50,3 +50,12 @@ Test Pass 1 with uGain at 0.5 and restart Play. The filtered half darkens,
 the other half stays unchanged. Check actual_editor_camera_prism with
 default values. The stage keeps values out of the shader key. Linked
 program reuse across draws with different materials remains RO2c.3.
+
+### RO3a / RO3b · 2026-12-18
+
+Engine 12bfad0 schedules two Sprite-local events. Editor now authors
+ordered Camera components and exports their enabled subset with history
+support. See runtime-render-features.scene. RO3 remains open for reusable
+Renderer Assets, independent project Material/pass packets, additional
+pipeline events and resource validation. Qualify actual_editor_camera_render_features
+in a paired runtime before claiming end-to-end Play coverage.

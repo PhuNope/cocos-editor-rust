@@ -303,6 +303,15 @@ impl Command for AddComponent {
     }
     fn apply(&mut self, scene: &mut Scene) -> CmdResult {
         let n = scene.node_mut(self.node).ok_or("node not found")?;
+        use crate::domain::render_objects::{LIMIT, TYPE, features};
+        if self.component.type_id == TYPE {
+            if n.component("cc.Camera").is_none() {
+                return Err("Render Objects requires a Camera".into());
+            }
+            if features(n).count() >= LIMIT {
+                return Err(format!("A Camera supports at most {LIMIT} Render Objects features"));
+            }
+        }
         n.components.push(self.component.clone());
         Ok(())
     }

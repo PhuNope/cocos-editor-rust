@@ -14,6 +14,7 @@ pub mod messages;
 pub mod packages;
 pub mod ports;
 pub mod profile;
+pub(crate) mod render_features;
 pub mod search;
 pub mod selection;
 pub mod settings;

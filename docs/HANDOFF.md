@@ -1108,3 +1108,19 @@ Test Pass 1 with uGain at 0.5 and restart Play. The filtered half darkens,
 the other half stays unchanged. Check actual_editor_camera_prism with
 default values. The stage keeps values out of the shader key. Linked
 program reuse across draws with different materials remains RO2c.3.
+
+## PH2e.4f.11 · RO3b (2026-12-18)
+
+Pair with cc-engine-custom 12bfad0e2aae7d4859c35a44d76663f00f87ccea.
+The Sprite stack contract is compared by content. Keep both copies in sync.
+Editor now emits V2 for ordered features and V1 for an enabled singleton
+with neither new property. See docs/ARCHITECTURE.md and README.md.
+Open runtime-render-features.scene and swap Coral and Lime on Main Camera.
+Stop and restart Play. The right half should change from coral to lime.
+
+Rust 1.100.1 workspace tests with --locked --features eframe/x11 passed
+363, failed 0, ignored 69. Engine validateScene accepted the Rust sample
+snapshot and spriteGroups produced base then Lime and Coral writer/redraw
+pairs. No delegated cgroup here. Run actual_editor_camera_render_features
+and actual_editor_camera_prism on the paired host. Next address independent
+Material/pass packets and renderer assets. No tag or release.

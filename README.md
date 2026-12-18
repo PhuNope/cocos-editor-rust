@@ -185,3 +185,18 @@ offset, uOffset for UV translation, uTint for RGB and uScale for RGBA.
 Set uGain to 0.5 and restart Play Camera V2. Only the right half darkens.
 Undo restores the shared Material. The camera Pass Index selects the draw
 pass independently of the Inspector tab. See the [property syntax](docs/contracts/managed-game-camera-sprites-v1.md).
+
+### Ordered Renderer Features · Camera V2
+
+Use cc-engine-custom 12bfad0 or a later checkout with the matching
+Sprite stack contract. Open sample-project/assets/scenes/runtime-render-features.scene
+and select Main Camera. In Play Camera V2, Coral covers Lime on the
+right half of Signal. Stop, move Coral up, then play again to see Lime.
+Undo and redo work on the authored scene.
+
+Use **+ Render Objects** on a Camera to add a feature. Expand a numbered
+header to rename, duplicate, move or remove it. Its checkbox controls
+participation. Before Transparent runs before the world Sprite base,
+After Transparent runs after it. Within each event, the list runs from
+top to bottom. Stop and restart Play after edits. Up to 16 features are
+supported. Enabled Material Asset entries share one Material and Pass Index.

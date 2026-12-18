@@ -604,6 +604,63 @@ mod tests {
     }
 
     #[test]
+    fn render_features_export_preserves_order_events_and_source() {
+        let mut sample = generic_camera_snapshot();
+        sample.scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-render-features.scene")).unwrap();
+        let profile = ManagedGameProfile::SpriteStack;
+        let capture = |s: &BuildSnapshot| {
+            let binding = GameSceneBinding::capture(s, profile).unwrap();
+            serde_json::from_slice::<Vec<serde_json::Value>>(&binding.bytes).unwrap()
+        };
+        let original = serde_json::to_value(&sample.scene).unwrap();
+        let table = capture(&sample);
+        let entries = &table[0]["renderObjectsV2"];
+        assert_eq!(entries[0]["name"], "Lime");
+        assert_eq!(entries[1]["name"], "Coral");
+        assert_eq!(entries[1]["settings"]["color"], serde_json::json!([255,90,78,255]));
+        assert!(table[0].get("renderObjectsV1").is_none());
+        assert!(!table.iter().any(|c| c["__type__"] == game_render_objects::TYPE));
+        assert_eq!(serde_json::to_value(&sample.scene).unwrap(), original);
+        let owner = crate::domain::NodeId(2);
+        let node = sample.scene.node_mut(owner).unwrap();
+        node.components.swap(1, 2);
+        node.components[1].props.insert("injectionPoint".into(), Value::Enum(1));
+        let table = capture(&sample);
+        assert_eq!(table[0]["renderObjectsV2"][0]["name"], "Coral");
+        assert_eq!(table[0]["renderObjectsV2"][0]["event"], "beforeTransparent");
+        for feature in &mut sample.scene.node_mut(owner).unwrap().components[1..] {
+            feature.enabled = false;
+        }
+        assert_eq!(capture(&sample)[0]["renderObjectsV2"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn render_features_validate_names_events_and_active_material_pairs() {
+        let mut scene: Scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-prism.scene")).unwrap();
+        let id = scene.nodes().find(|n| n.component(game_render_objects::TYPE).is_some()).unwrap().id;
+        let node = scene.node_mut(id).unwrap();
+        let mut other = node.component(game_render_objects::TYPE).unwrap().clone();
+        other.id = ComponentId(500);
+        node.components.push(other);
+        game_render_objects::validate(&scene).unwrap();
+        let last = |scene: &mut Scene, key: &str, value| {
+            scene.node_mut(id).unwrap().components.last_mut().unwrap().props.insert(key.into(), value);
+        };
+        last(&mut scene, "passIndex", Value::Int(0));
+        assert!(game_render_objects::validate(&scene).is_err());
+        scene.node_mut(id).unwrap().components[1].enabled = false;
+        assert_eq!(game_render_objects::selection(&scene).unwrap().unwrap().1, 0);
+        for invalid in [" ".to_string(), "🌈".repeat(33)] {
+            last(&mut scene, "featureName", Value::String(invalid));
+            assert!(game_render_objects::validate(&scene).is_err());
+        }
+        last(&mut scene, "featureName", Value::String("🌈".repeat(32)));
+        game_render_objects::validate(&scene).unwrap();
+        last(&mut scene, "injectionPoint", Value::Enum(2));
+        assert!(game_render_objects::validate(&scene).is_err());
+    }
+
+    #[test]
     fn render_objects_is_scoped_to_camera_and_validated_before_staging() {
         let mut sample = generic_camera_snapshot();
         sample.scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-render-objects.scene")).unwrap();

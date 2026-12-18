@@ -596,3 +596,17 @@ Test Pass 1 with uGain at 0.5 and restart Play. The filtered half darkens,
 the other half stays unchanged. Check actual_editor_camera_prism with
 default values. The stage keeps values out of the shader key. Linked
 program reuse across draws with different materials remains RO2c.3.
+
+## RO3b · Camera feature authoring
+
+Component order is the source of truth. The Inspector delegates neighbor
+moves and duplication to application/render_features. A duplicate
+allocates a new ID and inserts after the source in one history batch.
+domain/render_objects owns names, injection points and the count limit.
+game_render_objects validates the full list, resolves a shared active
+Material/pass and strips descriptors on a clone. An enabled singleton
+without either new property keeps the V1 wire format. Other lists emit
+V2 in component order, omitting disabled drafts. An empty V2 list keeps
+the stack profile valid for one unsorted Sprite. Engine 12bfad0 groups
+entries by event. The paired contract's V1-only Editor note describes
+the earlier RO3a milestone.

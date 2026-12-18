@@ -1627,11 +1627,27 @@
       {
         "id": "v2.RenderObjects",
         "category": "Rendering",
-        "disallow_multiple": true,
+        "disallow_multiple": false,
         "requires": [
           "cc.Camera"
         ],
         "properties": [
+          {
+            "name": "featureName",
+            "display_name": "Feature Name",
+            "kind": "string",
+            "default": "Render Objects"
+          },
+          {
+            "name": "injectionPoint",
+            "display_name": "Injection Point",
+            "kind": "enum",
+            "default": 0,
+            "enum_list": [
+              { "name": "Before Transparent", "value": 1 },
+              { "name": "After Transparent", "value": 0 }
+            ]
+          },
           {
             "name": "filterLayers",
             "display_name": "Filter Objects • Layer Mask",

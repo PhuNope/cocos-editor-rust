@@ -755,3 +755,10 @@ Test Pass 1 with uGain at 0.5 and restart Play. The filtered half darkens,
 the other half stays unchanged. Check actual_editor_camera_prism with
 default values. The stage keeps values out of the shader key. Linked
 program reuse across draws with different materials remains RO2c.3.
+
+## PH2e.4f.11 · RO3b (2026-12-18)
+Implemented Camera Inspector feature authoring, duplicate/reorder/history,
+two Sprite events, shared Material validation and ordered V2 Play export.
+Pair with Engine 12bfad0. See docs/RENDER_OBJECTS_ROADMAP.md in the
+repository. Next qualify live Play and extend to independent Material/pass
+packets. Reusable Renderer Assets and other injection points remain open.

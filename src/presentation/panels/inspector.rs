@@ -2,6 +2,7 @@
 //! (header / body / footer slots), "Add Component", and asset inspectors for assets.
 
 mod material;
+mod render_features;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
@@ -352,6 +353,9 @@ impl InspectorPanel {
         if let Err(error)=&env.ctx.physics_backend {
             ui.label(RichText::new(format!("Physics Web configuration: {error}")).color(theme::palette(ui).warn));
         }
+        if nodes.len() == 1 && first.component("cc.Camera").is_some() {
+            render_features::add_button(ui, env.ctx, &first);
+        }
         let comps = first.components.clone();
         for (idx, comp) in comps.iter().enumerate() {
             ui.push_id(comp.id.0, |ui| {
@@ -447,6 +451,11 @@ impl InspectorPanel {
             .as_ref()
             .map(|s| s.label())
             .unwrap_or_else(|| comp.type_id.clone());
+        let title = if comp.type_id == crate::domain::render_objects::TYPE {
+            render_features::title(comp, nth)
+        } else {
+            title
+        };
         let pal = theme::palette(ui);
         let id = ui.make_persistent_id(("comp", comp.id.0));
         let mut state =
@@ -510,6 +519,9 @@ impl InspectorPanel {
             }
         }
         state.show_body_unindented(ui, |ui| {
+            if comp.type_id == crate::domain::render_objects::TYPE && nodes.len() == 1 {
+                render_features::toolbar(ui, env.ctx, *node_id, comp);
+            }
             if let Some(label) = crate::application::physics_inspection::authored_group_label(
                 &env.ctx.profile.project.physics_group_names, comp, schema.as_ref()) {
                 ui.label(RichText::new(label).small());
@@ -586,7 +598,7 @@ impl InspectorPanel {
                         env.ctx
                             .scene
                             .node(*n)
-                            .and_then(|x| x.component(&comp.type_id))
+                            .and_then(|x| x.components.iter().filter(|c| c.type_id == comp.type_id).nth(nth))
                             .map(|c| c.id)
                     };
                     if let Some(cid) = target {
