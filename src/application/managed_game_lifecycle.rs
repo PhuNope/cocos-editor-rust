@@ -51,7 +51,7 @@ pub enum GameRuntimePhase { Building, Starting, Running, Stopping }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameFailure {
     Build, Launch, Protocol, ArtifactMismatch, UnexpectedExit, Cleanup, WorkerPanicked,
-    OwnerLeaseExpired,
+    OwnerLeaseExpired, RendererAsset,
 }
 
 /// Adapter-confirmed shutdown results. Immediate stop is never equivalent

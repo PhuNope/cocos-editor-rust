@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="288" viewBox="0 0 920 288">
+<rect width="920" height="288" rx="20" fill="#141c2c"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#f3f6fc">
+<text x="30" y="46" font-weight="bold" font-size="26">RO3d · Renderer Asset dùng lại</text>
+<rect x="30" y="71" width="266" height="148" rx="12" fill="#243656"/>
+<rect x="326" y="71" width="266" height="148" rx="12" fill="#1e4a4a"/>
+<rect x="622" y="71" width="266" height="148" rx="12" fill="#363454"/>
+<text x="49" y="107" font-weight="bold" font-size="20">Camera Inspector</text>
+<text x="345" y="107" font-weight="bold" font-size="20">mixed-material.renderer</text>
+<text x="641" y="107" font-weight="bold" font-size="20">Play Camera V2</text>
+<g font-size="16" fill="#d2dced">
+<text x="49" y="147">Chọn asset qua UUID</text>
+<text x="49" y="180">Bỏ chọn: dùng stack inline</text>
+<text x="345" y="147">1. Aurora · Pass 0</text>
+<text x="345" y="180">2. Prism · Pass 1</text>
+<text x="641" y="147">Đọc asset trên worker</text>
+<text x="641" y="180">Xuất stack V2 như trước</text>
+</g>
+<path d="M299 146h19m-6-6 6 6-6 6m283-6h19m-6-6 6 6-6 6" stroke="#c4dafe" stroke-width="2" fill="none"/>
+<text x="30" y="256" font-size="16" fill="#a6dcd0">Không ghi lại scene hoặc asset khi Play/Stop. Thiếu asset thì báo lỗi, không tự dùng stack khác.</text>
+</g></svg>

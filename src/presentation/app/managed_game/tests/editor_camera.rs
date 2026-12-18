@@ -25,7 +25,7 @@ const PRISM_ASSETS: [&str; 6] = ["prism.mtl", "prism.effect", "prism.effect.meta
 enum Shutdown { Stop, CloseWindow }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Override { None, Solid, Ordered, Material, Prism, MaterialStack }
+enum Override { None, Solid, Ordered, Material, Prism, MaterialStack, RendererAsset }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
@@ -79,6 +79,7 @@ fn actual_editor_camera_prism() {
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_material_stack() {
     verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::MaterialStack);
+    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::RendererAsset);
 }
 
 fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame, profile: ManagedGameProfile, effect: Override) {
@@ -86,7 +87,7 @@ fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame
     // Locate both asymmetric halves, without reading a runtime position or assuming
     // a fixed viewport. The clear color and the Pilot contain neither reference color.
     let [width, height] = frame.size;
-    if effect == Override::MaterialStack {
+    if matches!(effect, Override::MaterialStack | Override::RendererAsset) {
         material_stack_pixels::verify_material_stack(width, &frame.rgba).unwrap();
         return;
     }
@@ -159,7 +160,8 @@ fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame
 
 fn scene_digest(app: &EditorApp) -> String {
     let ids = app.ctx.assets.iter().filter(|a| a.asset_type == "texture").map(|a| a.uuid.clone()).collect();
-    let scene = crate::infrastructure::game_render_objects::export(&app.ctx.scene, app.ctx.scene_url.as_deref().unwrap(),
+    let lowered = crate::infrastructure::game_renderer_asset::lower(&app.ctx.scene, &app.project_root, &app.ctx.assets).unwrap();
+    let scene = crate::infrastructure::game_render_objects::export(&lowered, app.ctx.scene_url.as_deref().unwrap(),
         &crate::infrastructure::game_sprite::registry(ids)).unwrap();
     assert!(scene.warnings.is_empty());
     format!("{:x}", Sha256::digest(serde_json::to_vec_pretty(&scene.table).unwrap()))
@@ -410,13 +412,17 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
         let (name, data) = if profile == ManagedGameProfile::SpriteStack {
             fs::write(root.0.join("assets/panel.png"), include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/sample-project/assets/panel.png"))).unwrap();
-            if matches!(effect, Override::Prism | Override::MaterialStack) {
+            if matches!(effect, Override::Prism | Override::MaterialStack | Override::RendererAsset) {
                 copy_camera_assets(&root.0, PRISM_ASSETS);
             }
-            if matches!(effect, Override::Material | Override::MaterialStack) {
+            if matches!(effect, Override::Material | Override::MaterialStack | Override::RendererAsset) {
                 copy_camera_assets(&root.0, AURORA_ASSETS);
             }
-            if effect == Override::MaterialStack {
+            if effect == Override::RendererAsset {
+                copy_camera_assets(&root.0, ["mixed-material.renderer"]);
+                ("runtime-renderer-asset.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+                    "/sample-project/assets/scenes/runtime-renderer-asset.scene")))
+            } else if effect == Override::MaterialStack {
                 ("runtime-material-stack.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                     "/sample-project/assets/scenes/runtime-material-stack.scene")))
             } else if effect == Override::Prism {
@@ -439,7 +445,7 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
             ("runtime-sprite.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/sample-project/assets/scenes/runtime-sprite.scene")))
         };
-        if effect == Override::MaterialStack {
+        if matches!(effect, Override::MaterialStack | Override::RendererAsset) {
             let assets = root.0.join("assets");
             fs::create_dir_all(assets.join("scenes")).unwrap();
             fs::write(assets.join("scenes").join(name), data).unwrap();
@@ -447,6 +453,7 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
                 .chain(["signal.png", "panel.png"])
                 .map(|file| assets.join(file))
                 .chain([assets.join("scenes").join(name)])
+                .chain((effect == Override::RendererAsset).then(|| assets.join("mixed-material.renderer")))
                 .map(|path| {
                     let bytes = fs::read(&path).unwrap();
                     (path, bytes)

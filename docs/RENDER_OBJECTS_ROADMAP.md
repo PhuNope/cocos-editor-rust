@@ -92,3 +92,12 @@ Coral-edge pixels as Pilot in a controlled WebGL/PNG replay. The test now
 tracks the existing opaque teal cockpit in the pixels changed relative to
 the baseline. This does not change engine rendering, input routing or
 assertion tolerances. The replay is not paired EditorApp qualification.
+
+### RO3d · reusable Renderer Assets
+`runtime-renderer-asset.scene` points to `mixed-material.renderer`. The Camera
+selects a project Renderer Asset while preserving its original inline stack;
+clearing the reference returns to inline. The managed Play worker exports the
+existing V2 packet and does not modify the sources. See
+[setup and qualification](RENDERER_ASSET_RO3D.md). Actual paired Play/Stop for
+this new source path is still required; pipeline events, resource validation,
+multi-camera and other targets are not part of this slice.

@@ -1733,6 +1733,12 @@ impl EditorContext {
         self.execute_gesture(Box::new(cmd), gesture)
     }
 
+    pub(crate) fn save_renderer_asset(&mut self, url: &str, before: &str, after: String) -> bool {
+        self.execute_gesture(Box::new(super::commands::EditAssetText {
+            repo: self.asset_repo.clone(), url: url.into(), before: before.into(), after,
+        }), None)
+    }
+
     pub fn asset(&self, url_or_uuid: &str) -> Option<&AssetInfo> {
         self.assets
             .iter()
@@ -2751,7 +2757,7 @@ impl EditorContext {
             }
         }
         let after = self.inspect_material(before)?.edited(pass, key, value)?;
-        let cmd = super::commands::EditMaterial {
+        let cmd = super::commands::EditAssetText {
             repo: self.asset_repo.clone(), url: url.into(), before: before.into(), after: after.clone(),
         };
         if !self.execute_gesture(Box::new(cmd), gesture) {

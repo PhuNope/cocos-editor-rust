@@ -774,7 +774,9 @@ Assets. See RENDER_OBJECTS_ROADMAP.md under docs.
 
 - [x] Add EditorApp Play/Stop test for Aurora outside and Prism inside, with source-file preservation.
 - [x] Confirm Mixed Material Stack live on Windows and Linux (Engine CI 50233608378).
-- [ ] RO3d: reusable Renderer Assets and Camera selection.
+- [x] RO3d: reusable Renderer Assets and Camera selection for managed Camera V2.
+- [ ] Verify the Renderer Asset sample through paired Windows/Linux Play and Stop.
+- [ ] RO3 remaining: extend injection points and validate color/depth/stencil resources.
 
 ### RO3c follow-up · Ordered Features / Pilot
 

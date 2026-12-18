@@ -1,7 +1,7 @@
 //! Extract a Camera V2 feature from the play snapshot. Native Cocos has
 //! no such component, so it must never reach the native deserializer.
 use super::scene_export::{SceneExport, export_scene, registry::ProjectRegistry};
-use crate::domain::{Component, Scene, Value};
+use crate::domain::{Component, Scene, Value, renderer_asset};
 use serde_json::{Value as Json, json};
 
 pub(super) use crate::domain::render_objects::TYPE;
@@ -120,17 +120,25 @@ pub(crate) fn export(
         export_scene(source, namespace, registry)
             .map_err(|error| format!("Managed game native export: {error}"))
     };
-    let Some(owner) = scene.nodes().find(|n| n.component(TYPE).is_some()) else {
-        return native(scene);
-    };
+    if super::game_renderer_asset::selection(scene)?.is_some() {
+        return Err("Resolve Renderer Asset before exporting Camera V2".into());
+    }
+    let owner = scene.nodes().find(|n| n.component(TYPE).is_some());
+    let has_slot = scene.nodes().any(|n| n.component("cc.Camera").is_some_and(|c| c.get(renderer_asset::PROPERTY).is_some()));
+    if owner.is_none() && !has_slot { return native(scene); }
     validate(scene)?;
-    let stack: Vec<_> = features(owner).collect();
     let mut stripped = scene.clone();
-    stripped
-        .node_mut(owner.id)
-        .ok_or("Missing Camera")?
-        .components
-        .retain(|c| c.type_id != TYPE);
+    let ids: Vec<_> = scene.nodes().filter(|n| n.component(TYPE).is_some()
+        || n.component("cc.Camera").is_some_and(|c| c.get(renderer_asset::PROPERTY).is_some())).map(|n| n.id).collect();
+    for id in ids {
+        let node = stripped.node_mut(id).ok_or("Missing Camera")?;
+        node.components.retain(|c| c.type_id != TYPE);
+        for c in node.components.iter_mut().filter(|c| c.type_id == "cc.Camera") {
+            c.props.remove(renderer_asset::PROPERTY);
+        }
+    }
+    let Some(owner) = owner else { return native(&stripped); };
+    let stack: Vec<_> = features(owner).collect();
     let mut result = native(&stripped)?;
     if let [feature] = stack.as_slice()
         && feature.enabled

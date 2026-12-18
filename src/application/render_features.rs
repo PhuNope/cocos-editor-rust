@@ -1,6 +1,6 @@
 //! Build history commands from feature IDs, independent of Inspector layout.
-use super::commands::{AddComponent, Batch, Command, MoveComponent};
-use crate::domain::{ComponentId, Node, Scene, render_objects::TYPE};
+use super::commands::{AddComponent, Batch, CmdResult, Command, MoveComponent};
+use crate::domain::{ComponentId, Node, NodeId, Scene, Value, render_objects::TYPE, renderer_asset::PROPERTY};
 
 pub(crate) fn neighbor(node: &Node, id: ComponentId, direction: i32) -> Option<MoveComponent> {
     let from = node
@@ -41,11 +41,72 @@ pub(crate) fn duplicate(scene: &mut Scene, node: &Node, id: ComponentId) -> Opti
     Some(Batch::new("Duplicate Render Objects", commands))
 }
 
+pub(crate) struct AssignRendererAsset {
+    owner: NodeId,
+    camera: ComponentId,
+    selected: Option<String>,
+    before: Option<Value>,
+}
+
+impl AssignRendererAsset {
+    pub fn new(owner: NodeId, camera: ComponentId, selected: Option<String>) -> Self {
+        Self { owner, camera, selected, before: None }
+    }
+
+    fn camera<'s>(&self, scene: &'s mut Scene) -> Result<&'s mut crate::domain::Component, String> {
+        scene.node_mut(self.owner).and_then(|n| n.component_by_id_mut(self.camera))
+            .filter(|c| c.type_id == "cc.Camera").ok_or("Renderer Asset needs a Camera".into())
+    }
+}
+
+impl Command for AssignRendererAsset {
+    fn label(&self) -> String { "Assign Renderer Asset".into() }
+    fn apply(&mut self, scene: &mut Scene) -> CmdResult {
+        let camera = self.camera(scene)?;
+        self.before = match &self.selected {
+            Some(id) => camera.props.insert(PROPERTY.into(), Value::Asset(Some(id.clone()))),
+            None => camera.props.remove(PROPERTY),
+        };
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {
+        if let Ok(camera) = self.camera(scene) {
+            if let Some(before) = &self.before {
+                camera.props.insert(PROPERTY.into(), before.clone());
+            } else {
+                camera.props.remove(PROPERTY);
+            }
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any { self }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::application::{commands::RemoveComponent, history::History};
-    use crate::domain::{NodeId, render_objects::features};
+    use crate::domain::render_objects::features;
+
+    #[test]
+    fn renderer_asset_assignment_round_trips_without_touching_inline_draft() {
+        let mut scene: Scene = serde_json::from_str(include_str!(
+            "../../sample-project/assets/scenes/runtime-render-features.scene"
+        )).unwrap();
+        let owner = NodeId(2);
+        let inline: Vec<_> = features(scene.node(owner).unwrap()).cloned().collect();
+        let camera = scene.node(owner).unwrap().component("cc.Camera").unwrap().id;
+        let mut history = History::new(20, 0);
+        let reference = Value::Asset(Some("asset-id".into()));
+        history.execute(&mut scene, Box::new(AssignRendererAsset::new(owner, camera, Some("asset-id".into()))), None).unwrap();
+        history.undo(&mut scene).unwrap();
+        assert!(scene.node(owner).unwrap().component("cc.Camera").unwrap().get(PROPERTY).is_none());
+        history.redo(&mut scene).unwrap();
+        let node = scene.node(owner).unwrap();
+        assert_eq!(node.component("cc.Camera").unwrap().get(PROPERTY), Some(&reference));
+        assert_eq!(features(node).cloned().collect::<Vec<_>>(), inline);
+        history.execute(&mut scene, Box::new(AssignRendererAsset::new(owner, camera, None)), None).unwrap();
+        assert!(scene.node(owner).unwrap().component("cc.Camera").unwrap().get(PROPERTY).is_none());
+    }
 
     #[test]
     fn duplicate_move_remove_round_trip_through_history() {

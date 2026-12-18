@@ -242,6 +242,12 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Log
 
+### RO3d · Renderer Asset for Camera V2 (2026-12-18)
+Camera selects an Assets UUID. The worker resolves a bounded .renderer file,
+validates features and lowers into the unchanged V2 packet. Inline remains an
+independent draft; clear the selection to use it. See sample runtime-renderer-asset
+and RENDERER_ASSET_RO3D.md. Paired CI and other targets remain unqualified.
+
 ### Ordered Features · track the Pilot cockpit (2026-12-18)
 Engine CI 50233608378 passed both Mixed Material Stack jobs; the live
 Ordered Features checks reached Pilot click but missed the expected

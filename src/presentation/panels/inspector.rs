@@ -3,6 +3,7 @@
 
 mod material;
 mod render_features;
+mod renderer_asset;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
@@ -23,6 +24,7 @@ use crate::presentation::theme;
 pub struct InspectorPanel {
     pinned: Option<Selection>,
     material: material::MaterialEditor,
+    renderer_asset: renderer_asset::AssetEditor,
     add_filter: String,
     /// The Add Component search box takes focus on the frame the popup opens.
     add_focus: bool,
@@ -355,6 +357,7 @@ impl InspectorPanel {
         }
         if nodes.len() == 1 && first.component("cc.Camera").is_some() {
             render_features::add_button(ui, env.ctx, &first);
+            renderer_asset::camera(ui, env, &first);
         }
         let comps = first.components.clone();
         for (idx, comp) in comps.iter().enumerate() {
@@ -870,6 +873,7 @@ impl InspectorPanel {
         }
         match asset.asset_type.as_str() {
             "material" => self.material.ui(ui, env, &asset.url),
+            "renderer" => self.renderer_asset.ui(ui, env, &asset.url),
             "scriptable" => self.scriptable_ui(ui, env, &asset.url),
             "texture" => self.image_preview(ui, env.ctx, &asset.url),
             "script" | "json" | "text" | "effect" => {

@@ -625,3 +625,10 @@ by identity. The paired contract defines the wire shapes.
 The Camera stack qualification lives in the managed-game EditorApp tests.
 Its mixed-material pixel oracle operates only on displayed RGBA frames, not
 on renderer-reported state, and is independently tested with synthetic input.
+
+### Reusable Renderer Assets (managed Camera V2)
+`domain::renderer_asset` defines the versioned document and cap.
+The Camera selection is a history command; the Assets Inspector uses the
+same optimistic text-edit history as Material. The stage worker resolves the
+selected project UUID once and lowers its features into a private scene
+snapshot before resolving Material and texture inputs. No Engine schema change.

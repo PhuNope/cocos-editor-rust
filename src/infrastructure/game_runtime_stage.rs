@@ -178,6 +178,7 @@ pub struct TrustedGameStage {
     engine: PathBuf,
     sprite: Option<super::game_sprite::SpriteSource>,
     material: Option<super::game_material::MaterialSource>,
+    renderer_project: Option<(PathBuf, Vec<crate::domain::asset::AssetInfo>)>,
 }
 
 impl TrustedGameStage {
@@ -185,7 +186,7 @@ impl TrustedGameStage {
         if !node.is_absolute() || !engine.is_absolute() {
             return Err("Managed game stage requires absolute trusted Node and Engine paths".into());
         }
-        Ok(Self { node, engine, sprite: None, material: None })
+        Ok(Self { node, engine, sprite: None, material: None, renderer_project: None })
     }
 
     pub fn from_host_environment() -> Result<Self, String> {
@@ -313,12 +314,15 @@ impl TrustedGameStage {
     /// contract reads stay on the worker, never on the egui thread.
     pub(crate) fn editor_tools(snapshot: &BuildSnapshot, root: &Path,
         assets: &[crate::domain::asset::AssetInfo]) -> Result<Self, String> {
+        let renderer = super::game_renderer_asset::selection(&snapshot.scene)?;
         let profile = ManagedGameProfile::camera_profile(&snapshot.scene);
-        profile.validate_scene(snapshot)?;
+        if renderer.is_none() { profile.validate_scene(snapshot)?; }
         let mut stage = Self::from_host_environment()?;
-        if profile.uses_sprites() {
-            stage.material = super::game_material::MaterialSource::resolve(&snapshot.scene, root, assets)?;
-            stage.sprite = Some(super::game_sprite::SpriteSource::resolve(&snapshot.scene, root, assets)?);
+        if renderer.is_some() {
+            // Metadata only: the selected file is bound once on the worker.
+            stage.renderer_project = Some((root.to_owned(), assets.to_vec()));
+        } else {
+            stage.capture_inputs(snapshot, profile, root, assets)?;
         }
         let chrome = std::env::var_os("COCOS_MANAGED_GAME_CHROME").map(PathBuf::from)
             .filter(|p| p.is_absolute());
@@ -328,13 +332,31 @@ impl TrustedGameStage {
         Ok(stage)
     }
 
+    fn capture_inputs(&mut self, snapshot: &BuildSnapshot, profile: ManagedGameProfile,
+        root: &Path, assets: &[crate::domain::asset::AssetInfo]) -> Result<(), String> {
+        if profile.uses_sprites() {
+            self.material = super::game_material::MaterialSource::resolve(&snapshot.scene, root, assets)?;
+            self.sprite = Some(super::game_sprite::SpriteSource::resolve(&snapshot.scene, root, assets)?);
+        }
+        Ok(())
+    }
+
     #[cfg(any(target_os = "linux", windows))]
-    pub(crate) fn run_editor_camera(self, snapshot: BuildSnapshot,
+    pub(crate) fn run_editor_camera(mut self, mut snapshot: BuildSnapshot,
         worker: super::managed_game_worker::GameWorkerContext)
         -> Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,
             crate::application::managed_game_lifecycle::GameFailure>
     {
         use super::game_live_qualification::{CameraQualification, LeasePolicy};
+        use crate::application::managed_game_lifecycle::{GameFailure, GameShutdownOutcome};
+        if worker.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
+        if let Some((root, assets)) = self.renderer_project.take() {
+            snapshot.scene = super::game_renderer_asset::lower(&snapshot.scene, &root, &assets)
+                .map_err(|_| GameFailure::RendererAsset)?;
+            let profile = ManagedGameProfile::camera_profile(&snapshot.scene);
+            profile.validate_scene(&snapshot).map_err(|_| GameFailure::RendererAsset)?;
+            self.capture_inputs(&snapshot, profile, &root, &assets).map_err(|_| GameFailure::RendererAsset)?;
+        }
         self.check_contract("managed-game-editor-camera-v1.md",
             include_str!("../../docs/contracts/managed-game-editor-camera-v1.md"))
             .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
@@ -606,12 +628,15 @@ mod tests {
     #[test]
     #[ignore = "requires COCOS_MANAGED_GAME_NODE and COCOS_MANAGED_GAME_ENGINE"]
     fn paired_material_stack_matches_engine_stage() {
+        verify_paired_stack(include_str!("../../sample-project/assets/scenes/runtime-material-stack.scene"));
+        verify_paired_stack(include_str!("../../sample-project/assets/scenes/runtime-renderer-asset.scene"));
+    }
+
+    fn verify_paired_stack(source: &str) {
         use crate::domain::asset::{AssetInfo, uuid_for_url};
         use crate::infrastructure::{game_material, game_sprite};
         let mut snapshot = generic_camera_snapshot();
-        snapshot.scene = serde_json::from_str(include_str!(
-            "../../sample-project/assets/scenes/runtime-material-stack.scene"
-        )).unwrap();
+        snapshot.scene = serde_json::from_str(source).unwrap();
         let profile = ManagedGameProfile::SpriteStack;
         let stage = TrustedGameStage::from_host_environment().unwrap();
         let script = stage.check_tools(profile).unwrap();
@@ -620,11 +645,13 @@ mod tests {
             ("aurora.mtl", "material"), ("prism.mtl", "material"),
             ("aurora.effect", "effect"), ("prism.effect", "effect"),
             ("panel.png", "texture"), ("signal.png", "texture"), ("prism.png", "texture"),
+            ("mixed-material.renderer", "renderer"),
         ].map(|(name, kind)| {
             let url = format!("db://assets/{name}");
             AssetInfo { uuid: uuid_for_url(&url), url, name: name.into(), asset_type: kind.into(),
                 is_dir: false, size: 0, children: Vec::new(), sub_type: None, editor_only: false }
         });
+        snapshot.scene = super::super::game_renderer_asset::lower(&snapshot.scene, &root, &assets).unwrap();
         let scene = &snapshot.scene;
         let control = BuildControl::default();
         let materials = game_material::MaterialSource::resolve(scene, &root, &assets).unwrap().unwrap()

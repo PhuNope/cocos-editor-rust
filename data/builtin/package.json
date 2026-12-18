@@ -121,6 +121,19 @@
         ]
       },
       {
+        "id": "renderer",
+        "label": "Renderer Asset",
+        "extensions": [
+          "renderer"
+        ],
+        "icon": "▤",
+        "color": [
+          83,
+          210,
+          182
+        ]
+      },
+      {
         "id": "effect",
         "label": "Effect",
         "extensions": [

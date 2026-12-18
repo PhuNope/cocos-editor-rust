@@ -132,6 +132,8 @@ impl EditorApp {
                     "Game {} cleanup unconfirmed ({:?}). Runtime operations are blocked",
                     q.session.get(), q.reason
                 )),
+                (None, GameTerminal::Failed(GameFailure::RendererAsset)) => self.ctx.console.error(
+                    "Camera V2: cannot use the selected Renderer Asset. Check its file, feature settings and Material/Sprite dependencies."),
                 (None, GameTerminal::Failed(reason)) => {
                     self.ctx.console.error(format!("Game failed: {reason:?}"));
                 }

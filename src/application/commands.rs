@@ -551,19 +551,19 @@ impl Command for WriteAssetText {
 }
 
 /// Incremental edits may merge only across contiguous versions of one file.
-pub(super) struct EditMaterial {
+pub(super) struct EditAssetText {
     pub repo: std::rc::Rc<dyn crate::application::ports::AssetRepository>,
     pub url: String,
     pub before: String,
     pub after: String,
 }
 
-impl Command for EditMaterial {
+impl Command for EditAssetText {
     fn label(&self) -> String { format!("Edit {}", self.url.rsplit('/').next().unwrap_or(&self.url)) }
 
     fn apply(&mut self, _: &mut Scene) -> CmdResult {
         if self.repo.read_text(&self.url)? != self.before {
-            return Err("Material changed on disk. Reload before editing.".into());
+            return Err(format!("{} changed on disk. Reload before editing.", self.url));
         }
         self.repo.write_text(&self.url, &self.after)
     }
