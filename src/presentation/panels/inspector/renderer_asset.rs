@@ -83,7 +83,10 @@ impl AssetEditor {
             return;
         };
         let Some(schema) = env.ctx.schemas.get(ro::TYPE) else { return; };
-        ui.weak("Before Transparent → Sprites → After Transparent. Apply changes for the next Play.");
+        super::render_features::order_preview(
+            ui, "Configured Sprite pass order", doc.features.iter().map(|f| (f.enabled, &f.props)),
+        );
+        ui.weak("Apply changes for the next Play.");
         let count = doc.features.len();
         self.selected = self.selected.min(count - 1);
         ui.horizontal_wrapped(|ui| {

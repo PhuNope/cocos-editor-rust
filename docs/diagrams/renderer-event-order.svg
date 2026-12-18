@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="310" viewBox="0 0 940 310">
+<rect width="940" height="310" rx="22" fill="#141d2c"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#f5f7ff">
+<text x="28" y="45" font-size="25" font-weight="bold">RO3f · Thứ tự Sprite pass trong Camera V2</text>
+<rect x="28" y="77" width="162" height="125" rx="12" fill="#31374e"/>
+<rect x="214" y="77" width="513" height="125" rx="12" fill="#1c3c45" stroke="#497a7e"/>
+<rect x="751" y="77" width="160" height="125" rx="12" fill="#31374e"/>
+<text x="43" y="114" font-size="15" font-weight="bold">Camera pipeline</text>
+<text x="235" y="114" font-size="16" font-weight="bold">Managed Sprite hook · sau Camera pipeline</text>
+<text x="776" y="114" font-size="16" font-weight="bold">Present</text>
+<g fill="#d4deef" font-size="14">
+<text x="48" y="165">Render Camera</text>
+<text x="234" y="165">Before World Sprites</text>
+<text x="409" y="165">→ Sprite base →</text>
+<text x="561" y="165">After World Sprites</text>
+<text x="774" y="165">Hiển thị frame</text>
+</g>
+<path d="M193 139h16m-6-5 6 5-6 5m528-5h16m-6-5 6 5-6 5" stroke="#ddedff" stroke-width="2" fill="none"/>
+<rect x="28" y="230" width="883" height="49" rx="10" fill="#413548"/>
+<text x="48" y="261" fill="#f5dcf1" font-size="16">Opaque / Skybox / Post Process: cần đường render CRP riêng; chưa có trong hook này.</text>
+</g>
+</svg>

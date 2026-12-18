@@ -666,7 +666,7 @@ mod tests {
         fs::write(dir.join("sprite.rgba"), sprites).unwrap();
         let output = Command::new(&stage.node).current_dir(script.parent().unwrap())
             .args(["--input-type=module", "--eval", include_str!("paired_material_stack.mjs")])
-            .arg(dir).output().unwrap();
+            .arg(dir).arg(crate::domain::render_objects::fixture_event_catalog().to_string()).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
 

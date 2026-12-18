@@ -109,3 +109,11 @@ stencil before drawing. The Camera and Renderer Asset inspectors show each
 authored feature's potential attachment use; zero layer mask/disabled skip.
 No depth, additional execution events or new Render Objects packet fields.
 Actual paired EditorApp Play remains a CI gate.
+
+### RO3f · Injection capability and configured order
+The Inspector distinguishes the two implemented Sprite-local boundaries from
+global pipeline stages and previews the configured order. Editor and Engine
+share stable IDs/keys and fail with a CRP capability diagnostic before staging
+unavailable phases. No fallback and no new global injection point is enabled.
+The next piece is packaging and qualifying a real CRP camera path before
+adding opaque, skybox or post injection. See [RO3f](RENDERER_EVENTS_RO3F.md).

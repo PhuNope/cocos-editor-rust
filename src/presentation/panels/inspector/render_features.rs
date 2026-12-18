@@ -4,7 +4,7 @@ use crate::application::{
 };
 use crate::domain::{
     Component, Node, NodeId, Value,
-    render_objects::{AttachmentUse, LIMIT, TYPE, attachments, event, features, name},
+    render_objects::{AttachmentUse, LIMIT, TYPE, attachments, event, features, name, schedule},
 };
 use egui::{Button, Ui};
 
@@ -20,9 +20,37 @@ pub(super) fn add_button(ui: &mut Ui, ctx: &mut EditorContext, node: &Node) {
         }
     });
     if count > 0 {
-        ui.small("Before Transparent → Sprites → After Transparent. Features at the same point run in list order.");
+        let using_asset = node.component("cc.Camera").and_then(|c| c.get("rendererAsset"))
+            .is_some_and(|v| matches!(v, Value::Asset(Some(_))));
+        order_preview(ui, if using_asset { "Inline draft order (not used in Play)" } else { "Configured Sprite pass order" },
+            features(node).map(|f| (f.enabled, &f.props)));
         ui.separator();
     }
+}
+
+pub(super) fn order_preview<'a>(
+    ui: &mut Ui,
+    title: &str,
+    source: impl IntoIterator<Item = (bool, &'a std::collections::BTreeMap<String, Value>)>,
+) {
+    egui::CollapsingHeader::new(title).show(ui, |ui| {
+        match schedule(source) {
+            Ok(order) => {
+                for pass in order.before {
+                    ui.label(format!("Before · {}. {}", pass.index + 1, pass.name));
+                }
+                ui.strong("Base · World Sprites");
+                for pass in order.after {
+                    ui.label(format!("After · {}. {}", pass.index + 1, pass.name));
+                }
+                ui.weak("Configured order only. Play skips features with no matching Sprites.");
+            }
+            Err(error) => {
+                ui.colored_label(super::theme::palette(ui).warn, error);
+            }
+        }
+        ui.small("Opaque, Skybox and Post Process boundaries require Cocos Render Pipeline.");
+    });
 }
 
 pub(super) fn title(feature: &Component, index: usize) -> String {

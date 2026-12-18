@@ -242,6 +242,12 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Log
 
+### RO3f · Sprite event capability and pass preview (2026-12-18)
+Camera/Renderer Asset previews show Before World Sprites, base, and After World
+Sprites in execution order. Keep old packet keys and numerical values. Global
+opaque, skybox and post slots are recognized but unavailable under the managed
+hook. CRP packaging and actual per-camera injection still need qualification.
+
 ### RO3e · Camera Sprite resource validation (2026-12-18)
 The Editor previews configured attachment usage. Engine compiles the ordered
 Sprite resource plan and verifies the default WebGL2 attachments before draw.

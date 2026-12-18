@@ -777,7 +777,8 @@ Assets. See RENDER_OBJECTS_ROADMAP.md under docs.
 - [x] RO3d: reusable Renderer Assets and Camera selection for managed Camera V2.
 - [ ] Verify the Renderer Asset sample through paired Windows/Linux Play and Stop.
 - [x] RO3e: validate built-in Sprite pass resources (local stencil and RGB8+ color, no depth).
-- [ ] RO3 remaining: more injection points, depth and additional target formats.
+- [x] RO3f: explicit Sprite injection capability, configured order, and paired parity test.
+- [ ] RO3 remaining: qualify the CRP path, then implement real global injection points, depth and additional target formats.
 
 ### RO3c follow-up · Ordered Features / Pilot
 

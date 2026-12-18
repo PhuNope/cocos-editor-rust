@@ -6,7 +6,9 @@ import { stageGame } from './stage.mjs';
 import { STACK_PROFILE } from './sprite-source.mjs';
 import { projectFeatures, bindProjects } from './sprite-layout.mjs';
 import { verifyMaterial } from './sprite-material.mjs';
+import { spriteEventCatalog } from './sprite-events.mjs';
 
+assert.deepEqual(spriteEventCatalog(), JSON.parse(process.argv[2]));
 const root = process.argv[1];
 const assets = join(root, 'assets');
 await mkdir(assets);

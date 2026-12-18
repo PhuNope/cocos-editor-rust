@@ -1657,8 +1657,8 @@
             "kind": "enum",
             "default": 0,
             "enum_list": [
-              { "name": "Before Transparent", "value": 1 },
-              { "name": "After Transparent", "value": 0 }
+              { "name": "Before World Sprites", "value": 1 },
+              { "name": "After World Sprites", "value": 0 }
             ]
           },
           {

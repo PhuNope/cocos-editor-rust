@@ -1,4 +1,5 @@
 //! Camera feature identity and limits shared by authoring and Play.
+use std::collections::BTreeMap;
 use super::{Component, Node, Value};
 
 pub(crate) const TYPE: &str = "v2.RenderObjects";
@@ -8,20 +9,87 @@ pub(crate) fn features(node: &Node) -> impl Iterator<Item = &Component> {
     node.components.iter().filter(|c| c.type_id == TYPE)
 }
 
-pub(crate) fn name(feature: &Component) -> Result<&str, String> {
-    match feature.get("featureName") {
+fn feature_name(value: Option<&Value>) -> Result<&str, String> {
+    match value {
         None => Ok("Render Objects"),
         Some(Value::String(s)) if !s.trim().is_empty() && s.encode_utf16().count() <= 64 => Ok(s),
         _ => Err("Render Objects needs a nonblank name of at most 64 UTF-16 units".into()),
     }
 }
 
+pub(crate) fn name(feature: &Component) -> Result<&str, String> {
+    feature_name(feature.get("featureName"))
+}
+
+#[derive(Clone, Copy)]
+enum SpriteBoundary { Before, After }
+
+struct InjectionPoint {
+    key: &'static str,
+    boundary: Option<SpriteBoundary>,
+}
+
+const POINTS: [InjectionPoint; 8] = [
+    InjectionPoint { key: "afterTransparent", boundary: Some(SpriteBoundary::After) },
+    InjectionPoint { key: "beforeTransparent", boundary: Some(SpriteBoundary::Before) },
+    InjectionPoint { key: "beforeOpaque", boundary: None },
+    InjectionPoint { key: "afterOpaque", boundary: None },
+    InjectionPoint { key: "beforeSkybox", boundary: None },
+    InjectionPoint { key: "afterSkybox", boundary: None },
+    InjectionPoint { key: "beforePostProcess", boundary: None },
+    InjectionPoint { key: "afterPostProcess", boundary: None },
+];
+
+fn injection_point(value: Option<&Value>) -> Result<(&'static str, SpriteBoundary), String> {
+    let point = match value {
+        None => POINTS.first(),
+        Some(Value::Enum(index)) => usize::try_from(*index).ok().and_then(|index| POINTS.get(index)),
+        _ => None,
+    }.ok_or("Unknown Render Objects injection point")?;
+    point.boundary.map(|boundary| (point.key, boundary))
+        .ok_or_else(|| format!("Render Objects injection point {} requires Cocos Render Pipeline", point.key))
+}
+
 pub(crate) fn event(feature: &Component) -> Result<&'static str, String> {
-    match feature.get("injectionPoint") {
-        None | Some(Value::Enum(0)) => Ok("afterTransparent"),
-        Some(Value::Enum(1)) => Ok("beforeTransparent"),
-        _ => Err("Unsupported Render Objects injection point".into()),
+    Ok(injection_point(feature.get("injectionPoint"))?.0)
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_event_catalog() -> serde_json::Value {
+    serde_json::Value::Array(POINTS.iter().enumerate().map(|(id, point)| serde_json::json!({
+        "id": id, "event": point.key, "supported": point.boundary.is_some()
+    })).collect())
+}
+
+#[derive(Default)]
+pub(crate) struct SpriteOrder<'a> {
+    pub before: Vec<PreviewPass<'a>>,
+    pub after: Vec<PreviewPass<'a>>,
+}
+
+pub(crate) struct PreviewPass<'a> {
+    pub index: usize,
+    pub name: &'a str,
+}
+
+/// Preview configured ordering, without claiming actual Sprite matches.
+pub(crate) fn schedule<'a>(
+    source: impl IntoIterator<Item = (bool, &'a BTreeMap<String, Value>)>,
+) -> Result<SpriteOrder<'a>, String> {
+    let mut order = SpriteOrder::default();
+    for (index, (enabled, props)) in source.into_iter().enumerate() {
+        let name = feature_name(props.get("featureName"))?;
+        let (_, point) = injection_point(props.get("injectionPoint"))?;
+        if attachments(enabled, props.get("filterLayers"), props.get("stencil"))? == AttachmentUse::Skipped {
+            continue;
+        }
+        let rows = match point {
+            SpriteBoundary::Before => &mut order.before,
+            SpriteBoundary::After => &mut order.after,
+        };
+        rows.push(PreviewPass { index, name });
     }
+    Ok(order)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,5 +138,51 @@ mod attachment_tests {
         assert_eq!(attachments(false, color, Some(&Value::Enum(1))), Ok(AttachmentUse::Skipped));
         assert!(attachments(true, color, Some(&Value::Enum(4))).is_err());
         assert!(attachments(true, Some(&Value::Int(-1)), Some(&Value::Enum(1))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn configured_order_is_stable_and_omits_disabled_and_empty_entries() {
+        let row = |label: &str, phase, layers| BTreeMap::from([
+            ("featureName".into(), Value::String(label.into())),
+            ("injectionPoint".into(), Value::Enum(phase)),
+            ("filterLayers".into(), Value::Int(layers)),
+            ("stencil".into(), Value::Enum(0)),
+        ]);
+        let authored = [
+            (true, row("after first", 0, 1)),
+            (true, row("before first", 1, 1)),
+            (false, row("disabled", 1, 1)),
+            (true, row("empty", 1, 0)),
+            (true, row("before last", 1, 1)),
+            (true, row("after last", 0, 1)),
+        ];
+        let order = schedule(authored.iter().map(|(on, props)| (*on, props))).unwrap();
+        assert_eq!(order.before.iter().map(|p| p.index).collect::<Vec<_>>(), [1, 4]);
+        assert_eq!(order.after.iter().map(|p| p.name).collect::<Vec<_>>(), ["after first", "after last"]);
+        let unsupported = row("not a Sprite boundary", 6, 0);
+        assert!(schedule([(false, &unsupported)]).err().unwrap().contains("beforePostProcess"));
+    }
+
+    #[test]
+    fn dormant_crp_boundaries_explain_why_they_cannot_execute() {
+        let mut feature = Component {
+            id: crate::domain::ComponentId(1),
+            type_id: TYPE.into(),
+            enabled: true,
+            props: Default::default(),
+        };
+        assert_eq!(event(&feature), Ok("afterTransparent"));
+        feature.props.insert("injectionPoint".into(), Value::Enum(1));
+        assert_eq!(event(&feature), Ok("beforeTransparent"));
+        for (index, key) in [(2, "beforeOpaque"), (4, "beforeSkybox"), (7, "afterPostProcess")] {
+            feature.props.insert("injectionPoint".into(), Value::Enum(index));
+            let message = event(&feature).unwrap_err();
+            assert!(message.contains(key) && message.contains("Cocos Render Pipeline"), "{message}");
+        }
     }
 }
