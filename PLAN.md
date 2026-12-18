@@ -769,3 +769,9 @@ Implemented independent Material and Pass Index per feature with
 Engine ea5d4b5. Added Aurora + Prism sample and a cross-repository
 packet test. Next qualify live Play and implement reusable Renderer
 Assets. See RENDER_OBJECTS_ROADMAP.md under docs.
+
+## RO3c · Mixed-material Game View gate (2026-12-18)
+
+- [x] Add EditorApp Play/Stop test for Aurora outside and Prism inside, with source-file preservation.
+- [ ] Confirm paired live acceptance on Windows Job and delegated Linux.
+- [ ] RO3d: reusable Renderer Assets and Camera selection.

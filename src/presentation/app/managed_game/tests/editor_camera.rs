@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::{
     application::commands::{NodeField, SetNodeField},
     domain::Vec3,
@@ -9,10 +10,17 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 
+#[path = "material_stack_pixels.rs"]
+mod material_stack_pixels;
+
+const AURORA_ASSETS: [&str; 3] = ["aurora.mtl", "aurora.effect", "aurora.effect.meta"];
+const PRISM_ASSETS: [&str; 6] = ["prism.mtl", "prism.effect", "prism.effect.meta", "prism.png",
+    "chunks/prism.chunk", "chunks/flip.chunk"];
+
 enum Shutdown { Stop, CloseWindow }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Override { None, Solid, Ordered, Material, Prism }
+enum Override { None, Solid, Ordered, Material, Prism, MaterialStack }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
@@ -62,11 +70,21 @@ fn actual_editor_camera_prism() {
     verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::Prism);
 }
 
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_material_stack() {
+    verify(Shutdown::Stop, ManagedGameProfile::SpriteStack, Override::MaterialStack);
+}
+
 fn assert_signal(frame: &crate::application::managed_game_lifecycle::CameraFrame, profile: ManagedGameProfile, effect: Override) {
     if profile == ManagedGameProfile::SingleCamera { return; }
     // Locate both asymmetric halves, without reading a runtime position or assuming
     // a fixed viewport. The clear color and the Pilot contain neither reference color.
     let [width, height] = frame.size;
+    if effect == Override::MaterialStack {
+        material_stack_pixels::verify_material_stack(width, &frame.rgba).unwrap();
+        return;
+    }
     let locate = |target: [u8; 3]| {
         let mut sum = (0usize, 0usize, 0usize);
         for (index, pixel) in frame.rgba.chunks_exact(4).enumerate() {
@@ -364,29 +382,38 @@ fn exercise_live_input(gui: &egui::Context, app: &mut EditorApp) {
     }
 }
 
+fn copy_camera_assets(root: &std::path::Path, files: impl IntoIterator<Item = &'static str>) {
+    let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project/assets");
+    for file in files {
+        let dest = root.join("assets").join(file);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::copy(samples.join(file), dest).unwrap();
+    }
+}
+
 fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
     let (root, gui, mut app) = editor();
     let mut authored = generic_camera_snapshot();
+    let mut source_files = Vec::new();
     if profile != ManagedGameProfile::SingleCamera {
         fs::write(root.0.join("assets/signal.png"), include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
             "/sample-project/assets/signal.png"))).unwrap();
         let (name, data) = if profile == ManagedGameProfile::SpriteStack {
             fs::write(root.0.join("assets/panel.png"), include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/sample-project/assets/panel.png"))).unwrap();
-            if effect == Override::Prism {
-                let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project/assets");
-                fs::create_dir_all(root.0.join("assets/chunks")).unwrap();
-                for file in ["prism.mtl", "prism.effect", "prism.effect.meta", "prism.png",
-                    "chunks/prism.chunk", "chunks/flip.chunk"] {
-                    fs::copy(assets.join(file), root.0.join("assets").join(file)).unwrap();
-                }
+            if matches!(effect, Override::Prism | Override::MaterialStack) {
+                copy_camera_assets(&root.0, PRISM_ASSETS);
+            }
+            if matches!(effect, Override::Material | Override::MaterialStack) {
+                copy_camera_assets(&root.0, AURORA_ASSETS);
+            }
+            if effect == Override::MaterialStack {
+                ("runtime-material-stack.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+                    "/sample-project/assets/scenes/runtime-material-stack.scene")))
+            } else if effect == Override::Prism {
                 ("runtime-prism.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                     "/sample-project/assets/scenes/runtime-prism.scene")))
             } else if effect == Override::Material {
-                let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project/assets");
-                for file in ["aurora.mtl", "aurora.effect", "aurora.effect.meta"] {
-                    fs::copy(assets.join(file), root.0.join("assets").join(file)).unwrap();
-                }
                 ("runtime-sprite-material.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                     "/sample-project/assets/scenes/runtime-sprite-material.scene")))
             } else if effect == Override::Ordered {
@@ -403,6 +430,20 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
             ("runtime-sprite.scene", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/sample-project/assets/scenes/runtime-sprite.scene")))
         };
+        if effect == Override::MaterialStack {
+            let assets = root.0.join("assets");
+            fs::create_dir_all(assets.join("scenes")).unwrap();
+            fs::write(assets.join("scenes").join(name), data).unwrap();
+            source_files = AURORA_ASSETS.into_iter().chain(PRISM_ASSETS)
+                .chain(["signal.png", "panel.png"])
+                .map(|file| assets.join(file))
+                .chain([assets.join("scenes").join(name)])
+                .map(|path| {
+                    let bytes = fs::read(&path).unwrap();
+                    (path, bytes)
+                })
+                .collect();
+        }
         app.ctx.refresh_assets();
         authored.scene = serde_json::from_str(data).unwrap();
         authored.scene_url = Some(format!("db://assets/scenes/{name}"));
@@ -519,6 +560,9 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
     assert!(!app.ctx.runtime_reserved() && !app.ctx.playing);
     assert!(app.ctx.camera_input.is_none() && !app.ctx.camera_captured && !app.ctx.camera_pilot);
     println!("Camera V2 Cocos input confirmed mouse and W press with focus-loss releases");
+    for (path, before) in source_files {
+        assert_eq!(fs::read(&path).unwrap(), before, "Play/Stop changed {path:?}");
+    }
     assert_eq!(scene_digest(&app), edited);
     assert_eq!(app.ctx.history.labels(), history);
     assert!(app.ctx.history.is_dirty());

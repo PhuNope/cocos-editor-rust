@@ -66,3 +66,12 @@ Independent project overrides landed with Engine ea5d4b5 and
 runtime-material-stack.scene. Verify live mixed-material Play next.
 RO3 still needs reusable Renderer Assets, camera selection, resource
 validation and other injection points.
+
+#### RO3c · Game View qualification
+
+The `actual_editor_camera_material_stack` EditorApp case opens the mixed
+sample through Play Camera V2, checks Aurora Pass 0 on the stencil exterior
+and oriented Prism Pass 1 on the interior from Game View pixels, then stops
+and compares the authored scene and copied material dependencies byte for
+byte. Run it on the paired Engine's delegated Linux and Windows Job hosts.
+Compilation and packet-stage tests alone are not live acceptance.

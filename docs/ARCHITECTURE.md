@@ -621,3 +621,7 @@ Single pairs retain the original object format. Multiple pairs form one
 array with a combined byte limit. game_sprite consumes the union of
 selected sampler IDs. Engine verifies all derived passes and binds draws
 by identity. The paired contract defines the wire shapes.
+
+The Camera stack qualification lives in the managed-game EditorApp tests.
+Its mixed-material pixel oracle operates only on displayed RGBA frames, not
+on renderer-reported state, and is independently tested with synthetic input.

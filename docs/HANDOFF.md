@@ -1145,3 +1145,13 @@ Headless Shell WebGL2 A/B/A, texture and uniform switches.
 No delegated cgroup here. Qualify live Camera V2 Play with the mixed
 sample on a supported host. Next RO3 work includes reusable Renderer
 Assets, Camera selection and resource validation. No tag or release.
+
+## RO3c · Paired live acceptance case (2026-12-18)
+
+The ignored EditorApp test `actual_editor_camera_material_stack` exercises
+the published mixed-material sample through Play/Stop and verifies the
+Aurora/Prism split on the displayed frames. A plain Rust test covers the
+pixel oracle with missing, misplaced and inverted colors. The paired Engine
+workflow should call the live case with the exact matching Editor revision;
+do not mark either platform accepted without the job result. No runtime or
+contract change. Renderer Assets remain the next feature.
