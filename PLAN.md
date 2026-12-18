@@ -776,7 +776,8 @@ Assets. See RENDER_OBJECTS_ROADMAP.md under docs.
 - [x] Confirm Mixed Material Stack live on Windows and Linux (Engine CI 50233608378).
 - [x] RO3d: reusable Renderer Assets and Camera selection for managed Camera V2.
 - [ ] Verify the Renderer Asset sample through paired Windows/Linux Play and Stop.
-- [ ] RO3 remaining: extend injection points and validate color/depth/stencil resources.
+- [x] RO3e: validate built-in Sprite pass resources (local stencil and RGB8+ color, no depth).
+- [ ] RO3 remaining: more injection points, depth and additional target formats.
 
 ### RO3c follow-up · Ordered Features / Pilot
 

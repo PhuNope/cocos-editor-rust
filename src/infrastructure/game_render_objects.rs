@@ -5,7 +5,7 @@ use crate::domain::{Component, Scene, Value, renderer_asset};
 use serde_json::{Value as Json, json};
 
 pub(super) use crate::domain::render_objects::TYPE;
-use crate::domain::render_objects::{LIMIT, event, features, name};
+use crate::domain::render_objects::{LIMIT, event, features, layer_mask, name, stencil_mode};
 
 fn project_pass(feature: &Component) -> Result<Option<(&str, i64)>, String> {
     let pass = match feature.get("passIndex") {
@@ -44,10 +44,6 @@ pub(super) fn selection(scene: &Scene) -> Result<Vec<(&str, i64)>, String> {
 }
 
 fn settings(feature: &Component) -> Result<Json, String> {
-    let mask = |key: &str| match feature.get(key) {
-        Some(Value::Int(n)) if u32::try_from(*n).is_ok() => Ok(*n),
-        _ => Err(format!("Invalid Render Objects layer mask: {key}")),
-    };
     let mode = |key: &str| match feature.get(key) {
         Some(Value::Enum(n @ 0..=2)) => Ok(*n),
         _ => Err(format!("Invalid Render Objects option: {key}")),
@@ -71,13 +67,13 @@ fn settings(feature: &Component) -> Result<Json, String> {
     }) {
         return Err("Unexpected Render Objects fields".into());
     }
-    let filter = mask("filterLayers")?;
-    let writer = mask("stencilLayers")?;
+    let filter = layer_mask(feature.get("filterLayers"), "filterLayers")?;
+    let writer = layer_mask(feature.get("stencilLayers"), "stencilLayers")?;
     let material = match feature.get("overrideMaterial") {
         Some(Value::Enum(3)) => 3,
         _ => mode("overrideMaterial")?,
     };
-    let stencil = mode("stencil")?;
+    let stencil = stencil_mode(feature.get("stencil"))?;
     let mut settings = json!({
         "filter": filter, "writer": writer, "material": material, "stencil": stencil,
         "color": [color.r, color.g, color.b, color.a]

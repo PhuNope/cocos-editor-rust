@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="308" viewBox="0 0 920 308">
+<rect width="920" height="308" rx="22" fill="#141d2c"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#f5f7ff">
+<text x="32" y="45" font-size="25" font-weight="bold">RO3e · Tài nguyên của Sprite pass</text>
+<rect x="32" y="73" width="254" height="112" rx="12" fill="#263753"/>
+<rect x="333" y="73" width="254" height="112" rx="12" fill="#483955"/>
+<rect x="634" y="73" width="254" height="112" rx="12" fill="#1f4848"/>
+<text x="51" y="110" font-size="20" font-weight="bold">Color target</text>
+<text x="352" y="110" font-size="20" font-weight="bold">Stencil writer</text>
+<text x="653" y="110" font-size="20" font-weight="bold">Redraw</text>
+<g fill="#cfdbef" font-size="16">
+<text x="51" y="151">Camera clear trước Sprite hook</text>
+<text x="352" y="151">Clear và ghi bit 0</text>
+<text x="653" y="151">Đọc bit 0, blend color</text>
+</g>
+<path d="M290 128h36m-8-7 8 7-8 7m273-7h36m-8-7 8 7-8 7" stroke="#c9dafb" stroke-width="2" fill="none"/>
+<path d="M345 202v7h531v-7" fill="none" stroke="#8ddcc9" stroke-width="2"/>
+<text x="461" y="233" fill="#8ddcc9" font-size="16">Stencil chỉ dùng trong cùng feature</text>
+<text x="32" y="275" fill="#becbe3" font-size="15">Depth: không đọc/ghi. WebGL kiểm tra color target và stencil trước draw đầu.</text>
+</g>
+</svg>

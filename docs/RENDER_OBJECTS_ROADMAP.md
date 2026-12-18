@@ -101,3 +101,11 @@ existing V2 packet and does not modify the sources. See
 [setup and qualification](RENDERER_ASSET_RO3D.md). Actual paired Play/Stop for
 this new source path is still required; pipeline events, resource validation,
 multi-camera and other targets are not part of this slice.
+
+### RO3e · Sprite attachment validation
+The Engine derives each scheduled pass's accesses, rejects malformed or separated
+mask writer/redraw pairs, and validates the default WebGL2 color target and
+stencil before drawing. The Camera and Renderer Asset inspectors show each
+authored feature's potential attachment use; zero layer mask/disabled skip.
+No depth, additional execution events or new Render Objects packet fields.
+Actual paired EditorApp Play remains a CI gate.

@@ -3,8 +3,8 @@ use crate::application::{
     render_features::{duplicate, neighbor},
 };
 use crate::domain::{
-    Component, Node, NodeId,
-    render_objects::{LIMIT, TYPE, event, features, name},
+    Component, Node, NodeId, Value,
+    render_objects::{AttachmentUse, LIMIT, TYPE, attachments, event, features, name},
 };
 use egui::{Button, Ui};
 
@@ -28,6 +28,20 @@ pub(super) fn add_button(ui: &mut Ui, ctx: &mut EditorContext, node: &Node) {
 pub(super) fn title(feature: &Component, index: usize) -> String {
     let label = name(feature).unwrap_or("Invalid feature name");
     format!("{}. {label}", index + 1)
+}
+
+pub(super) fn attachment_preview(ui: &mut Ui, enabled: bool, filter: Option<&Value>, stencil: Option<&Value>) {
+    let requirements = attachments(enabled, filter, stencil);
+    let label = match requirements {
+        Ok(AttachmentUse::Skipped) => "Resources: no pass (disabled or empty layer mask)",
+        Ok(AttachmentUse::Color) => "Resources: color blend · depth unused · stencil unused",
+        Ok(AttachmentUse::ColorStencilBit0) => "Resources: color blend · depth unused · stencil bit 0 (clear/write → read)",
+        Err(error) => {
+            ui.colored_label(super::theme::palette(ui).warn, error);
+            return;
+        }
+    };
+    ui.small(label).on_hover_text("Configured access; draws with no matching Sprites are omitted at Play.");
 }
 
 pub(super) fn toolbar(ui: &mut Ui, ctx: &mut EditorContext, owner: NodeId, feature: &Component) {
@@ -59,6 +73,7 @@ pub(super) fn toolbar(ui: &mut Ui, ctx: &mut EditorContext, owner: NodeId, featu
             ctx.remove_component(owner, feature.id);
         }
     });
+    attachment_preview(ui, feature.enabled, feature.get("filterLayers"), feature.get("stencil"));
     if let Err(message) = name(feature).and_then(|_| event(feature)) {
         ui.colored_label(super::theme::palette(ui).warn, message);
     }

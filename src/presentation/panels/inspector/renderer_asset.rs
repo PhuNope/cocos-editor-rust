@@ -127,6 +127,12 @@ impl AssetEditor {
                 }
             }
         });
+        super::render_features::attachment_preview(
+            ui,
+            feature.enabled,
+            feature.props.get("filterLayers"),
+            feature.props.get("stencil"),
+        );
         if ui.add_enabled(self.dirty, egui::Button::new("Apply Renderer Asset")).clicked() {
             match doc.encode() {
                 Ok(text) if env.ctx.save_renderer_asset(url, &self.source, text.clone()) => {

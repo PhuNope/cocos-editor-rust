@@ -242,6 +242,12 @@ Cuối mỗi phiên đẩy code: sửa file này (entry mới trên cùng trong 
 
 ## Log
 
+### RO3e · Camera Sprite resource validation (2026-12-18)
+The Editor previews configured attachment usage. Engine compiles the ordered
+Sprite resource plan and verifies the default WebGL2 attachments before draw.
+Stencil is scratch bit 0 between a feature's writer and redraw only; depth is
+unused. The V1/V2 wire is unchanged. Actual paired EditorApp Play remains a CI gate.
+
 ### RO3d · Renderer Asset for Camera V2 (2026-12-18)
 Camera selects an Assets UUID. The worker resolves a bounded .renderer file,
 validates features and lowers into the unchanged V2 packet. Inline remains an
