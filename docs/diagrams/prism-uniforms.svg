@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="806" height="236" viewBox="0 0 806 236" role="img" aria-labelledby="t">
+<title id="t">Thay đổi uGain ở Pass 1 của Prism</title>
+<rect width="806" height="236" rx="15" fill="#101a2d"/>
+<rect x="16" y="16" width="300" height="204" rx="10" fill="#1a2b44"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#eef5ff" font-size="16">
+<text x="36" y="50" font-weight="bold">prism.mtl · Pass 1</text>
+<text x="36" y="87">uGain</text>
+<path d="M124 81H242" stroke="#51647f" stroke-width="6" stroke-linecap="round"/>
+<path d="M124 81H154" stroke="#42c6ff" stroke-width="6" stroke-linecap="round"/>
+<circle cx="154" cy="81" r="8" fill="#42c6ff"/>
+<text x="262" y="87">0.5</text>
+<text x="36" y="123">uOffset</text><text x="36" y="158">uTint</text><text x="36" y="193">uScale</text>
+<g fill="#91dafa"><text x="130" y="123">X 0&#160;&#160;Y 0</text><text x="130" y="158">R 1&#160;&#160;G 1&#160;&#160;B 1</text><text x="130" y="193">1&#160;&#160; 1&#160;&#160; 1&#160;&#160; 1</text></g>
+<path fill="#dc37eb" d="M435 26v74h-74zM682 26v74h-74z"/>
+<path fill="#16f5c1" d="M435 174v-74h-74zM682 174v-74h-74z"/>
+<path fill="#f2e741" d="M435 26v74h74z"/><path fill="#30eb98" d="M435 174v-74h74z"/>
+<path fill="#797320" d="M682 26v74h74z"/><path fill="#18754c" d="M682 174v-74h74z"/>
+<path d="M532 100h48l-9-9m9 9-9 9" stroke="#9badc9" stroke-width="3" fill="none"/>
+<g text-anchor="middle"><text x="435" y="207">uGain = 1.0</text><text x="682" y="207" fill="#87e1ff">uGain = 0.5</text></g>
+</g></svg>

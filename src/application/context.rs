@@ -2718,9 +2718,26 @@ fn merge_json(a: &mut Json, b: Json) {
 }
 
 impl EditorContext {
+    pub fn inspect_material(&self, text: &str) -> Result<crate::domain::material::Material, String> {
+        let doc = crate::domain::material::Material::parse(text)?;
+        if !doc.needs_uniforms() { return Ok(doc); }
+        let mut found = None;
+        for (i, asset) in self.assets.iter().filter(|a| a.asset_type == "effect" && !a.editor_only && !a.is_dir).enumerate() {
+            if i >= 256 { return Err("Too many indexed Effects".into()); }
+            let Ok(meta) = self.asset_repo.read_text(&format!("{}.meta", asset.url)) else { continue };
+            let Ok(meta) = serde_json::from_str::<Json>(&meta) else { continue };
+            if meta["importer"] == "effect" && meta["uuid"].as_str() == Some(doc.effect.as_str())
+                && found.replace(&asset.url).is_some() {
+                return Err("Duplicate Effect UUID".into());
+            }
+        }
+        let url = found.ok_or("Missing Material Effect. Check .effect.meta and reload.")?;
+        doc.with_effect(&self.asset_repo.read_text(url)?)
+    }
+
     pub fn edit_material(&mut self, url: &str, before: &str, pass: usize, key: &str,
         value: &crate::domain::Value, gesture: Option<u64>) -> Result<String, String> {
-        use crate::domain::{Value, material::Material};
+        use crate::domain::Value;
         if !self.asset(url).is_some_and(|a| a.url == url && a.asset_type == "material" && !a.is_dir) {
             return Err("Select a project Material".into());
         }
@@ -2733,7 +2750,7 @@ impl EditorContext {
                 return Err("Choose one runtime PNG up to 4 MiB".into());
             }
         }
-        let after = Material::parse(before)?.edited(pass, key, value)?;
+        let after = self.inspect_material(before)?.edited(pass, key, value)?;
         let cmd = super::commands::EditMaterial {
             repo: self.asset_repo.clone(), url: url.into(), before: before.into(), after: after.clone(),
         };

@@ -30,7 +30,24 @@
       "maskTexture": {
         "__uuid__": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f",
         "__expectedType__": "cc.Texture2D"
-      }
+      },
+      "uGain": 1.0,
+      "uOffset": [
+        0.0,
+        0.0
+      ],
+      "uTint": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "uBias": 0.0,
+      "uScale": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ]
     },
     {
       "mainColor": {
@@ -47,7 +64,24 @@
       "maskTexture": {
         "__uuid__": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f",
         "__expectedType__": "cc.Texture2D"
-      }
+      },
+      "uGain": 1.0,
+      "uOffset": [
+        0.0,
+        0.0
+      ],
+      "uTint": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "uBias": 0.0,
+      "uScale": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ]
     }
   ]
 }

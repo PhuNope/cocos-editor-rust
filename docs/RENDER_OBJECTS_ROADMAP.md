@@ -42,3 +42,11 @@ Stage checks the selected Effect properties, and redraw binds in name
 order. See docs/contracts/managed-game-camera-sprites-v1.md in both repos.
 Check actual_editor_camera_prism and sprite-material.test.mjs after changes.
 Next extend reflection to non-texture uniforms and reuse compiled programs.
+
+## PH2e.4f.8 · RO2c.2b (2026-12-18)
+Camera V2 Prism now exercises float, bounded float and vec2/3/4 uniforms.
+See the numeric section in the paired managed-game-camera-sprites-v1 contract.
+Test Pass 1 with uGain at 0.5 and restart Play. The filtered half darkens,
+the other half stays unchanged. Check actual_editor_camera_prism with
+default values. The stage keeps values out of the shader key. Linked
+program reuse across draws with different materials remains RO2c.3.

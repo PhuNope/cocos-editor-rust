@@ -150,6 +150,8 @@ impl AssetRepository for MemAssets {
                 let name = url.rsplit('/').next().unwrap().to_owned();
                 let (asset_type, sub_type) = if url.ends_with(".ts") {
                     ("script".to_owned(), None)
+                } else if url.ends_with(".effect") {
+                    ("effect".to_owned(), None)
                 } else if url.ends_with(".mtl") {
                     ("material".to_owned(), None)
                 } else if url.ends_with(".prefab") {
@@ -627,6 +629,8 @@ fn material_inspector_switches_pass_and_edits_only_the_selected_variant() {
     let files = MemAssets::default();
     let url = "db://assets/prism.mtl";
     let original = include_str!("../sample-project/assets/prism.mtl");
+    files.0.borrow_mut().insert("db://assets/prism.effect".into(), include_str!("../sample-project/assets/prism.effect").into());
+    files.0.borrow_mut().insert("db://assets/prism.effect.meta".into(), include_str!("../sample-project/assets/prism.effect.meta").into());
     files.0.borrow_mut().insert(url.into(), original.into());
     let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(MemScenes::default()), Box::new(files.clone()));
     let mut reg = Registries::default();
@@ -655,6 +659,10 @@ fn material_inspector_switches_pass_and_edits_only_the_selected_variant() {
         output
     };
     frame(vec![]);
+    let controls = frame(vec![]);
+    for name in ["uGain", "uOffset", "uTint", "uScale", "uBias"] {
+        assert!(controls.shapes.iter().any(|s| locate(&s.shape, name).is_some()), "{name}");
+    }
     for name in ["Pass 1", "RO_FLIP"] {
         let output = frame(vec![]);
         let pos = output.shapes.iter().find_map(|s| locate(&s.shape, name)).expect(name);
@@ -679,6 +687,12 @@ fn material_inspector_switches_pass_and_edits_only_the_selected_variant() {
     assert_eq!(files.read_text(url).unwrap(), "external edit");
     assert!(ctx.history.can_undo());
     files.write_text(url, &saved).unwrap();
+    ctx.undo();
+    assert!(ctx.edit_material(url, original, 1, "uGain", &Value::Float(3.0), None).is_err());
+    let edited = ctx.edit_material(url, original, 1, "uGain", &Value::Float(0.5), None).unwrap();
+    let props = &serde_json::from_str::<serde_json::Value>(&edited).unwrap()["_props"];
+    assert_eq!(props[1]["uGain"], 0.5);
+    assert_eq!(props[0]["uGain"], 1.0);
     ctx.undo();
     assert_eq!(files.read_text(url).unwrap(), original);
 }

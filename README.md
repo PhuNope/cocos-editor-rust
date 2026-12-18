@@ -177,3 +177,11 @@ Select prism.mtl → Pass 1. The white panel.png in Mask Texture preserves
 the original detail colors. Drag signal.png onto Mask Texture, then restart
 Play Camera V2 to multiply the right half by the signal colors. Undo restores
 panel.png. The other pass keeps its own values.
+
+### Numeric properties in Material Inspector
+Update the Editor and Engine together. Open runtime-prism.scene and select
+prism.mtl → Pass 1. Use uGain (0–2) for brightness, uBias for an additive
+offset, uOffset for UV translation, uTint for RGB and uScale for RGBA.
+Set uGain to 0.5 and restart Play Camera V2. Only the right half darkens.
+Undo restores the shared Material. The camera Pass Index selects the draw
+pass independently of the Inspector tab. See the [property syntax](docs/contracts/managed-game-camera-sprites-v1.md).

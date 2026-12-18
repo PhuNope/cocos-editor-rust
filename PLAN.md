@@ -747,3 +747,11 @@ Next extend reflection to non-texture uniforms and reuse compiled programs.
 Use runtime-prism.scene for sampler packing. Only a selected project Material
 indexes extra texture candidates. The test expects one additional 2×2 PNG,
 shared panel reuse and rejection of an unresolved UUID. Runtime unchanged.
+
+## PH2e.4f.8 · RO2c.2b (2026-12-18)
+Camera V2 Prism now exercises float, bounded float and vec2/3/4 uniforms.
+See the numeric section in the paired managed-game-camera-sprites-v1 contract.
+Test Pass 1 with uGain at 0.5 and restart Play. The filtered half darkens,
+the other half stays unchanged. Check actual_editor_camera_prism with
+default values. The stage keeps values out of the shader key. Linked
+program reuse across draws with different materials remains RO2c.3.

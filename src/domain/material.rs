@@ -1,5 +1,6 @@
 //! Editable projection of the Camera V2 cc.Material subset. Retain the
 //! complete JSON document so an edit cannot discard unrelated metadata.
+mod uniforms;
 use super::{Color, Value};
 use serde_json::{Value as Json, json};
 
@@ -17,6 +18,7 @@ pub struct Material {
 pub struct Field {
     pub name: String,
     pub value: Value,
+    pub range: Option<(f64, f64)>,
 }
 
 fn uuid(value: &Json) -> Result<String, String> {
@@ -48,14 +50,14 @@ impl Material {
             let color = &prop["mainColor"];
             if color["__type__"] != "cc.Color" { return Err(format!("Pass {i} needs mainColor")); }
             let rgba: Color = serde_json::from_value(color.clone()).map_err(|_| "Invalid RGBA8 mainColor")?;
-            let mut fields = vec![Field { name: "mainColor".into(), value: Value::Color(rgba) }];
+            let mut fields = vec![Field { range: None, name: "mainColor".into(), value: Value::Color(rgba) }];
             let mut samplers: Vec<_> = prop.as_object().ok_or("Invalid pass")?.iter()
                 .filter(|(name, _)| sampler_name(name)).collect();
             if samplers.len() > 4 { return Err("At most four Material samplers".into()); }
             samplers.sort_by(|a, b| a.0.cmp(b.0));
             for (name, texture) in samplers {
                 if texture["__expectedType__"] != "cc.Texture2D" { return Err("Expected cc.Texture2D".into()); }
-                fields.push(Field { name: name.to_owned(),
+                fields.push(Field { range: None, name: name.to_owned(),
                     value: Value::Asset(Some(uuid(&texture["__uuid__"])?)) });
             }
             if let Some(all) = defines {
@@ -70,7 +72,7 @@ impl Material {
                         None => Value::Int(v.as_i64().filter(|n| i16::try_from(*n).is_ok())
                             .ok_or("Expected boolean or signed 16-bit define")?),
                     };
-                    fields.push(Field { name: name.clone(), value });
+                    fields.push(Field { range: None, name: name.clone(), value });
                 }
             }
             passes.push(fields);
@@ -100,6 +102,7 @@ impl Material {
             (Value::Asset(_), Value::Asset(Some(id))) => {
                 raw["_props"][pass][key]["__uuid__"] = json!(uuid(&json!(id))?);
             }
+            (Value::Float(_) | Value::Array(_), _) => raw["_props"][pass][key] = field.numeric_json(value)?,
             (Value::Bool(_), Value::Bool(b)) => raw["_defines"][pass][key] = json!(b),
             (Value::Int(_), Value::Int(n)) if i16::try_from(*n).is_ok() => raw["_defines"][pass][key] = json!(n),
             _ => return Err("Invalid value for Material property".into()),

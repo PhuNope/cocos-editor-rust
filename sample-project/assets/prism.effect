@@ -3,9 +3,13 @@ CCEffect %{
   "techniques": [{
     "passes": [
       { "vert": "sprite-vs:vert", "frag": "prism:frag",
-        "properties": { "detailTexture": { "type": "sampler2D" }, "maskTexture": { "type": "sampler2D" } } },
+        "properties": { "detailTexture": { "type": "sampler2D" }, "maskTexture": { "type": "sampler2D" },
+          "uGain": { "type": "float", "range": [0, 2] }, "uBias": { "type": "float" },
+          "uOffset": { "type": "vec2" }, "uTint": { "type": "vec3" }, "uScale": { "type": "vec4" } } },
       { "vert": "sprite-vs:vert", "frag": "prism:frag",
-        "properties": { "detailTexture": { "type": "sampler2D" }, "maskTexture": { "type": "sampler2D" } } }
+        "properties": { "detailTexture": { "type": "sampler2D" }, "maskTexture": { "type": "sampler2D" },
+          "uGain": { "type": "float", "range": [0, 2] }, "uBias": { "type": "float" },
+          "uOffset": { "type": "vec2" }, "uTint": { "type": "vec3" }, "uScale": { "type": "vec4" } } }
     ]
   }]
 }
@@ -13,6 +17,7 @@ CCEffect %{
 CCProgram prism %{
 #include <prism>
 vec4 frag(vec4 source, vec4 mainColor) {
-    return prismColor(uv) * mainColor;
+    vec4 detail = prismColor(uv + uOffset);
+    return vec4(detail.rgb * uTint * uGain + uBias, detail.a) * uScale * mainColor;
 }
 }%

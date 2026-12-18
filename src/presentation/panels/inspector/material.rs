@@ -19,13 +19,13 @@ impl MaterialEditor {
         self.document = None;
         self.error = None;
         match env.ctx.assets_repo().read_text(url) {
-            Ok(text) => self.replace(text),
+            Ok(text) => self.replace(env, text),
             Err(error) => self.error = Some(error),
         }
     }
 
-    fn replace(&mut self, text: String) {
-        match Material::parse(&text) {
+    fn replace(&mut self, env: &PanelEnv, text: String) {
+        match env.ctx.inspect_material(&text) {
             Ok(doc) => {
                 self.pass = self.pass.min(doc.passes.len() - 1);
                 self.source = text;
@@ -67,6 +67,25 @@ impl MaterialEditor {
             let mut value = field.value.clone();
             let changed = ui.push_id((url, self.pass, name), |ui| {
                 let mut prop = match &mut value {
+                    Value::Float(n) => return ui.horizontal(|ui| {
+                        ui.label(name.as_str());
+                        match field.range {
+                            Some((min, max)) => ui.add(egui::Slider::new(n, min..=max)).changed(),
+                            None => ui.add(egui::DragValue::new(n).speed(0.01)).changed(),
+                        }
+                    }).inner,
+                    Value::Array(items) => return ui.vertical(|ui| {
+                        ui.label(name.as_str());
+                        ui.horizontal_wrapped(|ui| {
+                            let mut changed = false;
+                            for (v, axis) in items.iter_mut().zip(["X ", "Y ", "Z ", "W "]) {
+                                if let Value::Float(n) = v {
+                                    changed |= ui.add(egui::DragValue::new(n).speed(0.01).prefix(axis)).changed();
+                                }
+                            }
+                            changed
+                        }).inner
+                    }).inner,
                     Value::Bool(b) => return ui.checkbox(b, name.as_str()).changed(),
                     Value::Color(_) => schema(name, ValueKind::Color),
                     Value::Asset(_) => schema(name, ValueKind::Asset),
@@ -88,12 +107,12 @@ impl MaterialEditor {
         }
         ui.weak("Edits save automatically. Restart Play Camera V2 to see changes.");
         if let Some((name, value)) = edit {
-            let group = matches!(value, Value::Color(_) | Value::Int(_))
+            let group = matches!(value, Value::Color(_) | Value::Int(_) | Value::Float(_) | Value::Array(_))
                 .then(|| gesture(("material", url, self.pass, &name)));
             match env.ctx.edit_material(url, &self.source, self.pass, &name, &value, group) {
                 Ok(text) => {
                     self.version = env.ctx.history.version();
-                    self.replace(text);
+                    self.replace(env, text);
                 }
                 Err(error) => self.error = Some(error),
             }

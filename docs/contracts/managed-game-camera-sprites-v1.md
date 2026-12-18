@@ -111,3 +111,25 @@ Texture UUIDs affect packet identity only. Resolve each unique PNG once
 within the existing 16-image and 16 MiB budgets. Unit zero belongs to
 the Sprite. Units 1–4 are temporarily bound during redraw and restored
 on failure as well as success. Update Engine and Editor together.
+
+## RO2c.2b · Numeric uniforms
+A JSON CCEffect pass can mix sampler declarations with up to 16 numeric
+properties. Names match `^u[A-Z][a-zA-Z0-9]{0,46}$` and cannot end in
+Texture. Each name must occur in the expanded fragment. The stage emits
+the GLSL declarations. Do not repeat them in CCProgram.
+
+| Effect properties entry | Corresponding Material _props entry |
+| --- | --- |
+| `"uGain": {"type":"float","range":[0,2]}` | `"uGain": 1.0` |
+| `"uOffset": {"type":"vec2"}` | `"uOffset": [0,0]` |
+| `"uTint": {"type":"vec3"}` | `"uTint": [1,1,1]` |
+| `"uScale": {"type":"vec4"}` | `"uScale": [1,1,1,1]` |
+
+Values must be finite when converted to float32. Only float allows an
+optional inclusive range with strictly increasing endpoints. Values must
+exist in each corresponding Material pass. Inspector resolves the Effect
+through the importer UUID in .effect.meta when the Material has numeric
+keys. Reload after external edits. Stage verifies the selected pass and
+the host checks the derived uniforms [{name,type,value}] in ASCII order.
+Variant identity includes ordered names and types. Values belong to the
+pass packet and are uploaded on redraw with cached program locations.
