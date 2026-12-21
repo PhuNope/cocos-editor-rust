@@ -566,6 +566,64 @@ mod tests {
         qualify_owned_host(&stage.node, &stage.engine, &artifacts, CameraQualification::Authored).unwrap();
     }
 
+    fn mixed_sample() -> (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>) {
+        use crate::domain::asset::{AssetInfo, uuid_for_url};
+        let (mut sample, root, mut assets) = mesh_sample();
+        sample.scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-mixed-opaque.scene")).unwrap();
+        let url = "db://assets/panel.png".to_string();
+        assets.push(AssetInfo {
+            uuid: uuid_for_url(&url), url, name: "panel.png".into(), asset_type: "texture".into(),
+            is_dir: false, size: 0, children: Vec::new(), sub_type: None, editor_only: false,
+        });
+        (sample, root, assets)
+    }
+
+    #[test]
+    fn mixed_scene_preserves_mesh_owner_and_authored_stencil_events() {
+        let (sample, root, assets) = mixed_sample();
+        let profile = ManagedGameProfile::camera_profile(&sample.scene);
+        assert_eq!(profile, ManagedGameProfile::SpriteStack);
+        let source = crate::infrastructure::game_mesh::Source::resolve(&sample.scene, &root, &assets).unwrap();
+        let binding = GameSceneBinding::capture_bound(&sample, profile, source.as_ref()).unwrap();
+        let table: Vec<serde_json::Value> = serde_json::from_slice(&binding.bytes).unwrap();
+        let child = table[0]["meshV1"]["child"].as_u64().unwrap() as usize;
+        let index = table[1]["_children"][child]["__id__"].as_u64().unwrap() as usize;
+        assert_eq!(table[index]["_name"], "Crystal");
+        assert_eq!(table.iter().filter(|item| item["__type__"] == "cc.Sprite").count(), 3);
+        let stack = &table[0]["renderObjectsV2"];
+        assert_eq!(stack[0]["event"], "afterOpaque");
+        assert_eq!(stack[1]["event"], "beforeOpaque");
+        for pass in stack.as_array().unwrap() {
+            assert_eq!(pass["settings"]["stencil"], 1);
+            assert_eq!(pass["settings"]["writer"], 1 << 30);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires paired Engine, Node and Chromium"]
+    fn actual_mixed_camera_pixels() {
+        let (sample, root, assets) = mixed_sample();
+        let profile = ManagedGameProfile::SpriteStack;
+        let mut stage = TrustedGameStage::from_host_environment().unwrap();
+        stage.capture_inputs(&sample, profile, &root, &assets).unwrap();
+        let artifacts = stage.prepare_with_profile(&sample, &BuildControl::default(), profile).unwrap();
+        let run = RunDirectory::create().unwrap();
+        let directory = run.0.join("assets");
+        for path in artifacts.files() {
+            let dest = directory.join(path);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, artifacts.asset(path).unwrap()).unwrap();
+        }
+        let mut child = Command::new(&stage.node)
+            .arg(stage.engine.join("scripts/managed-game/qualify-mixed.mjs"))
+            .arg(directory).arg(artifacts.identity().receipt_sha256()).arg(artifacts.identity().scene_sha256())
+            .env_remove("NODE_OPTIONS").env_remove("NODE_PATH").stdin(Stdio::null())
+            .spawn().unwrap();
+        let status = wait_controlled_checked(&mut child, None, Duration::from_secs(90),
+            "Mixed Camera verification", || Ok(())).unwrap();
+        assert!(status.success(), "Mixed Camera pixel check failed");
+    }
+
     fn camera_snapshot() -> BuildSnapshot {
         let mut snapshot = snapshot();
         let scene = &mut snapshot.scene;

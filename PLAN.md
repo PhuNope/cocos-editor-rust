@@ -5,7 +5,8 @@
 - [x] CRP2b — execute world Sprite groups in Builtin WebGL2 queues with layer filters, Material overrides and stencil.
 - [x] CRP2c — verified Sprite redraws before and after opaque/mask against real meshes. Exposed IDs 2 and 3.
 - [x] CRP2d — bind one authored DEFAULT MeshRenderer with indexed .mesh and .mtl assets in Camera V2.
-- [ ] CRP2e — qualify a mixed authored Sprite and mesh scene with Before/After Opaque, stencil and Camera capture.
+- [x] CRP2e — mixed authored scene, Before/After Opaque and stencil in initial and streamed captures.
+- [ ] CRP2f — support multiple static mesh owners, shared assets and per-owner cleanup in managed Play.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

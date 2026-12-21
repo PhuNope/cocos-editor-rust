@@ -1,0 +1,538 @@
+{
+  "name": "Mixed Opaque and Stencil",
+  "root": 1,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "name": "Mixed Opaque and Stencil",
+      "active": true,
+      "parent": null,
+      "children": [
+        2,
+        22,
+        8,
+        12,
+        16
+      ],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [],
+      "tag": "",
+      "prefab": null
+    },
+    "2": {
+      "id": 2,
+      "name": "Main Camera",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 100
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 3,
+          "type_id": "cc.Camera",
+          "enabled": true,
+          "props": {
+            "clearColor": {
+              "t": "color",
+              "v": {
+                "r": 18,
+                "g": 32,
+                "b": 58,
+                "a": 255
+              }
+            },
+            "clearFlags": {
+              "t": "enum",
+              "v": 7
+            },
+            "far": {
+              "t": "float",
+              "v": 1000.0
+            },
+            "near": {
+              "t": "float",
+              "v": 1.0
+            },
+            "orthoHeight": {
+              "t": "float",
+              "v": 10
+            },
+            "priority": {
+              "t": "int",
+              "v": 0
+            },
+            "projection": {
+              "t": "enum",
+              "v": 0
+            },
+            "visibility": {
+              "t": "int",
+              "v": 1115684864
+            }
+          }
+        },
+        {
+          "id": 20,
+          "type_id": "v2.RenderObjects",
+          "enabled": true,
+          "props": {
+            "filterLayers": {
+              "t": "int",
+              "v": 33554432
+            },
+            "overrideMaterial": {
+              "t": "enum",
+              "v": 1
+            },
+            "overrideColor": {
+              "t": "color",
+              "v": {
+                "r": 255,
+                "g": 146,
+                "b": 38,
+                "a": 255
+              }
+            },
+            "stencil": {
+              "t": "enum",
+              "v": 1
+            },
+            "stencilLayers": {
+              "t": "int",
+              "v": 1073741824
+            },
+            "featureName": {
+              "t": "string",
+              "v": "Lower · After Opaque"
+            },
+            "injectionPoint": {
+              "t": "enum",
+              "v": 3
+            }
+          }
+        },
+        {
+          "id": 21,
+          "type_id": "v2.RenderObjects",
+          "enabled": true,
+          "props": {
+            "filterLayers": {
+              "t": "int",
+              "v": 8388608
+            },
+            "overrideMaterial": {
+              "t": "enum",
+              "v": 1
+            },
+            "overrideColor": {
+              "t": "color",
+              "v": {
+                "r": 255,
+                "g": 146,
+                "b": 38,
+                "a": 255
+              }
+            },
+            "stencil": {
+              "t": "enum",
+              "v": 1
+            },
+            "stencilLayers": {
+              "t": "int",
+              "v": 1073741824
+            },
+            "featureName": {
+              "t": "string",
+              "v": "Upper · Before Opaque"
+            },
+            "injectionPoint": {
+              "t": "enum",
+              "v": 2
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "8": {
+      "id": 8,
+      "name": "Stencil writer",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 1073741824,
+      "components": [
+        {
+          "id": 9,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 14,
+                "y": 4
+              }
+            },
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            }
+          }
+        },
+        {
+          "id": 10,
+          "type_id": "cc.Sprite",
+          "enabled": true,
+          "props": {
+            "spriteFrame": {
+              "t": "asset",
+              "v": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f"
+            },
+            "type": {
+              "t": "enum",
+              "v": 0
+            },
+            "sizeMode": {
+              "t": "enum",
+              "v": 0
+            },
+            "color": {
+              "t": "color",
+              "v": {
+                "r": 80,
+                "g": 164,
+                "b": 248,
+                "a": 1
+              }
+            },
+            "grayscale": {
+              "t": "bool",
+              "v": false
+            },
+            "trim": {
+              "t": "bool",
+              "v": true
+            }
+          }
+        },
+        {
+          "id": 11,
+          "type_id": "cc.Sorting2D",
+          "enabled": true,
+          "props": {
+            "sortingLayer": {
+              "t": "enum",
+              "v": 1
+            },
+            "sortingOrder": {
+              "t": "int",
+              "v": 10
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "12": {
+      "id": 12,
+      "name": "Upper stripe",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0,
+        "y": 0.9,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 8388608,
+      "components": [
+        {
+          "id": 13,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 18,
+                "y": 1.1
+              }
+            },
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            }
+          }
+        },
+        {
+          "id": 14,
+          "type_id": "cc.Sprite",
+          "enabled": true,
+          "props": {
+            "spriteFrame": {
+              "t": "asset",
+              "v": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f"
+            },
+            "type": {
+              "t": "enum",
+              "v": 0
+            },
+            "sizeMode": {
+              "t": "enum",
+              "v": 0
+            },
+            "color": {
+              "t": "color",
+              "v": {
+                "r": 80,
+                "g": 164,
+                "b": 248,
+                "a": 128
+              }
+            },
+            "grayscale": {
+              "t": "bool",
+              "v": false
+            },
+            "trim": {
+              "t": "bool",
+              "v": true
+            }
+          }
+        },
+        {
+          "id": 15,
+          "type_id": "cc.Sorting2D",
+          "enabled": true,
+          "props": {
+            "sortingLayer": {
+              "t": "enum",
+              "v": 0
+            },
+            "sortingOrder": {
+              "t": "int",
+              "v": -10
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "16": {
+      "id": 16,
+      "name": "Lower stripe",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0,
+        "y": -0.9,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 17,
+          "type_id": "cc.UITransform",
+          "enabled": true,
+          "props": {
+            "contentSize": {
+              "t": "vec2",
+              "v": {
+                "x": 18,
+                "y": 1.1
+              }
+            },
+            "anchorPoint": {
+              "t": "vec2",
+              "v": {
+                "x": 0.5,
+                "y": 0.5
+              }
+            }
+          }
+        },
+        {
+          "id": 18,
+          "type_id": "cc.Sprite",
+          "enabled": true,
+          "props": {
+            "spriteFrame": {
+              "t": "asset",
+              "v": "3d9c3688-8c2f-ee2c-0b92-7a51e0f44d1f"
+            },
+            "type": {
+              "t": "enum",
+              "v": 0
+            },
+            "sizeMode": {
+              "t": "enum",
+              "v": 0
+            },
+            "color": {
+              "t": "color",
+              "v": {
+                "r": 80,
+                "g": 164,
+                "b": 248,
+                "a": 128
+              }
+            },
+            "grayscale": {
+              "t": "bool",
+              "v": false
+            },
+            "trim": {
+              "t": "bool",
+              "v": true
+            }
+          }
+        },
+        {
+          "id": 19,
+          "type_id": "cc.Sorting2D",
+          "enabled": true,
+          "props": {
+            "sortingLayer": {
+              "t": "enum",
+              "v": 0
+            },
+            "sortingOrder": {
+              "t": "int",
+              "v": 100
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "22": {
+      "id": 22,
+      "name": "Crystal",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 1073741824,
+      "components": [
+        {
+          "id": 23,
+          "type_id": "cc.MeshRenderer",
+          "enabled": true,
+          "props": {
+            "mesh": {
+              "t": "asset",
+              "v": "4d79b9f7-fb1c-7ec8-0819-4efcb3cf1841"
+            },
+            "materials": {
+              "t": "array",
+              "v": [
+                {
+                  "t": "asset",
+                  "v": "c2f10651-c879-ce44-263a-9e24ab446f7b"
+                }
+              ]
+            },
+            "shadowCastingMode": {
+              "t": "enum",
+              "v": 0
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    }
+  },
+  "next_id": 24
+}

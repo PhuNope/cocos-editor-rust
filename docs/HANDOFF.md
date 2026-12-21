@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-21 · CRP2e · Mixed Camera verification
+
+Open sample-project/assets/scenes/runtime-mixed-opaque.scene. One crystal,
+three Sprites and two Render Objects use the existing snapshot contract.
+The Rust test actual_mixed_camera_pixels sends verified files and both
+digests to Engine scripts/managed-game/qualify-mixed.mjs. Only the original
+uses the Rust receipt. Three disposable variants independently check
+reversed events, disabled stencil and disabled overrides.
+See [mixed scene instructions](MIXED_CAMERA.md) for preview export.
+
+Rust workspace 375 passed and 73 ignored, including the paired mixed test
+which passed separately. Engine managed suite 107 passed and one cgroup
+skip. Chromium SwiftShader passed four configurations with two captures
+each. Desktop and hardware GPU remain unverified. No runtime API changes.
+Next focus on multiple mesh owners and resource ownership.
+
 ## 2026-12-21 · CRP2d · Scene MeshRenderer
 
 Update both repositories. Open sample-project/assets/scenes/runtime-mesh.scene
