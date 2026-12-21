@@ -726,7 +726,11 @@ mod tests {
         }
         last(&mut scene, "featureName", Value::String("🌈".repeat(32)));
         game_render_objects::validate(&scene).unwrap();
-        last(&mut scene, "injectionPoint", Value::Enum(2));
+        for index in [2, 3] {
+            last(&mut scene, "injectionPoint", Value::Enum(index));
+            game_render_objects::validate(&scene).unwrap();
+        }
+        last(&mut scene, "injectionPoint", Value::Enum(4));
         assert!(game_render_objects::validate(&scene).is_err());
     }
 

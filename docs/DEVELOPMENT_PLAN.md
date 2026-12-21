@@ -3,7 +3,8 @@
 ## 2026-12-21 · Managed Camera V2
 
 - [x] CRP2b — execute world Sprite groups in Builtin WebGL2 queues with layer filters, Material overrides and stencil.
-- [ ] CRP2c — verify authored ordering against opaque geometry in managed Play before exposing global events.
+- [x] CRP2c — verified Sprite redraws before and after opaque/mask against real meshes. Exposed IDs 2 and 3.
+- [ ] CRP2d — stage a bounded authored MeshRenderer with validated mesh and Material dependencies for managed Camera Play.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

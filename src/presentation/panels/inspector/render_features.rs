@@ -36,12 +36,19 @@ pub(super) fn order_preview<'a>(
     egui::CollapsingHeader::new(title).show(ui, |ui| {
         match schedule(source) {
             Ok(order) => {
+                for pass in order.before_opaque {
+                    ui.label(format!("Before Opaque · {}. {}", pass.index + 1, pass.name));
+                }
+                ui.strong("Opaque / Mask");
+                for pass in order.after_opaque {
+                    ui.label(format!("After Opaque · {}. {}", pass.index + 1, pass.name));
+                }
                 for pass in order.before {
-                    ui.label(format!("Before · {}. {}", pass.index + 1, pass.name));
+                    ui.label(format!("Before World Sprites · {}. {}", pass.index + 1, pass.name));
                 }
                 ui.strong("Base · World Sprites");
                 for pass in order.after {
-                    ui.label(format!("After · {}. {}", pass.index + 1, pass.name));
+                    ui.label(format!("After World Sprites · {}. {}", pass.index + 1, pass.name));
                 }
                 ui.weak("Configured order only. Play skips features with no matching Sprites.");
             }
@@ -49,7 +56,7 @@ pub(super) fn order_preview<'a>(
                 ui.colored_label(super::theme::palette(ui).warn, error);
             }
         }
-        ui.small("Managed Play supports Before and After World Sprites only.");
+        ui.small("Opaque events redraw filtered Sprites. The World Sprites base still draws once.");
     });
 }
 

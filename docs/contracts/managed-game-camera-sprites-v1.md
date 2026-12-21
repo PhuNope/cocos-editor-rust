@@ -158,13 +158,21 @@ settings as a V1 descriptor even when disabled. Names may repeat and
 must be nonblank strings of at most 64 UTF-16 code units. Skip disabled
 entries for resources and draws. Active project overrides use the RO3c packet below.
 
-Execute beforeTransparent entries in array order, the sorted world
-Sprite base once, then afterTransparent entries in array order. Both
-events are local to the world Sprite base. Managed Builtin WebGL2 records
-a dedicated blend queue per group after the opaque/mask queue. A stencil
-writer and its redraw share one command. Readback stays at EVENT_AFTER_RENDER.
-Global opaque,
-skybox, post and depth events are unavailable. Each matched feature
+Managed Builtin WebGL2 schedules the following in order, preserving source
+order within each event. IDs are serialization keys, not sort priorities.
+
+1. beforeOpaque (2)
+2. Builtin opaque/mask queue
+3. afterOpaque (3)
+4. beforeTransparent (1, Before World Sprites)
+5. Sorted world Sprite base once
+6. afterTransparent (0, After World Sprites)
+
+Each matched group gets a dedicated blend queue. A stencil writer and
+its redraw share one command. Opaque events select world Sprites by layer.
+The base still runs and can cover earlier redraws. MeshRenderer authoring
+is outside this profile. Readback stays at EVENT_AFTER_RENDER.
+Skybox, post and depth events are unavailable. Each matched feature
 leases its program separately. Color blends with existing color. Depth
 is off. Masked entries clear, write, test and release stencil bit zero
 independently. Check stencil availability before any Sprite submission.

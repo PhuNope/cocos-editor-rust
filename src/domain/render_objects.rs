@@ -22,25 +22,25 @@ pub(crate) fn name(feature: &Component) -> Result<&str, String> {
 }
 
 #[derive(Clone, Copy)]
-enum SpriteBoundary { Before, After }
+enum RenderBoundary { BeforeOpaque, AfterOpaque, Before, After }
 
 struct InjectionPoint {
     key: &'static str,
-    boundary: Option<SpriteBoundary>,
+    boundary: Option<RenderBoundary>,
 }
 
 const POINTS: [InjectionPoint; 8] = [
-    InjectionPoint { key: "afterTransparent", boundary: Some(SpriteBoundary::After) },
-    InjectionPoint { key: "beforeTransparent", boundary: Some(SpriteBoundary::Before) },
-    InjectionPoint { key: "beforeOpaque", boundary: None },
-    InjectionPoint { key: "afterOpaque", boundary: None },
+    InjectionPoint { key: "afterTransparent", boundary: Some(RenderBoundary::After) },
+    InjectionPoint { key: "beforeTransparent", boundary: Some(RenderBoundary::Before) },
+    InjectionPoint { key: "beforeOpaque", boundary: Some(RenderBoundary::BeforeOpaque) },
+    InjectionPoint { key: "afterOpaque", boundary: Some(RenderBoundary::AfterOpaque) },
     InjectionPoint { key: "beforeSkybox", boundary: None },
     InjectionPoint { key: "afterSkybox", boundary: None },
     InjectionPoint { key: "beforePostProcess", boundary: None },
     InjectionPoint { key: "afterPostProcess", boundary: None },
 ];
 
-fn injection_point(value: Option<&Value>) -> Result<(&'static str, SpriteBoundary), String> {
+fn injection_point(value: Option<&Value>) -> Result<(&'static str, RenderBoundary), String> {
     let point = match value {
         None => POINTS.first(),
         Some(Value::Enum(index)) => usize::try_from(*index).ok().and_then(|index| POINTS.get(index)),
@@ -63,6 +63,8 @@ pub(crate) fn fixture_event_catalog() -> serde_json::Value {
 
 #[derive(Default)]
 pub(crate) struct SpriteOrder<'a> {
+    pub before_opaque: Vec<PreviewPass<'a>>,
+    pub after_opaque: Vec<PreviewPass<'a>>,
     pub before: Vec<PreviewPass<'a>>,
     pub after: Vec<PreviewPass<'a>>,
 }
@@ -84,8 +86,10 @@ pub(crate) fn schedule<'a>(
             continue;
         }
         let rows = match point {
-            SpriteBoundary::Before => &mut order.before,
-            SpriteBoundary::After => &mut order.after,
+            RenderBoundary::BeforeOpaque => &mut order.before_opaque,
+            RenderBoundary::AfterOpaque => &mut order.after_opaque,
+            RenderBoundary::Before => &mut order.before,
+            RenderBoundary::After => &mut order.after,
         };
         rows.push(PreviewPass { index, name });
     }
@@ -160,8 +164,13 @@ mod event_tests {
             (true, row("empty", 1, 0)),
             (true, row("before last", 1, 1)),
             (true, row("after last", 0, 1)),
+            (true, row("after opaque", 3, 1)),
+            (true, row("before opaque", 2, 1)),
+            (true, row("second", 3, 1)),
         ];
         let order = schedule(authored.iter().map(|(on, props)| (*on, props))).unwrap();
+        assert_eq!(order.before_opaque[0].index, 7);
+        assert_eq!(order.after_opaque.iter().map(|p| p.index).collect::<Vec<_>>(), [6, 8]);
         assert_eq!(order.before.iter().map(|p| p.index).collect::<Vec<_>>(), [1, 4]);
         assert_eq!(order.after.iter().map(|p| p.name).collect::<Vec<_>>(), ["after first", "after last"]);
         let unsupported = row("not a Sprite boundary", 6, 0);
@@ -179,7 +188,7 @@ mod event_tests {
         assert_eq!(event(&feature), Ok("afterTransparent"));
         feature.props.insert("injectionPoint".into(), Value::Enum(1));
         assert_eq!(event(&feature), Ok("beforeTransparent"));
-        for (index, key) in [(2, "beforeOpaque"), (4, "beforeSkybox"), (7, "afterPostProcess")] {
+        for (index, key) in [(4, "beforeSkybox"), (7, "afterPostProcess")] {
             feature.props.insert("injectionPoint".into(), Value::Enum(index));
             let message = event(&feature).unwrap_err();
             assert!(message.contains(key) && message.contains("Cocos Render Pipeline"), "{message}");

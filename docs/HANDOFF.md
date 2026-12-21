@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-21 · CRP2c · Opaque events for world Sprite overrides
+
+Update both repos and rebuild staged data. Use Before Opaque (2) and
+After Opaque (3) in Camera or Renderer Asset. IDs 0 and 1 retain their
+meaning. The normal game still accepts Sprite descriptors only for these
+redraws. The overlap test adds two real depth-writing MeshRenderers at
+runtime in a separate diagnostic page. See Engine docs/MANAGED_CRP_PLAY.md.
+The next step is bounded scene MeshRenderer staging and asset binding.
+Keep Skybox and Post Process disabled pending independent pixel tests.
+
+Rust workspace passed 373 tests (71 ignored), paired Material staging
+passed separately, managed Engine tests passed 106 with one cgroup skip.
+Chromium 145 SwiftShader verified the overlap. Desktop and hardware GPU
+checks remain outstanding. Web compilation reports missing native
+Emscripten declarations (TS2688).
+
 ## 2026-12-21 · CRP2b · Managed Sprite queues
 
 Use matching Editor and Engine main with the updated camera-sprites-v1

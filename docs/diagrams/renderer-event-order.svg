@@ -1,22 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="940" height="310" viewBox="0 0 940 310">
-<rect width="940" height="310" rx="22" fill="#141d2c"/>
-<g font-family="DejaVu Sans,sans-serif" fill="#f5f7ff">
-<text x="28" y="45" font-size="25" font-weight="bold">RO3f · Thứ tự Sprite pass trong Camera V2</text>
-<rect x="28" y="77" width="162" height="125" rx="12" fill="#31374e"/>
-<rect x="214" y="77" width="513" height="125" rx="12" fill="#1c3c45" stroke="#497a7e"/>
-<rect x="751" y="77" width="160" height="125" rx="12" fill="#31374e"/>
-<text x="43" y="114" font-size="15" font-weight="bold">Camera pipeline</text>
-<text x="235" y="114" font-size="16" font-weight="bold">Managed Sprite hook · sau Camera pipeline</text>
-<text x="776" y="114" font-size="16" font-weight="bold">Present</text>
-<g fill="#d4deef" font-size="14">
-<text x="48" y="165">Render Camera</text>
-<text x="234" y="165">Before World Sprites</text>
-<text x="409" y="165">→ Sprite base →</text>
-<text x="561" y="165">After World Sprites</text>
-<text x="774" y="165">Hiển thị frame</text>
-</g>
-<path d="M193 139h16m-6-5 6 5-6 5m528-5h16m-6-5 6 5-6 5" stroke="#ddedff" stroke-width="2" fill="none"/>
-<rect x="28" y="230" width="883" height="49" rx="10" fill="#413548"/>
-<text x="48" y="261" fill="#f5dcf1" font-size="16">Opaque / Skybox / Post Process: cần đường render CRP riêng; chưa có trong hook này.</text>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="224" viewBox="0 0 960 224">
+<title>Thứ tự vẽ trong Camera V2</title>
+<rect width="960" height="224" rx="18" fill="#101d30"/>
+<g font-family="sans-serif" fill="white">
+<text x="24" y="40" font-size="22" font-weight="bold">CRP2c · Builtin WebGL2</text>
+<rect x="20" y="68" width="134" height="80" rx="10" fill="#16635b"/>
+<text x="87" y="102" text-anchor="middle" font-size="16">Before</text>
+<text x="87" y="124" text-anchor="middle" font-size="16">Opaque</text>
+<text x="165" y="113" text-anchor="middle">→</text>
+<rect x="176" y="68" width="134" height="80" rx="10" fill="#34569a"/>
+<text x="243" y="102" text-anchor="middle" font-size="16">Opaque</text>
+<text x="243" y="124" text-anchor="middle" font-size="16">/ Mask</text>
+<text x="321" y="113" text-anchor="middle">→</text>
+<rect x="332" y="68" width="134" height="80" rx="10" fill="#16635b"/>
+<text x="399" y="102" text-anchor="middle" font-size="16">After</text>
+<text x="399" y="124" text-anchor="middle" font-size="16">Opaque</text>
+<text x="477" y="113" text-anchor="middle">→</text>
+<rect x="488" y="68" width="134" height="80" rx="10" fill="#16635b"/>
+<text x="555" y="102" text-anchor="middle" font-size="16">Before</text>
+<text x="555" y="124" text-anchor="middle" font-size="16">World Sprites</text>
+<text x="633" y="113" text-anchor="middle">→</text>
+<rect x="644" y="68" width="134" height="80" rx="10" fill="#34569a"/>
+<text x="711" y="102" text-anchor="middle" font-size="16">Sprite</text>
+<text x="711" y="124" text-anchor="middle" font-size="16">Base</text>
+<text x="789" y="113" text-anchor="middle">→</text>
+<rect x="800" y="68" width="134" height="80" rx="10" fill="#16635b"/>
+<text x="867" y="102" text-anchor="middle" font-size="16">After</text>
+<text x="867" y="124" text-anchor="middle" font-size="16">World Sprites</text>
+<text x="24" y="192" fill="#b8d1ea">Các lệnh cùng sự kiện giữ nguyên thứ tự trong Inspector.</text></g></svg>
