@@ -49,7 +49,7 @@ pub(super) fn order_preview<'a>(
                 ui.colored_label(super::theme::palette(ui).warn, error);
             }
         }
-        ui.small("Opaque, Skybox and Post Process boundaries require Cocos Render Pipeline.");
+        ui.small("Managed Play supports Before and After World Sprites only.");
     });
 }
 

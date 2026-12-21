@@ -1,10 +1,8 @@
 # RO3f · Explicit injection capability and ordered preview
-Camera V2 stages the legacy host pipeline with a managed Sprite hook in
-`Director.EVENT_AFTER_RENDER` (see Cocos `cocos/root.ts`): the existing two
-events surround the hook's Sprite base draw, not global 3D queues.
-Cocos Builtin CRP has real opaque/blend queues in
-`editor/assets/default_renderpipeline/builtin-pipeline.ts`, but its scripts,
-resources and cameras are not part of this managed profile.
+As of CRP2b (2026-12-21) Camera V2 uses Builtin WebGL2. The two events
+surround the world Sprite base inside a forward pass. The Engine places
+these queues after opaque/mask. The Inspector shows Sprite-local order.
+Only readback still needs the after-render event in this flow.
 
 1. Keep serialized IDs 0/1 and keys afterTransparent/beforeTransparent.
    Label them After/Before World Sprites in Inspector. Type the reserved

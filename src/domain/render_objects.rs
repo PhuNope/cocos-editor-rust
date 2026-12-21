@@ -47,7 +47,7 @@ fn injection_point(value: Option<&Value>) -> Result<(&'static str, SpriteBoundar
         _ => None,
     }.ok_or("Unknown Render Objects injection point")?;
     point.boundary.map(|boundary| (point.key, boundary))
-        .ok_or_else(|| format!("Render Objects injection point {} requires Cocos Render Pipeline", point.key))
+        .ok_or_else(|| format!("Render Objects injection point {} is unavailable in the managed Cocos Render Pipeline", point.key))
 }
 
 pub(crate) fn event(feature: &Component) -> Result<&'static str, String> {

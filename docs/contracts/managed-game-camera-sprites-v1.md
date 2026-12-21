@@ -160,7 +160,10 @@ entries for resources and draws. Active project overrides use the RO3c packet be
 
 Execute beforeTransparent entries in array order, the sorted world
 Sprite base once, then afterTransparent entries in array order. Both
-events are local to the Sprite hook inside EVENT_AFTER_RENDER. Opaque,
+events are local to the world Sprite base. Managed Builtin WebGL2 records
+a dedicated blend queue per group after the opaque/mask queue. A stencil
+writer and its redraw share one command. Readback stays at EVENT_AFTER_RENDER.
+Global opaque,
 skybox, post and depth events are unavailable. Each matched feature
 leases its program separately. Color blends with existing color. Depth
 is off. Masked entries clear, write, test and release stencil bit zero

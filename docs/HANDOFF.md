@@ -1,5 +1,17 @@
 # Handoff
 
+## 2026-12-21 · CRP2b · Managed Sprite queues
+
+Use matching Editor and Engine main with the updated camera-sprites-v1
+contract. Camera V2 keeps the same serialized IDs and Sprite-local order.
+The Engine executes each group in the Builtin WebGL2 forward pass.
+The Inspector and runtime diagnostics keep global events unavailable.
+No migration or Dashboard change. See Engine docs/MANAGED_CRP_PLAY.md
+for the compiled stack test and CRP2c gate. Rebuild staged assets before
+testing. Editor desktop and hardware GPU acceptance remain separate.
+Local Rust workspace (eframe/x11) passed 373 tests, 71 ignored. The ignored
+paired_material_stack_matches_engine_stage also passed separately.
+
 ## Shader pre-compilation and cross-bundle warmup — 2026-12-05
 [SHADER_PRECOMPILATION_ROADMAP.md](SHADER_PRECOMPILATION_ROADMAP.md) pairs SP0–SP8 with Editor 13.22/13.23-SP, 8.14/8.15-SP, 5.12-SP and 15.10-SP. Engine b7ce6e3 implements planning-only SP0a package closure, boot/on-demand shader variant dedup, feature/target rejection, stable hashes (5/5 local tests, exact blobs verified). Actual offline compilation, GPU PSO warmup, late-load remote bundle activation, signed manifests, feature clipping and hot-update integration remain planned. No legacy fallback, no code/release/deploy in Editor. M5/E3/E7 critical; SP0b actual descriptor/evidence next.
 
