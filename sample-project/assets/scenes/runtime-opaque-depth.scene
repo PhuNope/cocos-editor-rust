@@ -1,0 +1,210 @@
+{
+  "name": "Opaque Depth",
+  "root": 1,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "name": "Opaque Depth",
+      "active": true,
+      "parent": null,
+      "children": [
+        2,
+        4,
+        6
+      ],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [],
+      "tag": "",
+      "prefab": null
+    },
+    "2": {
+      "id": 2,
+      "name": "Main Camera",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 100
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 33554432,
+      "components": [
+        {
+          "id": 3,
+          "type_id": "cc.Camera",
+          "enabled": true,
+          "props": {
+            "clearColor": {
+              "t": "color",
+              "v": {
+                "r": 14,
+                "g": 26,
+                "b": 46,
+                "a": 255
+              }
+            },
+            "clearFlags": {
+              "t": "enum",
+              "v": 7
+            },
+            "far": {
+              "t": "float",
+              "v": 1000.0
+            },
+            "near": {
+              "t": "float",
+              "v": 1.0
+            },
+            "orthoHeight": {
+              "t": "float",
+              "v": 10.0
+            },
+            "priority": {
+              "t": "int",
+              "v": 0
+            },
+            "projection": {
+              "t": "enum",
+              "v": 0
+            },
+            "visibility": {
+              "t": "int",
+              "v": 1073741824
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "4": {
+      "id": 4,
+      "name": "Blue",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": -1.2,
+        "y": 0.0,
+        "z": 4
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 1073741824,
+      "components": [
+        {
+          "id": 5,
+          "type_id": "cc.MeshRenderer",
+          "enabled": true,
+          "props": {
+            "mesh": {
+              "t": "asset",
+              "v": "4d79b9f7-fb1c-7ec8-0819-4efcb3cf1841"
+            },
+            "materials": {
+              "t": "array",
+              "v": [
+                {
+                  "t": "asset",
+                  "v": "c2f10651-c879-ce44-263a-9e24ab446f7b"
+                }
+              ]
+            },
+            "shadowCastingMode": {
+              "t": "enum",
+              "v": 0
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    },
+    "6": {
+      "id": 6,
+      "name": "Jade",
+      "active": true,
+      "parent": 1,
+      "children": [],
+      "position": {
+        "x": 1.2,
+        "y": 0.0,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "layer": 1073741824,
+      "components": [
+        {
+          "id": 7,
+          "type_id": "cc.MeshRenderer",
+          "enabled": true,
+          "props": {
+            "mesh": {
+              "t": "asset",
+              "v": "4d79b9f7-fb1c-7ec8-0819-4efcb3cf1841"
+            },
+            "materials": {
+              "t": "array",
+              "v": [
+                {
+                  "t": "asset",
+                  "v": "c7045fb1-c9f9-dfe6-8071-4ec6e4ec04f3"
+                }
+              ]
+            },
+            "shadowCastingMode": {
+              "t": "enum",
+              "v": 0
+            }
+          }
+        }
+      ],
+      "tag": "",
+      "prefab": null
+    }
+  },
+  "next_id": 10
+}

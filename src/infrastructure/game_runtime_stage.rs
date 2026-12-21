@@ -605,16 +605,58 @@ mod tests {
         qualify_scene(mixed_sample(), ManagedGameProfile::SpriteStack, "qualify-mixed.mjs");
     }
 
-    fn shared_sample() -> (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>) {
+    fn crystal_sample(scene: &str) -> (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>) {
         use crate::domain::asset::{AssetInfo, uuid_for_url};
         let (mut sample, root, mut assets) = mesh_sample();
-        sample.scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-shared-mesh.scene")).unwrap();
+        sample.scene = serde_json::from_str(scene).unwrap();
         let url = "db://assets/jade.mtl".to_string();
         assets.push(AssetInfo {
             uuid: uuid_for_url(&url), url, name: "jade.mtl".into(), asset_type: "material".into(),
             is_dir: false, size: 0, children: Vec::new(), sub_type: None, editor_only: false,
         });
         (sample, root, assets)
+    }
+
+    fn shared_sample() -> (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>) {
+        crystal_sample(include_str!("../../sample-project/assets/scenes/runtime-shared-mesh.scene"))
+    }
+
+    fn depth_sample() -> (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>) {
+        crystal_sample(include_str!("../../sample-project/assets/scenes/runtime-opaque-depth.scene"))
+    }
+
+    #[test]
+    fn depth_scene_preserves_shared_geometry_materials_and_separated_depths() {
+        use crate::infrastructure::game_mesh::Source;
+        let (sample, root, assets) = depth_sample();
+        let source = Source::resolve(&sample.scene, &root, &assets).unwrap();
+        let binding = GameSceneBinding::capture_bound(
+            &sample, ManagedGameProfile::SingleCamera, source.as_ref(),
+        ).unwrap();
+        let table: serde_json::Value = serde_json::from_slice(&binding.bytes).unwrap();
+        let packet = &table[0]["meshV2"];
+        assert_eq!(packet["meshes"].as_array().unwrap().len(), 1);
+        assert_eq!(packet["materials"].as_array().unwrap().len(), 2);
+        let bindings = packet["bindings"].as_array().unwrap();
+        assert_eq!(bindings.len(), 2);
+        let expected = [("Blue", -1.2, 4.0), ("Jade", 1.2, -4.0)];
+        for (i, (name, x, z)) in expected.into_iter().enumerate() {
+            let item = &bindings[i];
+            assert_eq!(item["mesh"], assets[0].uuid);
+            assert_eq!(item["material"], assets[i + 1].uuid);
+            let child = item["child"].as_u64().unwrap() as usize;
+            let index = table[1]["_children"][child]["__id__"].as_u64().unwrap() as usize;
+            let owner = &table[index];
+            assert_eq!(owner["_name"], name);
+            assert!((owner["_lpos"]["x"].as_f64().unwrap() - x).abs() < 1e-5);
+            assert_eq!(owner["_lpos"]["z"].as_f64().unwrap(), z);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires paired Engine, Node and Chromium"]
+    fn actual_opaque_depth_order() {
+        qualify_scene(depth_sample(), ManagedGameProfile::SingleCamera, "qualify-depth.mjs");
     }
 
     #[test]

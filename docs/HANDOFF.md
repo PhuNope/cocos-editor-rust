@@ -1,5 +1,22 @@
 # Handoff
 
+## 2026-12-22 · CRP2g · Opaque depth and draw order
+
+Use the updated Editor and Engine together. Open runtime-opaque-depth.scene
+in the Editor sample project. See [Opaque depth](OPAQUE_DEPTH.md) for the
+paired command and optional WebGL2 demo. The existing meshV2 packet and
+runtime remain unchanged. Only the developer page changes priorities and
+positions and records actual draws. The near crystal wins in all four cases.
+Changing LESS to ALWAYS in a disposable Effect copy exposes the far crystal
+and triggers the expected mismatch.
+
+Rust workspace 377 passed, 75 ignored. Ran actual_opaque_depth_order and
+actual_shared_mesh_lifetime separately, both passed on Linux with Node
+22.16.0 and Chromium 131 SwiftShader. Managed Node tests excluding *.actual
+passed 107 with one cgroup skip. Desktop UI and hardware GPU remain untested.
+Suggested CRP2h check: move one owner outside the Camera frustum and back,
+then verify visibility, draw counts and the original shared mesh identity.
+
 ## 2026-12-21 · CRP2f · Shared static meshes
 
 Update both checkouts and rebuild staged assets. Open the Editor sample

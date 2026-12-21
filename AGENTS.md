@@ -303,3 +303,7 @@ Test Pass 1 with uGain at 0.5 and restart Play. The filtered half darkens,
 the other half stays unchanged. Check actual_editor_camera_prism with
 default values. The stage keeps values out of the shader key. Linked
 program reuse across draws with different materials remains RO2c.3.
+
+## CRP2g · Opaque depth (2026-12-22)
+See docs/OPAQUE_DEPTH.md for the paired actual_opaque_depth_order check.
+Keep priority changes and command tracing confined to the developer viewer.
