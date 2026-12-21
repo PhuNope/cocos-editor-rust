@@ -11,5 +11,4 @@ Sprites to see the difference.
 
 Disabled and empty filters are omitted from the preview. Play also skips
 unmatched layers. Skybox and Post Process remain reserved. The diagnostic
-page adds meshes at runtime. Ordinary managed scenes still require the
-existing Sprite profile. See the [contract](contracts/managed-game-camera-sprites-v1.md).
+page adds meshes at runtime. CRP2d also supports [one authored mesh](MANAGED_MESH.md). See the [contract](contracts/managed-game-camera-sprites-v1.md).

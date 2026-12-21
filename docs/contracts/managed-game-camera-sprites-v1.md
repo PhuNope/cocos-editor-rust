@@ -170,8 +170,8 @@ order within each event. IDs are serialization keys, not sort priorities.
 
 Each matched group gets a dedicated blend queue. A stencil writer and
 its redraw share one command. Opaque events select world Sprites by layer.
-The base still runs and can cover earlier redraws. MeshRenderer authoring
-is outside this profile. Readback stays at EVENT_AFTER_RENDER.
+The base still runs and can cover earlier redraws. For the optional meshV1 binding see the
+[Camera contract](managed-game-camera-profile-v1.md). Readback stays at EVENT_AFTER_RENDER.
 Skybox, post and depth events are unavailable. Each matched feature
 leases its program separately. Color blends with existing color. Depth
 is off. Masked entries clear, write, test and release stencil bit zero

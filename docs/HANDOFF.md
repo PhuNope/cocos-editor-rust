@@ -1,5 +1,22 @@
 # Handoff
 
+## 2026-12-21 · CRP2d · Scene MeshRenderer
+
+Update both repositories. Open sample-project/assets/scenes/runtime-mesh.scene
+in Rust Editor. The scene references crystal.mesh and crystal.mtl under
+assets. The private worker checks their indexed identities, reads plain
+files and seals the typed payload into the scene receipt. No additional
+CLI option. Engine binds the renderer on the existing owner before activation.
+See [Camera contract](contracts/managed-game-camera-profile-v1.md) for the
+file schema. The sample uses 17 triangles and tint [255,128,255].
+
+Rust workspace 374 passed, 72 ignored. The ignored actual_managed_mesh_host
+test passed separately on the exported sample. Managed Node 107 passed, delegated
+cgroup skipped. The compiled Chromium test verifies center and background
+pixels for initial and streamed captures. Web compilation still reports
+missing Emscripten types. Native GPU and desktop UI acceptance are pending.
+Next verify an authored mixed scene for CRP2e before expanding mesh limits.
+
 ## 2026-12-21 · CRP2c · Opaque events for world Sprite overrides
 
 Update both repos and rebuild staged data. Use Before Opaque (2) and

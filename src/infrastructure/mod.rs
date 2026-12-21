@@ -54,6 +54,7 @@ pub(crate) mod game_sprite;
 pub(crate) mod game_render_objects;
 pub(crate) mod game_renderer_asset;
 mod game_material;
+mod game_mesh;
 mod game_chunks;
 
 pub mod managed_game_readiness;

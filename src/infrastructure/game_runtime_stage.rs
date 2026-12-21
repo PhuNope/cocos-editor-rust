@@ -53,12 +53,14 @@ impl ManagedGameProfile {
             }
         }
         if self == Self::SpriteStack { game_render_objects::validate(&snapshot.scene)?; }
+        super::game_mesh::selection(&snapshot.scene)?;
         let mut cameras = 0;
         for node in snapshot.scene.nodes() {
             if node.prefab.is_some() {
                 return Err("Managed game profiles do not support prefab links".into());
             }
             for component in &node.components {
+                if self != Self::ComponentFree && component.type_id == super::game_mesh::TYPE { continue; }
                 if self == Self::SpriteStack && component.type_id == game_render_objects::TYPE {
                     continue;
                 }
@@ -119,7 +121,12 @@ struct GameSceneBinding {
 struct Design { width: u32, height: u32 }
 
 impl GameSceneBinding {
+    #[cfg(test)]
     fn capture(snapshot: &BuildSnapshot, profile: ManagedGameProfile) -> Result<Self, String> {
+        Self::capture_bound(snapshot, profile, None)
+    }
+
+    fn capture_bound(snapshot: &BuildSnapshot, profile: ManagedGameProfile, mesh: Option<&super::game_mesh::Source>) -> Result<Self, String> {
         fn dimension(value: f64) -> Result<u32, String> {
             if !value.is_finite() || value.fract() != 0. || !(1. ..=4096.).contains(&value) {
                 return Err("Managed game design dimensions must be integers in 1..=4096".into());
@@ -132,7 +139,7 @@ impl GameSceneBinding {
         let registry = if profile.uses_sprites() {
             super::game_sprite::registry(super::game_sprite::validate(&snapshot.scene)?)
         } else { ProjectRegistry::default() };
-        let exported = game_render_objects::export(&snapshot.scene, &namespace, &registry)?;
+        let exported = super::game_mesh::export(&snapshot.scene, &namespace, &registry, mesh)?;
         if !exported.warnings.is_empty() {
             return Err("Managed game native export would lose authored data".into());
         }
@@ -176,6 +183,7 @@ fn verify_profile(artifacts: &VerifiedGameArtifacts, design: Design, profile: Ma
 pub struct TrustedGameStage {
     node: PathBuf,
     engine: PathBuf,
+    mesh: Option<super::game_mesh::Source>,
     sprite: Option<super::game_sprite::SpriteSource>,
     material: Option<super::game_material::MaterialSource>,
     renderer_project: Option<(PathBuf, Vec<crate::domain::asset::AssetInfo>)>,
@@ -186,7 +194,7 @@ impl TrustedGameStage {
         if !node.is_absolute() || !engine.is_absolute() {
             return Err("Managed game stage requires absolute trusted Node and Engine paths".into());
         }
-        Ok(Self { node, engine, sprite: None, material: None, renderer_project: None })
+        Ok(Self { node, engine, mesh: None, sprite: None, material: None, renderer_project: None })
     }
 
     pub fn from_host_environment() -> Result<Self, String> {
@@ -234,7 +242,7 @@ impl TrustedGameStage {
 
     pub fn prepare_with_profile(&self, snapshot: &BuildSnapshot, control: &BuildControl, profile: ManagedGameProfile) -> Result<VerifiedGameArtifacts, String> {
         control.advance(BuildStage::NativePreflight)?;
-        let binding = GameSceneBinding::capture(snapshot, profile)?;
+        let binding = GameSceneBinding::capture_bound(snapshot, profile, self.mesh.as_ref())?;
         let script = self.check_tools(profile)?;
         control.checkpoint()?;
         let run = RunDirectory::create()?;
@@ -334,6 +342,7 @@ impl TrustedGameStage {
 
     fn capture_inputs(&mut self, snapshot: &BuildSnapshot, profile: ManagedGameProfile,
         root: &Path, assets: &[crate::domain::asset::AssetInfo]) -> Result<(), String> {
+        self.mesh = super::game_mesh::Source::resolve(&snapshot.scene, root, assets)?;
         if profile.uses_sprites() {
             self.material = super::game_material::MaterialSource::resolve(&snapshot.scene, root, assets)?;
             self.sprite = Some(super::game_sprite::SpriteSource::resolve(&snapshot.scene, root, assets)?);
@@ -501,6 +510,60 @@ mod tests {
             assert_eq!(verify_profile(&artifacts, design, ManagedGameProfile::SingleCamera).is_ok(),
                 profile == ManagedGameProfile::SingleCamera.id());
         }
+    }
+
+    fn mesh_sample() -> (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>) {
+        use crate::domain::asset::{AssetInfo, uuid_for_url};
+        let mut sample = snapshot();
+        sample.scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-mesh.scene")).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project");
+        let assets = [("crystal.mesh", "model"), ("crystal.mtl", "material")].map(|(name, kind)| {
+            let url = format!("db://assets/{name}");
+            AssetInfo { uuid: uuid_for_url(&url), url, name: name.into(), asset_type: kind.into(),
+                is_dir: false, size: 0, children: Vec::new(), sub_type: None, editor_only: false }
+        });
+        (sample, root, assets.to_vec())
+    }
+
+    #[test]
+    fn mesh_capture_binds_only_indexed_runtime_assets_and_preserves_scene() {
+        use crate::infrastructure::game_mesh::Source;
+        let (mut sample, root, mut assets) = mesh_sample();
+        let profile = ManagedGameProfile::SingleCamera;
+        let source = Source::resolve(&sample.scene, &root, &assets).unwrap().unwrap();
+        let capture = |s: &BuildSnapshot| GameSceneBinding::capture_bound(s, profile, Some(&source));
+        let table: serde_json::Value = serde_json::from_slice(&capture(&sample).unwrap().bytes).unwrap();
+        let packet = &table[0]["meshV1"];
+        assert_eq!(packet["child"], 1);
+        assert_eq!(packet["mesh"]["uuid"], assets[0].uuid);
+        assert_eq!(packet["material"]["tint"], serde_json::json!([255, 128, 255]));
+        assert!(sample.scene.nodes().any(|n| n.component("cc.MeshRenderer").is_some()));
+        assert!(GameSceneBinding::capture(&sample, profile).is_err());
+        assert!(Source::resolve(&sample.scene, &root, &assets[..1]).is_err());
+        assets.push(assets[0].clone());
+        assert!(Source::resolve(&sample.scene, &root, &assets).is_err());
+        assets.pop();
+        let original = assets[1].url.clone();
+        assets[1].url = "db://assets/other.mtl".into();
+        assert!(Source::resolve(&sample.scene, &root, &assets).is_err());
+        assets[1].url = original;
+        assets[1].editor_only = true;
+        assert!(Source::resolve(&sample.scene, &root, &assets).is_err());
+        sample.scene.node_mut(sample.scene.root).unwrap().children.reverse();
+        assert!(capture(&sample).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires paired Engine, Node and Chromium"]
+    fn actual_managed_mesh_host() {
+        use crate::infrastructure::game_live_qualification::{CameraQualification, qualify_owned_host};
+        let (sample, root, assets) = mesh_sample();
+        let profile = ManagedGameProfile::SingleCamera;
+        let mut stage = TrustedGameStage::from_host_environment().unwrap();
+        stage.capture_inputs(&sample, profile, &root, &assets).unwrap();
+        let artifacts = stage.prepare_with_profile(&sample, &BuildControl::default(), profile).unwrap();
+        assert!(artifacts.asset("camera-mesh.mjs").is_some());
+        qualify_owned_host(&stage.node, &stage.engine, &artifacts, CameraQualification::Authored).unwrap();
     }
 
     fn camera_snapshot() -> BuildSnapshot {

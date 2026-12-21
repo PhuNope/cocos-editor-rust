@@ -1,3 +1,22 @@
-# Managed game camera profile — v1 (opt-in)
+# Managed Camera V2 · WebGL2
 
-Default `managed-game-webgl-scene-v1` remains component-free and the mirrored stage-v1 contract is unchanged. Engine CLI optional `--camera` selects `managed-game-webgl-camera-v1`; only this profile admits exactly one enabled cc.Camera, attached once to an active cc.Node with matching native backlink, solid-color clear, finite valid clip range, u32 visibility and byte RGBA. Target texture, prefab, postprocessing, other components/scripts, UUID assets and unknown camera fields are rejected. Structural preflight is not complete graph validation. Rust adapter still admits only default profile. Same compiler and inventory budgets. Actual Chromium oracle uses a native camera fixture; observes original render-pass completion, queue submit and present returns, and AFTER_RENDER events independently via private CDP, requires at least three of each and checks existing boot invariants. Test-only observers, no GPU completion/pixel readback or mesh draw proof. No authenticated runtime readiness or production Play integration.
+The component-free profile rejects Camera and mesh data. Camera profiles
+require one active Camera, a solid clear, finite valid clipping range and
+u32 visibility. No arbitrary external UUIDs, scripts or project shaders
+are accepted by the mesh binding. Existing Sprite contracts still apply.
+
+## Optional meshV1 on SceneAsset
+
+One enabled cc.MeshRenderer on a dedicated active DEFAULT root child.
+The camera must see DEFAULT. Shadow casting is off. Rust resolves one
+runtime .mesh (model, 512 KiB) and one .mtl (material, 4096 bytes) by
+unique indexed UUID. The private snapshot replaces the renderer with
+inline meshV1 containing child (zero-based root child ordinal), mesh
+(uuid, positions, indices, colors) and material (uuid, tint). The source
+files omit uuid. Positions are flat xyz floats within ±10000, 3 to 4096
+vertices. Colors are RGB bytes per vertex. Indices are zero-based triples
+for 1 to 8192 triangles. Tint is three RGB bytes. No extra fields.
+Scene size stays capped at 1 MiB. Receipt covers the exact scene and
+the trusted runtime module. Bind the mesh to the deserialized owner
+before scene activation. Apply tint multiplicatively with opaque depth
+testing and writes. No migration for scenes without the packet.

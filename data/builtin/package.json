@@ -151,6 +151,7 @@
         "label": "Model",
         "extensions": [
           "fbx",
+          "mesh",
           "gltf",
           "glb"
         ],
