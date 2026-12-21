@@ -602,8 +602,52 @@ mod tests {
     #[test]
     #[ignore = "requires paired Engine, Node and Chromium"]
     fn actual_mixed_camera_pixels() {
-        let (sample, root, assets) = mixed_sample();
-        let profile = ManagedGameProfile::SpriteStack;
+        qualify_scene(mixed_sample(), ManagedGameProfile::SpriteStack, "qualify-mixed.mjs");
+    }
+
+    fn shared_sample() -> (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>) {
+        use crate::domain::asset::{AssetInfo, uuid_for_url};
+        let (mut sample, root, mut assets) = mesh_sample();
+        sample.scene = serde_json::from_str(include_str!("../../sample-project/assets/scenes/runtime-shared-mesh.scene")).unwrap();
+        let url = "db://assets/jade.mtl".to_string();
+        assets.push(AssetInfo {
+            uuid: uuid_for_url(&url), url, name: "jade.mtl".into(), asset_type: "material".into(),
+            is_dir: false, size: 0, children: Vec::new(), sub_type: None, editor_only: false,
+        });
+        (sample, root, assets)
+    }
+
+    #[test]
+    fn shared_scene_exports_unique_assets_in_child_order() {
+        use crate::infrastructure::game_mesh::Source;
+        let (sample, root, assets) = shared_sample();
+        let source = Source::resolve(&sample.scene, &root, &assets).unwrap();
+        let binding = GameSceneBinding::capture_bound(&sample, ManagedGameProfile::SingleCamera, source.as_ref()).unwrap();
+        let table: serde_json::Value = serde_json::from_slice(&binding.bytes).unwrap();
+        assert!(table[0].get("meshV1").is_none());
+        let packet = &table[0]["meshV2"];
+        assert_eq!(packet["meshes"].as_array().unwrap().len(), 1);
+        assert_eq!(packet["materials"].as_array().unwrap().len(), 2);
+        let bindings = packet["bindings"].as_array().unwrap();
+        assert_eq!(bindings.len(), 3);
+        for (i, item) in bindings.iter().enumerate() {
+            assert_eq!(item["child"], i + 1);
+            assert_eq!(item["mesh"], assets[0].uuid);
+            assert_eq!(item["material"], assets[if i == 1 { 2 } else { 1 }].uuid);
+        }
+        assert!(Source::resolve(&sample.scene, &root, &assets[..2]).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires paired Engine, Node and Chromium"]
+    fn actual_shared_mesh_lifetime() {
+        qualify_scene(shared_sample(), ManagedGameProfile::SingleCamera, "qualify-shared.mjs");
+    }
+
+    fn qualify_scene(
+        (sample, root, assets): (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>),
+        profile: ManagedGameProfile, script: &str,
+    ) {
         let mut stage = TrustedGameStage::from_host_environment().unwrap();
         stage.capture_inputs(&sample, profile, &root, &assets).unwrap();
         let artifacts = stage.prepare_with_profile(&sample, &BuildControl::default(), profile).unwrap();
@@ -615,13 +659,13 @@ mod tests {
             fs::write(dest, artifacts.asset(path).unwrap()).unwrap();
         }
         let mut child = Command::new(&stage.node)
-            .arg(stage.engine.join("scripts/managed-game/qualify-mixed.mjs"))
+            .arg(stage.engine.join("scripts/managed-game").join(script))
             .arg(directory).arg(artifacts.identity().receipt_sha256()).arg(artifacts.identity().scene_sha256())
             .env_remove("NODE_OPTIONS").env_remove("NODE_PATH").stdin(Stdio::null())
             .spawn().unwrap();
         let status = wait_controlled_checked(&mut child, None, Duration::from_secs(90),
-            "Mixed Camera verification", || Ok(())).unwrap();
-        assert!(status.success(), "Mixed Camera pixel check failed");
+            "Camera scene verification", || Ok(())).unwrap();
+        assert!(status.success(), "Camera scene check failed");
     }
 
     fn camera_snapshot() -> BuildSnapshot {

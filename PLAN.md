@@ -6,7 +6,8 @@
 - [x] CRP2c — verified Sprite redraws before and after opaque/mask against real meshes. Exposed IDs 2 and 3.
 - [x] CRP2d — bind one authored DEFAULT MeshRenderer with indexed .mesh and .mtl assets in Camera V2.
 - [x] CRP2e — mixed authored scene, Before/After Opaque and stencil in initial and streamed captures.
-- [ ] CRP2f — support multiple static mesh owners, shared assets and per-owner cleanup in managed Play.
+- [x] CRP2f — shared static meshes and materials, per-owner release and rollback in managed Camera Play.
+- [ ] CRP2g — qualify opaque depth ordering and occlusion with overlapping shared meshes and opposite submission orders.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

@@ -1,5 +1,20 @@
 # Handoff
 
+## 2026-12-21 · CRP2f · Shared static meshes
+
+Update both checkouts and rebuild staged assets. Open the Editor sample
+runtime-shared-mesh.scene. The single-owner packet stays meshV1. For
+two to 64 owners use the meshV2 tables under the updated [Camera contract](contracts/managed-game-camera-profile-v1.md).
+Tint is a Material uniform. A scene shares one geometry per mesh UUID and
+one surface per Material UUID. Owner destruction releases both independently.
+There is no draw-call batching in this slice.
+
+See [shared mesh check](SHARED_MESH.md) for the paired test and demo.
+Paired actual_shared_mesh_lifetime passed separately on Chromium 145 SwiftShader.
+Rust workspace 376 passed, 74 ignored. Node managed suite 110 passed,
+one cgroup skip. Hardware GPU and desktop UI checks remain pending.
+Next test overlapping geometry with reversed draw order for CRP2g.
+
 ## 2026-12-21 · CRP2e · Mixed Camera verification
 
 Open sample-project/assets/scenes/runtime-mixed-opaque.scene. One crystal,

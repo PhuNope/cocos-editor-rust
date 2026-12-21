@@ -20,3 +20,15 @@ Scene size stays capped at 1 MiB. Receipt covers the exact scene and
 the trusted runtime module. Bind the mesh to the deserialized owner
 before scene activation. Apply tint multiplicatively with opaque depth
 testing and writes. No migration for scenes without the packet.
+
+## Optional meshV2 on SceneAsset
+
+For 2 to 64 eligible owners, replace meshV1 with meshV2. Both versions
+are mutually exclusive. Keep the same owner, asset and total scene limits.
+The meshes and materials arrays contain up to 16 distinct records each
+using the V1 fields, sorted by UUID on export. The bindings array stores
+child, mesh UUID and material UUID in strictly increasing child order.
+Reject missing, unused, conflicting and duplicate assets.
+Share geometry by mesh UUID and surface by material UUID within one scene.
+The material supplies the RGB tint uniform. Release each resource on the
+last owner's destruction. A single owner keeps the V1 packet.
