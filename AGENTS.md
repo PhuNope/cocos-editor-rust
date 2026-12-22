@@ -337,3 +337,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with 19 presets and 36 int
 
 ## CRP2q · Rectangle selection (2026-12-22)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the 7 rectangle gestures at DPR 2. Preserve plain drag navigation and cancellation without changing selection.
+
+## CRP2r · Move selection (2026-12-22)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 11 movement observations. Check rollback of both camera and selected transforms after focus.

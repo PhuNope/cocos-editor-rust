@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2r movement](SHARED_FRUSTUM.md) is local to the WebGL2 viewer.
+Pointer capture owns the drag lifetime. The selection provides renderer
+indices. The viewer stages a shared XY translation per observed frame
+without modifying the Rust scene model or saved assets.
+
 [CRP2q rectangle selection](SHARED_FRUSTUM.md) maps captured pointer
 coordinates into the viewer SVG. It reuses the projected mesh hulls
 of the latest submitted frame and separates preview from committed selection.

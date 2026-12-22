@@ -1,4 +1,4 @@
-# CRP2h–CRP2q · Shared Mesh culling and re-entry
+# CRP2h–CRP2r · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,36 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2r · Move a selection
+
+In **Pan và Zoom**, Shift-drag across Left and Center. Click **Di chuyển**
+and drag either selected crystal. Both translate on the XY plane with the
+same displacement. Right stays put. Release to keep the positions for
+this viewer session. **Esc** during a drag restores the last committed
+positions. A wheel event, blur, resize or pointer interruption also cancels
+the active move. Dragging the background pans. Shift-drag still selects.
+
+Press **F** to frame the moved group. The camera presets preserve the
+edited positions. **Khôi phục**, switching modes or reloading restores
+the original scene. The viewer does not write to the sample scene or
+change native Editor commands.
+
+The axis-aligned orthographic view uses twice the horizontal half extent
+divided by canvas CSS width as units per pixel. Subtract the press point,
+invert Y and apply the same delta to the captured positions. All sample
+owners share a parent. Z, rotation, scale, Mesh and Material remain intact.
+Use the displayed camera projection and a stable layout per observed frame.
+Checks compare world matrices and draw submissions against the requested
+positions. Pixel checks sample unobstructed centers. Overlapping bounding
+boxes can suppress those probes and SVG outlines can include hidden edges.
+
+The paired check covers 19 fixed presets and 53 interactive observations
+(22 navigation, 14 framing, 6 rectangle and 11 move), plus 17 click and
+7 rectangle checks. At DPR 2 the move sequence pans, zooms, moves two
+owners, verifies the stationary third, cancels a second move with Escape,
+focuses the committed group, cancels on blur and resets. The focus check
+compares the restored camera as well as the object positions.
+
 ## CRP2q · Select with a rectangle
 
 In **Pan và Zoom**, hold Shift before pressing the primary mouse button.
@@ -44,7 +74,7 @@ of a model's bounding box do not. The sample uses non-overlapping convex
 crystals. Concave meshes and occlusion would require additional tests.
 Preview reuses the cached submitted outlines and adds no game draws.
 
-The paired run covers 19 presets and 42 interactive observations (22
+The CRP2q run covered 19 presets and 42 interactive observations (22
 navigation, 14 framing and 6 with the rectangle tool), plus 17 clicks
 and 7 rectangle gestures. At DPR 2 it checks preview before release,
 Escape, a corner miss, reverse drag, the gap after pan and wheel zoom,

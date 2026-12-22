@@ -1,5 +1,22 @@
 # Handoff
 
+## 2026-12-22 · CRP2r · Move selected objects
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+Engine and a fresh COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 53
+interactive observations including 11 for Move. Export move-selection.mjs
+with the viewer. Keep check-move.mjs in the Chromium harness.
+
+In Pan và Zoom, select owners, toggle Di chuyển and drag a selected
+crystal. One press-time layout and CSS scale drive all selected owners.
+Each render consumes one layout snapshot. Preserve the saved focus bounds
+when cancelling a move because model bounds update at render time.
+Khôi phục or switching modes restores authored transforms. Changes stay in
+the WebGL2 developer viewer. Native Rust Editor and scene files are unchanged.
+
+Proposed CRP2s adds optional grid snapping to the shared XY displacement.
+Keep free movement as default and test negative motion, zoom and rollback.
+
 ## 2026-12-22 · CRP2q · Rectangle selection
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
