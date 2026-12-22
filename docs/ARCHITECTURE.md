@@ -1,5 +1,9 @@
 # Architecture
 
+[CRP2p multi-selection](SHARED_FRUSTUM.md) belongs to the WebGL2 viewer.
+Each selected MeshRenderer has its own identity and overlay polygon.
+The Camera fits a temporary union of world bounds including culled owners.
+
 [CRP2o framing](SHARED_FRUSTUM.md) belongs to the Engine developer viewer. It fits projected world bounds between its controls. The native Rust Scene panel keeps its separate frame_selection implementation.
 
 [CRP2n picking](SHARED_FRUSTUM.md) runs on the developer page using the rendered Camera and model triangles. SVG feedback stays outside the managed game framebuffer.

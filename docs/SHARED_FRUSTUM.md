@@ -1,4 +1,4 @@
-# CRP2h–CRP2o · Shared Mesh culling and re-entry
+# CRP2h–CRP2p · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,28 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2p · Select and frame a group
+
+In **Pan và Zoom**, click Left and Shift-click Right. Both blue crystals
+get a gold outline. Press **Chỉ giữa** to hide the pair, then **F** or
+**Căn giữa** to fit both again. The label lists selected owners in scene
+order and counts those outside the view. Shift-click a member to remove
+it. A Shift-click on the background keeps the group. A plain click
+replaces the group with the hit or clears it on a miss.
+
+The selection set holds MeshRenderer references. Only visible selections
+have an SVG polygon. Each fit starts from a copy of the first model's world
+AABB and merges all other selected bounds, including culled models. This
+keeps each model's culling box intact. The outline uses a convex hull for
+these sample crystals. This interaction is confined to the developer viewer.
+
+The paired test covers 19 presets and 36 interactive observations (22
+navigation and 14 framing), plus 17 click checks. It selects both shared
+blue owners in reverse order, toggles Center, recovers both culled models,
+then frames differently sized Left and Center at DPR 2. It checks the
+projected group midpoint, visible outlines, clearance from controls and
+reset state.
+
 ## CRP2o · Frame the selected crystal
 
 In **Pan và Zoom**, pick a crystal and press **F** or click **Căn giữa**.
@@ -42,7 +64,7 @@ Reserve 10% padding and enforce the existing minimum half extent of 4.
 The compact toolbar leaves room for the projected outline. Resize recomputes
 the fit until a manual pan, wheel input, selection change or preset ends it.
 
-The paired test includes 19 presets and 29 interactive observations.
+The CRP2o test covered 19 presets and 29 interactive observations.
 The last seven exercise recovery via keyboard, resizing to 480 × 760
 at DPR 2, button framing of the larger Center model and reset. Measure
 the SVG outline against the viewport midpoint and UI edges. The number

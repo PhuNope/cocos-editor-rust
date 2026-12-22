@@ -331,3 +331,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the selection checks.
 
 ## CRP2o · Frame selection (2026-12-22)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the keyboard, button and resize checks. Keep the viewer shortcuts separate from native Editor commands.
+
+## CRP2p · Multi-selection (2026-12-22)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with 19 presets and 36 interactive observations. Verify independent selection of both blue owners and framing of unequal bounds.

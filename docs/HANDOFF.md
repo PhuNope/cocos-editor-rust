@@ -1,5 +1,19 @@
 # Handoff
 
+## 2026-12-22 · CRP2p · Multi-selection
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+checkouts. Set COCOS_FRUSTUM_DEMO_DIR to a new path to export the viewer.
+The local Chromium WebGL2 run passed 19 presets and 36 interactive
+observations, including 14 framing observations. The harness also
+verified 17 clicks. Selection lives in the developer page's picking.mjs.
+Keep one entry per MeshRenderer even when assets are shared. Merge into a
+copy of worldBounds so framing never changes culling. Native Editor
+commands and game input are unchanged.
+
+Next, CRP2q should allow rectangle selection while preserving drag-to-pan
+and checking the result after pan, zoom and high-DPI resize.
+
 ## 2026-12-22 · CRP2o · Frame selection
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
