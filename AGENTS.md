@@ -316,3 +316,6 @@ Run [both frustum sequences](docs/SHARED_FRUSTUM.md) with the existing paired te
 
 ## CRP2j · Orthographic zoom (2026-12-22)
 Use the [paired frustum test](docs/SHARED_FRUSTUM.md) with all 19 views. Preserve the fixed transforms in zoom mode.
+
+## CRP2k · Wheel zoom (2026-12-22)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with both preset and interactive checks. Keep browser input out of the Rust stage.

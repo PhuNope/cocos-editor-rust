@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-22 · CRP2k · Wheel zoom
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+Engine. COCOS_FRUSTUM_DEMO_DIR exports the interactive viewer. The
+19 preset frames are followed by an independent Chromium wheel and
+resize check. Keep wheel-zoom.mjs in the viewer export and check-wheel.mjs
+in the test harness. The Rust game stage remains unchanged.
+Next combine drag panning with wheel zoom and cover pointer cancellation
+and reset in CRP2l.
+
 ## 2026-12-22 · CRP2j · Orthographic zoom
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

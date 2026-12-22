@@ -11,7 +11,8 @@
 - [x] CRP2h — [shared Mesh frustum culling and re-entry](docs/SHARED_FRUSTUM.md) with stable WebGL buffers (2026-12-22).
 - [x] CRP2i — [orthographic Camera movement](docs/SHARED_FRUSTUM.md) across stationary shared meshes with verified return (2026-12-22).
 - [x] CRP2j — [orthographic zoom](docs/SHARED_FRUSTUM.md) with fixed transforms, pixel width checks and restoration (2026-12-22).
-- [ ] CRP2k — add bounded wheel zoom to the viewer and verify culling transitions and reset across viewport changes.
+- [x] CRP2k — [bounded wheel zoom](docs/SHARED_FRUSTUM.md) with culling, viewport change and reset checks (2026-12-22).
+- [ ] CRP2l — combine drag panning and wheel zoom in the viewer with pointer cancellation and reset checks.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

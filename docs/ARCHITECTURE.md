@@ -1,5 +1,7 @@
 # Architecture
 
+The [CRP2k check](SHARED_FRUSTUM.md) exercises the exported viewer controls through Chromium. Wheel events and resize handling stay in the Engine developer page.
+
 The [CRP2j viewer](SHARED_FRUSTUM.md) measures projected width from the center scanline on the Engine side. The existing Rust test supplies the unmodified shared mesh scene.
 
 The [CRP2i viewer](SHARED_FRUSTUM.md) adds Camera movement to the existing frustum test. The Engine owns pose selection, independent framebuffer sampling and checks for stationary world matrices.

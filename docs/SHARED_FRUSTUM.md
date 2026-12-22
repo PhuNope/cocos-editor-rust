@@ -1,4 +1,4 @@
-# CRP2h–CRP2j · Shared Mesh culling and re-entry
+# CRP2h–CRP2k · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -23,6 +23,26 @@ The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only ru
 Open the printed loopback URL. The default **Zoom Camera** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
+
+## CRP2k · Wheel zoom
+
+In **Zoom Camera**, scroll up or down over the canvas to zoom in or out.
+**Khôi phục** fits the current viewport. Camera and object movement modes
+ignore wheel input. Ctrl and Meta combinations bypass the viewer handler.
+One line maps to 16 CSS pixels, one page to the canvas client height.
+Multiply the horizontal half extent by exp(deltaPixels / 600) and clamp
+it between 4 and 1.5 times the fitted extent. During resize a wheel view
+retains its horizontal extent within the new bounds. Presets recompute
+from the viewport. Input during a render updates the pending extent and
+the next observation uses the latest value.
+
+Side crystals leave the frustum below 7 − 3.6 × 0.72 = 4.408 world
+units of half extent. The interactive check uses Chromium wheel input,
+resizes to 480 × 760 at the close limit, checks the center crystal spans
+432 ± 2 pixels, then restores the previous viewport and resets the zoom.
+Expect 3, 3, 1, 1, 3, 3, 3, 3 draws across these observations.
+This runs after the 19 preset frames in a separate browser profile.
+The CDP input driver stays outside the demo and the production stage.
 
 ## CRP2j · Orthographic zoom
 
