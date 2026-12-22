@@ -1,4 +1,4 @@
-# CRP2h–CRP2m · Shared Mesh culling and re-entry
+# CRP2h–CRP2n · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -23,6 +23,31 @@ The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only ru
 Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
+
+## CRP2n · Pick a crystal
+
+In **Pan và Zoom**, click a crystal to see its name and gold outline.
+Click empty space to clear. Pan and zoom preserve the selected owner.
+The outline disappears when the owner is culled and returns with it.
+**Khôi phục** and changing mode clear selection. A movement of at least
+four CSS pixels starts a drag. Returning to the starting point after a
+drag, scrolling while pressed or losing pointer capture cannot pick.
+
+The viewer maps the canvas rectangle to Camera pixels with the Y axis
+flipped. Camera.screenPointToRay starts on the orthographic near plane.
+geometry.intersect.rayModel tests submitted, enabled models against their
+triangles, retaining the nearest hit within the remaining clip distance.
+Both faces count because the sample uses CULL_NONE. Model identity
+distinguishes Left and Right even though the Mesh and Material are shared.
+A pointer-transparent SVG traces the projected convex hull of the selected
+crystal. This outline is specific to the convex sample. It leaves materials
+and the WebGL command stream unchanged.
+
+The paired test checks eight clicks, including a clipped facet and a gap
+at DPR 2, both blue owners, the Center crystal, empty space inside a
+bounding box and a pick after drag and zoom. Three additional observations
+have 3, 1 and 3 draws. The full run has 19 preset and 22 interactive frames.
+Gesture tests also cover jitter, drag-return and cancellation.
 
 ## CRP2m · Zoom at the pointer
 

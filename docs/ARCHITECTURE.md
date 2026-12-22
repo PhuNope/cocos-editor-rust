@@ -1,5 +1,7 @@
 # Architecture
 
+[CRP2n picking](SHARED_FRUSTUM.md) runs on the developer page using the rendered Camera and model triangles. SVG feedback stays outside the managed game framebuffer.
+
 The [CRP2m viewer](SHARED_FRUSTUM.md) uses CSS coordinates for pointer input and framebuffer pixels for readback. The Engine test verifies both spaces at DPR 2.
 
 The [CRP2l viewer](SHARED_FRUSTUM.md) owns pointer capture and maps CSS deltas to Camera translations. The paired Chromium test exercises drag, wheel, blur and reset without changing the staged game.

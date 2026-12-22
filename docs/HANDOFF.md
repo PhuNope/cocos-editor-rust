@@ -1,5 +1,14 @@
 # Handoff
 
+## 2026-12-22 · CRP2n · Picking in Pan và Zoom
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+Engine. COCOS_FRUSTUM_DEMO_DIR includes picking.mjs and the SVG overlay.
+Expect 19 preset and 22 interactive frames, including eight click checks.
+Keep selection keyed by renderer. The two blue owners share a Mesh and
+Material. The Rust stage and game input are unchanged. Next add framing
+for the selected owner via F and a button in CRP2o.
+
 ## 2026-12-22 · CRP2m · Zoom at the pointer
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

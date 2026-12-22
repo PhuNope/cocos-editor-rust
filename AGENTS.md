@@ -325,3 +325,6 @@ Use the [paired frustum test](docs/SHARED_FRUSTUM.md) with 19 presets and 13 int
 
 ## CRP2m · Zoom at the pointer (2026-12-22)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with 19 presets and 19 interactive observations. Include the high-DPI round trip.
+
+## CRP2n · Object picking (2026-12-22)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the selection checks. Preserve the shared assets and test both blue owners.
