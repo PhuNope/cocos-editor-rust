@@ -1,5 +1,9 @@
 # Architecture
 
+[CRP2q rectangle selection](SHARED_FRUSTUM.md) maps captured pointer
+coordinates into the viewer SVG. It reuses the projected mesh hulls
+of the latest submitted frame and separates preview from committed selection.
+
 [CRP2p multi-selection](SHARED_FRUSTUM.md) belongs to the WebGL2 viewer.
 Each selected MeshRenderer has its own identity and overlay polygon.
 The Camera fits a temporary union of world bounds including culled owners.

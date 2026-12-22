@@ -17,7 +17,8 @@
 - [x] CRP2n — [triangle picking after pan and zoom](SHARED_FRUSTUM.md), owner highlight, drag suppression and deselection (2026-12-22).
 - [x] CRP2o — [frame selection](SHARED_FRUSTUM.md) with F or a button, recover culled owners and refit on resize (2026-12-22).
 - [x] CRP2p — [Shift-click multi-selection](SHARED_FRUSTUM.md) and combined bounds framing (2026-12-22).
-- [ ] CRP2q — add rectangle selection to the viewer and verify selection after pan and zoom.
+- [x] CRP2q — [rectangle selection](SHARED_FRUSTUM.md) with live preview and cancellation after pan, zoom and resize (2026-12-22).
+- [ ] CRP2r — move the selected group in the viewer with a dedicated move tool, preserving relative offsets and supporting Escape to cancel.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

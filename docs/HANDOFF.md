@@ -1,5 +1,23 @@
 # Handoff
 
+## 2026-12-22 · CRP2q · Rectangle selection
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+checkouts. COCOS_FRUSTUM_DEMO_DIR must point to a new path for export.
+Expect 19 presets, 42 interactive observations, 17 click checks and
+7 rectangle gestures. Include marquee.mjs in the viewer. The Chromium
+driver check-marquee.mjs stays in the test harness.
+
+Shift-drag previews a replacement group. Release commits it. Escape,
+wheel, resize or pointer interruption discard the preview. picking.mjs
+caches the submitted convex outlines for the displayed Camera. Rebuild
+them whenever the projection or transforms change. Game input and
+native Editor selection are unchanged.
+
+Proposed CRP2r adds a separate move tool for selected owners. Preserve
+plain drag navigation and keep the stationary-transform checks for
+existing camera modes.
+
 ## 2026-12-22 · CRP2p · Multi-selection
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

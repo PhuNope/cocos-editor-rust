@@ -1,4 +1,4 @@
-# CRP2h–CRP2p · Shared Mesh culling and re-entry
+# CRP2h–CRP2q · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,32 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2q · Select with a rectangle
+
+In **Pan và Zoom**, hold Shift before pressing the primary mouse button.
+Drag in either direction. The dashed SVG box previews intersecting
+crystals with gold outlines. Release to replace the selection, including
+clearing it when the region is empty. Press **F** to fit the result.
+Use Shift-click to adjust individual members. A plain drag still pans.
+The click threshold is four CSS pixels. A zero-area drag has no effect.
+
+**Esc**, wheel input, resize, loss of pointer capture, blur or leaving
+the page cancels the preview and preserves the committed group. Input
+released during a Camera refresh waits for the rendered view.
+
+The viewer clips the rectangle to the canvas and maps CSS coordinates
+to the top-left SVG viewBox. It tests the rectangle axes and each edge
+normal of the projected convex hull. Edge contact counts. Empty corners
+of a model's bounding box do not. The sample uses non-overlapping convex
+crystals. Concave meshes and occlusion would require additional tests.
+Preview reuses the cached submitted outlines and adds no game draws.
+
+The paired run covers 19 presets and 42 interactive observations (22
+navigation, 14 framing and 6 with the rectangle tool), plus 17 clicks
+and 7 rectangle gestures. At DPR 2 it checks preview before release,
+Escape, a corner miss, reverse drag, the gap after pan and wheel zoom,
+a clipped edge, group framing and reset.
+
 ## CRP2p · Select and frame a group
 
 In **Pan và Zoom**, click Left and Shift-click Right. Both blue crystals
@@ -39,7 +65,7 @@ AABB and merges all other selected bounds, including culled models. This
 keeps each model's culling box intact. The outline uses a convex hull for
 these sample crystals. This interaction is confined to the developer viewer.
 
-The paired test covers 19 presets and 36 interactive observations (22
+The CRP2p test covered 19 presets and 36 interactive observations (22
 navigation and 14 framing), plus 17 click checks. It selects both shared
 blue owners in reverse order, toggles Center, recovers both culled models,
 then frames differently sized Left and Center at DPR 2. It checks the
