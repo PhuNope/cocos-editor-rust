@@ -307,3 +307,6 @@ program reuse across draws with different materials remains RO2c.3.
 ## CRP2g · Opaque depth (2026-12-22)
 See docs/OPAQUE_DEPTH.md for the paired actual_opaque_depth_order check.
 Keep priority changes and command tracing confined to the developer viewer.
+
+## CRP2h · Shared frustum (2026-12-22)
+See [paired test and viewer](docs/SHARED_FRUSTUM.md). Keep observation code out of the staged game.

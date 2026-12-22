@@ -686,6 +686,12 @@ mod tests {
         qualify_scene(shared_sample(), ManagedGameProfile::SingleCamera, "qualify-shared.mjs");
     }
 
+    #[test]
+    #[ignore = "requires paired Engine, Node and Chromium"]
+    fn actual_shared_frustum_reentry() {
+        qualify_scene(shared_sample(), ManagedGameProfile::SingleCamera, "qualify-frustum.mjs");
+    }
+
     fn qualify_scene(
         (sample, root, assets): (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>),
         profile: ManagedGameProfile, script: &str,

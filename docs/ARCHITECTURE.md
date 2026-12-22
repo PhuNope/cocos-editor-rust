@@ -1,5 +1,7 @@
 # Architecture
 
+The [CRP2h frustum check](SHARED_FRUSTUM.md) reuses SingleCamera staging and the shared mesh sample. Only the Engine developer viewer moves owners and inspects WebGL objects.
+
 The [CRP2g depth check](OPAQUE_DEPTH.md) uses the existing meshV2 export and Rust-owned stage. The Engine developer page alone instruments queue order.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only

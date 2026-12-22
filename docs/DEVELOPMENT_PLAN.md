@@ -8,7 +8,8 @@
 - [x] CRP2e — mixed authored scene, Before/After Opaque and stencil in initial and streamed captures.
 - [x] CRP2f — shared static meshes and materials, per-owner release and rollback in managed Camera Play.
 - [x] CRP2g — [opaque depth and reversed submissions](OPAQUE_DEPTH.md) on overlapping shared meshes (2026-12-22).
-- [ ] CRP2h — verify frustum culling and re-entry for shared mesh owners without recreating their resources.
+- [x] CRP2h — [shared Mesh frustum culling and re-entry](SHARED_FRUSTUM.md) with stable WebGL buffers (2026-12-22).
+- [ ] CRP2i — move the orthographic Camera across stationary shared meshes and verify visibility on return.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

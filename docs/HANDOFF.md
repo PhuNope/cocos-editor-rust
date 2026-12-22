@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-22 · CRP2h · Shared Mesh frustum
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the matching
+Editor and Engine. The original shared scene stays intact. The developer
+viewer checks seven frames with 3, 3, 2, 2, 2, 0, 3 draws and stable
+per-owner WebGL buffer handles. Use COCOS_FRUSTUM_DEMO_DIR for export.
+Recheck actual_shared_mesh_lifetime and actual_opaque_depth_order when
+changing shared-boot.mjs or the viewer helpers. CRP2i should move the
+Camera while keeping all three owners stationary.
+
 ## 2026-12-22 · CRP2g · Opaque depth and draw order
 
 Use the updated Editor and Engine together. Open runtime-opaque-depth.scene
