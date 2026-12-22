@@ -1,4 +1,4 @@
-# CRP2h and CRP2i · Shared Mesh culling and re-entry
+# CRP2h–CRP2j · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -20,13 +20,37 @@ node "$COCOS_FRUSTUM_DEMO_DIR/serve-frustum.mjs"
 ```
 
 The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only run.
-Open the printed loopback URL. The default **Di chuyển Camera** mode
+Open the printed loopback URL. The default **Zoom Camera** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2j · Orthographic zoom
+
+The paired test starts with five views. The Camera and all three MeshRenderer
+world matrices must match their initial values. Only orthoHeight changes.
+F is the fitted horizontal half extent, at least 11 world units. Divide the
+requested half extent by the aspect ratio to get orthoHeight.
+
+| View | Half extent | Draws | Triangles |
+| --- | ---: | ---: | ---: |
+| Toàn cảnh | F | 3 | 51 |
+| Thu nhỏ | 1.5 F | 3 | 51 |
+| Sát hai mép | 6.5 | 3 | 51 |
+| Chỉ giữa | 4 | 1 | 17 |
+| Khôi phục | F | 3 | 51 |
+
+The center crystal spans 7.2 units on the middle scanline. Count consecutive
+non-background pixels from the center to both sides, stopping before the
+detached blue crystals. Compare this width with 3.6 × buffer height divided
+by orthoHeight, allowing two pixels of rasterization error. Require exact
+restoration of the measured span and orthoHeight in the last view.
+The clipped view probes x = ±6.1 for blue. At maximum zoom x = ±3.8 must
+show the clear color and only Center can submit a draw. This checks
+horizontal coverage of opaque geometry under software WebGL2.
+
 ## CRP2i · Stationary shared meshes
 
-The paired test runs these seven Camera poses first. Let L be the horizontal
+The paired test then runs these seven Camera poses. Let L be the horizontal
 half extent after fitting the viewport. The view spans [x − L, x + L].
 
 | Pose | Camera x | Submitted owners | Draws | Triangles |

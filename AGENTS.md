@@ -313,3 +313,6 @@ See [paired test and viewer](docs/SHARED_FRUSTUM.md). Keep observation code out 
 
 ## CRP2i · Camera movement (2026-12-22)
 Run [both frustum sequences](docs/SHARED_FRUSTUM.md) with the existing paired test. Verify the Engine checkout includes the Camera poses.
+
+## CRP2j · Orthographic zoom (2026-12-22)
+Use the [paired frustum test](docs/SHARED_FRUSTUM.md) with all 19 views. Preserve the fixed transforms in zoom mode.

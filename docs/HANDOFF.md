@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-22 · CRP2j · Orthographic zoom
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+Engine. COCOS_FRUSTUM_DEMO_DIR exports the viewer. Its 19 frames cover
+five zoom presets, seven Camera positions and seven object configurations.
+Zoom checks stationary world matrices, measured pixel width and draw
+counts 3, 3, 3, 1, 3. Keep readback in the developer page. The Rust
+stage and game packet remain unchanged. Next add bounded wheel input
+and check resize and reset in CRP2k.
+
 ## 2026-12-22 · CRP2i · Orthographic Camera movement
 
 Reuse [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) and

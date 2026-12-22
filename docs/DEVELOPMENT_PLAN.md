@@ -10,7 +10,8 @@
 - [x] CRP2g — [opaque depth and reversed submissions](OPAQUE_DEPTH.md) on overlapping shared meshes (2026-12-22).
 - [x] CRP2h — [shared Mesh frustum culling and re-entry](SHARED_FRUSTUM.md) with stable WebGL buffers (2026-12-22).
 - [x] CRP2i — [orthographic Camera movement](SHARED_FRUSTUM.md) across stationary shared meshes with verified return (2026-12-22).
-- [ ] CRP2j — vary orthoHeight with fixed transforms and verify culling, projected size and restoration.
+- [x] CRP2j — [orthographic zoom](SHARED_FRUSTUM.md) with fixed transforms, pixel width checks and restoration (2026-12-22).
+- [ ] CRP2k — add bounded wheel zoom to the viewer and verify culling transitions and reset across viewport changes.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 
