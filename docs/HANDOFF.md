@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-22 · CRP2i · Orthographic Camera movement
+
+Reuse [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) and
+COCOS_FRUSTUM_DEMO_DIR. The Engine viewer defaults to Camera movement
+with draw counts 3, 3, 2, 1, 0, 1, 3. The paired check runs all 14 poses
+in one session, including the previous moving-object sequence. Keep
+viewport probes independent of Camera projection helpers. The Rust stage
+and runtime packet are unchanged. Next isolate orthoHeight changes
+with fixed Camera and renderer transforms in CRP2j.
+
 ## 2026-12-22 · CRP2h · Shared Mesh frustum
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the matching

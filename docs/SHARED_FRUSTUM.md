@@ -1,4 +1,4 @@
-# CRP2h · Shared Mesh culling and re-entry
+# CRP2h and CRP2i · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -20,7 +20,37 @@ node "$COCOS_FRUSTUM_DEMO_DIR/serve-frustum.mjs"
 ```
 
 The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only run.
-Open the printed loopback URL. Select **Sát mép** to see a fragment of
+Open the printed loopback URL. The default **Di chuyển Camera** mode
+moves the orthographic Camera along X. Select **Di chuyển vật thể** to
+exercise the previous object movement cases in the same viewer.
+
+## CRP2i · Stationary shared meshes
+
+The paired test runs these seven Camera poses first. Let L be the horizontal
+half extent after fitting the viewport. The view spans [x − L, x + L].
+
+| Pose | Camera x | Submitted owners | Draws | Triangles |
+| --- | --- | --- | ---: | ---: |
+| origin | 0 | Left, Center, Right | 3 | 51 |
+| clip | L − 6.5 | Left, Center, Right | 3 | 51 |
+| pair | L − 3.5 | Center, Right | 2 | 34 |
+| right | L + 4.5 | Right | 1 | 17 |
+| away | L + 13 | None | 0 | 0 |
+| left | −L − 4.5 | Left | 1 | 17 |
+| return | 0 | Left, Center, Right | 3 | 51 |
+
+Check each renderer's world matrix against its starting value and verify
+the Camera position after rendering. Compute framebuffer probe positions
+directly from the requested view and drawing buffer width. This keeps
+the oracle independent of Camera.worldToScreen. At clip, the Left origin
+lies 0.5 units outside and its blue facet must still be visible 0.4 units
+inside the left plane. The two single-draw poses require different
+InputAssemblers even though their Mesh and Material are identical.
+
+## CRP2h · Moving objects
+
+The Camera returns to its starting position before the next seven frames.
+Select **Sát mép** to see a fragment of
 Right at the right border. Try **Ẩn cả ba** then **Quay lại**. The controls
 change transforms on a separate page without editing the scene on disk.
 
@@ -35,7 +65,7 @@ change transforms on a separate page without editing the scene on disk.
 | back | Original | Left, Center, Right | 3 | 51 |
 
 The paired test checks the initial and live PNGs against the Rust-staged
-game before opening the developer page. Each subsequent render checks
+game before opening the developer page. Each object-mode render checks
 primary command buffer submissions by InputAssembler, queue counters and
 RGB at x = −7, 0, 7 and 0.4 units inside the right plane. The edge sample
 must be blue only in edge mode. All samples must show the clear color in

@@ -310,3 +310,6 @@ Keep priority changes and command tracing confined to the developer viewer.
 
 ## CRP2h · Shared frustum (2026-12-22)
 See [paired test and viewer](docs/SHARED_FRUSTUM.md). Keep observation code out of the staged game.
+
+## CRP2i · Camera movement (2026-12-22)
+Run [both frustum sequences](docs/SHARED_FRUSTUM.md) with the existing paired test. Verify the Engine checkout includes the Camera poses.

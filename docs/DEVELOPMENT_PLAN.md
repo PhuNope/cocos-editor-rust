@@ -9,7 +9,8 @@
 - [x] CRP2f — shared static meshes and materials, per-owner release and rollback in managed Camera Play.
 - [x] CRP2g — [opaque depth and reversed submissions](OPAQUE_DEPTH.md) on overlapping shared meshes (2026-12-22).
 - [x] CRP2h — [shared Mesh frustum culling and re-entry](SHARED_FRUSTUM.md) with stable WebGL buffers (2026-12-22).
-- [ ] CRP2i — move the orthographic Camera across stationary shared meshes and verify visibility on return.
+- [x] CRP2i — [orthographic Camera movement](SHARED_FRUSTUM.md) across stationary shared meshes with verified return (2026-12-22).
+- [ ] CRP2j — vary orthoHeight with fixed transforms and verify culling, projected size and restoration.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

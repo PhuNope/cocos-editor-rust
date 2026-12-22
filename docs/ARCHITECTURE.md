@@ -1,5 +1,7 @@
 # Architecture
 
+The [CRP2i viewer](SHARED_FRUSTUM.md) adds Camera movement to the existing frustum test. The Engine owns pose selection, independent framebuffer sampling and checks for stationary world matrices.
+
 The [CRP2h frustum check](SHARED_FRUSTUM.md) reuses SingleCamera staging and the shared mesh sample. Only the Engine developer viewer moves owners and inspects WebGL objects.
 
 The [CRP2g depth check](OPAQUE_DEPTH.md) uses the existing meshV2 export and Rust-owned stage. The Engine developer page alone instruments queue order.
