@@ -1,5 +1,7 @@
 # Architecture
 
+The [CRP2l viewer](SHARED_FRUSTUM.md) owns pointer capture and maps CSS deltas to Camera translations. The paired Chromium test exercises drag, wheel, blur and reset without changing the staged game.
+
 The [CRP2k check](SHARED_FRUSTUM.md) exercises the exported viewer controls through Chromium. Wheel events and resize handling stay in the Engine developer page.
 
 The [CRP2j viewer](SHARED_FRUSTUM.md) measures projected width from the center scanline on the Engine side. The existing Rust test supplies the unmodified shared mesh scene.

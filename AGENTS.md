@@ -319,3 +319,6 @@ Use the [paired frustum test](docs/SHARED_FRUSTUM.md) with all 19 views. Preserv
 
 ## CRP2k · Wheel zoom (2026-12-22)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with both preset and interactive checks. Keep browser input out of the Rust stage.
+
+## CRP2l · Drag and wheel (2026-12-22)
+Use the [paired frustum test](docs/SHARED_FRUSTUM.md) with 19 presets and 13 interactive observations. Preserve the separation between viewer and game input.

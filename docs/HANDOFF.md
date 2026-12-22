@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-22 · CRP2l · Drag and wheel
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+Engine. COCOS_FRUSTUM_DEMO_DIR exports the viewer with drag-pan.mjs.
+Keep check-wheel.mjs test-only. Expect 19 preset and 13 interactive
+observations. Pan và Zoom accepts primary drag and wheel together.
+Camera translation persists on wheel input. Presets recenter the view.
+The Rust game stage is unchanged. CRP2m should anchor zoom to the
+cursor and extend the off-center pixel checks.
+
 ## 2026-12-22 · CRP2k · Wheel zoom
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

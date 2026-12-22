@@ -12,7 +12,8 @@
 - [x] CRP2i — [orthographic Camera movement](SHARED_FRUSTUM.md) across stationary shared meshes with verified return (2026-12-22).
 - [x] CRP2j — [orthographic zoom](SHARED_FRUSTUM.md) with fixed transforms, pixel width checks and restoration (2026-12-22).
 - [x] CRP2k — [bounded wheel zoom](SHARED_FRUSTUM.md) with culling, viewport change and reset checks (2026-12-22).
-- [ ] CRP2l — combine drag panning and wheel zoom in the viewer with pointer cancellation and reset checks.
+- [x] CRP2l — [drag panning with wheel zoom](SHARED_FRUSTUM.md), capture cancellation and reset (2026-12-22).
+- [ ] CRP2m — anchor wheel zoom to the pointer and verify the world point stays fixed under the cursor.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

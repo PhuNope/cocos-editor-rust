@@ -1,4 +1,4 @@
-# CRP2h–CRP2k · Shared Mesh culling and re-entry
+# CRP2h–CRP2l · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -20,13 +20,35 @@ node "$COCOS_FRUSTUM_DEMO_DIR/serve-frustum.mjs"
 ```
 
 The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only run.
-Open the printed loopback URL. The default **Zoom Camera** mode changes orthoHeight. **Di chuyển Camera**
+Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2l · Drag and wheel
+
+In **Pan và Zoom**, drag with the primary button to move the scene under the
+pointer. Wheel input preserves the Camera position and changes the scale
+of the next drag delta. Each CSS pixel spans twice the current horizontal
+half extent divided by the canvas CSS width. The Camera moves opposite
+horizontal pointer motion and follows positive screen Y in world Y.
+Selecting a preset recenters the Camera. **Khôi phục** also fits the view.
+
+The canvas captures one primary pointer. Release, cancellation, lost capture,
+missing primary button, blur, visibility changes and resize end the drag.
+Test these paths with wheel and drag tests under scripts/managed-game/crp-builtin.
+During free pan the center crystal may be offscreen, so the viewer hides its
+width and checks Camera coordinates, stationary mesh transforms, projected
+center pixels where visible, AABB submissions and the empty background.
+
+The Chromium input check continues after the eight wheel observations.
+It selects Center, drags diagonally, zooms during capture, moves again,
+simulates blur and checks that further motion leaves the view unchanged.
+Reset must restore the original measurement. The five additional draw
+counts are 1, 2, 3, 3 and 3. Input is confined to the developer viewer.
+
 ## CRP2k · Wheel zoom
 
-In **Zoom Camera**, scroll up or down over the canvas to zoom in or out.
+In **Pan và Zoom**, scroll up or down over the canvas to zoom in or out.
 **Khôi phục** fits the current viewport. Camera and object movement modes
 ignore wheel input. Ctrl and Meta combinations bypass the viewer handler.
 One line maps to 16 CSS pixels, one page to the canvas client height.
