@@ -1,4 +1,4 @@
-# CRP2h–CRP2l · Shared Mesh culling and re-entry
+# CRP2h–CRP2m · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,10 +24,32 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2m · Zoom at the pointer
+
+In **Pan và Zoom**, choose **Sát hai mép**, point at the blue facet near
+the right edge and scroll up. That point stays under the cursor as the
+opposite crystal leaves the frustum. Scroll down to reverse the zoom or
+choose **Khôi phục** to fit the original view.
+
+Map client coordinates to the canvas rectangle in CSS pixels. Normalize
+both axes to [−1, 1] with positive Y up. For horizontal half extents L
+and L′, translate the Camera by (L − L′) times the normalized pointer,
+dividing the Y component by the Camera aspect. Use the bounded value
+of L′. The projection and camera position update together, including
+during pointer capture. A wheel event at the center preserves translation.
+The canvas occupies the CSS viewport even when its framebuffer is larger.
+
+The paired check adds six observations after CRP2l. At 480 × 760 CSS
+pixels and DPR 2 it checks the canvas bounds, captures the same blue
+pixel before, during and after a wheel round trip, and reprojects the
+anchor with a tolerance of 0.01 CSS pixels per axis. The zoomed view
+must submit Center and Right. Reset and restore the original viewport
+to verify the fitted measurement. The new draw counts are 3, 3, 2, 3, 3, 3.
+
 ## CRP2l · Drag and wheel
 
 In **Pan và Zoom**, drag with the primary button to move the scene under the
-pointer. Wheel input preserves the Camera position and changes the scale
+pointer. Wheel input changes the scale
 of the next drag delta. Each CSS pixel spans twice the current horizontal
 half extent divided by the canvas CSS width. The Camera moves opposite
 horizontal pointer motion and follows positive screen Y in world Y.

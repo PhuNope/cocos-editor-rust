@@ -1,5 +1,7 @@
 # Architecture
 
+The [CRP2m viewer](SHARED_FRUSTUM.md) uses CSS coordinates for pointer input and framebuffer pixels for readback. The Engine test verifies both spaces at DPR 2.
+
 The [CRP2l viewer](SHARED_FRUSTUM.md) owns pointer capture and maps CSS deltas to Camera translations. The paired Chromium test exercises drag, wheel, blur and reset without changing the staged game.
 
 The [CRP2k check](SHARED_FRUSTUM.md) exercises the exported viewer controls through Chromium. Wheel events and resize handling stay in the Engine developer page.

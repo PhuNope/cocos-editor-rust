@@ -322,3 +322,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with both preset and inter
 
 ## CRP2l · Drag and wheel (2026-12-22)
 Use the [paired frustum test](docs/SHARED_FRUSTUM.md) with 19 presets and 13 interactive observations. Preserve the separation between viewer and game input.
+
+## CRP2m · Zoom at the pointer (2026-12-22)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with 19 presets and 19 interactive observations. Include the high-DPI round trip.

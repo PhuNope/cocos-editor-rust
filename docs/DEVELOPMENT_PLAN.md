@@ -13,7 +13,8 @@
 - [x] CRP2j — [orthographic zoom](SHARED_FRUSTUM.md) with fixed transforms, pixel width checks and restoration (2026-12-22).
 - [x] CRP2k — [bounded wheel zoom](SHARED_FRUSTUM.md) with culling, viewport change and reset checks (2026-12-22).
 - [x] CRP2l — [drag panning with wheel zoom](SHARED_FRUSTUM.md), capture cancellation and reset (2026-12-22).
-- [ ] CRP2m — anchor wheel zoom to the pointer and verify the world point stays fixed under the cursor.
+- [x] CRP2m — [zoom at the pointer](SHARED_FRUSTUM.md) with high-DPI pixel and world-point checks (2026-12-22).
+- [ ] CRP2n — pick a visible crystal after pan and zoom, distinguish click from drag and clear selection on empty space.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

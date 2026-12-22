@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-22 · CRP2m · Zoom at the pointer
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+Engine and set COCOS_FRUSTUM_DEMO_DIR for export. The viewer checks
+19 presets plus 19 interactive observations. Off-center wheel input now
+translates the orthographic Camera using the bounded extent and canvas
+CSS rectangle. Keep the high-DPI test in check-wheel.mjs. The Rust stage
+and game input remain unchanged. Next verify picking after pan and zoom,
+including drag suppression and empty-space clicks in CRP2n.
+
 ## 2026-12-22 · CRP2l · Drag and wheel
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
