@@ -1,5 +1,17 @@
 # Handoff
 
+## 2026-12-22 · CRP2o · Frame selection
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+Engine. COCOS_FRUSTUM_DEMO_DIR exports the viewer including
+focus-selection.mjs. Keep check-focus.mjs in the test harness. Expect
+19 preset and 29 interactive observations. F and Căn giữa use current
+world bounds, including offscreen selections. Reset clears selection.
+Next extend picking with Shift-click and frame the union of the selected
+bounds in CRP2p. The Rust Scene panel and runtime packet are unchanged.
+The IDE and build fixtures in tests/editor_flow.rs now create isolated
+temporary directories because test runners can reuse process IDs.
+
 ## 2026-12-22 · CRP2n · Picking in Pan và Zoom
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

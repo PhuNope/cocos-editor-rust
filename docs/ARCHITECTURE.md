@@ -1,5 +1,7 @@
 # Architecture
 
+[CRP2o framing](SHARED_FRUSTUM.md) belongs to the Engine developer viewer. It fits projected world bounds between its controls. The native Rust Scene panel keeps its separate frame_selection implementation.
+
 [CRP2n picking](SHARED_FRUSTUM.md) runs on the developer page using the rendered Camera and model triangles. SVG feedback stays outside the managed game framebuffer.
 
 The [CRP2m viewer](SHARED_FRUSTUM.md) uses CSS coordinates for pointer input and framebuffer pixels for readback. The Engine test verifies both spaces at DPR 2.

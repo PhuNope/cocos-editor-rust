@@ -15,7 +15,8 @@
 - [x] CRP2l — [drag panning with wheel zoom](SHARED_FRUSTUM.md), capture cancellation and reset (2026-12-22).
 - [x] CRP2m — [zoom at the pointer](SHARED_FRUSTUM.md) with high-DPI pixel and world-point checks (2026-12-22).
 - [x] CRP2n — [triangle picking after pan and zoom](SHARED_FRUSTUM.md), owner highlight, drag suppression and deselection (2026-12-22).
-- [ ] CRP2o — frame the selected crystal with F or a viewer button, verify resize and clear selection on reset.
+- [x] CRP2o — [frame selection](SHARED_FRUSTUM.md) with F or a button, recover culled owners and refit on resize (2026-12-22).
+- [ ] CRP2p — support Shift-click selection of multiple crystals and frame their combined bounds in the viewer.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

@@ -328,3 +328,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with 19 presets and 19 int
 
 ## CRP2n · Object picking (2026-12-22)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the selection checks. Preserve the shared assets and test both blue owners.
+
+## CRP2o · Frame selection (2026-12-22)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the keyboard, button and resize checks. Keep the viewer shortcuts separate from native Editor commands.

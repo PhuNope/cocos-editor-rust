@@ -223,6 +223,26 @@ fn typescript_scriptable_object_create_edit_undo() {
     assert_eq!(ctx.load_scriptable(&url).unwrap().props.get("hp"), Some(&Value::Int(9)));
 }
 
+// Reused process IDs can otherwise inherit generated files from a previous run.
+struct TestProject(std::path::PathBuf);
+
+impl TestProject {
+    fn new(tag: &str) -> Self {
+        let mut nonce = [0; 8];
+        getrandom::fill(&mut nonce).unwrap();
+        let name = format!("cocos-editor-rs-{tag}-{:016x}", u64::from_le_bytes(nonce));
+        let root = std::env::temp_dir().join(name);
+        std::fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+}
+
+impl Drop for TestProject {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn build_strips_editor_code_and_rewrites_get_component() {
     use cocos_editor_rs::application::build::BuildOptions;
@@ -230,7 +250,8 @@ fn build_strips_editor_code_and_rewrites_get_component() {
     use cocos_editor_rs::infrastructure::fs_repos::{FsAssetRepository, FsSceneRepository, ProjectPaths};
     use cocos_editor_rs::infrastructure::ts_scripts::TsSchemaParser;
 
-    let root = std::env::temp_dir().join(format!("cocos-editor-rs-build-{}", std::process::id()));
+    let project = TestProject::new("build");
+    let root = &project.0;
     let scripts = root.join("assets").join("scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/sample-project/assets/scripts/Combat.ts"), scripts.join("Combat.ts")).unwrap();
@@ -276,7 +297,8 @@ fn engine_located_and_ide_files_written() {
     use cocos_editor_rs::infrastructure::engine::FsEngineTools;
     use cocos_editor_rs::infrastructure::fs_repos::ProjectPaths;
 
-    let root = std::env::temp_dir().join(format!("cocos-editor-rs-ide-{}", std::process::id()));
+    let project = TestProject::new("ide");
+    let root = &project.0;
     std::fs::create_dir_all(root.join("assets")).unwrap();
     // A custom engine beside the project wins over any installed Creator.
     let engine = root.join("engine");

@@ -1,4 +1,4 @@
-# CRP2h–CRP2n · Shared Mesh culling and re-entry
+# CRP2h–CRP2o · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,31 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2o · Frame the selected crystal
+
+In **Pan và Zoom**, pick a crystal and press **F** or click **Căn giữa**.
+To try recovery from culling, pick the left crystal, press **Chỉ giữa**,
+then press **F**. Selection survives the preset and the Camera returns
+to the left crystal. **Khôi phục** clears selection and restores the
+original fitted view. The button requires a selection. Modified shortcuts,
+key repeats, text entry and the mode selector do not trigger framing.
+
+The developer viewer uses the selected model's world bounds even when
+the model is outside the Camera. It places the center at the viewport
+midpoint. For this axis-aligned orthographic camera the required horizontal
+half extent is the greater of the model half width and its half height
+scaled by viewport width divided by the unobstructed symmetric height.
+Reserve 10% padding and enforce the existing minimum half extent of 4.
+The compact toolbar leaves room for the projected outline. Resize recomputes
+the fit until a manual pan, wheel input, selection change or preset ends it.
+
+The paired test includes 19 presets and 29 interactive observations.
+The last seven exercise recovery via keyboard, resizing to 480 × 760
+at DPR 2, button framing of the larger Center model and reset. Measure
+the SVG outline against the viewport midpoint and UI edges. The number
+of visible neighbors depends on aspect ratio and control layout.
+The Rust Scene panel retains its existing Frame action and shortcut.
+
 ## CRP2n · Pick a crystal
 
 In **Pan và Zoom**, click a crystal to see its name and gold outline.
@@ -46,7 +71,7 @@ and the WebGL command stream unchanged.
 The paired test checks eight clicks, including a clipped facet and a gap
 at DPR 2, both blue owners, the Center crystal, empty space inside a
 bounding box and a pick after drag and zoom. Three additional observations
-have 3, 1 and 3 draws. The full run has 19 preset and 22 interactive frames.
+have 3, 1 and 3 draws. Through CRP2n the run has 19 preset and 22 interactive frames.
 Gesture tests also cover jitter, drag-return and cancellation.
 
 ## CRP2m · Zoom at the pointer
