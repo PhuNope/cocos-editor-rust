@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2w numeric offsets](SHARED_FRUSTUM.md) are viewer-local. The Engine
+form validates both fields before the translation operation constrains
+the requested delta. A single immutable layout enters movement history
+and the existing render queue. Native scene storage stays unchanged.
+
 [CRP2v movement history](SHARED_FRUSTUM.md) lives in the Engine viewer.
 Immutable position snapshots share unchanged owners. The history cursor
 tracks committed edits while the renderer can display a provisional drag.

@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-23 · CRP2w · Numeric XY offsets
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+checkouts and a fresh COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 103
+interactive observations, including 9 from check-numeric-move.mjs at DPR 2.
+
+The WebGL2 viewer loads numeric-move.mjs for decimal validation and form
+events. offsetSelection applies one world-space displacement with axis
+constraints and no grid rounding. applyEdit shares history and rendering
+with key nudges. Keep both coordinates atomic and clear pending values
+when selection changes. This feature does not write scene data.
+
+Proposed CRP2x shows world coordinates and accepts absolute XY for one
+owner. Compute the offset from the latest requested layout before commit.
+Keep relative entry available for groups.
+
 ## 2026-12-23 · CRP2v · Undo and redo movement
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

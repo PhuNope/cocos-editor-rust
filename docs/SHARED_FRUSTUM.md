@@ -1,4 +1,4 @@
-# CRP2h–CRP2v · Shared Mesh culling and re-entry
+# CRP2h–CRP2w · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,29 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2w · Numeric XY offsets
+
+In **Pan và Zoom**, select one or more owners and enable **Di chuyển**.
+Enter **ΔX** of 1,25 and **ΔY** of -0.5. Press Enter or **Áp dụng**.
+Every selected owner moves right by 1.25 and down by 0.5 world units,
+even with a two-unit grid. Depth, relative spacing and camera stay fixed.
+One Undo restores the entire group on both axes. Press F to find a group
+that has moved off screen.
+
+The fields accept signed decimals from -10000 through 10000 per axis.
+Use either a dot or a comma as the decimal separator. Empty means zero.
+The axis lock clears and disables the excluded field. Esc discards the
+entry and restores viewer shortcuts. Changing selection, leaving Move or
+resetting also discards pending input. Invalid entries focus the first
+offending field and preserve both coordinates. Zero and invalid offsets
+leave the redo branch intact.
+
+The paired check covers 19 presets and 103 interactive observations
+(22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
+11 keyboard movement, 16 history and 9 numeric movement). The numeric
+sequence exercises grouped submission, input focus, grid independence,
+validation, Escape, empty values, both locks, undo, redo and reset.
+
 ## CRP2v · Undo and redo movement
 
 In **Pan và Zoom**, select a group, enable **Di chuyển**, drag and release.
@@ -39,7 +62,7 @@ branch intact. A new committed edit replaces that branch. The viewer retains
 the latest 100 edits in memory. **Khôi phục**, mode changes and reloads
 clear the history. The source scene remains unchanged.
 
-The paired check covers 19 presets and 94 interactive observations
+The CRP2v check covered 19 presets and 94 interactive observations
 (22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
 11 keyboard movement and 16 history). The history sequence checks held
 keys, snapped drag previews, commit, cancellation, redo invalidation,

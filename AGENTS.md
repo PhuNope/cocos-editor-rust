@@ -352,3 +352,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 11 keyboard 
 
 ## CRP2v · Undo and redo movement (2026-12-23)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 16 history observations. Preserve one step per committed drag or held key and retain redo across cancellations.
+
+## CRP2w · Numeric XY offsets (2026-12-23)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 9 numeric movement observations. Preserve typed decimals under grid snapping, axis locks and one undo step for the group.
