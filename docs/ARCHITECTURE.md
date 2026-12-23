@@ -1,5 +1,11 @@
 # Architecture
 
+[CRP2v movement history](SHARED_FRUSTUM.md) lives in the Engine viewer.
+Immutable position snapshots share unchanged owners. The history cursor
+tracks committed edits while the renderer can display a provisional drag.
+Replay uses the existing render queue and keeps the camera and selection.
+The native Editor undo stack is independent.
+
 [CRP2u keyboard movement](SHARED_FRUSTUM.md) belongs to the Engine
 viewer. Arrows use the same selected owner indices and displacement
 rules as dragging. The viewer accumulates changes before rendering so

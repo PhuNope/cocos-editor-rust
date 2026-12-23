@@ -349,3 +349,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 7 axis obser
 
 ## CRP2u · Keyboard nudging (2026-12-23)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 11 keyboard movement observations. Preserve native selector input, pointer ownership and repeated steps across pending frames.
+
+## CRP2v · Undo and redo movement (2026-12-23)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 16 history observations. Preserve one step per committed drag or held key and retain redo across cancellations.

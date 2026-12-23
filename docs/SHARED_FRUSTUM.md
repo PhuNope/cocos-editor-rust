@@ -1,4 +1,4 @@
-# CRP2h–CRP2u · Shared Mesh culling and re-entry
+# CRP2h–CRP2v · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,28 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2v · Undo and redo movement
+
+In **Pan và Zoom**, select a group, enable **Di chuyển**, drag and release.
+Hold an arrow for several steps. Click **Hoàn tác** or press Ctrl+Z to
+reverse the entire held key. Undo again to restore the pre-drag layout.
+Use **Làm lại**, Ctrl+Y or Ctrl+Shift+Z to replay. On macOS use Cmd+Z
+and Cmd+Shift+Z. Leave the grid selector before using shortcuts.
+
+Each step restores all affected owners even after deselection. The current
+camera, selected owners, grid and axis settings stay in place. Esc, lost
+capture, a drag back to its starting point and blocked arrows leave the redo
+branch intact. A new committed edit replaces that branch. The viewer retains
+the latest 100 edits in memory. **Khôi phục**, mode changes and reloads
+clear the history. The source scene remains unchanged.
+
+The paired check covers 19 presets and 94 interactive observations
+(22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
+11 keyboard movement and 16 history). The history sequence checks held
+keys, snapped drag previews, commit, cancellation, redo invalidation,
+deselection, camera stability and reset. The unit tests also cover the
+history limit and shortcut guards.
+
 ## CRP2u · Nudge selected owners
 
 In **Pan và Zoom**, click an owner, Shift-click a second and enable
@@ -41,7 +63,7 @@ controls. Pointer gestures suppress nudges from press through release
 or cancellation. **F** frames the selection even after it moves outside
 the view. **Khôi phục** resets the session.
 
-The paired check covers 19 presets and 78 interactive observations
+The CRP2u check covered 19 presets and 78 interactive observations
 (22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis and
 11 keyboard movement). The DPR 2 sequence also checks native selector
 focus, held-key input, drag cancellation and reset.

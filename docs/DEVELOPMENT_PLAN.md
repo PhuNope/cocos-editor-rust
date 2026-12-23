@@ -22,7 +22,8 @@
 - [x] CRP2s — [optional grid snapping](SHARED_FRUSTUM.md) for group translation, with a live displacement guide (2026-12-23).
 - [x] CRP2t — [X and Y movement constraints](SHARED_FRUSTUM.md) with shortcuts, drag guides, grid snapping and cancellation (2026-12-23).
 - [x] CRP2u — [arrow-key nudging](SHARED_FRUSTUM.md) with axis constraints and grid steps (2026-12-23).
-- [ ] CRP2v — add viewer undo and redo for committed drags and keyboard movement. Group repeated key events and exclude cancelled gestures.
+- [x] CRP2v — [undo and redo movement](SHARED_FRUSTUM.md) with one step per drag or held arrow (2026-12-23).
+- [ ] CRP2w — enter numeric XY offsets for the selection and apply them as a single undoable edit. Validate values and respect axis locks.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

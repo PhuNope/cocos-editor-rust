@@ -1,5 +1,20 @@
 # Handoff
 
+## 2026-12-23 · CRP2v · Undo and redo movement
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+checkouts and a fresh COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 94
+interactive observations, including 16 from check-history.mjs at DPR 2.
+
+The Engine viewer retains 100 committed movement steps. A pointer release
+records the final layout after the last translation sample. Interrupted or
+unchanged drags preserve redo. Repeated arrows replace the latest snapshot
+until release. Replay keeps the current camera and selection. Ship
+move-history.mjs in both the served page and the standalone demo.
+
+Proposed CRP2w adds numeric XY offsets. Reuse the selection and shared
+translation operation. Reject invalid input before adding a history step.
+
 ## 2026-12-23 · CRP2u · Keyboard nudging
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
