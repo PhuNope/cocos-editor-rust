@@ -1,4 +1,4 @@
-# CRP2h–CRP2z · Shared Mesh culling and re-entry
+# CRP2h–CRP2aa · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,33 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2aa · Distribute objects
+
+In **Pan và Zoom**, select Center and enable **Di chuyển**. Enter 2
+in ΔX under **Dịch** and press Enter. Shift-click Left and Right.
+The last button of each axis group appears when at least three owners
+are selected. Click **Chia đều khoảng cách theo X**. Center moves back
+to X = 0 and each horizontal gap measures 0.808 world units.
+
+With the three objects still on the same row, distributing on Y reports
+**Thiếu chỗ**. Move Left alone to Y = −10 and Right alone to Y = 12.
+Select all three again and distribute on Y. Center moves to Y = 1
+and the vertical gaps measure 0.68 units.
+
+The viewer subtracts the sum of the selected widths or heights from
+the full span of their world bounds and divides the remainder by the
+number of gaps. The two outer edges stay fixed. Touching edges are valid.
+The order follows the original bounds centers, then renderer index.
+Offscreen selections count. Press F to frame the group. The operation
+respects the axis lock and bypasses grid rounding. Ctrl+Z undoes the
+whole change and Ctrl+Y redoes it. A repeated command or insufficient
+space leaves both stacks intact. Edits stay in the viewer session.
+
+The paired check covers 19 presets and 154 interactive observations.
+The 12 new observations cover distribution on both axes, selection,
+camera stability, locks, repeated commands, insufficient space, history
+and reset at DPR 2.
+
 ## CRP2z · Align objects
 
 In **Pan và Zoom**, choose Left and Shift-click Center. Enable **Di chuyển**. Hover over a toolbar icon for its command. The X group aligns
@@ -41,7 +68,7 @@ disables the other three commands and grid rounding is bypassed. A
 successful alignment clears pending numeric input and creates one undo
 step. Repeating an already satisfied command creates no step.
 
-The paired check covers 19 presets and 142 interactive observations
+The CRP2z check covered 19 presets and 142 interactive observations
 (22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
 11 keyboard movement, 16 history, 9 numeric movement, 11 world position,
 11 group center and 17 alignment). The alignment sequence starts with

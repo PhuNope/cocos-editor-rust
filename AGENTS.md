@@ -364,3 +364,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with 11 group center obser
 
 ## CRP2z · Align objects (2026-12-23)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 17 alignment observations. Check the six alignment commands with differently sized owners, locked axes and one undo step per edit.
+
+## CRP2aa · Distribute objects (2026-12-23)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 12 distribution observations. Check equal edge gaps, fixed group bounds and preserved redo when space is insufficient.

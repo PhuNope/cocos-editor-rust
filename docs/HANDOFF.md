@@ -1,5 +1,22 @@
 # Handoff
 
+## 2026-12-23 · CRP2aa · Distribute objects
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh
+COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 154 interactive observations,
+including 12 from check-distribution.mjs at DPR 2.
+
+In the Engine viewer, enable Move and select at least three owners.
+distributeSelection in move-selection.mjs sorts world bounds by center
+and breaks ties by renderer index. It fits the run between the outer
+edges of the original union. A negative gap reports insufficient room.
+Repeated or rejected commands return the same layout and preserve redo.
+Only changed layouts enter applyEdit. The Rust scene is untouched.
+
+Proposed CRP2ab lets users specify the gap and choose an anchor. Reuse
+the sorted bounds and history path. Keep both outer edges fixed when
+using the current automatic spacing commands.
+
 ## 2026-12-23 · CRP2z · Align objects
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

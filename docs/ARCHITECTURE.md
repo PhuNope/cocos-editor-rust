@@ -1,5 +1,11 @@
 # Architecture
 
+[CRP2aa distribution](SHARED_FRUSTUM.md) uses the selected owners’ world
+bounds in the Engine viewer. The original group span sets the available
+space. A successful edit sends one layout to movement history. Rejected
+and redundant commands preserve the original reference and redo stack.
+No native scene data changes.
+
 [CRP2z alignment](SHARED_FRUSTUM.md) computes one target from the original
 selection bounds. The Engine viewer resolves each selected owner's edge or
 center independently, then commits one immutable layout to the existing
