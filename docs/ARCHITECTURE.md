@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2z alignment](SHARED_FRUSTUM.md) computes one target from the original
+selection bounds. The Engine viewer resolves each selected owner's edge or
+center independently, then commits one immutable layout to the existing
+movement history. The Rust scene and native history remain unchanged.
+
 [CRP2y group placement](SHARED_FRUSTUM.md) uses the union of the selected
 world bounds. The Engine viewer captures extents relative to each owner
 after rendering the static mesh fixture. Projection reads the displayed

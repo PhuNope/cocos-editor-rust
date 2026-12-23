@@ -26,7 +26,8 @@
 - [x] CRP2w — [numeric XY offsets](SHARED_FRUSTUM.md) with decimal validation, axis locks and one undo step per application (2026-12-23).
 - [x] CRP2x — [world position](SHARED_FRUSTUM.md) for one selected owner, absolute XY input, axis locks and undo (2026-12-23).
 - [x] CRP2y — [group center](SHARED_FRUSTUM.md) with a projected marker and absolute XY placement of the combined bounds in one undo step (2026-12-23).
-- [ ] CRP2z — align selected owners by their bounding edges or centers on X or Y. Preserve depth and commit the operation as one undo step.
+- [x] CRP2z — [align selected owners](SHARED_FRUSTUM.md) by world bounds on X or Y in one undo step (2026-12-23).
+- [ ] CRP2aa — distribute three or more selected owners with equal gaps along X or Y. Keep the outside edges fixed and support one-step undo.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

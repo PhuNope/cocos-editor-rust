@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-23 · CRP2z · Align objects
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+checkouts and a fresh COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 142
+interactive observations including 17 from check-alignment.mjs at DPR 2.
+
+Select two or more owners and enable Move. The six buttons align edges
+and centers on the unlocked axes. alignSelection uses the same pre-edit
+layout for the group and each owner's bounds. It includes culled owners,
+preserves Z and bypasses grid rounding. A repeated alignment keeps the
+layout reference and leaves history intact. Changes are viewer-local.
+
+Proposed CRP2aa adds equal gaps for three or more selected owners. Reuse
+the bounds resolver and applyEdit, preserve the outer edges and handle
+ties deterministically.
+
 ## 2026-12-23 · CRP2y · Group center
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

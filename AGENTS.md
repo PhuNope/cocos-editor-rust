@@ -361,3 +361,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the 11 world position
 
 ## CRP2y · Group center (2026-12-23)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with 11 group center observations. Include culled owners, verify the projected center against the combined bounds and preserve one undo step per placement.
+
+## CRP2z · Align objects (2026-12-23)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 17 alignment observations. Check the six alignment commands with differently sized owners, locked axes and one undo step per edit.

@@ -1,4 +1,4 @@
-# CRP2h–CRP2y · Shared Mesh culling and re-entry
+# CRP2h–CRP2z · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,30 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2z · Align objects
+
+In **Pan và Zoom**, choose Left and Shift-click Center. Enable **Di chuyển**. Hover over a toolbar icon for its command. The X group aligns
+left edges, horizontal centers or right edges. The Y group aligns top
+edges, vertical centers or bottom edges. Positive Y points upward.
+
+Try **Căn trên**. Center stays at Y = 0. The smaller Left moves up by
+1.68 units so both upper edges reach Y = 6. Ctrl+Z restores the previous
+layout. Ctrl+Y reapplies alignment. Shared X or Y coordinates can cause
+objects to overlap. Press F to frame all selected owners.
+
+Each command measures the original combined bounds, including culled
+owners. It moves each owner only along the chosen axis. The axis lock
+disables the other three commands and grid rounding is bypassed. A
+successful alignment clears pending numeric input and creates one undo
+step. Repeating an already satisfied command creates no step.
+
+The paired check covers 19 presets and 142 interactive observations
+(22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
+11 keyboard movement, 16 history, 9 numeric movement, 11 world position,
+11 group center and 17 alignment). The alignment sequence starts with
+different-sized owners at different heights and checks all six commands,
+axis locks, repeated commands, undo, redo and reset.
+
 ## CRP2y · Group center
 
 In **Pan và Zoom**, click Left and Shift-click Center. The gold crosshair
@@ -41,7 +65,7 @@ Changing the selection clears drafts and returns to **Dịch**. The second
 option is **Vị trí** for a single owner and **Tâm** for a group. Only the
 viewer session changes.
 
-The paired check covers 19 presets and 125 interactive observations
+The CRP2y check covered 19 presets and 125 interactive observations
 (22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
 11 keyboard movement, 16 history, 9 numeric movement, 11 world position
 and 11 group center). It checks marker projection, locked axes, history,
