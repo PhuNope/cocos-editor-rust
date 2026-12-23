@@ -346,3 +346,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 7 snap obser
 
 ## CRP2t · Axis constraints (2026-12-23)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 7 axis observations. Exercise X, Y, Escape and F after using the grid selector.
+
+## CRP2u · Keyboard nudging (2026-12-23)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 11 keyboard movement observations. Preserve native selector input, pointer ownership and repeated steps across pending frames.

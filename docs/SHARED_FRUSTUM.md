@@ -1,4 +1,4 @@
-# CRP2h–CRP2t · Shared Mesh culling and re-entry
+# CRP2h–CRP2u · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,28 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2u · Nudge selected owners
+
+In **Pan và Zoom**, click an owner, Shift-click a second and enable
+**Di chuyển**. Press or hold an arrow key to translate both owners.
+With **Lưới tắt** each event moves 0.25 world units at any zoom level.
+Choose 0.5, 1 or 2 for one grid step per event. The hint shows the
+active step. Click **XY**, **X** or **Y** to leave the grid selector
+and choose the permitted directions. The selector keeps its native
+arrow-key behavior while focused.
+
+Nudges share the drag displacement rules. They preserve group offsets,
+depth and camera position. Perpendicular arrows have no effect on a
+locked axis. Shortcuts ignore modifiers, text composition and editable
+controls. Pointer gestures suppress nudges from press through release
+or cancellation. **F** frames the selection even after it moves outside
+the view. **Khôi phục** resets the session.
+
+The paired check covers 19 presets and 78 interactive observations
+(22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis and
+11 keyboard movement). The DPR 2 sequence also checks native selector
+focus, held-key input, drag cancellation and reset.
+
 ## CRP2t · Move along a single axis
 
 Select a group in **Pan và Zoom** and enable **Di chuyển**. Choose **X**
@@ -43,7 +65,7 @@ Release to commit or press **Esc** to cancel. Cancellation retains the
 axis and step. **F** fits the group. **Khôi phục** and switching modes
 reset the controls to XY and free movement. All edits are viewer-local.
 
-The paired check covers 19 presets and 67 interactive observations
+The CRP2t check covered 19 presets and 67 interactive observations
 (22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid and 7 axis).
 The DPR 2 axis sequence checks selector focus, perpendicular motion,
 diagonal free X movement, Y snapping after focus, cancellation, shortcut

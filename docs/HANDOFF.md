@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-23 · CRP2u · Keyboard nudging
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+checkouts and a fresh COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 78
+interactive observations, including 11 in check-nudge.mjs at DPR 2.
+
+In Move, arrows translate all selected owners by one grid step or 0.25
+world units with the grid off. Use the latest requested layout, even
+while a frame is pending. A focused selector or an active pointer gesture
+owns its input. F still fits selected owners after they leave the viewport.
+These edits live in the WebGL2 viewer for the current session only.
+
+Proposed CRP2v adds viewer undo and redo. Treat one held key as a single
+edit and record drags on commit. Ignore cancelled drags and blocked axes.
+
+
 ## 2026-12-23 · CRP2t · Move along X or Y
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh

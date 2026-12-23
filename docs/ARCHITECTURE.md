@@ -1,5 +1,11 @@
 # Architecture
 
+[CRP2u keyboard movement](SHARED_FRUSTUM.md) belongs to the Engine
+viewer. Arrows use the same selected owner indices and displacement
+rules as dragging. The viewer accumulates changes before rendering so
+rapid repeats retain every step. Rust scene storage stays unchanged.
+
+
 [CRP2t axis constraints](SHARED_FRUSTUM.md) belong to the Engine developer
 viewer. The drag captures the selected axis and step. Translation applies
 the constraint once per shared displacement. SVG feedback follows that
