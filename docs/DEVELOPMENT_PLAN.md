@@ -24,7 +24,8 @@
 - [x] CRP2u — [arrow-key nudging](SHARED_FRUSTUM.md) with axis constraints and grid steps (2026-12-23).
 - [x] CRP2v — [undo and redo movement](SHARED_FRUSTUM.md) with one step per drag or held arrow (2026-12-23).
 - [x] CRP2w — [numeric XY offsets](SHARED_FRUSTUM.md) with decimal validation, axis locks and one undo step per application (2026-12-23).
-- [ ] CRP2x — show the selected owner's world position and allow absolute XY entry for a single owner. Preserve group offsets, axis locks and history.
+- [x] CRP2x — [world position](SHARED_FRUSTUM.md) for one selected owner, absolute XY input, axis locks and undo (2026-12-23).
+- [ ] CRP2y — show the world center of the combined selection bounds and move that center to a target XY while preserving relative offsets in one undo step.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

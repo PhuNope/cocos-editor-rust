@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-23 · CRP2x · World position
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+checkouts and a fresh COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 114
+interactive observations, including 11 world position checks at DPR 2.
+
+The Engine viewer shows world XYZ for one selected owner. Vị trí sets
+absolute XY. Blank axes retain their full precision. The owners in this
+fixture are direct scene children. positionSelection writes coordinates
+to a new layout directly to avoid cancellation when moving from a large
+coordinate to a small fractional target. The original offset entry stays
+available and remains the default. Group selection resets to offsets.
+
+Proposed CRP2y targets the combined bounds center for a group. Include
+culled owners, preserve spacing and depth, and commit one shared delta.
+
 ## 2026-12-23 · CRP2w · Numeric XY offsets
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

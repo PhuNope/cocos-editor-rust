@@ -355,3 +355,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 16 history obser
 
 ## CRP2w · Numeric XY offsets (2026-12-23)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 9 numeric movement observations. Preserve typed decimals under grid snapping, axis locks and one undo step for the group.
+
+## CRP2x · World position (2026-12-23)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the 11 world position observations. Preserve blank axes at full precision and reset absolute entry when switching to a group.

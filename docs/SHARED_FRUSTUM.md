@@ -1,4 +1,4 @@
-# CRP2h–CRP2w · Shared Mesh culling and re-entry
+# CRP2h–CRP2x · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,32 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2x · World position
+
+In **Pan và Zoom**, select one crystal. The header displays world X, Y
+and Z to four decimal places at most. The readout follows drag previews,
+cancellation, arrows, undo and redo, even when the owner leaves the view.
+Press F to frame it again.
+
+Enable **Di chuyển**. **Dịch** remains the default and applies offsets.
+Choose **Vị trí** to set an absolute destination. For Left at X = -7,
+enter -2,5 in X and leave Y empty. Press Enter or **Áp dụng**. The new
+X is -2.5. Empty coordinates retain their original values at full precision.
+An explicit zero moves to the origin on that axis. Depth is read-only.
+Typed values follow the numeric range below and ignore grid rounding.
+Locked axes remain unchanged. Both axes commit as one history step.
+Resubmitting the current position leaves redo available.
+
+Changing entry mode or pressing Esc clears pending text. Changing selection
+or leaving Move resets the form to offsets. Only one selected owner can
+use absolute entry. Groups continue to move by a shared displacement.
+
+The paired check covers 19 presets and 114 interactive observations
+(22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
+11 keyboard movement, 16 history, 9 numeric movement and 11 world
+position). The world sequence checks a nonzero starting point, mode
+changes, axis locks, blank fields, explicit zero, undo and group fallback.
+
 ## CRP2w · Numeric XY offsets
 
 In **Pan và Zoom**, select one or more owners and enable **Di chuyển**.
@@ -41,7 +67,7 @@ resetting also discards pending input. Invalid entries focus the first
 offending field and preserve both coordinates. Zero and invalid offsets
 leave the redo branch intact.
 
-The paired check covers 19 presets and 103 interactive observations
+The CRP2w check covered 19 presets and 103 interactive observations
 (22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
 11 keyboard movement, 16 history and 9 numeric movement). The numeric
 sequence exercises grouped submission, input focus, grid independence,

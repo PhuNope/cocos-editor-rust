@@ -1,5 +1,11 @@
 # Architecture
 
+[CRP2x world position](SHARED_FRUSTUM.md) reads the latest requested
+layout in the Engine viewer. The selected owners are direct scene children
+in this fixture. Absolute XY entry changes one immutable position and
+preserves depth. Only the displayed values are rounded. Both entry modes
+share the existing movement history. Native scene storage is unchanged.
+
 [CRP2w numeric offsets](SHARED_FRUSTUM.md) are viewer-local. The Engine
 form validates both fields before the translation operation constrains
 the requested delta. A single immutable layout enters movement history
