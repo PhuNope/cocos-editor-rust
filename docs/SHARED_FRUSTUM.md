@@ -1,4 +1,4 @@
-# CRP2h–CRP2s · Shared Mesh culling and re-entry
+# CRP2h–CRP2t · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,32 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2t · Move along a single axis
+
+Select a group in **Pan và Zoom** and enable **Di chuyển**. Choose **X**
+for horizontal motion, **Y** for vertical motion or **XY** for both axes.
+The X and Y keys toggle their respective constraints before a drag. Repeat
+the same key to return to XY. Shortcuts ignore modifiers, key repeats and
+focused selectors. The red X or green Y guide and the displacement label
+are visible even with **Lưới tắt**.
+
+Drag diagonally from a selected owner. The press-time constraint sets the
+other component of the shared displacement to zero before rounding to the
+chosen step. Movement perpendicular to the chosen axis requires no new
+layout. The other coordinate, depth and group spacing stay unchanged.
+Dragging the background still pans. Shift-drag still selects a rectangle.
+
+Release to commit or press **Esc** to cancel. Cancellation retains the
+axis and step. **F** fits the group. **Khôi phục** and switching modes
+reset the controls to XY and free movement. All edits are viewer-local.
+
+The paired check covers 19 presets and 67 interactive observations
+(22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid and 7 axis).
+The DPR 2 axis sequence checks selector focus, perpendicular motion,
+diagonal free X movement, Y snapping after focus, cancellation, shortcut
+toggling and reset. Unit tests cover both axes at two zoom levels with
+free, fractional and two-unit steps.
+
 ## CRP2s · Move a group in grid steps
 
 In **Pan và Zoom**, select Left and Center, enable **Di chuyển** and
@@ -45,7 +71,7 @@ to its nearest step. Exact half steps round away from zero on both axes.
 A sample within the same cell requires no new layout. The SVG guide
 tracks the same delta and adds no game draws.
 
-The paired check covers 19 presets and 60 interactive observations
+The CRP2s check covered 19 presets and 60 interactive observations
 (22 navigation, 14 framing, 6 rectangle, 11 move and 7 snap). The new
 DPR 2 sequence checks the initial cell, negative X, positive Y, shared
 spacing, a fractional step after zoom, Escape and reset. Node tests

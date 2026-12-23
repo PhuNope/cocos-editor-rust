@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-23 · CRP2t · Move along X or Y
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh
+COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 67 interactive observations,
+including 7 axis observations at DPR 2. Keep check-axis.mjs in the harness.
+
+In Move, XY is the default. Choose X or Y before dragging. Constrain the
+shared displacement before snapping, then feed the same result to the SVG.
+Escape restores the previous layout and focus while retaining the axis.
+Reset and mode switches restore XY. The game canvas consumes keyboard input,
+so a primary press returns focus to the viewer panel. Preserve native select
+keyboard behavior. No native Editor or serialized scene changes.
+
+Proposed CRP2u adds arrow-key nudging in Move. Reuse the shared displacement
+rules, ignore input during a pointer gesture and respect focused controls.
+
 ## 2026-12-23 · CRP2s · Relative grid snapping
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

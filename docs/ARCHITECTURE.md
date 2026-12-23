@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2t axis constraints](SHARED_FRUSTUM.md) belong to the Engine developer
+viewer. The drag captures the selected axis and step. Translation applies
+the constraint once per shared displacement. SVG feedback follows that
+result. The native Scene panel and game keyboard handlers stay unchanged.
+
 [CRP2s snapping](SHARED_FRUSTUM.md) is local to the Engine developer
 viewer. The translation operation snaps one world-space displacement.
 A separate SVG guide projects that same result in CSS pixels. The Rust

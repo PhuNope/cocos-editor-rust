@@ -343,3 +343,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 11 movement 
 
 ## CRP2s · Grid snapping (2026-12-23)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 7 snap observations. Preserve off-grid spacing and free movement by default.
+
+## CRP2t · Axis constraints (2026-12-23)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 7 axis observations. Exercise X, Y, Escape and F after using the grid selector.

@@ -20,7 +20,8 @@
 - [x] CRP2q — [rectangle selection](SHARED_FRUSTUM.md) with live preview and cancellation after pan, zoom and resize (2026-12-22).
 - [x] CRP2r — [move a selection](SHARED_FRUSTUM.md) with preserved offsets, focus and Escape rollback (2026-12-22).
 - [x] CRP2s — [optional grid snapping](SHARED_FRUSTUM.md) for group translation, with a live displacement guide (2026-12-23).
-- [ ] CRP2t — constrain group movement to X or Y in the viewer, including free movement, grid snapping and cancellation.
+- [x] CRP2t — [X and Y movement constraints](SHARED_FRUSTUM.md) with shortcuts, drag guides, grid snapping and cancellation (2026-12-23).
+- [ ] CRP2u — nudge selected owners with the arrow keys in Move, respecting axis constraints, grid steps and focused controls.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 
