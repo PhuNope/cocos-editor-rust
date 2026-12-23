@@ -19,7 +19,8 @@
 - [x] CRP2p — [Shift-click multi-selection](SHARED_FRUSTUM.md) and combined bounds framing (2026-12-22).
 - [x] CRP2q — [rectangle selection](SHARED_FRUSTUM.md) with live preview and cancellation after pan, zoom and resize (2026-12-22).
 - [x] CRP2r — [move a selection](SHARED_FRUSTUM.md) with preserved offsets, focus and Escape rollback (2026-12-22).
-- [ ] CRP2s — add optional grid snapping to group translation in the viewer. Snap the shared displacement so spacing is preserved.
+- [x] CRP2s — [optional grid snapping](SHARED_FRUSTUM.md) for group translation, with a live displacement guide (2026-12-23).
+- [ ] CRP2t — constrain group movement to X or Y in the viewer, including free movement, grid snapping and cancellation.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

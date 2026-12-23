@@ -340,3 +340,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the 7 rectangle gestu
 
 ## CRP2r · Move selection (2026-12-22)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 11 movement observations. Check rollback of both camera and selected transforms after focus.
+
+## CRP2s · Grid snapping (2026-12-23)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the 7 snap observations. Preserve off-grid spacing and free movement by default.

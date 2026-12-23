@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2s snapping](SHARED_FRUSTUM.md) is local to the Engine developer
+viewer. The translation operation snaps one world-space displacement.
+A separate SVG guide projects that same result in CSS pixels. The Rust
+scene model, native input and game framebuffer are unchanged.
+
 [CRP2r movement](SHARED_FRUSTUM.md) is local to the WebGL2 viewer.
 Pointer capture owns the drag lifetime. The selection provides renderer
 indices. The viewer stages a shared XY translation per observed frame

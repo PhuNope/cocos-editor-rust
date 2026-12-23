@@ -1,5 +1,22 @@
 # Handoff
 
+## 2026-12-23 · CRP2s · Relative grid snapping
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+Engine and a new COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 60
+interactive observations, including 7 for snap. Ship snap-guide.mjs
+with the developer viewer. Keep check-snap.mjs in the Chromium harness.
+
+The Move tool captures the step and camera scale at pointer down. Round
+the XY displacement once, with ties away from zero, then translate every
+selected owner by that displacement. Suppress redundant redraws within
+one cell. The SVG guide uses CSS pixels. Escape restores the layout and
+keeps the step. Reset and mode switches disable snapping. Changes stay
+in the viewer and leave native Editor commands and scene files untouched.
+
+Proposed CRP2t adds an optional axis constraint to the shared delta.
+Test X and Y with snapping off and on, plus focus and rollback.
+
 ## 2026-12-22 · CRP2r · Move selected objects
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired

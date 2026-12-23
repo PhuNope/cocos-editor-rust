@@ -1,4 +1,4 @@
-# CRP2h–CRP2r · Shared Mesh culling and re-entry
+# CRP2h–CRP2s · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,33 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2s · Move a group in grid steps
+
+In **Pan và Zoom**, select Left and Center, enable **Di chuyển** and
+choose **Lưới 2**. Drag from a selected crystal. The dotted grid starts
+at the grabbed point. The marker shows the snapped point and the badge
+reports XY displacement in scene units. A drag of 1.6 units left and
+1.6 up moves both crystals by (−2, +2). Their seven-unit spacing stays
+intact even though it is not a multiple of the step.
+
+**Lưới tắt** is the default. Choose 0.5, 1 or 2 scene units per step.
+Each drag starts a fresh relative grid at the current position. Release
+to commit or press **Esc** to restore the previous positions and camera.
+The selected step survives cancellation, zoom and camera presets.
+**Khôi phục** or switching modes returns to free movement.
+
+The viewer converts CSS deltas to scene units using the horizontal
+Camera extent at press time. It snaps each axis of the shared delta
+to its nearest step. Exact half steps round away from zero on both axes.
+A sample within the same cell requires no new layout. The SVG guide
+tracks the same delta and adds no game draws.
+
+The paired check covers 19 presets and 60 interactive observations
+(22 navigation, 14 framing, 6 rectangle, 11 move and 7 snap). The new
+DPR 2 sequence checks the initial cell, negative X, positive Y, shared
+spacing, a fractional step after zoom, Escape and reset. Node tests
+also cover off-grid positions and both signs at half-step boundaries.
+
 ## CRP2r · Move a selection
 
 In **Pan và Zoom**, Shift-drag across Left and Center. Click **Di chuyển**
@@ -47,7 +74,7 @@ Checks compare world matrices and draw submissions against the requested
 positions. Pixel checks sample unobstructed centers. Overlapping bounding
 boxes can suppress those probes and SVG outlines can include hidden edges.
 
-The paired check covers 19 fixed presets and 53 interactive observations
+The CRP2r check covered 19 fixed presets and 53 interactive observations
 (22 navigation, 14 framing, 6 rectangle and 11 move), plus 17 click and
 7 rectangle checks. At DPR 2 the move sequence pans, zooms, moves two
 owners, verifies the stationary third, cancels a second move with Escape,
