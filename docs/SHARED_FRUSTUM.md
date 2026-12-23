@@ -1,4 +1,4 @@
-# CRP2h–CRP2x · Shared Mesh culling and re-entry
+# CRP2h–CRP2y · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,29 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2y · Group center
+
+In **Pan và Zoom**, click Left and Shift-click Center. The gold crosshair
+marks the center of their combined world-space bounds. The readout shows
+X near -2.996 because the two owners have different widths. The entire
+selection contributes to the bounds even if some owners are off screen.
+
+Enable **Di chuyển** and choose **Tâm**. Set X to 1,25 and Y to -0.5.
+Press Enter or **Áp dụng**. One shared translation preserves spacing and
+depth. Blank or locked coordinates remain fixed. Typed targets bypass grid
+rounding. Undo moves the whole selection back. Repeating the same target
+leaves history unchanged. **F** frames the same combined bounds.
+
+Changing the selection clears drafts and returns to **Dịch**. The second
+option is **Vị trí** for a single owner and **Tâm** for a group. Only the
+viewer session changes.
+
+The paired check covers 19 presets and 125 interactive observations
+(22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
+11 keyboard movement, 16 history, 9 numeric movement, 11 world position
+and 11 group center). It checks marker projection, locked axes, history,
+off-screen edits, focus and reset on a 480 × 760 viewport at DPR 2.
+
 ## CRP2x · World position
 
 In **Pan và Zoom**, select one crystal. The header displays world X, Y
@@ -41,10 +64,10 @@ Locked axes remain unchanged. Both axes commit as one history step.
 Resubmitting the current position leaves redo available.
 
 Changing entry mode or pressing Esc clears pending text. Changing selection
-or leaving Move resets the form to offsets. Only one selected owner can
-use absolute entry. Groups continue to move by a shared displacement.
+or leaving Move resets the form to offsets. The Vị trí option applies to
+one owner. CRP2y adds Tâm for absolute placement of a group.
 
-The paired check covers 19 presets and 114 interactive observations
+The CRP2x check covered 19 presets and 114 interactive observations
 (22 navigation, 14 framing, 6 rectangle, 11 move, 7 grid, 7 axis,
 11 keyboard movement, 16 history, 9 numeric movement and 11 world
 position). The world sequence checks a nonzero starting point, mode

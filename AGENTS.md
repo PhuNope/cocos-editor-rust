@@ -358,3 +358,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 9 numeric moveme
 
 ## CRP2x · World position (2026-12-23)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with the 11 world position observations. Preserve blank axes at full precision and reset absolute entry when switching to a group.
+
+## CRP2y · Group center (2026-12-23)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) with 11 group center observations. Include culled owners, verify the projected center against the combined bounds and preserve one undo step per placement.

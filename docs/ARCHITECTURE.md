@@ -1,5 +1,11 @@
 # Architecture
 
+[CRP2y group placement](SHARED_FRUSTUM.md) uses the union of the selected
+world bounds. The Engine viewer captures extents relative to each owner
+after rendering the static mesh fixture. Projection reads the displayed
+layout. Numeric movement resolves the latest requested layout and records
+one shared translation. The Rust scene and undo stack remain independent.
+
 [CRP2x world position](SHARED_FRUSTUM.md) reads the latest requested
 layout in the Engine viewer. The selected owners are direct scene children
 in this fixture. Absolute XY entry changes one immutable position and

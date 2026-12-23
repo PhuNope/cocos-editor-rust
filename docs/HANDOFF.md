@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-23 · CRP2y · Group center
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
+checkouts and a fresh COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 125
+interactive observations, including 11 group center checks at DPR 2.
+
+In the Engine viewer, select Left and Center. Their bounds center starts
+near X = -2.996. Dịch is still the default. In Tâm, apply absolute XY to
+the combined bounds. The world readout, SVG marker and F share one bounds
+resolver. Use the requested layout for edits and the displayed layout for
+projection. Capture the scaled geometry after the first draw. This fixture
+only translates owners. Recompute extents if scale or rotation ever changes.
+
+Proposed CRP2z aligns selected owners by edges or centers on one axis.
+Compute all targets from one snapshot and reuse the movement history.
+
 ## 2026-12-23 · CRP2x · World position
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with the paired
