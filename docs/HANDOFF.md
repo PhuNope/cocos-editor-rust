@@ -1,5 +1,25 @@
 # Handoff
 
+## 2026-12-24 · CRP2ad · Frame both layouts
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh
+COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 190 interactive observations,
+including 16 from checkPreviewFrame in check-numeric-move.mjs.
+
+In the Engine viewer, try a custom X gap of 24 with Neo trái. The camera
+fits the union of the committed and draft world bounds after 200 ms of
+idle input if either would be clipped. The explicit Căn cả hai command
+frames immediately. createPreviewFrame in focus-selection.mjs owns the
+timer and one return view. Cancel restores the view unless manual navigation
+interrupted framing. Confirming an edit keeps the view and uses applyEdit.
+Check both DPRs, resize, culled owners, cancellation with redo and gap 10000.
+At subpixel scales, use the projected outlines and submission checks.
+The native scene and history remain unchanged.
+
+Proposed CRP2ae adds a viewer-session auto-frame preference. Disabling
+it should cancel pending requests while preserving the current draft.
+Keep Căn cả hai available for manual framing.
+
 ## 2026-12-24 · CRP2ac · Preview custom spacing
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh

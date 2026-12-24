@@ -1,5 +1,12 @@
 # Architecture
 
+[CRP2ad preview framing](SHARED_FRUSTUM.md) combines two immutable sets
+of world bounds in the Engine viewer. The preview controller debounces
+input, captures a single return view and releases it on manual navigation.
+The regular orthographic focus calculation handles toolbar clearance and
+resize. Cancel restores the camera directly without replaying a preset.
+This path adds no Rust scene mutations or movement history entries.
+
 [CRP2ac spacing preview](SHARED_FRUSTUM.md) keeps draft geometry in the
 Engine viewer. The solver returns a fixed point on the pre-edit bounds
 alongside the proposed immutable layout. A separate SVG layer projects

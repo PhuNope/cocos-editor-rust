@@ -373,3 +373,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 12 custom spacin
 
 ## CRP2ac · Spacing preview (2026-12-24)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including eight preview observations. Keep the overlay separate from picking. Verify the projected and applied bounds match after resize and that cancel preserves redo.
+
+## CRP2ad · Frame both layouts (2026-12-24)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 16 preview framing observations. Check both sets of projected outlines at DPR 1 and 2, preserve the draft and redo, and respect manual navigation on cancel.

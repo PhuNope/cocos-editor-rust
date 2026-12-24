@@ -1,4 +1,4 @@
-# CRP2h–CRP2ac · Shared Mesh culling and re-entry
+# CRP2h–CRP2ad · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,35 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2ad · Frame the current and proposed layouts
+
+Select all three crystals, enable **Di chuyển** and choose **Khoảng cách**.
+Select X and **Neo trái**, type 24 and pause. After 200 ms the camera
+fits both layouts if the current view would clip either one. The solid
+crystals stay put. The mint outlines show the proposal. The numeric field
+keeps focus. Try Y or another anchor while framed to update the camera.
+
+**Căn cả hai** frames both layouts immediately. F does the same outside
+text fields and selectors. Resizing refits the combined bounds. Escape or
+**Hủy** cancels the draft and restores the pre-frame view. Manual pan, zoom
+or preset selection takes precedence and discards that saved view. Applying
+a changed gap keeps the current view and records one movement. Camera
+changes alone leave both movement history stacks intact.
+
+The fit uses both sets of world bounds, including selected owners that are
+currently culled. It reserves space for the header and footer. A focused
+view can be wider than the normal wheel limit. Pan preserves that scale
+and the wheel can zoom back in gradually. Very large gaps can make objects
+smaller than a pixel. When a side crystal would span fewer than eight
+framebuffer pixels, the translated-view probe samples a clear column away
+from the owners. Renderer submissions, transforms, triangle counts and
+resource identity remain checked.
+
+The paired check covers 19 presets and 190 interactive observations.
+The 16 new observations exercise overflow, fixed anchors, axis locks,
+DPR changes, gap 10000, camera restoration, redo preservation, explicit
+framing of culled owners, confirmation and undo.
+
 ## CRP2ac · Preview spacing before applying
 
 In **Pan và Zoom**, select Center, then Shift-click Left and Right.
@@ -46,7 +75,7 @@ outlines crossing a canvas edge. Picking and marquee selection still
 use the current meshes. The viewer projects the translated mesh vertices
 without changing transforms, materials, draw calls or the Rust scene.
 
-The paired check covers 19 presets and 174 interactive observations.
+The CRP2ac check covered 19 presets and 174 interactive observations.
 The eight new observations and the DOM assertions between them verify
 anchor positions at DPR 2, cancellation, invalid input, redo, resizing
 to DPR 1, both axes and reset. Committed and proposed outline bounds
