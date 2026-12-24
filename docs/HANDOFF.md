@@ -1,5 +1,14 @@
 # Handoff
 
+## 2026-12-24 · CRP2aj · Scene View layout preview
+
+The pending native LayoutImportPlan lives in EditorContext for the import
+panel and read-only Scene View XY overlay. Frame Preview fits both sets
+of positions; it never changes selection or authoring state. Clear on
+Cancel, Apply, re-input or closing the panel. Invalidate on graph/history
+changes and conflicting editor sessions. Engine changes are docs only;
+no 3D ghost mesh or runtime qualification claimed.
+
 ## 2026-12-24 · CRP2ai · Native layout file input
 
 The existing Editor layout panel accepts a Windows JSON chooser, a typed

@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2aj Scene View layout preview](SHARED_FRUSTUM.md) shares one pending
+LayoutImportPlan in EditorContext; presentation reads it for the XY ghost
+overlay and explicit Frame Preview. Workbench clears on panel close;
+Application invalidates stale state. No scene edits before Apply.
+
 [CRP2ai file import](SHARED_FRUSTUM.md) keeps native file access in the
 infrastructure layout_file adapter. The panel owns explicit chooser/path/
 drop input and uses the existing application preflight and Batch command.

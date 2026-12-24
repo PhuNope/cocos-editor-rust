@@ -1,4 +1,4 @@
-# CRP2h–CRP2ai · Shared Mesh culling and re-entry
+# CRP2h–CRP2aj · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -23,6 +23,26 @@ The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only ru
 Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
+
+## CRP2aj · Scene View ghost preview
+
+The native importer shares a single pending LayoutImportPlan with the
+Scene panel. After a valid Preview, Scene View draws read-only 2D world-XY
+markers: amber authored origins, aqua imported destinations, displacement
+arrows and owner names. They are editor overlays, not new nodes, actual
+3D mesh draws, or hit-test targets. The original scene and selection stay
+unchanged. The legend includes the number of destinations outside the
+visible viewport. **Frame Preview** opens/activates Scene View and fits
+before and after positions with the existing zoom limits. Preview itself
+does not change camera pan/zoom. Offscreen/extreme coordinates are not
+submitted as non-finite painter geometry.
+
+Cancel Preview, Apply, editing/replacing input, or closing/resetting the
+import panel removes the ghost. Switching tabs with the importer still
+open preserves it. A scene/history change or Play/build/package/prefab
+session invalidates the pending plan permanently; preview again to apply.
+Apply still creates one native Batch command; normal Undo/Redo and
+explicit Save Scene are unchanged. No v1 format or Engine runtime change.
 
 ## CRP2ai · Import a native JSON file
 

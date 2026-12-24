@@ -391,3 +391,6 @@ Keep the importer on the application's Scene/History boundary. Run editor_flow l
 
 ## CRP2ai · Native layout file input (2026-12-24)
 Use bounded native file reads; do not call egui dropped-file bytes() or auto-apply. Run layout_file, layout_import_panel and editor_flow tests. Windows chooser is a separate platform acceptance gate.
+
+## CRP2aj · Scene layout ghost (2026-12-24)
+Use the pending validated plan as the only overlay source. Do not mutate authored graph/selection or add hit targets; test real egui Preview/Frame/Cancel/Apply and stale/close invalidation.

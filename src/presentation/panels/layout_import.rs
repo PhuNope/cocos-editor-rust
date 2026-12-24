@@ -1,9 +1,8 @@
 //! Native layout import panel. Read or paste viewer JSON, preview, then apply.
 //! The application owns validation and the one-step scene command.
 use egui::{RichText, Ui};
-use crate::application::layout_import::LayoutImportPlan;
 use crate::domain::Vec3;
-use crate::application::EditorContext;
+use crate::application::{EditorContext, UiRequest};
 use crate::infrastructure::layout_file::read_layout_file;
 use std::path::{Path, PathBuf};
 use crate::extension::api::{Panel, PanelEnv};
@@ -13,7 +12,7 @@ pub struct LayoutImportPanel {
     text: String,
     file_path: String,
     source_name: Option<String>,
-    plan: Option<LayoutImportPlan>,
+    had_preview: bool,
     status: String,
 }
 
@@ -22,25 +21,26 @@ fn coordinates(v: Vec3) -> String {
 }
 
 impl LayoutImportPanel {
-    fn preview(&mut self, ctx: &EditorContext) {
-        self.plan = None;
-        match LayoutImportPlan::prepare(ctx, &self.text) {
-            Ok(plan) => {
-                self.status = format!("{} owner(s) validated, {} changed", plan.owner_count(), plan.changes().len());
-                self.plan = Some(plan);
+    fn preview(&mut self, ctx: &mut EditorContext) {
+        self.had_preview = false;
+        match ctx.prepare_layout_import_preview(&self.text) {
+            Ok((owners, changed)) => {
+                self.status = format!("{owners} owner(s) validated, {changed} changed");
+                self.had_preview = true;
             }
             Err(error) => self.status = error,
         }
     }
 
-    fn reject_file(&mut self, error: String) {
-        self.plan = None;
+    fn reject_file(&mut self, ctx: &mut EditorContext, error: String) {
+        ctx.discard_layout_import_preview();
+        self.had_preview = false;
         self.text.clear();
         self.source_name = None;
         self.status = error;
     }
 
-    fn load_file(&mut self, ctx: &EditorContext, path: PathBuf) {
+    fn load_file(&mut self, ctx: &mut EditorContext, path: PathBuf) {
         self.file_path = path.to_string_lossy().into_owned();
         match read_layout_file(&path) {
             Ok(text) => {
@@ -48,13 +48,18 @@ impl LayoutImportPanel {
                 self.source_name = path.file_name().map(|name| name.to_string_lossy().into_owned());
                 self.preview(ctx);
             }
-            Err(error) => self.reject_file(error),
+            Err(error) => self.reject_file(ctx, error),
         }
     }
 }
 
 impl Panel for LayoutImportPanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        env.ctx.refresh_layout_import_preview();
+        if self.had_preview && env.ctx.layout_import_preview().is_none() {
+            self.had_preview = false;
+            self.status = "Preview discarded. Preview again.".into();
+        }
         ui.heading("Import Viewer Layout (JSON v1)");
         ui.label("Open the original saved scene. Load or paste the exported JSON, preview, then Apply.");
         ui.label(env.ctx.scene_url.as_deref().unwrap_or("Unsaved scene"));
@@ -62,16 +67,18 @@ impl Panel for LayoutImportPanel {
         ui.horizontal(|ui| {
             #[cfg(windows)]
             if ui.button("Browse JSON...").clicked() {
+                ui.ctx().request_repaint();
                 match crate::infrastructure::layout_file::choose_layout_file() {
                     Ok(Some(path)) => self.load_file(env.ctx, path),
                     Ok(None) => {}, // User cancelled: keep existing preview and text.
-                    Err(error) => self.reject_file(error),
+                    Err(error) => self.reject_file(env.ctx, error),
                 }
             }
             ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Absolute JSON file path").desired_width((ui.available_width() - 90.0).max(60.0)));
             if ui.add_enabled(!self.file_path.trim().is_empty(), egui::Button::new("Load JSON")).clicked() {
                 let path = Path::new(self.file_path.trim()).to_path_buf();
                 self.load_file(env.ctx, path);
+                ui.ctx().request_repaint();
             }
         });
 
@@ -83,10 +90,11 @@ impl Panel for LayoutImportPanel {
         let no_pointer = ui.input(|i| i.pointer.interact_pos().is_none());
         if over_zone || (no_pointer && env.focused) {
             let dropped = ui.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+            if !dropped.is_empty() { ui.ctx().request_repaint(); }
             match dropped.as_slice() {
                 [] => {},
                 [file] => self.load_file(env.ctx, file.path().to_path_buf()),
-                _ => self.reject_file("Drop exactly one .json layout file".into()),
+                _ => self.reject_file(env.ctx, "Drop exactly one .json layout file".into()),
             }
         }
         if let Some(name) = &self.source_name {
@@ -102,20 +110,25 @@ impl Panel for LayoutImportPanel {
                     .hint_text("Paste cocos-rust-layout JSON here"))
             }).inner;
         if response.changed() {
-            self.plan = None;
+            ui.ctx().request_repaint();
+            env.ctx.discard_layout_import_preview();
+            self.had_preview = false;
             self.source_name = None;
             self.status.clear();
         }
         ui.horizontal(|ui| {
             if ui.add_enabled(!self.text.trim().is_empty(), egui::Button::new("Preview")).clicked() {
                 self.preview(env.ctx);
+                ui.ctx().request_repaint();
             }
             if ui.button("Cancel preview").clicked() {
-                self.plan = None;
+                env.ctx.discard_layout_import_preview();
+                self.had_preview = false;
                 self.status = "Preview discarded. Scene unchanged.".into();
+                ui.ctx().request_repaint();
             }
         });
-        if let Some(plan) = &self.plan {
+        if let Some(plan) = env.ctx.layout_import_preview() {
             let current = plan.is_current(env.ctx);
             if !current { ui.colored_label(egui::Color32::LIGHT_RED, "Scene changed or editor busy. Preview again."); }
             egui::ScrollArea::vertical().id_salt("viewer-layout-rows").max_height(116.0).show(ui, |ui| {
@@ -127,9 +140,20 @@ impl Panel for LayoutImportPanel {
                 });
             });
             let changed = !plan.changes().is_empty();
-            if ui.add_enabled(current && changed, egui::Button::new("Apply as one Undo step")).clicked() {
-                let plan = self.plan.take().expect("preview exists");
-                self.status = match plan.apply(env.ctx) {
+            let (frame, apply) = ui.horizontal(|ui| {
+                let frame = ui.add_enabled(current && changed, egui::Button::new("Frame Preview")).clicked();
+                let apply = ui.add_enabled(current && changed, egui::Button::new("Apply as one Undo step")).clicked();
+                (frame, apply)
+            }).inner;
+            if frame {
+                env.ctx.ui_requests.push(UiRequest::OpenPanel("scene".into()));
+                env.ctx.ui_requests.push(UiRequest::FrameLayoutImportPreview);
+                ui.ctx().request_repaint();
+            }
+            if apply {
+                ui.ctx().request_repaint();
+                self.had_preview = false;
+                self.status = match env.ctx.apply_layout_import_preview() {
                     Ok(n) => format!("Applied {n} owners. Undo restores the previous positions. Save Scene when ready."),
                     Err(error) => error,
                 };
@@ -200,28 +224,28 @@ mod tests {
         let fixture = root.join("tests/fixtures/viewer-layout-v1.json");
         let target = label_pos(&gui, &mut panel, &mut env, "Drop one layout JSON here");
         drop_files(&gui, &mut panel, &mut env, Pos2::new(898., 698.), vec![fixture.clone()]);
-        assert!(panel.plan.is_none(), "outside drop must not load");
+        assert!(env.ctx.layout_import_preview().is_none(), "outside drop must not load");
         drop_files(&gui, &mut panel, &mut env, target, vec![fixture.clone()]);
-        assert!(panel.plan.is_some(), "valid file should preflight immediately");
+        assert!(env.ctx.layout_import_preview().is_some(), "valid file should preflight immediately");
         assert_eq!(env.ctx.scene, original);
         assert!(env.ctx.history.is_empty());
         // Multiple files must not leave the old plan actionable.
         drop_files(&gui, &mut panel, &mut env, target, vec![fixture.clone(), fixture.clone()]);
-        assert!(panel.plan.is_none());
+        assert!(env.ctx.layout_import_preview().is_none());
         assert!(env.ctx.history.is_empty());
         // Path field and real Load button re-run the same preflight.
         panel.file_path = fixture.to_string_lossy().into_owned();
         click(&gui, &mut panel, &mut env, "Load JSON");
-        assert!(panel.plan.is_some());
+        assert!(env.ctx.layout_import_preview().is_some());
         assert_eq!(panel.source_name.as_deref(), Some("viewer-layout-v1.json"));
         // A missing replacement cannot accidentally apply the preceding plan.
         panel.file_path = root.join("missing-layout.json").to_string_lossy().into_owned();
         click(&gui, &mut panel, &mut env, "Load JSON");
-        assert!(panel.plan.is_none());
+        assert!(env.ctx.layout_import_preview().is_none());
         assert!(panel.text.is_empty());
         assert!(env.ctx.history.is_empty());
         drop_files(&gui, &mut panel, &mut env, target, vec![fixture]);
-        assert!(panel.plan.is_some());
+        assert!(env.ctx.layout_import_preview().is_some());
         click(&gui, &mut panel, &mut env, "Apply as one Undo step");
         assert_eq!(env.ctx.history.len(), 1);
         assert_eq!(env.ctx.scene.node(NodeId(4)).unwrap().position.x, -9.25);
@@ -235,6 +259,79 @@ mod tests {
         for pressed in [true, false] {
             frame(gui, panel, env, vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }]);
         }
+    }
+
+    fn scene_preview_labels(ctx: &mut EditorContext, reg: &Registries, scene: &mut super::super::scene::ScenePanel, gui: &Context) -> Vec<String> {
+        fn collect(shape: &egui::epaint::Shape, labels: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(t) => labels.push(t.galley.job.text.clone()),
+                egui::epaint::Shape::Vec(items) => for item in items { collect(item, labels); },
+                _ => {},
+            }
+        }
+        let mut output = gui.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.))), ..Default::default() },
+            |ui| scene.ui(ui, &mut PanelEnv { ctx, reg, focused: true }));
+        output.textures_delta.clear();
+        let mut labels = Vec::new();
+        for clipped in &output.shapes { collect(&clipped.shape, &mut labels); }
+        labels
+    }
+
+    #[test]
+    fn layout_import_scene_ghost_is_read_only_and_clears_on_cancel_apply_and_stale() {
+        let paths = ProjectPaths { root: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sample-project") };
+        let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(FsSceneRepository { paths: paths.clone() }),
+            Box::new(FsAssetRepository { paths, types: Default::default(), max_entries: 0 }));
+        ctx.open_scene("db://assets/scenes/runtime-shared-mesh.scene");
+        let original = ctx.scene.clone();
+        ctx.selection.select_node(NodeId(4));
+        let selected = ctx.selection.nodes().to_vec();
+        let mut panel = LayoutImportPanel::default();
+        panel.text = include_str!("../../../tests/fixtures/viewer-layout-v1.json").to_owned();
+        let gui = Context::default();
+        let scene_gui = Context::default();
+        let reg = Registries::default();
+        let mut scene = super::super::scene::ScenePanel::default();
+        let visible = |labels: Vec<String>| labels.iter().any(|label| label.starts_with("Layout preview:"));
+        assert!(!visible(scene_preview_labels(&mut ctx, &reg, &mut scene, &scene_gui)));
+        click(&gui, &mut panel, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }, "Preview");
+        assert!(visible(scene_preview_labels(&mut ctx, &reg, &mut scene, &scene_gui)), "Scene View must render imported positions after Preview");
+        assert_eq!(ctx.scene, original);
+        assert!(ctx.history.is_empty());
+        assert_eq!(ctx.selection.nodes(), selected.as_slice());
+        click(&gui, &mut panel, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }, "Frame Preview");
+        let labels = scene_preview_labels(&mut ctx, &reg, &mut scene, &scene_gui);
+        for expected in ["Left (import)", "Center (import)", "Right (import)"] {
+            assert!(labels.iter().any(|label| label == expected), "Frame Preview must show {expected}");
+        }
+        assert_eq!(ctx.scene, original);
+        assert!(ctx.history.is_empty());
+        assert_eq!(ctx.selection.nodes(), selected.as_slice());
+        click(&gui, &mut panel, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }, "Cancel preview");
+        assert!(!visible(scene_preview_labels(&mut ctx, &reg, &mut scene, &scene_gui)));
+        click(&gui, &mut panel, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }, "Preview");
+        click(&gui, &mut panel, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }, "Apply as one Undo step");
+        assert!(!visible(scene_preview_labels(&mut ctx, &reg, &mut scene, &scene_gui)));
+        assert_eq!(ctx.history.len(), 1);
+        ctx.undo();
+        assert_eq!(ctx.scene, original);
+        click(&gui, &mut panel, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }, "Preview");
+        ctx.playing = true;
+        assert!(!visible(scene_preview_labels(&mut ctx, &reg, &mut scene, &scene_gui)));
+        ctx.playing = false;
+        assert!(!visible(scene_preview_labels(&mut ctx, &reg, &mut scene, &scene_gui)), "invalidated preview must not reappear");
+        assert_eq!(ctx.scene, original);
+        click(&gui, &mut panel, &mut PanelEnv { ctx: &mut ctx, reg: &reg, focused: true }, "Preview");
+        let mut workbench = crate::presentation::workbench::Workbench::new(crate::extension::model::LayoutNode {
+            panels: vec!["scene".into(), "layout-import".into()], active: 0, ..Default::default()
+        });
+        workbench.handle_requests(&mut ctx, &reg);
+        assert!(ctx.layout_import_preview().is_some(), "switching tabs does not close the importer");
+        ctx.ui_requests.push(UiRequest::ClosePanel("layout-import".into()));
+        workbench.handle_requests(&mut ctx, &reg);
+        assert!(ctx.layout_import_preview().is_none(), "closing the importer discards its pending plan");
+        assert!(!visible(scene_preview_labels(&mut ctx, &reg, &mut scene, &scene_gui)));
+        assert_eq!(ctx.scene, original);
     }
 
     #[test]
@@ -258,11 +355,11 @@ mod tests {
         let reg = Registries::default();
         let mut env = PanelEnv { ctx: &mut ctx, reg: &reg, focused: true };
         click(&gui, &mut panel, &mut env, "Preview");
-        assert!(panel.plan.is_some());
+        assert!(env.ctx.layout_import_preview().is_some());
         assert_eq!(env.ctx.scene, original);
         assert!(env.ctx.history.is_empty());
         click(&gui, &mut panel, &mut env, "Cancel preview");
-        assert!(panel.plan.is_none());
+        assert!(env.ctx.layout_import_preview().is_none());
         assert_eq!(env.ctx.scene, original);
         click(&gui, &mut panel, &mut env, "Preview");
         click(&gui, &mut panel, &mut env, "Apply as one Undo step");

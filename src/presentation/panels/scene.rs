@@ -191,6 +191,7 @@ impl View {
 
 impl Panel for ScenePanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        env.ctx.refresh_layout_import_preview();
         let prof = env.ctx.profile.scene.clone();
         if !self.initialized {
             self.show_grid = prof.grid_visible;
@@ -204,6 +205,17 @@ impl Panel for ScenePanel {
         if !self.physics_edit.dragging() && let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameSelection) {
             env.ctx.ui_requests.remove(i);
             self.frame_selection(env, rect);
+        }
+        if self.drag.is_none() && !self.physics_edit.dragging()
+            && let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameLayoutImportPreview)
+        {
+            env.ctx.ui_requests.remove(i);
+            if let Some(plan) = env.ctx.layout_import_preview().filter(|p| p.is_current(env.ctx))
+                && let Some((zoom, pan)) = super::layout_ghost::frame(plan.changes(), rect)
+            {
+                self.zoom = zoom;
+                self.pan = pan;
+            }
         }
         let view = View { center: rect.center(), pan: self.pan, zoom: self.zoom };
 
@@ -274,6 +286,12 @@ impl Panel for ScenePanel {
                 #[cfg(test)]
                 { self.runtime_drawn = _drawn; }
             }
+        }
+
+        // Read-only import ghost: the normal authored nodes are still drawn
+        // and picked at their original transforms.
+        if let Some(plan) = env.ctx.layout_import_preview().filter(|p| p.is_current(env.ctx)) {
+            super::layout_ghost::draw(&painter, rect, view.center + view.pan, view.zoom, plan.changes());
         }
 
         // Selection outlines and the transform gizmo.

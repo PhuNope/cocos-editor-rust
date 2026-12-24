@@ -61,6 +61,7 @@ pub struct LayoutImportPlan {
     history_version: u64,
     owner_count: usize,
     changes: Vec<LayoutChange>,
+    invalidated: bool,
 }
 
 fn editor_ready(ctx: &EditorContext) -> bool {
@@ -159,14 +160,15 @@ impl LayoutImportPlan {
         changes.sort_by_key(|change| change.node);
         Ok(Self {
             scene_url: namespace.to_owned(), snapshot: scene.clone(),
-            history_version: ctx.history.version(), owner_count: expected.len(), changes,
+            history_version: ctx.history.version(), owner_count: expected.len(), changes, invalidated: false,
         })
     }
 
     pub fn owner_count(&self) -> usize { self.owner_count }
     pub fn changes(&self) -> &[LayoutChange] { &self.changes }
+    pub(crate) fn invalidate(&mut self) { self.invalidated = true; }
     pub fn is_current(&self, ctx: &EditorContext) -> bool {
-        editor_ready(ctx) && ctx.scene_url.as_deref() == Some(self.scene_url.as_str())
+        !self.invalidated && editor_ready(ctx) && ctx.scene_url.as_deref() == Some(self.scene_url.as_str())
             && ctx.history.version() == self.history_version && ctx.scene == self.snapshot
     }
 

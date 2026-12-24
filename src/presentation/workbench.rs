@@ -108,9 +108,12 @@ impl Workbench {
         }
         ctx.ui_requests = keep;
         self.apply_ops();
+        if !self.is_open("layout-import") { ctx.discard_layout_import_preview(); }
     }
 
     pub fn show(&mut self, ui: &mut Ui, ctx: &mut EditorContext, reg: &Registries) {
+        ctx.refresh_layout_import_preview();
+        if !self.is_open("layout-import") { ctx.discard_layout_import_preview(); }
         let rect = ui.available_rect_before_wrap();
         self.center = rect.center();
         ui.allocate_rect(rect, Sense::hover());
@@ -138,6 +141,7 @@ impl Workbench {
             }
         }
         self.apply_ops();
+        if !self.is_open("layout-import") && ctx.discard_layout_import_preview() { ui.ctx().request_repaint(); }
     }
 
     fn apply_ops(&mut self) {

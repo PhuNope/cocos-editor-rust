@@ -9,6 +9,7 @@ pub mod game;
 pub mod hierarchy;
 pub mod inspector;
 pub mod layout_import;
+mod layout_ghost;
 pub mod scene;
 pub mod settings;
 

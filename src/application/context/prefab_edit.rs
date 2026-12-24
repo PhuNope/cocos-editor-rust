@@ -39,6 +39,7 @@ impl EditorContext {
         // Validate before parking anything. No instantiation or id remapping.
         let scene = Scene::from_prefab(&info.name, asset.root, asset.nodes)?;
         let history = History::new(self.profile.history.limit, self.profile.history.merge_window_ms);
+        self.invalidate_layout_import_preview();
         self.prefab_edit = Some(PrefabEditSession {
             source, base, url: url.clone(),
             scene: std::mem::replace(&mut self.scene, scene),

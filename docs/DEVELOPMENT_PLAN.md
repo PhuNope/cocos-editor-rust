@@ -36,6 +36,7 @@
 - [x] CRP2ag — [import committed positions](SHARED_FRUSTUM.md) from validated JSON v1 as one undoable viewer edit (2026-12-24).
 - [x] CRP2ah — [native Editor layout preflight and one undoable import command](SHARED_FRUSTUM.md) for identity-root static leaf mesh owners (2026-12-24).
 - [x] CRP2ai — [native JSON chooser, path and drop input](SHARED_FRUSTUM.md) with bounded read-only preflight (2026-12-24).
+- [x] CRP2aj — [read-only Scene View layout ghost and explicit Frame Preview](SHARED_FRUSTUM.md) (2026-12-24).
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

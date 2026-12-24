@@ -77,6 +77,7 @@ pub enum UiRequest {
     ResetLayout,
     RenameNode(NodeId),
     FrameSelection,
+    FrameLayoutImportPreview,
 }
 
 #[derive(Clone, Debug)]
@@ -94,6 +95,7 @@ pub struct EditorContext {
     pub scene: Scene,
     pub scene_url: Option<String>,
     pub history: History,
+    layout_import_preview: Option<super::layout_import::LayoutImportPlan>,
     pub selection: SelectionService,
     pub console: Console,
     pub profile: EditorProfile,
@@ -206,6 +208,7 @@ impl EditorContext {
             scene: Scene::new("New Scene"),
             scene_url: None,
             history,
+            layout_import_preview: None,
             selection: SelectionService::default(),
             console,
             profile,
@@ -267,6 +270,43 @@ impl EditorContext {
 
     pub fn next_message(&mut self) -> Option<Message> {
         self.outbox.pop_front()
+    }
+
+    // ---- native layout import preview (session-only) -----------------------------------------
+
+    pub(crate) fn layout_import_preview(&self) -> Option<&super::layout_import::LayoutImportPlan> {
+        self.layout_import_preview.as_ref()
+    }
+
+    pub(crate) fn prepare_layout_import_preview(&mut self, json: &str) -> Result<(usize, usize), String> {
+        self.discard_layout_import_preview();
+        let plan = super::layout_import::LayoutImportPlan::prepare(self, json)?;
+        let counts = (plan.owner_count(), plan.changes().len());
+        self.layout_import_preview = Some(plan);
+        Ok(counts)
+    }
+
+    pub(crate) fn discard_layout_import_preview(&mut self) -> bool {
+        self.ui_requests.retain(|r| *r != UiRequest::FrameLayoutImportPreview);
+        self.layout_import_preview.take().is_some()
+    }
+
+    pub(crate) fn invalidate_layout_import_preview(&mut self) {
+        if let Some(plan) = &mut self.layout_import_preview { plan.invalidate(); }
+        self.ui_requests.retain(|r| *r != UiRequest::FrameLayoutImportPreview);
+    }
+
+    /// Once a preview is stale it cannot become current again on Stop/return.
+    pub(crate) fn refresh_layout_import_preview(&mut self) {
+        if self.layout_import_preview.as_ref().is_some_and(|plan| !plan.is_current(self)) {
+            self.invalidate_layout_import_preview();
+        }
+    }
+
+    pub(crate) fn apply_layout_import_preview(&mut self) -> Result<usize, String> {
+        self.ui_requests.retain(|r| *r != UiRequest::FrameLayoutImportPreview);
+        let plan = self.layout_import_preview.take().ok_or("Preview the layout first")?;
+        plan.apply(self)
     }
 
     // ---- history ----------------------------------------------------------------------------
@@ -1841,6 +1881,7 @@ impl EditorContext {
 
     /// The composition root mirrors ownership, not the transient wire status.
     pub(crate) fn set_runtime_reservation(&mut self, state: Option<RuntimeReservation>) {
+        if state.is_some() { self.invalidate_layout_import_preview(); }
         self.runtime_reservation = state;
     }
 
@@ -1877,6 +1918,7 @@ impl EditorContext {
             fit: (project.fit_width, project.fit_height),
             generation: self.visual_preview_generation,
         });
+        self.invalidate_layout_import_preview();
         self.playing = true;
         self.ui_requests.push(UiRequest::OpenPanel("game".into()));
         self.console.info("Visual preview in editor started (Game panel; no Engine runtime)");
@@ -2102,6 +2144,7 @@ impl EditorContext {
         match super::build::BuildJob::start_with_shader_receipt(builder, snapshot, opts, open_browser,receipt) {
             Ok(job) => {
                 self.console.info(if job.preview { "Preview build started" } else { "Build started" });
+                self.invalidate_layout_import_preview();
                 self.build_job = Some(job);
             }
             Err(e) => { self.console.error(e.clone()); self.last_build = Some(Err(e)); }
@@ -2169,7 +2212,7 @@ impl EditorContext {
         if self.packages_busy() || self.build_busy(){return;}
         let Some(manager)=&self.package_manager else {return};
         match manager.start(action){
-            Ok(rx)=>{self.package_job=Some(rx); self.console.info("Project package operation started (lifecycle scripts disabled)");}
+            Ok(rx)=>{self.invalidate_layout_import_preview();self.package_job=Some(rx); self.console.info("Project package operation started (lifecycle scripts disabled)");}
             Err(e)=>self.console.error(e),
         }
     }
