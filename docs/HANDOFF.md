@@ -1,5 +1,13 @@
 # Handoff
 
+## 2026-12-24 · CRP2ak · Native layout export
+
+File → Export Viewer Layout opens an independent panel. Application reuses
+the v1 layout schema and owner validation to export current authored positions,
+never a pending import ghost. The bounded adapter creates only a new .json
+file; existing scene, history and selection remain unchanged. The viewer
+requires matching identity and fixed Z, as before. Engine changes are docs only.
+
 ## 2026-12-24 · CRP2aj · Scene View layout preview
 
 The pending native LayoutImportPlan lives in EditorContext for the import

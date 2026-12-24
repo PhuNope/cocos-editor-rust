@@ -1,8 +1,8 @@
-//! Native preflight for the committed WebGL2 viewer layout v1.
+//! Native import preflight and export for committed WebGL2 viewer layout v1.
 //! No file I/O, no automatic save, and no runtime-to-editor name fallback.
 
 use std::collections::{BTreeMap, BTreeSet};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::domain::{NodeId, Scene, Vec3};
 use crate::domain::asset::runtime_scene_node_uuid;
@@ -12,14 +12,14 @@ pub const MAX_LAYOUT_BYTES: usize = 1024 * 1024;
 const MAX_OWNERS: usize = 64;
 const DEFAULT_LAYER: i64 = 1 << 30;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Identity {
     uuid: String,
     name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Position {
     x: f64,
@@ -27,7 +27,7 @@ struct Position {
     z: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Owner {
     uuid: String,
@@ -35,7 +35,7 @@ struct Owner {
     position: Position,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
     format: String,
@@ -75,7 +75,7 @@ fn expected_owners(scene: &Scene, namespace: &str) -> Result<BTreeMap<String, No
         || root.rotation != Vec3::ZERO || root.scale != Vec3::ONE
         || !root.components.is_empty() || root.prefab.is_some()
     {
-        return Err("Layout import requires an active identity scene root".into());
+        return Err("Layout requires an active identity scene root".into());
     }
     let mut result = BTreeMap::new();
     let mut child_ids = BTreeSet::new();
@@ -106,6 +106,53 @@ fn expected_owners(scene: &Scene, namespace: &str) -> Result<BTreeMap<String, No
         return Err("No eligible mesh owners in the open scene".into());
     }
     Ok(result)
+}
+
+/// Serialize the current authored scene, never the pending import preview.
+/// No command, history change, selection change or scene save is performed.
+pub fn export_layout(ctx: &EditorContext) -> Result<String, String> {
+    if !editor_ready(ctx) {
+        return Err("Stop preview/build and exit Prefab Edit before exporting".into());
+    }
+    let namespace = ctx.scene_url.as_deref().ok_or("Open a saved scene first")?;
+    if !namespace.starts_with("db://assets/") || !namespace.ends_with(".scene") {
+        return Err("Open a saved project scene first".into());
+    }
+    let scene = &ctx.scene;
+    let expected = expected_owners(scene, namespace)?;
+    if scene.name.trim().is_empty() {
+        return Err("Missing layout scene name".into());
+    }
+    // Keep array ordering stable by authored node ID, even when UUID order differs.
+    let mut owners: Vec<_> = expected.into_iter().collect();
+    owners.sort_by_key(|(_, id)| *id);
+    let mut nodes = Vec::with_capacity(owners.len());
+    for (uuid, id) in owners {
+        let node = scene.node(id).ok_or("Missing mesh owner")?;
+        if node.name.trim().is_empty() {
+            return Err("Missing mesh owner name".into());
+        }
+        let Vec3 { x, y, z } = node.position;
+        if !valid_position(x, y, z) {
+            return Err(format!("Layout position is not a finite Float32-range number: {}", node.name));
+        }
+        nodes.push(Owner { uuid, name: node.name.clone(), position: Position { x, y, z } });
+    }
+    let doc = Layout {
+        format: "cocos-rust-layout".into(), version: 1, space: "world".into(),
+        scene: Identity { uuid: runtime_scene_node_uuid(namespace, scene.root), name: scene.name.clone() },
+        nodes,
+    };
+    let mut json = serde_json::to_string_pretty(&doc).map_err(|e| format!("Cannot serialize layout: {e}"))?;
+    json.push('\n');
+    if json.len() > MAX_LAYOUT_BYTES {
+        return Err("Layout exceeds 1 MiB".into());
+    }
+    Ok(json)
+}
+
+fn valid_position(x: f64, y: f64, z: f64) -> bool {
+    [x, y, z].into_iter().all(|n| n.is_finite() && (n as f32).is_finite())
 }
 
 impl LayoutImportPlan {
@@ -146,7 +193,7 @@ impl LayoutImportPlan {
                 return Err(format!("Mesh owner name mismatch: {}", node.name));
             }
             let p = owner.position;
-            if ![p.x, p.y, p.z].into_iter().all(|n| n.is_finite() && (n as f32).is_finite()) {
+            if !valid_position(p.x, p.y, p.z) {
                 return Err("Layout position is not a finite Float32-range number".into());
             }
             if p.z != node.position.z {

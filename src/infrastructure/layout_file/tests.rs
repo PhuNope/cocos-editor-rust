@@ -48,3 +48,39 @@ fn rejects_missing_wrong_extension_and_directory() {
     fs::create_dir(&dir).unwrap();
     assert!(read_layout_file(&dir).unwrap_err().contains("regular file"));
 }
+
+#[test]
+fn layout_export_writes_only_a_new_bounded_json_file() {
+    use super::write_layout_file;
+    let tmp = Temp::new();
+    let path = tmp.0.join("bố-cục.JSON");
+    let text = "{\"name\":\"Bố cục\"}\n";
+    write_layout_file(&path, text).unwrap();
+    assert_eq!(read_layout_file(&path).unwrap(), text);
+    assert!(write_layout_file(&path, "{}").is_err());
+    assert_eq!(read_layout_file(&path).unwrap(), text);
+    assert!(write_layout_file(&tmp.0.join("wrong.txt"), "{}").is_err());
+    assert!(write_layout_file(&PathBuf::from("relative.json"), "{}").is_err());
+    let big = tmp.0.join("large.json");
+    assert!(write_layout_file(&big, &" ".repeat(MAX_LAYOUT_BYTES + 1)).is_err());
+    assert!(!big.exists());
+    let dir = tmp.0.join("dir.json");
+    fs::create_dir(&dir).unwrap();
+    assert!(write_layout_file(&dir, "{}").is_err());
+    assert!(dir.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn layout_export_never_follows_even_a_dangling_destination_symlink() {
+    use super::write_layout_file;
+    let tmp = Temp::new();
+    let target = tmp.0.join("target.json");
+    let link = tmp.0.join("link.json");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert!(write_layout_file(&link, "{}").is_err());
+    assert!(!target.exists());
+    fs::write(&target, "original").unwrap();
+    assert!(write_layout_file(&link, "{}").is_err());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "original");
+}

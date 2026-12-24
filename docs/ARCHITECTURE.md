@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2ak layout export](SHARED_FRUSTUM.md) uses the same application schema,
+identity and static leaf owner scope as import. The independent export panel
+requests a snapshot at the click; infrastructure exclusively creates a new
+file. It neither executes a command nor reads the pending ghost.
+
 [CRP2aj Scene View layout preview](SHARED_FRUSTUM.md) shares one pending
 LayoutImportPlan in EditorContext; presentation reads it for the XY ghost
 overlay and explicit Frame Preview. Workbench clears on panel close;

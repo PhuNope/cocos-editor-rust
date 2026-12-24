@@ -2475,6 +2475,13 @@
         "order": 3
       },
       {
+        "path": "File",
+        "label": "Export Viewer Layout...",
+        "message": "open-panel",
+        "args": { "panel": "layout-export" },
+        "order": 4
+      },
+      {
         "path": "Edit",
         "label": "Undo",
         "message": "undo",

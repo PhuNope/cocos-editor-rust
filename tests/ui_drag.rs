@@ -196,3 +196,18 @@ fn double_click_prefab_and_variant_edit_without_instantiating() {
         assert_eq!(ctx.history.labels(), history);
     }
 }
+
+#[test]
+fn layout_export_is_reachable_from_file_menu() {
+    let mut h = Harness::new("layout-export-menu");
+    let before = h.app.context().scene.clone();
+    let file = h.label_pos("File");
+    h.click(file);
+    let export = h.label_pos("Export Viewer Layout...");
+    h.click(export);
+    h.frame(vec![]);
+    h.label_pos("Export current authored layout (JSON v1)");
+    h.label_pos("Export JSON");
+    assert_eq!(h.app.context().scene, before);
+    assert!(h.app.context().history.is_empty());
+}

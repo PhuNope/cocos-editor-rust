@@ -852,3 +852,99 @@ fn layout_import_rejects_wrong_namespace_nonidentity_parent_and_busy_context() {
     assert!(LayoutImportPlan::prepare(&ctx,&doc).is_err());
     assert!(ctx.history.is_empty());
 }
+
+#[test]
+fn layout_export_round_trips_committed_positions_and_preserves_history() {
+    use cocos_editor_rs::application::layout_import::{export_layout, LayoutImportPlan};
+    use cocos_editor_rs::domain::{NodeId, Vec3};
+    let mut ctx = layout_editor();
+    ctx.selection.select_node(NodeId(4));
+    let selection = ctx.selection.nodes().to_vec();
+    let before = ctx.scene.clone();
+    let preview = LayoutImportPlan::prepare(&ctx, &layout_document().to_string()).unwrap();
+    assert_eq!(preview.changes().len(), 3);
+    let json = export_layout(&ctx).unwrap();
+    assert_eq!(json, export_layout(&ctx).unwrap(), "deterministic export");
+    assert_eq!(LayoutImportPlan::prepare(&ctx, &json).unwrap().changes().len(), 0);
+    assert_eq!(ctx.scene, before);
+    assert_eq!(ctx.selection.nodes(), selection.as_slice());
+    assert!(ctx.history.is_empty());
+    preview.apply(&mut ctx).unwrap();
+    let changed = ctx.scene.clone();
+    let version = ctx.history.version();
+    let exported = export_layout(&ctx).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    let expected = layout_document();
+    assert_eq!(doc["scene"], expected["scene"]);
+    assert_eq!(doc["format"], "cocos-rust-layout");
+    assert_eq!(doc["version"], 1);
+    assert_eq!(doc["space"], "world");
+    for node in expected["nodes"].as_array().unwrap() {
+        let actual = doc["nodes"].as_array().unwrap().iter().find(|n| n["uuid"] == node["uuid"]).unwrap();
+        assert_eq!(actual["name"], node["name"]);
+        for axis in ["x", "y", "z"] {
+            assert_eq!(actual["position"][axis].as_f64(), node["position"][axis].as_f64());
+        }
+    }
+    assert_eq!(ctx.scene, changed);
+    assert_eq!(ctx.selection.nodes(), selection.as_slice());
+    assert_eq!(ctx.history.version(), version);
+    assert!(ctx.history.is_dirty());
+    ctx.undo();
+    let undone_version = ctx.history.version();
+    assert_eq!(export_layout(&ctx).unwrap(), json);
+    assert_eq!(ctx.history.version(), undone_version);
+    assert!(ctx.history.can_redo());
+    assert_eq!(ctx.scene.node(NodeId(8)).unwrap().position, Vec3::new(7.,0.,0.));
+    let plan = LayoutImportPlan::prepare(&ctx, &exported).unwrap();
+    assert_eq!(plan.changes().len(), 3);
+    assert_eq!(plan.apply(&mut ctx).unwrap(), 3);
+    assert_eq!(ctx.scene, changed);
+}
+
+#[test]
+fn layout_export_rejects_invalid_context_and_nonfinite_positions() {
+    use cocos_editor_rs::application::layout_import::export_layout;
+    use cocos_editor_rs::domain::{NodeId, Vec3};
+    let mut ctx = layout_editor();
+    ctx.playing = true;
+    assert!(export_layout(&ctx).is_err());
+    ctx.playing = false;
+    ctx.scene_url = None;
+    assert!(export_layout(&ctx).is_err());
+    ctx.scene_url = Some(LAYOUT_SCENE_URL.into());
+    ctx.scene.node_mut(NodeId(8)).unwrap().active = false;
+    assert!(export_layout(&ctx).is_err());
+    ctx.scene.node_mut(NodeId(8)).unwrap().active = true;
+    for invalid in [f64::NAN, f64::INFINITY, 1e100] {
+        ctx.scene.node_mut(NodeId(8)).unwrap().position = Vec3::new(invalid, 0., 0.);
+        assert!(export_layout(&ctx).is_err());
+    }
+    ctx.scene.node_mut(NodeId(8)).unwrap().position = Vec3::new(7.,0.,0.);
+    let name = ctx.scene.node(NodeId(8)).unwrap().name.clone();
+    ctx.scene.node_mut(NodeId(8)).unwrap().name = " ".into();
+    assert!(export_layout(&ctx).is_err());
+    ctx.scene.node_mut(NodeId(8)).unwrap().name = "x".repeat(1024 * 1024);
+    assert!(export_layout(&ctx).is_err());
+    ctx.scene.node_mut(NodeId(8)).unwrap().name = name;
+    ctx.scene.node_mut(ctx.scene.root).unwrap().position = Vec3::new(1.,0.,0.);
+    assert!(export_layout(&ctx).is_err());
+    assert!(ctx.history.is_empty());
+}
+
+#[test]
+fn layout_export_round_trips_decimal_positions_without_a_spurious_change() {
+    use cocos_editor_rs::application::layout_import::{export_layout, LayoutImportPlan};
+    use cocos_editor_rs::domain::{NodeId, Vec3};
+    let mut ctx = layout_editor();
+    for p in [
+        Vec3::new(0.30000000000000004, -1.2345678901234567, 0.),
+        Vec3::new(3.4028234663852886e38, 0.000000000000000012345678901234567, 0.),
+        Vec3::new(0.1, 0.2, 0.3),
+    ] {
+        ctx.scene.node_mut(NodeId(4)).unwrap().position = p;
+        let json = export_layout(&ctx).unwrap();
+        let plan = LayoutImportPlan::prepare(&ctx, &json).unwrap();
+        assert!(plan.changes().is_empty(), "native export should re-import without rounding a position: {p:?}");
+    }
+}

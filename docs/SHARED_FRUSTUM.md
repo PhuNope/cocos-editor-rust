@@ -1,4 +1,4 @@
-# CRP2h–CRP2aj · Shared Mesh culling and re-entry
+# CRP2h–CRP2ak · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -23,6 +23,28 @@ The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only ru
 Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
+
+## CRP2ak · Export native layout to the viewer
+
+Open the saved shared mesh scene and choose **File → Export Viewer Layout...**.
+Enter an absolute path ending in .json (on Windows **Choose destination...**
+opens the system path chooser) and click **Export JSON**. Export evaluates the
+current authored graph at the click, including applied but not scene-saved
+changes, and never substitutes pending import ghost destinations. Every eligible
+direct static leaf mesh owner is included, even off-camera, in stable node-id
+order. Scene and owner UUIDs/names, world XYZ and JSON v1 remain the same as
+the viewer; the viewer requires the original scene identity and unchanged Z.
+Unsupported roots/owners, busy sessions, blank names, nonfinite or
+Float32-overflow coordinates and exports greater than 1 MiB are rejected.
+The native JSON parser enables exact Float64 round-tripping so even
+non-binary decimals and large finite coordinates do not create phantom edits.
+
+The file adapter uses an exclusive new-file create, never overwriting an
+existing file, link or scene. Choose a new destination for another export.
+No history command, selection change, scene save, or preview apply occurs.
+Use the existing viewer **Nhập JSON** to import, **Hoàn tác** to undo,
+and **Xuất JSON** to export back; native import remains explicit Preview/Apply.
+The Engine runtime and v1 format are unchanged.
 
 ## CRP2aj · Scene View ghost preview
 
