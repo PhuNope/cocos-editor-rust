@@ -1,5 +1,11 @@
 # Architecture
 
+[CRP2ae preview framing preference](SHARED_FRUSTUM.md) belongs to the
+Engine viewer. The controller gates automatic scheduling independently
+of its explicit frame command and return view. A browser binding reads
+and writes sessionStorage with an in-memory fallback. The Rust scene,
+movement history and receipt formats do not store the preference.
+
 [CRP2ad preview framing](SHARED_FRUSTUM.md) combines two immutable sets
 of world bounds in the Engine viewer. The preview controller debounces
 input, captures a single return view and releases it on manual navigation.

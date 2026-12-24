@@ -31,7 +31,8 @@
 - [x] CRP2ab — [set an explicit edge gap](SHARED_FRUSTUM.md) on X or Y with a fixed edge or center for two or more owners (2026-12-24).
 - [x] CRP2ac — [preview spacing and the fixed anchor](SHARED_FRUSTUM.md) with projected mesh outlines. Escape cancels without changing history (2026-12-24).
 - [x] CRP2ad — [frame the current and proposed layouts](SHARED_FRUSTUM.md) on overflow with draft and history preserved (2026-12-24).
-- [ ] CRP2ae — add a session preference for manual or automatic preview framing. Keep the explicit frame command available in either mode.
+- [x] CRP2ae — [choose automatic or manual preview framing](SHARED_FRUSTUM.md) per tab with explicit framing available in both modes (2026-12-24).
+- [ ] CRP2af (proposed) — export committed viewer positions as versioned JSON. Exclude preview state, camera settings and undo history.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

@@ -1,4 +1,4 @@
-# CRP2h–CRP2ad · Shared Mesh culling and re-entry
+# CRP2h–CRP2ae · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,35 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2ae · Choose automatic or manual preview framing
+
+Select two or more crystals and choose **Di chuyển** → **Khoảng cách**.
+The **Tự căn** switch starts on in a fresh session. Click it or use Tab
+and Space. Try X, **Neo trái** and a gap of 24.
+
+| Tự căn | Effect while editing |
+| --- | --- |
+| On | After 200 ms without input, fit both layouts on overflow. A framed draft tracks further edits. |
+| Off | Keep the current camera. Resizing preserves its center and horizontal extent. |
+
+Switching off cancels a pending timer without moving the camera or
+discarding the draft. **Căn cả hai** still fits the latest bounds on
+demand. F does the same outside text fields and selectors. Turning the
+switch back on schedules a check of the current draft. Escape still
+restores a saved view unless manual navigation has superseded it.
+Only applying a changed layout adds a movement history entry.
+
+The viewer stores the choice in sessionStorage under cocos.frustum.autoFrame.
+It survives selection changes, **Khôi phục** and reloads at the same
+origin in the same tab. If storage is blocked, the switch works for
+the current page and reloading returns it to the default. The preference
+has no effect on the native Editor.
+
+The paired check covers 19 presets and 202 interactive observations.
+The 12 new observations cover pending cancellation, manual framing by
+button and keyboard, DPR and viewport changes, re-enabling on a live
+draft, camera restoration, redo and reset.
+
 ## CRP2ad · Frame the current and proposed layouts
 
 Select all three crystals, enable **Di chuyển** and choose **Khoảng cách**.
@@ -48,7 +77,7 @@ framebuffer pixels, the translated-view probe samples a clear column away
 from the owners. Renderer submissions, transforms, triangle counts and
 resource identity remain checked.
 
-The paired check covers 19 presets and 190 interactive observations.
+The CRP2ad check covered 19 presets and 190 interactive observations.
 The 16 new observations exercise overflow, fixed anchors, axis locks,
 DPR changes, gap 10000, camera restoration, redo preservation, explicit
 framing of culled owners, confirmation and undo.

@@ -1,5 +1,27 @@
 # Handoff
 
+## 2026-12-24 · CRP2ae · Preview framing preference
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh
+COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 202 interactive observations,
+including 12 from checkFramePreference in check-numeric-move.mjs.
+
+In Di chuyển → Khoảng cách, turn off Tự căn and enter 24. The switch
+cancels pending automatic fits. The draft, return view and redo stack
+survive. Căn cả hai and F still frame both layouts. In manual mode
+resizing keeps the camera center and horizontal extent. Re-enable the
+switch to evaluate the current draft after 200 ms.
+
+focus-selection.mjs owns the timer and binds the preference to the
+switch. A new session defaults to on. Check reload at the same origin
+in the same tab and a separate browser context with storage blocked.
+Khôi phục resets the layout and keeps the preference. The Rust scene,
+native history and managed build receipt stay unchanged.
+
+Proposed CRP2af adds a JSON download of committed viewer positions.
+Read the committed layout outside active drag previews. Exclude the
+spacing proposal, camera preference and history from the file.
+
 ## 2026-12-24 · CRP2ad · Frame both layouts
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh
