@@ -1,5 +1,23 @@
 # Handoff
 
+## 2026-12-24 · CRP2ab · Custom spacing
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh
+COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 166 interactive observations,
+including 12 from checkCustomGap in check-numeric-move.mjs at DPR 2.
+
+Select two or more owners and enable Move. Choose Khoảng cách, an axis
+and an anchor. numeric-move.mjs validates the gap and tracks the axis lock.
+distributeSelection in move-selection.mjs uses the original world bounds
+and ordered sizes for both automatic and explicit spacing. Automatic
+distribution still needs three owners and keeps both outside edges fixed.
+Explicit spacing resizes the span around one fixed anchor. applySpacing
+sends one changed layout to applyEdit. Changes stay in the WebGL2 viewer.
+
+Proposed CRP2ac previews the computed layout and anchor while editing.
+Reuse distributeSelection without calling applyEdit until confirmation.
+Clear the preview on Escape, selection change or reset.
+
 ## 2026-12-23 · CRP2aa · Distribute objects
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh

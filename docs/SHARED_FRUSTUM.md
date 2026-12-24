@@ -1,4 +1,4 @@
-# CRP2h–CRP2aa · Shared Mesh culling and re-entry
+# CRP2h–CRP2ab · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,38 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2ab · Set a custom gap
+
+In **Pan và Zoom**, select Center and Shift-click Left and Right. Turn on
+**Di chuyển** and switch **Dịch** to **Khoảng cách**. Choose X, enter 2
+and select **Neo phải**. Press Enter or **Áp dụng**. Right stays at X = 7.
+Center moves to −1.192 and Left moves to −9.384. Both gaps measure 2
+world units. Ctrl+Z restores the entire layout and Ctrl+Y reapplies it.
+Undo before comparing another anchor with the same gap.
+
+The field accepts 0 through 10000 with a decimal comma or point. Zero
+places adjacent bounds in contact. Empty, malformed and negative values
+keep the previous layout and redo history. A repeated edit makes no new
+history entry. The axis selector follows the current lock. Typed gaps
+bypass grid snapping. Press F to frame the selection after expansion.
+
+| Anchor | X | Y |
+| --- | --- | --- |
+| Start | Neo trái (minimum X) | Neo dưới (minimum Y) |
+| Center | Neo tâm (group center X) | Neo tâm (group center Y) |
+| End | Neo phải (maximum X) | Neo trên (maximum Y) |
+
+The command works with two or more owners. It keeps the original order
+of bounds centers with renderer index as the tie break. The new span is
+the sum of the selected sizes plus one gap per adjacent pair. The anchor
+is measured on the original combined bounds, even for offscreen owners.
+The automatic buttons below still compute a gap inside the existing span.
+
+The paired check covers 19 presets and 166 interactive observations.
+The 12 new observations cover a pair, three owners, all three anchors,
+decimal input, axis lock, touching edges, validation, history and reset.
+Edits are local to the WebGL2 viewer session.
+
 ## CRP2aa · Distribute objects
 
 In **Pan và Zoom**, select Center and enable **Di chuyển**. Enter 2
@@ -46,7 +78,7 @@ respects the axis lock and bypasses grid rounding. Ctrl+Z undoes the
 whole change and Ctrl+Y redoes it. A repeated command or insufficient
 space leaves both stacks intact. Edits stay in the viewer session.
 
-The paired check covers 19 presets and 154 interactive observations.
+The CRP2aa check covered 19 presets and 154 interactive observations.
 The 12 new observations cover distribution on both axes, selection,
 camera stability, locks, repeated commands, insufficient space, history
 and reset at DPR 2.

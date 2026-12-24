@@ -367,3 +367,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 17 alignment obs
 
 ## CRP2aa · Distribute objects (2026-12-23)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 12 distribution observations. Check equal edge gaps, fixed group bounds and preserved redo when space is insufficient.
+
+## CRP2ab · Custom spacing (2026-12-24)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 12 custom spacing observations. Verify pair support, all three anchors, axis locks and redo after invalid input. Preserve fixed-span automatic distribution.

@@ -28,7 +28,8 @@
 - [x] CRP2y — [group center](SHARED_FRUSTUM.md) with a projected marker and absolute XY placement of the combined bounds in one undo step (2026-12-23).
 - [x] CRP2z — [align selected owners](SHARED_FRUSTUM.md) by world bounds on X or Y in one undo step (2026-12-23).
 - [x] CRP2aa — [distribute selected owners](SHARED_FRUSTUM.md) with equal gaps on X or Y, fixed outer edges and one undo step (2026-12-23).
-- [ ] CRP2ab — allow a custom nonnegative gap on X or Y. Anchor the first edge, group center or last edge as the group resizes.
+- [x] CRP2ab — [set an explicit edge gap](SHARED_FRUSTUM.md) on X or Y with a fixed edge or center for two or more owners (2026-12-24).
+- [ ] CRP2ac — preview the proposed spacing and fixed anchor before applying. Cancel without changing the layout or undo history.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

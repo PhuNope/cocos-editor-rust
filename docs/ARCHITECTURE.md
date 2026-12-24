@@ -1,5 +1,12 @@
 # Architecture
 
+[CRP2ab custom spacing](SHARED_FRUSTUM.md) shares the world-bounds
+distribution algorithm in the Engine viewer. The form validates the
+requested gap and constrains the selected axis. The solver shifts the
+start by zero, half or all of the difference between the old and new
+spans. One changed layout enters viewer history. Rust scene storage,
+native undo history and the managed game receipt are unchanged.
+
 [CRP2aa distribution](SHARED_FRUSTUM.md) uses the selected owners’ world
 bounds in the Engine viewer. The original group span sets the available
 space. A successful edit sends one layout to movement history. Rejected
