@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-24 · CRP2ai · Native layout file input
+
+The existing Editor layout panel accepts a Windows JSON chooser, a typed
+absolute path or a focused drop target. Infrastructure reads at most 1 MiB
+plus one sentinel byte and validates extension, regular file and UTF-8.
+File loading uses the same LayoutImportPlan, never writes a project file,
+and does not execute a scene command until Apply. Failed replacement
+invalidates an older preview. The Engine change is documentation only.
+Actual Windows dialog interaction is not qualified by Linux tests.
+
 ## 2026-12-24 · CRP2ah · Native Editor layout import
 
 The Engine viewer continues exporting the same JSON v1. In the Editor open

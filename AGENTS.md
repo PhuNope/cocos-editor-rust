@@ -388,3 +388,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the browser impo
 
 ## CRP2ah · Native layout import (2026-12-24)
 Keep the importer on the application's Scene/History boundary. Run editor_flow layout_import tests and the shared-scene identity and panel unit tests. Do not match old viewer fixtures by owner name; use the actual authored scene URL and runtime UUID helper.
+
+## CRP2ai · Native layout file input (2026-12-24)
+Use bounded native file reads; do not call egui dropped-file bytes() or auto-apply. Run layout_file, layout_import_panel and editor_flow tests. Windows chooser is a separate platform acceptance gate.

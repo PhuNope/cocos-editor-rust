@@ -1,5 +1,9 @@
 # Architecture
 
+[CRP2ai file import](SHARED_FRUSTUM.md) keeps native file access in the
+infrastructure layout_file adapter. The panel owns explicit chooser/path/
+drop input and uses the existing application preflight and Batch command.
+
 [CRP2ah native viewer layout import](SHARED_FRUSTUM.md) is an application
 preflight (layout_import.rs), based on stable authored runtime node UUIDs.
 Presentation owns paste/preview UI; Apply uses the existing Batch/history.

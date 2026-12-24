@@ -5,6 +5,7 @@ pub mod engine;
 pub mod fs_repos;
 pub mod ide;
 pub mod loader;
+pub mod layout_file;
 pub mod manifest;
 pub mod programs;
 pub mod packages;

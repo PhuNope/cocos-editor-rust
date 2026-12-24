@@ -1,4 +1,4 @@
-# CRP2h–CRP2ah · Shared Mesh culling and re-entry
+# CRP2h–CRP2ai · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,24 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2ai · Import a native JSON file
+
+In the Editor, open the saved shared mesh scene and choose File → Import
+Viewer Layout.... Choose **Browse JSON...** on Windows, type an absolute
+path and click **Load JSON** on any desktop host, or drop a single .json
+file onto the labeled drop area. All three paths load a read-only bounded
+UTF-8 snapshot and run the existing preflight immediately. The file name
+and before/after positions appear in the panel; Apply is still explicit.
+Cancelling the Windows chooser preserves the current preview. Reject
+outside-target drops (when a pointer position is reported), multiple files,
+missing/non-regular files, non-JSON extension, non-UTF-8 and files larger
+than 1 MiB. A rejected replacement clears the old actionable preview.
+Paste and Preview remain available. No asset copy, automatic save or
+mutation of the disk file; Undo restores the entire native Batch.
+The Windows system chooser is platform-specific; other desktop hosts
+use text path or drop. The viewer's v1 schema and Engine rendering path
+are unchanged.
+
 ## CRP2ah · Import viewer layout into the Rust Editor
 
 Open the saved scene at **db://assets/scenes/runtime-shared-mesh.scene**.
@@ -46,8 +64,7 @@ link); the full owner UUID set must match exactly, with fixed Z and finite
 Float32-range positions. The plan is read-only until Apply and bound to the
 exact graph, URL and history generation. Play/build/Prefab Edit block
 import. Undo or Redo changes all imported positions together. Invalid,
-no-op and stale previews do not consume history. External file picker and
-arbitrary nested/prefab/world-to-local transforms remain future work.
+no-op and stale previews do not consume history. The next CRP2ai section adds file input; arbitrary nested/prefab/world-to-local transforms remain future work.
 
 Local qualification used Rust 1.100.1 on Linux/x11: 318 library tests passed
 (69 external/device tests ignored), including real egui pointer preview,
