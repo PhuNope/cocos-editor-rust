@@ -1,5 +1,11 @@
 # Architecture
 
+[CRP2af layout export](SHARED_FRUSTUM.md) is a viewer-only JSON v1
+contract. The Engine pairs the immutable movement history snapshot with
+the deserialized scene and owner UUIDs. The browser owns the download.
+The Rust scene serializer and managed build receipt remain unchanged.
+
+
 [CRP2ae preview framing preference](SHARED_FRUSTUM.md) belongs to the
 Engine viewer. The controller gates automatic scheduling independently
 of its explicit frame command and return view. A browser binding reads

@@ -379,3 +379,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 16 preview frami
 
 ## CRP2ae · Preview framing preference (2026-12-24)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 12 preference observations. Preserve explicit framing in manual mode. Verify pending cancellation, draft retention, resize, redo and operation with session storage blocked.
+
+## CRP2af · Layout export (2026-12-24)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 11 export observations. Check UUIDs and committed positions for all three owners during drag and spacing previews, after undo/redo and after reset.

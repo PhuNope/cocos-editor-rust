@@ -1,5 +1,24 @@
 # Handoff
 
+## 2026-12-24 · CRP2af · Export committed positions
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a new
+COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 213 interactive observations.
+The 11 new observations in check-layout-export.mjs cover culling, numeric
+edits, undo, redo, live drag, release, reset and spacing preview vs apply.
+The check intercepts the download link and reads its Blob in Chromium.
+For a disk check, serve the exported directory and use Xuất JSON.
+
+The Engine viewer reads moves.committed at click time. The drag preview
+can already have changed the renderer transforms, so never sample those
+for export. Keep the shared scene root at identity for world coordinates.
+No Rust scene, native history, build receipt or Dashboard changes.
+
+Proposed CRP2ag should validate the complete v1 file against the current
+scene and owner UUIDs, then apply one edit through the existing history.
+Reject invalid input without losing the current layout or redo branch.
+
+
 ## 2026-12-24 · CRP2ae · Preview framing preference
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh

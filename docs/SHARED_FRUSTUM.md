@@ -1,4 +1,4 @@
-# CRP2h–CRP2ae · Shared Mesh culling and re-entry
+# CRP2h–CRP2af · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -24,6 +24,27 @@ Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHe
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
 
+## CRP2af · Export the committed layout
+
+In **Pan và Zoom**, click **Xuất JSON** beside **Khôi phục**. The browser
+downloads **runtime-shared-mesh.layout.json** locally. No selection is
+required. The export contains Left, Center and Right in that order,
+including owners outside the frustum. It leaves the current view, draft,
+selection and undo/redo branch intact. It does not edit the source scene.
+
+The UTF-8 file contains format "cocos-rust-layout", version 1, space
+"world", scene { uuid, name } and nodes [{ uuid, name, position: { x, y, z } }].
+The UUIDs come from the deserialized scene. Each mesh owner is a direct
+child of the identity root, so stored positions are world coordinates.
+Export preserves finite numbers without display rounding. It omits the
+camera, selection, gap proposal, preferences and movement history.
+
+To verify, move Center by 1,25 on X and apply. Export while previewing
+a new spacing. Center still has x = 1.25. A live drag enters the exported
+state on release. Undo, redo and reset change the snapshot immediately.
+The paired check covers 19 presets and 213 interactive observations.
+The viewer does not yet load saved layouts.
+
 ## CRP2ae · Choose automatic or manual preview framing
 
 Select two or more crystals and choose **Di chuyển** → **Khoảng cách**.
@@ -48,7 +69,7 @@ origin in the same tab. If storage is blocked, the switch works for
 the current page and reloading returns it to the default. The preference
 has no effect on the native Editor.
 
-The paired check covers 19 presets and 202 interactive observations.
+The CRP2ae check covered 19 presets and 202 interactive observations.
 The 12 new observations cover pending cancellation, manual framing by
 button and keyboard, DPR and viewport changes, re-enabling on a live
 draft, camera restoration, redo and reset.
