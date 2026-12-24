@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2ag layout import](SHARED_FRUSTUM.md) validates the complete exported
+JSON v1 in the Engine viewer and records one immutable movement-history
+edit. No changes to the Rust scene serializer, native command stack or
+build receipt are required. The browser owns the file input.
+
 [CRP2af layout export](SHARED_FRUSTUM.md) is a viewer-only JSON v1
 contract. The Engine pairs the immutable movement history snapshot with
 the deserialized scene and owner UUIDs. The browser owns the download.

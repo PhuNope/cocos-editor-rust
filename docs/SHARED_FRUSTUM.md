@@ -1,4 +1,4 @@
-# CRP2h–CRP2af · Shared Mesh culling and re-entry
+# CRP2h–CRP2ag · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -23,6 +23,30 @@ The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only ru
 Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
+
+## CRP2ag · Import the committed layout
+
+In **Pan và Zoom**, click **Nhập JSON** and choose a v1 layout exported by
+this viewer. Import works without a selection and maps all three owners
+by UUID, independently of JSON array order and frustum visibility.
+The complete file is validated before any edit: exact format/version/world
+space, scene UUID/name, every owner UUID/name exactly once, numeric finite
+positions that fit finite Float32, and unchanged Z (the viewer edits XY).
+Files over 1 MiB, malformed JSON, wrong scene, unknown/duplicate/missing
+owners and unsupported Z are rejected. No runtime properties are imported.
+
+A changed layout uses one existing movement-history entry, independent of
+selection, axis locks and grid snap. Undo restores all prior positions;
+Redo reapplies all imported positions. Invalid or identical files keep
+the current draft and redo branch. A file read that finishes after the
+committed layout changes is rejected. The real scene in Rust is not saved.
+
+Verification: check-layout-import.mjs uses the browser's File and Blob
+paths, exports snapshots to confirm round-trip equality, checks the off-
+camera owner and checks one Undo/Redo, rejection, no-op and reset.
+The local packaged WebGL2 viewer passed 19 fixed presets and the existing
+wheel/selection/layout regression suite; the paired native Rust build and
+hosted CI were not run for this change.
 
 ## CRP2af · Export the committed layout
 

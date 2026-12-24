@@ -382,3 +382,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 12 preference ob
 
 ## CRP2af · Layout export (2026-12-24)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 11 export observations. Check UUIDs and committed positions for all three owners during drag and spacing previews, after undo/redo and after reset.
+
+## CRP2ag · Layout import (2026-12-24)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the browser import check. Reject incomplete, mismatched, duplicate or invalid v1 layouts before recording one viewer history entry. Keep the Rust scene unchanged.

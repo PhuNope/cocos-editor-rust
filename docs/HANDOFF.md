@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-24 · CRP2ag · Import committed positions
+
+Import v1 in the Engine WebGL2 viewer with Nhập JSON. Validate scene and
+owner identity, completeness, numeric finite positions and fixed Z before
+recording exactly one movement-history entry. Preserve redo on invalid/no-op
+input. Compare exports before/after Undo and Redo, including culled owners.
+The paired test adds a separate bounded browser import check before the
+existing interactive wheel suite. Local verification used the CRP2af
+packaged Engine runtime; no native scene changes or new Rust build claimed.
+
 ## 2026-12-24 · CRP2af · Export committed positions
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a new
