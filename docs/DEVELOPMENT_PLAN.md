@@ -29,7 +29,8 @@
 - [x] CRP2z — [align selected owners](SHARED_FRUSTUM.md) by world bounds on X or Y in one undo step (2026-12-23).
 - [x] CRP2aa — [distribute selected owners](SHARED_FRUSTUM.md) with equal gaps on X or Y, fixed outer edges and one undo step (2026-12-23).
 - [x] CRP2ab — [set an explicit edge gap](SHARED_FRUSTUM.md) on X or Y with a fixed edge or center for two or more owners (2026-12-24).
-- [ ] CRP2ac — preview the proposed spacing and fixed anchor before applying. Cancel without changing the layout or undo history.
+- [x] CRP2ac — [preview spacing and the fixed anchor](SHARED_FRUSTUM.md) with projected mesh outlines. Escape cancels without changing history (2026-12-24).
+- [ ] CRP2ad — frame both the current and proposed layouts when a spacing preview exceeds the viewport. Keep the draft and movement history intact.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

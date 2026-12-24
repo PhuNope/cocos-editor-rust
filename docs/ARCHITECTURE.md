@@ -1,5 +1,12 @@
 # Architecture
 
+[CRP2ac spacing preview](SHARED_FRUSTUM.md) keeps draft geometry in the
+Engine viewer. The solver returns a fixed point on the pre-edit bounds
+alongside the proposed immutable layout. A separate SVG layer projects
+mesh vertices using the current camera after every draw and on input.
+It does not participate in picking, native scene storage or movement
+history. Confirmation reuses the same solver and the normal edit path.
+
 [CRP2ab custom spacing](SHARED_FRUSTUM.md) shares the world-bounds
 distribution algorithm in the Engine viewer. The form validates the
 requested gap and constrains the selected axis. The solver shifts the

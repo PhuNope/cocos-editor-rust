@@ -1,5 +1,22 @@
 # Handoff
 
+## 2026-12-24 · CRP2ac · Preview custom spacing
+
+Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh
+COCOS_FRUSTUM_DEMO_DIR. Expect 19 presets and 174 interactive observations.
+checkGapPreview in check-numeric-move.mjs adds eight observations plus
+DOM checks between draws. The exported viewer requires gap-preview.mjs.
+
+Select two or more owners, enable Move, choose Khoảng cách and enter
+3,5. The mint outlines show the proposed world positions. A gold guide
+marks the original anchor. Changing the gap, anchor or axis recomputes
+from the committed layout. Escape or Hủy clears the draft. Only Apply
+or Enter can commit the typed gap. Check that redo survives cancellation.
+
+Proposed CRP2ad adds framing for wide drafts. Feed the union of current
+and proposed world bounds into focusView, including offscreen owners.
+Keep the committed selection, movement history and draft unchanged.
+
 ## 2026-12-24 · CRP2ab · Custom spacing
 
 Run [actual_shared_frustum_reentry](SHARED_FRUSTUM.md) with a fresh

@@ -370,3 +370,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 12 distribution 
 
 ## CRP2ab · Custom spacing (2026-12-24)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 12 custom spacing observations. Verify pair support, all three anchors, axis locks and redo after invalid input. Preserve fixed-span automatic distribution.
+
+## CRP2ac · Spacing preview (2026-12-24)
+Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including eight preview observations. Keep the overlay separate from picking. Verify the projected and applied bounds match after resize and that cancel preserves redo.

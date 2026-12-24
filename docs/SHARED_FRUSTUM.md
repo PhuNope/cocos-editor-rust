@@ -1,4 +1,4 @@
-# CRP2h–CRP2ab · Shared Mesh culling and re-entry
+# CRP2h–CRP2ac · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -23,6 +23,34 @@ The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only ru
 Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
+
+## CRP2ac · Preview spacing before applying
+
+In **Pan và Zoom**, select Center, then Shift-click Left and Right.
+Enable **Di chuyển**, switch **Dịch** to **Khoảng cách**, select X and
+**Neo tâm** and enter 3,5. The blue crystals stay in place while the
+dashed mint outlines show their proposed positions. The gold line and
+dot mark the anchor. Try **Neo trái** or **Neo phải**. On Y the same
+controls fix the bottom or top edge. The preview follows axis locks.
+
+Press Escape or **Hủy** to clear the entry without changing the selection
+or movement history. Invalid or incomplete input hides the overlay.
+Changing selection, leaving Move, resetting or starting another edit
+also discards the preview. Press Enter in the gap field or click
+**Áp dụng** to commit one change. Repeating the same placement adds
+no history entry. Undo, preview another gap and cancel to test redo.
+
+The overlay follows camera pan, zoom and resize. If the hint reports
+**vượt khung**, zoom out to see the proposed outlines. The count includes
+outlines crossing a canvas edge. Picking and marquee selection still
+use the current meshes. The viewer projects the translated mesh vertices
+without changing transforms, materials, draw calls or the Rust scene.
+
+The paired check covers 19 presets and 174 interactive observations.
+The eight new observations and the DOM assertions between them verify
+anchor positions at DPR 2, cancellation, invalid input, redo, resizing
+to DPR 1, both axes and reset. Committed and proposed outline bounds
+must match within 0.1 CSS pixel.
 
 ## CRP2ab · Set a custom gap
 
@@ -51,7 +79,7 @@ the sum of the selected sizes plus one gap per adjacent pair. The anchor
 is measured on the original combined bounds, even for offscreen owners.
 The automatic buttons below still compute a gap inside the existing span.
 
-The paired check covers 19 presets and 166 interactive observations.
+The CRP2ab check covered 19 presets and 166 interactive observations.
 The 12 new observations cover a pair, three owners, all three anchors,
 decimal input, axis lock, touching edges, validation, history and reset.
 Edits are local to the WebGL2 viewer session.
