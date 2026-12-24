@@ -78,6 +78,11 @@ impl AssetTypeTable {
     }
 }
 
+/// Runtime node identity shared by native scene export and viewer-layout import.
+pub fn runtime_scene_node_uuid(namespace: &str, id: super::NodeId) -> String {
+    uuid_for_url(&format!("{namespace}#node:{}", id.0))
+}
+
 /// Stable id derived from the url (FNV-1a), formatted like a uuid.
 pub fn uuid_for_url(url: &str) -> String {
     let mut h1: u64 = 0xcbf29ce484222325;

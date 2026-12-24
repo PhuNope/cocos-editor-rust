@@ -740,3 +740,115 @@ fn render_objects_schema_creates_one_camera_and_caps_undoable_features() {
     ctx.redo();
     assert_eq!(count(&ctx), 16);
 }
+
+const LAYOUT_SCENE_URL: &str = "db://assets/scenes/runtime-shared-mesh.scene";
+fn layout_document() -> serde_json::Value {
+    // Exact JSON exported by the actual WebGL2 viewer from the canonical
+    // Rust-authored scene, including the off-camera Right owner.
+    let mut doc: serde_json::Value = serde_json::from_str(include_str!("fixtures/viewer-layout-v1.json")).unwrap();
+    // Deliberately use a different array order to verify UUID mapping.
+    doc["nodes"].as_array_mut().unwrap().reverse();
+    doc
+}
+fn layout_editor() -> EditorContext {
+    let scene: Scene = serde_json::from_str(include_str!("../sample-project/assets/scenes/runtime-shared-mesh.scene")).unwrap();
+    let scenes = MemScenes::default();
+    scenes.save(LAYOUT_SCENE_URL, &scene).unwrap();
+    let (mut ctx, _, _) = editor(scenes);
+    ctx.open_scene(LAYOUT_SCENE_URL);
+    ctx
+}
+
+#[test]
+fn layout_import_preview_apply_undo_redo_is_one_native_scene_command() {
+    use cocos_editor_rs::application::layout_import::LayoutImportPlan;
+    use cocos_editor_rs::domain::{NodeId, Vec3};
+    let mut ctx = layout_editor();
+    let before = ctx.scene.clone();
+    let plan = LayoutImportPlan::prepare(&ctx, &layout_document().to_string()).unwrap();
+    assert_eq!(plan.owner_count(), 3);
+    assert_eq!(plan.changes().len(), 3);
+    assert_eq!(ctx.scene, before);
+    assert!(ctx.history.is_empty());
+    assert_eq!(plan.apply(&mut ctx).unwrap(), 3);
+    assert_eq!(ctx.scene.node(NodeId(4)).unwrap().position, Vec3::new(-9.25, 2.,0.));
+    assert_eq!(ctx.scene.node(NodeId(6)).unwrap().position, Vec3::new(1.5,-2.,0.));
+    assert_eq!(ctx.scene.node(NodeId(8)).unwrap().position, Vec3::new(90.,0.,0.));
+    let mut expected = before.clone();
+    expected.node_mut(NodeId(4)).unwrap().position=Vec3::new(-9.25,2.,0.);
+    expected.node_mut(NodeId(6)).unwrap().position=Vec3::new(1.5,-2.,0.);
+    expected.node_mut(NodeId(8)).unwrap().position=Vec3::new(90.,0.,0.);
+    assert_eq!(ctx.scene,expected); // every other node, resource and transform unchanged
+    let changed = ctx.scene.clone();
+    assert_eq!(ctx.history.len(), 1);
+    assert!(ctx.history.is_dirty());
+    ctx.undo();
+    assert_eq!(ctx.scene,before);
+    assert!(!ctx.history.is_dirty());
+    ctx.redo();
+    assert_eq!(ctx.scene,changed);
+    assert_eq!(ctx.history.len(),1);
+}
+
+#[test]
+fn layout_import_invalid_noop_and_stale_preview_preserve_history_and_scene() {
+    use cocos_editor_rs::application::layout_import::LayoutImportPlan;
+    use cocos_editor_rs::domain::{NodeId,Vec3};
+    use cocos_editor_rs::application::commands::{NodeField, SetNodeField};
+    let mut ctx=layout_editor();
+    let doc=layout_document();
+    LayoutImportPlan::prepare(&ctx,&doc.to_string()).unwrap().apply(&mut ctx).unwrap();
+    ctx.undo();
+    let before=ctx.scene.clone();
+    let history_version=ctx.history.version();
+    for field in ["scene","nodes","version","space"] {
+        let mut bad=doc.clone();
+        bad[field]=serde_json::Value::Null;
+        assert!(LayoutImportPlan::prepare(&ctx,&bad.to_string()).is_err());
+    }
+    for (key,value) in [("uuid", serde_json::json!("unknown")),("name",serde_json::json!("Left")),("position",serde_json::json!({"x":1,"y":2,"z":3})),("position",serde_json::json!({"x":1e100,"y":0,"z":0}))] {
+        let mut bad=doc.clone(); bad["nodes"][0][key]=value;
+        assert!(LayoutImportPlan::prepare(&ctx,&bad.to_string()).is_err());
+    }
+    let mut duplicate=doc.clone(); duplicate["nodes"][0]=duplicate["nodes"][1].clone();
+    assert!(LayoutImportPlan::prepare(&ctx,&duplicate.to_string()).is_err());
+    let mut incomplete=doc.clone(); incomplete["nodes"].as_array_mut().unwrap().pop();
+    assert!(LayoutImportPlan::prepare(&ctx,&incomplete.to_string()).is_err());
+    assert!(LayoutImportPlan::prepare(&ctx,&" ".repeat(1024*1024+1)).is_err());
+    let mut same=doc.clone();
+    for owner in same["nodes"].as_array_mut().unwrap() {
+        let id = match owner["name"].as_str().unwrap() { "Left" => 4, "Center" => 6, "Right" => 8, _ => unreachable!() };
+        owner["position"]=serde_json::to_value(before.node(NodeId(id)).unwrap().position).unwrap();
+    }
+    assert_eq!(LayoutImportPlan::prepare(&ctx,&same.to_string()).unwrap().apply(&mut ctx).unwrap(),0);
+    assert_eq!(ctx.scene,before);
+    assert_eq!(ctx.history.version(),history_version);
+    assert!(ctx.history.can_redo());
+    let stale=LayoutImportPlan::prepare(&ctx,&doc.to_string()).unwrap();
+    ctx.execute(Box::new(SetNodeField::new(NodeId(2),NodeField::Position(Vec3::new(2.,0.,100.)))));
+    let after=ctx.scene.clone();
+    assert!(stale.apply(&mut ctx).is_err());
+    assert_eq!(ctx.scene,after);
+}
+
+#[test]
+fn layout_import_rejects_wrong_namespace_nonidentity_parent_and_busy_context() {
+    use cocos_editor_rs::application::layout_import::LayoutImportPlan;
+    use cocos_editor_rs::domain::{NodeId,Vec3};
+    let doc=layout_document().to_string();
+    let mut ctx=layout_editor();
+    ctx.scene_url=Some("db://assets/main.scene".into());
+    assert!(LayoutImportPlan::prepare(&ctx,&doc).is_err());
+    ctx.scene_url=Some(LAYOUT_SCENE_URL.into());
+    ctx.scene.node_mut(ctx.scene.root).unwrap().position=Vec3::new(1.,0.,0.);
+    assert!(LayoutImportPlan::prepare(&ctx,&doc).is_err());
+    ctx.scene.node_mut(ctx.scene.root).unwrap().position=Vec3::ZERO;
+    ctx.scene.node_mut(NodeId(8)).unwrap().active=false;
+    assert!(LayoutImportPlan::prepare(&ctx,&doc).is_err());
+    ctx.scene.node_mut(NodeId(8)).unwrap().active=true;
+    let draft=LayoutImportPlan::prepare(&ctx,&doc).unwrap();
+    ctx.playing=true;
+    assert!(draft.apply(&mut ctx).is_err());
+    assert!(LayoutImportPlan::prepare(&ctx,&doc).is_err());
+    assert!(ctx.history.is_empty());
+}

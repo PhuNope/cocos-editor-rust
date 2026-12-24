@@ -1,5 +1,20 @@
 # Handoff
 
+## 2026-12-24 · CRP2ah · Native Editor layout import
+
+The Engine viewer continues exporting the same JSON v1. In the Editor open
+runtime-shared-mesh.scene at its saved URL. File → Import Viewer Layout...
+opens a paste/preview panel. Apply creates one Batch of SetNodeField
+positions, preserving native undo/redo, selection, unrelated objects and
+resources. Save is explicit. Reject stale previews, invalid data and
+unsupported owner hierarchies, and never match by name alone.
+The staged shared sample now exports the canonical scene URL instead of
+the test's placeholder main.scene; this ensures the runtime UUID and the
+authoring URL match. Prior CRP2ag exports retain their old namespace.
+Local tests: 318 library passed / 69 ignored; 18 editor-flow and 9 scene-export passed;
+19 WebGL2 presets and real browser-exported JSON cross into native history.
+No Windows or hosted CI qualification yet.
+
 ## 2026-12-24 · CRP2ag · Import committed positions
 
 Import v1 in the Engine WebGL2 viewer with Nhập JSON. Validate scene and

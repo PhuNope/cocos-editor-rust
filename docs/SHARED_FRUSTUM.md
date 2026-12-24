@@ -1,4 +1,4 @@
-# CRP2h–CRP2ag · Shared Mesh culling and re-entry
+# CRP2h–CRP2ah · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -23,6 +23,40 @@ The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only ru
 Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
+
+## CRP2ah · Import viewer layout into the Rust Editor
+
+Open the saved scene at **db://assets/scenes/runtime-shared-mesh.scene**.
+In the WebGL2 viewer built from this authored fixture, export JSON v1.
+In the Rust Editor choose **File → Import Viewer Layout...**, paste the
+JSON text, click Preview, inspect old/new XYZ values, then **Apply as
+one Undo step**. Cancel does not change the scene; Save Scene remains an
+explicit separate action. The importer uses the normal Editor Batch and
+History, not the viewer's separate movement history.
+
+The old packaged CRP2ag test fixture used db://assets/main.scene for its
+runtime namespace. It cannot be imported into the differently located
+sample just by name. CRP2ah stages the authored fixture with the correct
+scene URL; runtime node UUIDs are derived through the same identity helper
+used by native export. No fallback by node name or index.
+
+The first native scope is saved scenes with an identity root and active,
+DEFAULT-layer direct leaf MeshRenderer owners (one component, no prefab
+link); the full owner UUID set must match exactly, with fixed Z and finite
+Float32-range positions. The plan is read-only until Apply and bound to the
+exact graph, URL and history generation. Play/build/Prefab Edit block
+import. Undo or Redo changes all imported positions together. Invalid,
+no-op and stale previews do not consume history. External file picker and
+arbitrary nested/prefab/world-to-local transforms remain future work.
+
+Local qualification used Rust 1.100.1 on Linux/x11: 318 library tests passed
+(69 external/device tests ignored), including real egui pointer preview,
+cancel and apply, 18 editor-flow integration tests, and 9 native scene-export integration tests passed.
+Rust exported a canonical native scene table, differing from the packaged
+CRP2ag fixture only in six runtime IDs. The existing WebGL2 runtime drew
+all 19 presets; the viewer imported and re-exported real JSON including the
+off-camera owner. The exported JSON is the native editor-flow fixture.
+No hosted CI, native Windows build or physical desktop acceptance is claimed.
 
 ## CRP2ag · Import the committed layout
 

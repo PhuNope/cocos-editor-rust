@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2ah native viewer layout import](SHARED_FRUSTUM.md) is an application
+preflight (layout_import.rs), based on stable authored runtime node UUIDs.
+Presentation owns paste/preview UI; Apply uses the existing Batch/history.
+No file write is done until the user invokes normal scene save.
+
 [CRP2ag layout import](SHARED_FRUSTUM.md) validates the complete exported
 JSON v1 in the Engine viewer and records one immutable movement-history
 edit. No changes to the Rust scene serializer, native command stack or

@@ -385,3 +385,6 @@ Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including 11 export observ
 
 ## CRP2ag · Layout import (2026-12-24)
 Run the [paired frustum test](docs/SHARED_FRUSTUM.md) including the browser import check. Reject incomplete, mismatched, duplicate or invalid v1 layouts before recording one viewer history entry. Keep the Rust scene unchanged.
+
+## CRP2ah · Native layout import (2026-12-24)
+Keep the importer on the application's Scene/History boundary. Run editor_flow layout_import tests and the shared-scene identity and panel unit tests. Do not match old viewer fixtures by owner name; use the actual authored scene URL and runtime UUID helper.

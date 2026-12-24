@@ -9,6 +9,7 @@ pub mod console;
 pub mod context;
 pub mod engine;
 pub mod history;
+pub mod layout_import;
 pub mod keymap;
 pub mod messages;
 pub mod packages;

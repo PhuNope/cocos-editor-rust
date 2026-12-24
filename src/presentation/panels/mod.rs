@@ -8,6 +8,7 @@ pub mod extensions;
 pub mod game;
 pub mod hierarchy;
 pub mod inspector;
+pub mod layout_import;
 pub mod scene;
 pub mod settings;
 

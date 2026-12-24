@@ -52,6 +52,8 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
         h.register_panel("inspector", "Inspector", DockHint::Right, Rc::new(|| Box::new(InspectorPanel::default())));
         h.register_panel("extensions", "Extension Manager", DockHint::Bottom, Rc::new(|| Box::new(ExtensionsPanel::default())));
         h.register_panel("history", "History", DockHint::Bottom, Rc::new(|| Box::new(HistoryPanel)));
+        h.register_panel("layout-import", "Import Viewer Layout", DockHint::Float,
+            Rc::new(|| Box::new(crate::presentation::panels::layout_import::LayoutImportPanel::default())));
         // Settings windows open floating, like Unity's.
         h.register_panel("preferences", "Preferences", DockHint::Float, Rc::new(|| Box::new(SettingsPanel::new("preferences", loader::default_profile()))));
         h.register_panel("project-settings", "Project Settings", DockHint::Float, Rc::new(|| Box::new(SettingsPanel::new("project-settings", loader::default_profile()))));

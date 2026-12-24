@@ -1,0 +1,189 @@
+//! Native preflight for the committed WebGL2 viewer layout v1.
+//! No file I/O, no automatic save, and no runtime-to-editor name fallback.
+
+use std::collections::{BTreeMap, BTreeSet};
+use serde::Deserialize;
+
+use crate::domain::{NodeId, Scene, Vec3};
+use crate::domain::asset::runtime_scene_node_uuid;
+use super::{EditorContext, commands::{Batch, Command, NodeField, SetNodeField}};
+
+pub const MAX_LAYOUT_BYTES: usize = 1024 * 1024;
+const MAX_OWNERS: usize = 64;
+const DEFAULT_LAYER: i64 = 1 << 30;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Identity {
+    uuid: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Position {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Owner {
+    uuid: String,
+    name: String,
+    position: Position,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layout {
+    format: String,
+    version: u32,
+    space: String,
+    scene: Identity,
+    nodes: Vec<Owner>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutChange {
+    pub node: NodeId,
+    pub name: String,
+    pub before: Vec3,
+    pub after: Vec3,
+}
+
+/// Read-only preview, bound to the exact authored scene state and history
+/// generation. A scene switch, another command or playback invalidates it.
+pub struct LayoutImportPlan {
+    scene_url: String,
+    snapshot: Scene,
+    history_version: u64,
+    owner_count: usize,
+    changes: Vec<LayoutChange>,
+}
+
+fn editor_ready(ctx: &EditorContext) -> bool {
+    !ctx.playing && !ctx.runtime_reserved() && !ctx.build_busy()
+        && !ctx.packages_busy() && ctx.prefab_edit_url().is_none()
+}
+
+fn expected_owners(scene: &Scene, namespace: &str) -> Result<BTreeMap<String, NodeId>, String> {
+    let root = scene.node(scene.root).ok_or("Scene root is missing")?;
+    if !root.active || root.parent.is_some() || root.position != Vec3::ZERO
+        || root.rotation != Vec3::ZERO || root.scale != Vec3::ONE
+        || !root.components.is_empty() || root.prefab.is_some()
+    {
+        return Err("Layout import requires an active identity scene root".into());
+    }
+    let mut result = BTreeMap::new();
+    let mut child_ids = BTreeSet::new();
+    for &id in &root.children {
+        if !child_ids.insert(id) || scene.node(id).is_none() {
+            return Err("Scene root children are invalid".into());
+        }
+    }
+    // Scope v1 to the same static, direct root mesh-owner model as the
+    // qualified viewer. Leaves avoid implicitly moving unrelated children.
+    for node in scene.nodes() {
+        let Some(renderer) = node.component("cc.MeshRenderer") else { continue };
+        if node.parent != Some(scene.root) || !child_ids.contains(&node.id)
+            || !node.active || !renderer.enabled || node.components.len() != 1
+            || node.layer != DEFAULT_LAYER || node.prefab.is_some() || !node.children.is_empty()
+        {
+            return Err(format!("Unsupported mesh owner: {}", node.name));
+        }
+        if result.len() == MAX_OWNERS {
+            return Err("Too many mesh owners".into());
+        }
+        let uuid = runtime_scene_node_uuid(namespace, node.id);
+        if result.insert(uuid, node.id).is_some() {
+            return Err("Duplicate runtime UUID".into());
+        }
+    }
+    if result.is_empty() {
+        return Err("No eligible mesh owners in the open scene".into());
+    }
+    Ok(result)
+}
+
+impl LayoutImportPlan {
+    pub fn prepare(ctx: &EditorContext, json: &str) -> Result<Self, String> {
+        if !editor_ready(ctx) {
+            return Err("Stop preview/build and exit Prefab Edit before importing".into());
+        }
+        let namespace = ctx.scene_url.as_deref().ok_or("Open a saved scene first")?;
+        if !namespace.starts_with("db://assets/") || !namespace.ends_with(".scene") {
+            return Err("Open a saved project scene first".into());
+        }
+        if json.len() > MAX_LAYOUT_BYTES {
+            return Err("Layout exceeds 1 MiB".into());
+        }
+        let doc: Layout = serde_json::from_str(json).map_err(|e| format!("Invalid layout JSON: {e}"))?;
+        if doc.format != "cocos-rust-layout" || doc.version != 1 || doc.space != "world" {
+            return Err("Unsupported format, version or coordinate space".into());
+        }
+        let scene = &ctx.scene;
+        if doc.scene.uuid != runtime_scene_node_uuid(namespace, scene.root)
+            || doc.scene.name != scene.name
+        {
+            return Err("Layout scene UUID/name does not match the open scene URL".into());
+        }
+        let expected = expected_owners(scene, namespace)?;
+        if doc.nodes.len() != expected.len() {
+            return Err("Layout must contain every mesh owner exactly once".into());
+        }
+        let mut seen = BTreeSet::new();
+        let mut changes = Vec::new();
+        for owner in doc.nodes {
+            let id = *expected.get(&owner.uuid).ok_or("Unknown mesh owner UUID")?;
+            if !seen.insert(id) {
+                return Err("Duplicate mesh owner UUID".into());
+            }
+            let node = scene.node(id).ok_or("Missing mesh owner")?;
+            if node.name != owner.name {
+                return Err(format!("Mesh owner name mismatch: {}", node.name));
+            }
+            let p = owner.position;
+            if ![p.x, p.y, p.z].into_iter().all(|n| n.is_finite() && (n as f32).is_finite()) {
+                return Err("Layout position is not a finite Float32-range number".into());
+            }
+            if p.z != node.position.z {
+                return Err("Viewer layout v1 cannot change Z".into());
+            }
+            let after = Vec3::new(p.x, p.y, p.z);
+            if node.position != after {
+                changes.push(LayoutChange { node: id, name: node.name.clone(), before: node.position, after });
+            }
+        }
+        changes.sort_by_key(|change| change.node);
+        Ok(Self {
+            scene_url: namespace.to_owned(), snapshot: scene.clone(),
+            history_version: ctx.history.version(), owner_count: expected.len(), changes,
+        })
+    }
+
+    pub fn owner_count(&self) -> usize { self.owner_count }
+    pub fn changes(&self) -> &[LayoutChange] { &self.changes }
+    pub fn is_current(&self, ctx: &EditorContext) -> bool {
+        editor_ready(ctx) && ctx.scene_url.as_deref() == Some(self.scene_url.as_str())
+            && ctx.history.version() == self.history_version && ctx.scene == self.snapshot
+    }
+
+    /// Apply exactly one existing native Batch command. Invalid/stale/no-op
+    /// imports never execute a command and therefore keep the redo branch.
+    pub fn apply(self, ctx: &mut EditorContext) -> Result<usize, String> {
+        if !self.is_current(ctx) {
+            return Err("Scene or editor state changed; preview the layout again".into());
+        }
+        let count = self.changes.len();
+        if count == 0 { return Ok(0); }
+        let items: Vec<Box<dyn Command>> = self.changes.into_iter()
+            .map(|c| Box::new(SetNodeField::new(c.node, NodeField::Position(c.after))) as Box<dyn Command>)
+            .collect();
+        if !ctx.execute(Box::new(Batch::new("Import viewer layout", items))) {
+            return Err("Could not apply layout command".into());
+        }
+        Ok(count)
+    }
+}

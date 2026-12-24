@@ -96,7 +96,7 @@ fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, k
         if kind == AssetKind::Scene && *id == scene.root {
             table[index] = json!({"__type__":"cc.Scene","_name":scene.name,"_objFlags":0,"_parent":null,
                 "_children":children,"_active":true,"_components":[],"_prefab":null,"autoReleaseAssets":false,
-                "_globals":reference(globals_index),"_id":stable_id(namespace,"node",id.0)});
+                "_globals":reference(globals_index),"_id":crate::domain::asset::runtime_scene_node_uuid(namespace,*id)});
             continue;
         }
         let layer = u32::try_from(node.layer).map_err(|_| error(&path,"layer must be a u32 mask"))?;
@@ -110,7 +110,7 @@ fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, k
             "_parent":node.parent.map(|p|reference(graph.nodes[&p])),"_children":children,"_active":node.active,
             "_components":components,"_prefab":prefab_info,"_lpos":vec3(node.position,&path)?,
             "_lrot":quaternion(node.rotation,&path)?,"_lscale":vec3(node.scale,&path)?,
-            "_euler":vec3(node.rotation,&path)?,"_layer":layer,"_id":if kind == AssetKind::Prefab { String::new() } else { stable_id(namespace,"node",id.0) }});
+            "_euler":vec3(node.rotation,&path)?,"_layer":layer,"_id":if kind == AssetKind::Prefab { String::new() } else { crate::domain::asset::runtime_scene_node_uuid(namespace,*id) }});
         for component in &node.components {
             let cpath = format!("{path}.component[{}:{}]", component.id.0, component.type_id);
             let (class_id, fields) = if let Some(fields) = mapping.components.get(&component.type_id) {

@@ -34,6 +34,7 @@
 - [x] CRP2ae — [choose automatic or manual preview framing](SHARED_FRUSTUM.md) per tab with explicit framing available in both modes (2026-12-24).
 - [x] CRP2af — [export committed positions](SHARED_FRUSTUM.md) for every viewer mesh owner as JSON v1 (2026-12-24).
 - [x] CRP2ag — [import committed positions](SHARED_FRUSTUM.md) from validated JSON v1 as one undoable viewer edit (2026-12-24).
+- [x] CRP2ah — [native Editor layout preflight and one undoable import command](SHARED_FRUSTUM.md) for identity-root static leaf mesh owners (2026-12-24).
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

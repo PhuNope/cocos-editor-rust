@@ -2468,6 +2468,13 @@
         "order": 2
       },
       {
+        "path": "File",
+        "label": "Import Viewer Layout...",
+        "message": "open-panel",
+        "args": { "panel": "layout-import" },
+        "order": 3
+      },
+      {
         "path": "Edit",
         "label": "Undo",
         "message": "undo",

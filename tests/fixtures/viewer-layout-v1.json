@@ -1,0 +1,38 @@
+{
+  "format": "cocos-rust-layout",
+  "version": 1,
+  "space": "world",
+  "scene": {
+    "uuid": "5e747522-2bfb-b29f-7c7b-68e0816f4e78",
+    "name": "Shared Crystals"
+  },
+  "nodes": [
+    {
+      "uuid": "5e747022-2bfb-aa20-817b-70bf816f56f7",
+      "name": "Left",
+      "position": {
+        "x": -9.25,
+        "y": 2,
+        "z": 0
+      }
+    },
+    {
+      "uuid": "5e747222-2bfb-ad86-837b-73e5816f5a5d",
+      "name": "Center",
+      "position": {
+        "x": 1.5,
+        "y": -2,
+        "z": 0
+      }
+    },
+    {
+      "uuid": "5e747c22-2bfb-be84-757b-5ddb816f4293",
+      "name": "Right",
+      "position": {
+        "x": 90,
+        "y": 0,
+        "z": 0
+      }
+    }
+  ]
+}

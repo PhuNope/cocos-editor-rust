@@ -618,7 +618,9 @@ mod tests {
     }
 
     fn shared_sample() -> (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>) {
-        crystal_sample(include_str!("../../sample-project/assets/scenes/runtime-shared-mesh.scene"))
+        let (mut sample, root, assets) = crystal_sample(include_str!("../../sample-project/assets/scenes/runtime-shared-mesh.scene"));
+        sample.scene_url = Some("db://assets/scenes/runtime-shared-mesh.scene".into());
+        (sample, root, assets)
     }
 
     fn depth_sample() -> (BuildSnapshot, PathBuf, Vec<crate::domain::asset::AssetInfo>) {
@@ -678,6 +680,30 @@ mod tests {
             assert_eq!(item["material"], assets[if i == 1 { 2 } else { 1 }].uuid);
         }
         assert!(Source::resolve(&sample.scene, &root, &assets[..2]).is_err());
+    }
+
+    #[test]
+    fn shared_scene_layout_identity_matches_saved_asset() {
+        use crate::infrastructure::game_mesh::Source;
+        let (sample, root, assets) = shared_sample();
+        let source = Source::resolve(&sample.scene, &root, &assets).unwrap();
+        let binding = GameSceneBinding::capture_bound(&sample, ManagedGameProfile::SingleCamera, source.as_ref()).unwrap();
+        let table: serde_json::Value = serde_json::from_slice(&binding.bytes).unwrap();
+        assert_eq!(table[1]["_id"], "5e747522-2bfb-b29f-7c7b-68e0816f4e78");
+        for (name, uuid) in [
+            ("Left", "5e747022-2bfb-aa20-817b-70bf816f56f7"),
+            ("Center", "5e747222-2bfb-ad86-837b-73e5816f5a5d"),
+            ("Right", "5e747c22-2bfb-be84-757b-5ddb816f4293"),
+        ] {
+            let item = table.as_array().unwrap().iter().find(|item| item["_name"] == name).unwrap();
+            assert_eq!(item["_id"], uuid);
+        }
+        // Explicit opt-in fixture export to a new file, not a scene save.
+        if let Some(path) = std::env::var_os("COCOS_LAYOUT_FIXTURE_OUTPUT") {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
+            file.write_all(&binding.bytes).unwrap();
+        }
     }
 
     #[test]
