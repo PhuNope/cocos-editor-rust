@@ -1,5 +1,10 @@
 # Architecture
 
+[CRP2al persisted layout qualification](SHARED_FRUSTUM.md) uses the real
+FsSceneRepository through EditorContext. A fresh context, not the live
+Apply graph, provides the staged managed Camera snapshot. The detached
+receipt/pixel check and the contained EditorApp Game View test are separate.
+
 [CRP2ak layout export](SHARED_FRUSTUM.md) uses the same application schema,
 identity and static leaf owner scope as import. The independent export panel
 requests a snapshot at the click; infrastructure exclusively creates a new

@@ -80,3 +80,6 @@ mod game_windows_job;
 
 #[cfg(windows)]
 mod game_windows_readiness_pipe;
+
+#[cfg(test)]
+pub(crate) mod layout_save_fixture;

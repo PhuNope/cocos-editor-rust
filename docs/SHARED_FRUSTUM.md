@@ -1,4 +1,4 @@
-# CRP2h–CRP2ak · Shared Mesh culling and re-entry
+# CRP2h–CRP2al · Shared Mesh culling and re-entry
 
 Open `sample-project/assets/scenes/runtime-shared-mesh.scene`. The three
 renderers reference one Mesh. Left and Right also share a blue Material.
@@ -23,6 +23,39 @@ The export directory must be new. Omit COCOS_FRUSTUM_DEMO_DIR for a test-only ru
 Open the printed loopback URL. The default **Pan và Zoom** mode changes orthoHeight. **Di chuyển Camera**
 moves the orthographic Camera along X. Select **Di chuyển vật thể** to
 exercise the previous object movement cases in the same viewer.
+
+## CRP2al · Save Scene, cold reopen and managed Camera
+
+Layout import is an authored command, not a disk write. Apply/Undo/Redo
+leave the original scene bytes untouched; explicit Save Scene writes the
+current scene URL. Open a fresh Editor context on the same URL before
+Play. The disk-backed acceptance fixture copies the shared crystal scene
+and its three Mesh/Material resources to an isolated temporary project.
+It checks the unchanged asset bytes, clean history on reopen, stable root
+and owner UUIDs, and a no-op re-import. The saved runtime packet keeps
+all three owners (one shared mesh, two materials), including Right at
+x=90 outside the Camera's frustum.
+
+The detached qualification stages the cold-reopened graph using the real
+Engine compiler/receipt and boots the original game entry, not the
+interactive viewer. It checks the blue Left at (-9.25, 2, 0), jade Center
+at (1.5, -2, 0), no Right pixels, live Director frames, pause and clean
+Chromium exit. No wheel input or generated scene substitution is involved.
+The separate OS-contained EditorApp test opens a fresh app, clicks Play
+Camera V2, verifies the streamed Game View pixels twice, clicks Stop and
+checks cleanup and unchanged source files. This test requires delegated
+Linux cgroup or Windows Job; the detached browser check is not evidence
+of that containment.
+
+From Editor root with the matching Engine/Node/Chromium environment:
+```sh
+cargo test --locked --lib --features eframe/x11 saved_layout_cold_reopen_preserves_complete_managed_packet
+cargo test --locked --lib --features eframe/x11 actual_saved_layout_managed_artifact -- --ignored --nocapture
+```
+Set `COCOS_SAVED_LAYOUT_DEMO_DIR` to a new directory to preserve the actual
+verified game assets and PNG evidence. The additional independent CI
+qualification pins the matching Editor revision; it does not change the
+older wheel oracle or the Engine rendering runtime.
 
 ## CRP2ak · Export native layout to the viewer
 

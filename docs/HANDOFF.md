@@ -1,5 +1,16 @@
 # Handoff
 
+## 2026-12-25 · CRP2al · Authored layout Save / cold reopen / Camera qualification
+
+The disk-backed fixture verifies Preview/Cancel and Apply/Undo/Redo leave
+the scene file unchanged, Save Scene writes it, and a new Editor context
+loads the same complete graph and UUIDs. The staged packet preserves the
+three mesh owners and shared resources; the added detached Chromium
+qualification checks the original game entry, saved XY/culling, Director
+frames and pause/exit. The separate EditorApp Play/Stop test is gated on
+real Linux cgroup or Windows Job. No production scene format or Engine
+runtime change; the old interactive wheel failure remains independent.
+
 ## 2026-12-24 · CRP2ak · Native layout export
 
 File → Export Viewer Layout opens an independent panel. Application reuses

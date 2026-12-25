@@ -706,6 +706,61 @@ mod tests {
         }
     }
 
+    fn assert_saved_layout_packet(snapshot: &BuildSnapshot, root: &Path,
+        assets: &[crate::domain::asset::AssetInfo]) {
+        use crate::infrastructure::{game_mesh::Source, layout_save_fixture::OWNERS};
+        let source = Source::resolve(&snapshot.scene, root, assets).unwrap();
+        let binding = GameSceneBinding::capture_bound(snapshot, ManagedGameProfile::SingleCamera, source.as_ref()).unwrap();
+        let table: serde_json::Value = serde_json::from_slice(&binding.bytes).unwrap();
+        assert_eq!(table[1]["_id"], "5e747522-2bfb-b29f-7c7b-68e0816f4e78");
+        let packet = &table[0]["meshV2"];
+        let bindings = packet["bindings"].as_array().unwrap();
+        assert_eq!(bindings.len(), 3, "culled owners must still be staged");
+        assert_eq!(packet["meshes"].as_array().unwrap().len(), 1);
+        assert_eq!(packet["materials"].as_array().unwrap().len(), 2);
+        for ((_, name, uuid, pos), binding) in OWNERS.into_iter().zip(bindings) {
+            let child = binding["child"].as_u64().unwrap() as usize;
+            let index = table[1]["_children"][child]["__id__"].as_u64().unwrap() as usize;
+            let node = &table[index];
+            assert_eq!(node["_name"], name);
+            assert_eq!(node["_id"], uuid);
+            for (axis, expected) in [("x", pos.x), ("y", pos.y), ("z", pos.z)] {
+                assert_eq!(node["_lpos"][axis].as_f64(), Some(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn saved_layout_cold_reopen_preserves_complete_managed_packet() {
+        use crate::infrastructure::layout_save_fixture::LayoutSaveFixture;
+        let fixture = LayoutSaveFixture::new();
+        let mut ctx = fixture.open();
+        let (expected, saved) = fixture.apply_and_save(&mut ctx);
+        drop(ctx);
+        let fresh = fixture.open();
+        fixture.assert_reopened(&fresh, &expected);
+        assert_saved_layout_packet(&fresh.capture_build_snapshot(), fixture.root(), &fresh.assets);
+        fixture.assert_unchanged(&saved);
+    }
+
+    #[test]
+    #[ignore = "requires paired Engine, Node and Chromium"]
+    fn actual_saved_layout_managed_artifact() {
+        use crate::infrastructure::layout_save_fixture::LayoutSaveFixture;
+        let fixture = LayoutSaveFixture::new();
+        let mut ctx = fixture.open();
+        let (expected, saved) = fixture.apply_and_save(&mut ctx);
+        drop(ctx);
+        let fresh = fixture.open();
+        fixture.assert_reopened(&fresh, &expected);
+        let snapshot = fresh.capture_build_snapshot();
+        assert_saved_layout_packet(&snapshot, fixture.root(), &fresh.assets);
+        // Use the exact same receipt-producing path as the other Camera fixtures.
+        qualify_scene((snapshot, fixture.root().to_owned(), fresh.assets.clone()),
+            ManagedGameProfile::SingleCamera, "qualify-saved-layout.mjs");
+        fixture.assert_unchanged(&saved);
+    }
+
     #[test]
     #[ignore = "requires paired Engine, Node and Chromium"]
     fn actual_shared_mesh_lifetime() {

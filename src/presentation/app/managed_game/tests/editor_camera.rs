@@ -583,3 +583,103 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
     assert_eq!(app.ctx.history.labels(), history);
     assert!(app.ctx.history.is_dirty());
 }
+
+/// Native Play/Stop qualification on hosts that satisfy the production
+/// containment contract. The detached stage test is deliberately separate.
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_saved_layout() {
+    use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture, SCENE_URL};
+    let fixture = LayoutSaveFixture::new();
+    let open = |gui: &egui::Context| {
+        let mut app = EditorApp::new(gui, Some(fixture.root().join("unused.png")), None, None,
+            LaunchOptions { project: Some(fixture.root().to_owned()), engine: None });
+        app.ctx.open_scene(SCENE_URL);
+        LayoutSaveFixture::viewport(&mut app.ctx);
+        app
+    };
+    let first_gui = egui::Context::default();
+    let mut first = open(&first_gui);
+    let (expected, saved) = fixture.apply_and_save(&mut first.ctx);
+    drop(first);
+    // A new app, repository and graph (not the live scene after Apply).
+    let gui = egui::Context::default();
+    let mut app = open(&gui);
+    fixture.assert_reopened(&app.ctx, &expected);
+    app.screenshot = None;
+    click_camera(&gui, &mut app, "camera-play");
+    let id = app.game.session().expect("Play Camera V2 must reserve a real session");
+    assert_eq!(app.game.phase(), Some(GameRuntimePhase::Building));
+    let deadline = Instant::now() + Duration::from_secs(390);
+    while app.game.phase() != Some(GameRuntimePhase::Running) {
+        assert!(Instant::now() < deadline, "saved layout Camera readiness deadline");
+        assert!(app.poll_managed_game(), "Camera ended before Running: {:?}", app.game.last_terminal());
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.game.session(), Some(id));
+    assert!(app.game.ready_artifact().is_some());
+
+    fn verify(frame: &CameraFrame) {
+        let [width, height] = frame.size;
+        assert_eq!(frame.rgba.len(), width * height * 4);
+        let near = |p: &[u8], rgb: [u8; 3]| rgb.iter().zip(p).all(|(a,b)| a.abs_diff(*b) <= 5);
+        let locate = |rgb, x: f64, y: f64| {
+            let (mut sum_x, mut sum_y, mut count) = (0, 0, 0);
+            for (i, p) in frame.rgba.chunks_exact(4).enumerate() {
+                if near(p, rgb) { sum_x += i % width; sum_y += i / width; count += 1; }
+            }
+            assert!(count > 40);
+            let center = (sum_x as f64 / count as f64, sum_y as f64 / count as f64);
+            assert!((center.0 - (width as f64 / 2. + height as f64 * x / 20.)).abs() < height as f64 * 0.08);
+            assert!((center.1 - (height as f64 / 2. - height as f64 * y / 20.)).abs() < height as f64 * 0.08);
+            center
+        };
+        let left = locate([54, 113, 182], -9.25, 2.);
+        let center = locate([54, 226, 182], 1.5, -2.);
+        assert!(left.0 < center.0 && left.1 < center.1);
+        assert!(!frame.rgba.chunks_exact(4).enumerate().any(|(i,p)| i % width >= width.div_ceil(2) && near(p, [54,113,182])));
+        let x = (width as f64 / 2. + height as f64 * 7. / 20.) as usize;
+        assert!(x < width);
+        let i = ((height / 2) * width + x) * 4;
+        assert!(near(&frame.rgba[i..i+4], [14,26,46]));
+    }
+    verify(app.ctx.camera_frame.as_ref().expect("ready frame"));
+    let mut last = 0;
+    let mut count = 0;
+    let paint_deadline = Instant::now() + Duration::from_secs(16);
+    while count < 2 {
+        assert!(Instant::now() < paint_deadline, "saved layout Game View frames stalled");
+        app.project_checked = Instant::now();
+        app.engine_checked = Instant::now();
+        let mut out = gui.run_ui(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.))),
+            ..Default::default()
+        }, |ui| app.draw(ui));
+        if let Some((session, number, _, size, visible)) = gui.data(|d| d.get_temp::<Painted>(egui::Id::unique("camera-painted"))) {
+            assert_eq!(session, id.get());
+            assert!(visible);
+            if number > last {
+                let frame = app.ctx.camera_frame.as_ref().unwrap();
+                assert_eq!((frame.director_frame, frame.size), (number, size));
+                verify(frame);
+                last = number; count += 1;
+            }
+        }
+        out.textures_delta.clear();
+        thread::sleep(Duration::from_millis(25));
+    }
+    click_camera(&gui, &mut app, "camera-stop");
+    assert_eq!(app.game.phase(), Some(GameRuntimePhase::Stopping));
+    assert!(app.ctx.camera_frame.is_none());
+    let stop_deadline = Instant::now() + Duration::from_secs(20);
+    while app.poll_managed_game() {
+        assert!(Instant::now() < stop_deadline);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.game.last_terminal(), Some((id, GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+    assert_eq!(app.check_runtime_admission(), Ok(()));
+    assert!(app.game.quarantine().is_none());
+    fixture.assert_reopened(&app.ctx, &expected);
+    fixture.assert_unchanged(&saved);
+    println!("Cold reopened layout painted twice and stopped cleanly");
+}

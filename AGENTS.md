@@ -392,6 +392,13 @@ Keep the importer on the application's Scene/History boundary. Run editor_flow l
 ## CRP2ai · Native layout file input (2026-12-24)
 Use bounded native file reads; do not call egui dropped-file bytes() or auto-apply. Run layout_file, layout_import_panel and editor_flow tests. Windows chooser is a separate platform acceptance gate.
 
+## CRP2al · Persisted layout Camera verification (2026-12-25)
+Always qualify Save Scene with a cold reopen at the same URL. Play captures
+the in-memory graph, so same-context Play cannot prove persistence.
+Check all owners in the packet, including a culled owner. Detached Chromium
+receipt/pixels and OS-contained EditorApp Play/Stop are separate gates.
+Do not confuse the existing wheel timeout with this fixed-layout oracle.
+
 ## CRP2ak · Native viewer layout export (2026-12-24)
 File → Export Viewer Layout writes only a new .json file from the authored
 scene (not the import preview). Same saved scene URL, v1 schema, complete

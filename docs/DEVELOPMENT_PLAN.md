@@ -38,6 +38,7 @@
 - [x] CRP2ai — [native JSON chooser, path and drop input](SHARED_FRUSTUM.md) with bounded read-only preflight (2026-12-24).
 - [x] CRP2aj — [read-only Scene View layout ghost and explicit Frame Preview](SHARED_FRUSTUM.md) (2026-12-24).
 - [x] CRP2ak — [native Editor export of current authored layout JSON v1](SHARED_FRUSTUM.md) with exclusive new-file output (2026-12-24).
+- [x] CRP2al — [disk-backed Save Scene, cold reopen and managed artifact pixel qualification](SHARED_FRUSTUM.md); OS-contained Play/Stop regression added (2026-12-25).
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 
