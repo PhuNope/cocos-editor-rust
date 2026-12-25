@@ -1,5 +1,17 @@
 # Guide for AI agents (and new developers)
 
+## CURRENT POLICY — 2026-12-25: Windows Editor first
+
+The owner's active Editor host target is **Windows x64 (MSVC)** only until
+the Windows Editor is complete. Do not schedule Linux/macOS Editor feature
+work, native builds or Editor acceptance gates in this phase. Existing
+source and historical Linux probe are preserved for later reactivation,
+not deleted or claimed supported. This is an Editor host decision only:
+Engine runtime / game build target support (Web, mobile and other desktop
+platforms) is independent and unchanged. Preview artifacts are Windows
+x64 ZIPs, not tagged releases. Native GUI and full Play/Stop are accepted
+only with evidence on a Windows host.
+
 ## Shader pre-compilation and cross-bundle warmup — 2026-12-05
 [SHADER_PRECOMPILATION_ROADMAP.md](SHADER_PRECOMPILATION_ROADMAP.md) pairs SP0–SP8 with Editor 13.22/13.23-SP, 8.14/8.15-SP, 5.12-SP and 15.10-SP. Engine b7ce6e3 implements planning-only SP0a package closure, boot/on-demand shader variant dedup, feature/target rejection, stable hashes (5/5 local tests, exact blobs verified). Actual offline compilation, GPU PSO warmup, late-load remote bundle activation, signed manifests, feature clipping and hot-update integration remain planned. No legacy fallback, no code/release/deploy in Editor. M5/E3/E7 critical; SP0b actual descriptor/evidence next.
 
@@ -67,7 +79,7 @@ synthetic pointer events) — use it to prove an interaction works.
 
 ## Toolchain
 - See `docs/CI_AND_TOOLCHAIN.md`. Windows CI uses MSVC, local GNU users configure dlltool and its assembler in machine-local Cargo config. Do not commit absolute paths or delete repository config.
-- Linux X11 is an explicit feature/lock probe, not accepted platform support yet.
+- Linux X11 Editor probe is deferred, preserved for later reactivation; not an active acceptance target.
 - Use `cargo test --locked --workspace` on a verified host; inspect actual workflow job results before declaring success. No CI release publication.
 
 ## Traps we already hit (read before debugging)

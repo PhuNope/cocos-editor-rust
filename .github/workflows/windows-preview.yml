@@ -1,0 +1,55 @@
+name: Windows Editor preview ZIP
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-editor-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-preview:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Verify preview packaging and rejection controls
+        run: node --test tools/package-windows-preview.test.mjs
+      - name: Install exact Windows Rust MSVC toolchain
+        run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
+      - name: Native Windows workspace tests
+        run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace --target x86_64-pc-windows-msvc
+      - name: Build Windows x64 Editor executable
+        run: cargo +1.100.1-x86_64-pc-windows-msvc build --locked --bin cocos_editor_rs --target x86_64-pc-windows-msvc
+      - name: Assemble and verify portable preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'target/x86_64-pc-windows-msvc/debug/cocos_editor_rs.exe'
+          $out = Join-Path $env:RUNNER_TEMP 'Cocos-Rust-Windows-x64'
+          node tools/package-windows-preview.mjs $env:GITHUB_WORKSPACE $exe $out $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/package-windows-preview.mjs --verify $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "COCOS_WINDOWS_PREVIEW_DIR=$out" >> $env:GITHUB_ENV
+      - name: Upload exact tested Windows preview (no release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Cocos-Rust-Windows-x64-${{ github.sha }}
+          path: ${{ env.COCOS_WINDOWS_PREVIEW_DIR }}
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14

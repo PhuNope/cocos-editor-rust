@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-25 · CRP2am · Windows Editor first
+
+Windows x64 MSVC is the sole active Editor platform. Existing Linux/macOS
+code is retained; no other Editor build or active acceptance target.
+Engine runtime/game targets are independent. The Windows preview workflow
+verifies a native PE32+ binary and manifest and publishes a temporary
+Actions ZIP after tests, not a release.
+
+CRP2al Windows cold reopen and detached game passed in the paired CI, but
+EditorApp Stop failed Cleanup. The test host always selects
+`--editor-input-ci`, which requires mouse and W press/release events
+before Stop evidence. The new saved-layout test omitted the established
+input exercise; reuse it before Stop, without weakening cleanup checks or
+changing production behavior. Verify the fixed test on the Windows runner;
+do not infer success from local packaging unit tests.
+
 ## 2026-12-25 · CRP2al · Authored layout Save / cold reopen / Camera qualification
 
 The disk-backed fixture verifies Preview/Cancel and Apply/Undo/Redo leave

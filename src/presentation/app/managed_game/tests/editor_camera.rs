@@ -668,6 +668,10 @@ fn actual_editor_camera_saved_layout() {
         out.textures_delta.clear();
         thread::sleep(Duration::from_millis(25));
     }
+    // The test host runs --editor-input-ci, which requires actual Cocos
+    // mouse/W press and focus-loss releases before it can acknowledge Stop.
+    // Use the same established Game View input exercise as the other gates.
+    exercise_live_input(&gui, &mut app);
     click_camera(&gui, &mut app, "camera-stop");
     assert_eq!(app.game.phase(), Some(GameRuntimePhase::Stopping));
     assert!(app.ctx.camera_frame.is_none());
@@ -681,5 +685,5 @@ fn actual_editor_camera_saved_layout() {
     assert!(app.game.quarantine().is_none());
     fixture.assert_reopened(&app.ctx, &expected);
     fixture.assert_unchanged(&saved);
-    println!("Cold reopened layout painted twice and stopped cleanly");
+    println!("Cold reopened layout painted twice, input/blur release verified, and stopped cleanly");
 }

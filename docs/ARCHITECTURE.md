@@ -1,5 +1,10 @@
 # Architecture
 
+[Windows-first Editor delivery](CI_AND_TOOLCHAIN.md) separates native host
+packaging from game runtime target support. Package Windows x64 only, with
+source-relative host tools and verified build manifest; Engine contracts
+remain unchanged.
+
 [CRP2al persisted layout qualification](SHARED_FRUSTUM.md) uses the real
 FsSceneRepository through EditorContext. A fresh context, not the live
 Apply graph, provides the staged managed Camera snapshot. The detached

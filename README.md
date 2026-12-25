@@ -1,5 +1,7 @@
 # Cocos-style Editor (Rust)
 
+> **Windows-first (2026-12-25):** Windows x64 MSVC is the sole active Editor host until completion. Download tested preview ZIPs from [Windows Editor preview ZIP](https://github.com/PhuNope/cocos-editor-rust/actions/workflows/windows-preview.yml); extract and run `Run-Editor.cmd`. Engine game targets remain independent. Linux/macOS Editor work is deferred.
+
 A desktop game editor in the spirit of Cocos Creator 3.8, written in **Rust** with
 [eframe/egui](https://github.com/emilk/egui). A separate **Dashboard** program manages projects and
 engine versions, and a small **cocos-shared** crate holds what both need. This repository holds

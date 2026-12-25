@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   host-tools:
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -146,6 +146,8 @@ jobs:
         run: cargo +1.100.1-x86_64-pc-windows-msvc run --locked --example export_runtime_fixtures -- (Join-Path $env:RUNNER_TEMP "engine-smoke-fixtures")
 
   linux-x11-probe:
+    # Deferred until Windows Editor completion; preserve the historical gate.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

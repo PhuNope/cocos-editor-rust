@@ -1,5 +1,17 @@
 # Project plan — Cocos-style editor in Rust
 
+## CURRENT POLICY — 2026-12-25: Windows Editor first
+
+The owner's active Editor host target is **Windows x64 (MSVC)** only until
+the Windows Editor is complete. Do not schedule Linux/macOS Editor feature
+work, native builds or Editor acceptance gates in this phase. Existing
+source and historical Linux probe are preserved for later reactivation,
+not deleted or claimed supported. This is an Editor host decision only:
+Engine runtime / game build target support (Web, mobile and other desktop
+platforms) is independent and unchanged. Preview artifacts are Windows
+x64 ZIPs, not tagged releases. Native GUI and full Play/Stop are accepted
+only with evidence on a Windows host.
+
 ## 2026-12-21 · Managed Camera V2
 
 - [x] CRP2b — execute world Sprite groups in Builtin WebGL2 queues with layer filters, Material overrides and stencil.
@@ -39,6 +51,7 @@
 - [x] CRP2aj — [read-only Scene View layout ghost and explicit Frame Preview](docs/SHARED_FRUSTUM.md) (2026-12-24).
 - [x] CRP2ak — [native Editor export of current authored layout JSON v1](docs/SHARED_FRUSTUM.md) with exclusive new-file output (2026-12-24).
 - [x] CRP2al — [disk-backed Save Scene, cold reopen and managed artifact pixel qualification](docs/SHARED_FRUSTUM.md); OS-contained Play/Stop regression added (2026-12-25).
+- [~] CRP2am — Windows Editor preview ZIP / Windows-only CI; repair saved-layout test input contract (2026-12-25), Windows CI pending.
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

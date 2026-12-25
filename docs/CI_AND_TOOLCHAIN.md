@@ -1,15 +1,23 @@
 # G0 — Verification and toolchain
 
-Status: baseline workflow added, acceptance requires real green jobs. The local sandbox has Node 22.16.0 but no Cargo/Rustc and cannot resolve GitHub/crates hosts. No local Rust test/build claim. See workflow runs for the exact revision tested.
+Status: Windows x64 MSVC is the sole active Editor host target from
+2026-12-25 until the Windows Editor is complete. Historical verification
+below is evidence for earlier revisions, not an active cross-platform
+support promise.
 
 ## CI
-`.github/workflows/verify.yml` runs on main pushes, pull requests and manual dispatch. Read-only contents permission, pinned checkout/setup-node actions, no tag, artifact publication or release. Three independent jobs:
+`.github/workflows/verify.yml` keeps the Windows 2025 host tools and native
+MSVC gates. The historical Linux X11 job is explicitly deferred; its
+source is retained. The Engine's target/runtime matrices are independent.
 
-- host-tools (Ubuntu 24.04): Node 22.16.0, exact TS 5.8.3 install with scripts disabled; semantic/generator tests, strict ES2015 shared runtime compile and runtime tests, static scene-format contract. The compiler package has no committed npm lock yet; only direct version pinned.
-- windows (Windows 2025, MSVC): fresh producer fixture via actual generator/runtime roundtrip, explicit Rust fixture consumer, locked workspace test/debug build, fresh native export fixture generation. Exporter fixture generation is NOT native Cocos deserialize/instantiate acceptance.
-- linux-x11-probe (Ubuntu 24.04): system OpenGL/X11 development packages, explicit eframe/x11 feature and locked test/build. Existing Cargo.lock may not cover that feature graph; fail visibly rather than silently regenerate. Native Linux UI is not qualified. Resolve feature/lock changes with Cargo and review before committing.
-
-CI now pins Rust 1.100.1 (both successful runners used this exact compiler). Cargo.lock untouched; Node pinned and TypeScript exact direct dependency, npm lock still pending. No automatic CI status promotion or release.
+`.github/workflows/windows-preview.yml` runs Windows packaging negative
+controls, locked native workspace tests and the exact x64 MSVC Debug
+binary build on Windows 2025. It packages the executable, authored sample,
+inspector data, extensions, host-tool sources, engine features and
+launcher into a new directory. PE32+ x64 and per-file SHA-256 are verified
+before uploading a short-retention Actions artifact. No tag or release.
+Artifact existence alone does not establish a real GUI or Managed Preview
+acceptance; those require a Windows host qualification.
 
 ## Windows MSVC (recommended CI baseline)
 Install Rust via rustup and Visual Studio C++ Build Tools/Windows SDK. From Editor root:
@@ -44,7 +52,7 @@ Remove-Item Env:COCOS_SEMANTIC_FIXTURE
 Fixture emitted only after successful actual shared-runtime roundtrip; writes exclusive (no stale overwrite). Rust test is ignored by default, explicitly required in Windows CI. Tests use Cocos native declaration stubs, not native engine. The 5 other Rust tests are unchanged; new test checks actual strict artifact. No stale fixture should be reused.
 
 ## Next gates
-Check actual CI job logs, fix failures, pin verified Rust version and audited Linux feature closure. Dashboard depends on sibling app/cocos-shared and needs its own pinned cross-repo checkout/CI; Engine E2 actual browser smoke still required. No tag or release before owner approval.
+Check actual Windows CI job logs, fix failures and verify the packaged Editor. Other Editor host targets remain deferred. Dashboard depends on sibling app/cocos-shared and needs its own pinned cross-repo checkout/CI; Engine E2 actual browser smoke still required. No tag or release before owner approval.
 
 ## First remote verification — run 47121631417
 Actual host-tools job PASS: 13/13 semantic/generator, 20/20 runtime tests, strict ES2015 compile, static scene contract (5 fixtures, 51 objects, 59 properties, 82 references). Windows npm install failed ENOENT at repository-root package.json when using --prefix under PowerShell; Rust steps skipped. Fixed workflow to use explicit working-directory for npm commands. Linux probe was in progress when inspected; no pass claim. Follow-up commit starts a new run; review actual results for its SHA. [Initial run](https://github.com/PhuNope/cocos-editor-rust/actions/runs/47121631417).
