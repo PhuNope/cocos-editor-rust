@@ -8,6 +8,7 @@ use super::{
 use crate::domain::{
     NodeId, Scene, Value,
     asset::{AssetInfo, uuid_for_url},
+    static_mesh::{MESH_LIMIT, StaticMesh},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -16,7 +17,6 @@ use std::path::{Path, PathBuf};
 
 pub(super) const TYPE: &str = "cc.MeshRenderer";
 const DEFAULT: i64 = 1 << 30;
-const MESH_LIMIT: u64 = 512 * 1024;
 const MATERIAL_LIMIT: u64 = 4096;
 
 #[derive(Clone, PartialEq)]
@@ -86,13 +86,6 @@ fn select_owner(scene: &Scene, node: &crate::domain::Node) -> Result<Selection, 
     })
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Mesh {
-    positions: Vec<f32>,
-    indices: Vec<u16>,
-    colors: Vec<u8>,
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Material {
@@ -167,23 +160,7 @@ impl Source {
     }
 
     fn geometry(&self, id: &str, path: &str) -> Result<serde_json::Value, String> {
-        let mesh: Mesh =
-            serde_json::from_slice(&read_plain(&resolve_file(&self.root, path)?, MESH_LIMIT)?)
-                .map_err(|e| format!("Invalid triangle mesh: {e}"))?;
-        let count = mesh.positions.len();
-        if !(9..=4096 * 3).contains(&count)
-            || count % 3 != 0
-            || mesh.colors.len() != count
-            || mesh
-                .positions
-                .iter()
-                .any(|p| !p.is_finite() || p.abs() > 10000.)
-            || !(3..=8192 * 3).contains(&mesh.indices.len())
-            || mesh.indices.len() % 3 != 0
-            || mesh.indices.iter().any(|&i| usize::from(i) >= count / 3)
-        {
-            return Err("Invalid triangle mesh bounds, colors or indices".into());
-        }
+        let mesh = StaticMesh::parse(&read_plain(&resolve_file(&self.root, path)?, MESH_LIMIT)?)?;
         Ok(
             json!({"uuid":id,"positions":mesh.positions,"indices":mesh.indices,"colors":mesh.colors}),
         )

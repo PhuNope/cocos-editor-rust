@@ -10,6 +10,7 @@ pub mod context;
 pub mod engine;
 pub mod history;
 pub mod layout_import;
+mod layout_mesh;
 pub mod keymap;
 pub mod messages;
 pub mod packages;

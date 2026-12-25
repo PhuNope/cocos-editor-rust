@@ -1,5 +1,17 @@
 # Handoff
 
+## 2026-12-25 · CRP2ar · Indexed mesh bounds alignment
+
+CRP2aq Windows ZIP/G0 (409 tests), original and native Align Y and Gap Y
+1.5 End Save/Play/Stop all passed (runs 51756875081, 51756875121,
+51757091150). CRP2ar extends Layout Bounds X/Y min/center/max anchored
+to first selected mesh using real indexed vertex extrema with XY scale
+and Z rotation; X/Y rotation rejected. Domain mesh validator reused by
+Camera V2, asset bytes/mtime preflight and exact Apply recheck. Read-only
+XY bounds outlines and framing, one Batch Undo, explicit Save.
+New Windows real Game View pixel qualification checks lowest silhouette
+edge alignment after cold reopen; other gates retained. CI pending.
+
 ## 2026-12-25 · CRP2aq · Explicit pivot spacing and Windows dispatch repair
 
 CRP2ap Windows ZIP and G0 passed with 406 workspace tests. Original

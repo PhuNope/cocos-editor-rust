@@ -17,6 +17,15 @@ pub trait AssetRepository {
     fn delete(&self, url: &str) -> Result<(), String>;
     fn rename(&self, url: &str, new_name: &str) -> Result<String, String>;
     fn read_text(&self, url: &str) -> Result<String, String>;
+    /// Bounded raw indexed mesh data for authoring; filesystem implementations
+    /// enforce the same plain-file contract as managed game staging.
+    fn read_mesh_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        let bytes = self.read_text(url)?.into_bytes();
+        if bytes.len() as u64 > crate::domain::static_mesh::MESH_LIMIT {
+            return Err("Triangle mesh exceeds byte limit".into());
+        }
+        Ok(bytes)
+    }
     /// Last change time (seconds) of a file, for noticing edits made outside the editor.
     fn modified(&self, _url: &str) -> Option<u64> {
         None

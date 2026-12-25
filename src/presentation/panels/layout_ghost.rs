@@ -1,6 +1,6 @@
 //! Scene-only 2D visualization of a validated layout import. Never creates
 //! nodes, commands, textures, selection or hit targets.
-use crate::application::layout_import::LayoutChange;
+use crate::application::layout_import::{LayoutChange, MeshBoundsChange};
 use crate::domain::Vec3;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 
@@ -70,6 +70,35 @@ pub(super) fn draw_named(painter: &Painter, rect: Rect, origin: Pos2, zoom: f32,
     painter.text(rect.left_top() + vec2(8.0, 8.0), Align2::LEFT_TOP, caption, FontId::proportional(12.0), IMPORTED);
     painter.text(rect.left_bottom() + vec2(8.0, -6.0), Align2::LEFT_BOTTOM, "Amber: authored", FontId::proportional(11.0), AUTHORED);
     painter.text(rect.left_bottom() + vec2(112.0, -6.0), Align2::LEFT_BOTTOM, format!("Aqua: {kind}"), FontId::proportional(11.0), IMPORTED);
+}
+
+/// Frame actual mesh XY extents, not only their pivots.
+pub(super) fn frame_bounds(changes: &[MeshBoundsChange], rect: Rect) -> Option<(f32, Vec2)> {
+    // Reuse the existing bounded world->screen framing calculation for
+    // the min/max extrema of both snapshots.
+    let mut extrema = Vec::with_capacity(changes.len()*2);
+    for c in changes {
+        for (before, after) in [(c.before.min,c.after.min),(c.before.max,c.after.max)] {
+            extrema.push(LayoutChange {node:c.node,name:String::new(),
+                before:Vec3::new(before.x,before.y,0.),after:Vec3::new(after.x,after.y,0.)});
+        }
+    }
+    frame(&extrema,rect)
+}
+
+/// Read-only projected bounds. Offscreen/non-finite coordinates never enter
+/// painter shapes. Frame Layout brings the extents into view.
+pub(super) fn draw_bounds(painter: &Painter, rect: Rect, origin: Pos2, zoom: f32, changes: &[MeshBoundsChange]) {
+    for c in changes {
+        for (b,color) in [(c.before,AUTHORED),(c.after,IMPORTED)] {
+            if let (Some(a),Some(z))=(screen_point(rect,origin,zoom,Vec3::new(b.min.x,b.max.y,0.)),
+                screen_point(rect,origin,zoom,Vec3::new(b.max.x,b.min.y,0.)))
+            {
+                let outline=Rect::from_two_pos(a,z);
+                painter.rect_stroke(outline,0.,Stroke::new(1.5,color),egui::StrokeKind::Inside);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

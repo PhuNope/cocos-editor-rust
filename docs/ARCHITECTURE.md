@@ -1,5 +1,11 @@
 # Architecture
 
+CRP2ar separates pure indexed geometry validation/projection (domain) from
+asset-bound layout snapshots (application), using the bounded read_mesh_bytes
+port and same plain-file resolver as managed runtime. Bounds plans retain
+source bytes and revalidate before native Batch. Scene View only paints
+authored/proposed XY bounds; no duplicate renderer.
+
 CRP2aq extends the existing selection layout plan with validated pivot gap
 and anchor. The same snapshot/selection/Batch and ghost projection remain
 authoritative; the widget holds the number and anchor only for the session.

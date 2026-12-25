@@ -220,10 +220,14 @@ impl Panel for ScenePanel {
         }
         if self.selection_layout.take_frame_request()
             && let Some(plan) = self.selection_layout.current(env.ctx)
-            && let Some((zoom, pan)) = super::layout_ghost::frame(plan.changes(), rect)
         {
-            self.zoom = zoom;
-            self.pan = pan;
+            let framed = if plan.bounds().is_empty() {
+                super::layout_ghost::frame(plan.changes(), rect)
+            } else { super::layout_ghost::frame_bounds(plan.bounds(), rect) };
+            if let Some((zoom, pan)) = framed {
+                self.zoom = zoom;
+                self.pan = pan;
+            }
         }
         let view = View { center: rect.center(), pan: self.pan, zoom: self.zoom };
 
@@ -303,6 +307,7 @@ impl Panel for ScenePanel {
         }
 
         if let Some(plan) = self.selection_layout.current(env.ctx) {
+            super::layout_ghost::draw_bounds(&painter, rect, view.center + view.pan, view.zoom, plan.bounds());
             super::layout_ghost::draw_named(&painter, rect, view.center + view.pan, view.zoom,
                 plan.changes(), "Selection preview", "proposed");
         }
@@ -1389,8 +1394,11 @@ mod selection_layout_ui_tests {
     #[test]
     fn scene_layout_controls_preview_frame_cancel_stale_and_apply_one_undo() {
         let paths = ProjectPaths { root: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sample-project") };
+        let types=crate::domain::asset::AssetTypeTable {types:[("scene","scene"),("model","mesh")].into_iter().map(|(id,ext)|
+            crate::domain::asset::AssetTypeDecl {id:id.into(),label:id.into(),extensions:vec![ext.into()],icon:String::new(),color:None}).collect()};
         let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(FsSceneRepository { paths: paths.clone() }),
-            Box::new(FsAssetRepository { paths, types: Default::default(), max_entries: 0 }));
+            Box::new(FsAssetRepository { paths, types, max_entries: 20000 }));
+        ctx.refresh_assets();
         ctx.open_scene("db://assets/scenes/runtime-shared-mesh.scene");
         let original = ctx.scene.clone();
         let selected = Selection::Nodes(vec![NodeId(6),NodeId(4),NodeId(8)]);
@@ -1432,6 +1440,17 @@ mod selection_layout_ui_tests {
         assert_eq!(env.ctx.scene.node(NodeId(4)).unwrap().position.x, -7.);
         assert_eq!(env.ctx.scene.node(NodeId(6)).unwrap().position.x, -5.);
         assert_eq!(env.ctx.scene.node(NodeId(8)).unwrap().position.x, -3.);
+        env.ctx.undo();
+        assert_eq!(env.ctx.scene, original);
+        click(&gui, &mut panel, &mut env, "End");
+        click(&gui, &mut panel, &mut env, "Bounds Y");
+        assert_eq!(panel.selection_layout.current(env.ctx).unwrap().bounds().len(),3);
+        click(&gui, &mut panel, &mut env, "Frame Layout");
+        assert_eq!(env.ctx.scene, original);
+        click(&gui, &mut panel, &mut env, "Apply Layout");
+        assert!((env.ctx.scene.node(NodeId(4)).unwrap().position.y-1.68).abs()<1e-6);
+        assert!((env.ctx.scene.node(NodeId(8)).unwrap().position.y-1.68).abs()<1e-6);
+        assert_eq!(env.ctx.scene.node(NodeId(6)).unwrap().position.y,0.);
         env.ctx.undo();
         assert_eq!(env.ctx.scene, original);
     }

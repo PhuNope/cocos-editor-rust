@@ -1091,3 +1091,68 @@ fn explicit_pivot_gap_two_ties_zero_and_invalid_values() {
     ctx.selection.set(Selection::Nodes(vec![left,center,right]));
     assert!(SelectionLayoutPlan::prepare(&ctx, Op::GapX {gap:f32::MAX as f64, anchor:Anchor::Start}).is_err());
 }
+
+fn real_mesh_layout_editor(root: std::path::PathBuf) -> EditorContext {
+    use cocos_editor_rs::{domain::asset::{AssetTypeTable,AssetTypeDecl}, infrastructure::fs_repos::{FsAssetRepository,FsSceneRepository,ProjectPaths}};
+    let paths=ProjectPaths {root};
+    let types=AssetTypeTable {types:[("scene","scene"),("model","mesh")].into_iter().map(|(id,ext)| AssetTypeDecl {
+        id:id.into(), label:id.into(), extensions:vec![ext.into()], icon:String::new(), color:None
+    }).collect()};
+    let mut ctx=EditorContext::new(EditorProfile::default(),Box::new(FsSceneRepository {paths:paths.clone()}),
+        Box::new(FsAssetRepository {paths,types,max_entries:100}));
+    ctx.refresh_assets();ctx.open_scene(LAYOUT_SCENE_URL);ctx
+}
+
+#[test]
+fn mesh_bounds_alignment_uses_indexed_geometry_scale_and_z_rotation() {
+    use cocos_editor_rs::application::{Selection,layout_import::{SelectionLayoutAnchor as Anchor,SelectionLayoutOperation as Op,SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::NodeId;
+    let mut ctx=real_mesh_layout_editor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project"));
+    let (left,center,right)=(NodeId(4),NodeId(6),NodeId(8));
+    ctx.scene.node_mut(left).unwrap().rotation.z=90.;
+    ctx.selection.set(Selection::Nodes(vec![left,center]));
+    let original=ctx.scene.clone();
+    // Left rotated x extent = +/- 6*0.72. Center extent = +/- 3.6.
+    let p=SelectionLayoutPlan::prepare(&ctx,Op::BoundsX {anchor:Anchor::Start}).unwrap();
+    assert_eq!(p.bounds().len(),2);
+    assert_eq!(p.changes().len(),1);
+    let wanted=-7.-6.*0.72+3.6;
+    assert!((p.changes()[0].after.x-wanted).abs()<1e-6);
+    assert_eq!(ctx.scene,original);
+    assert_eq!(p.apply(&mut ctx).unwrap(),1);
+    assert!((ctx.scene.node(center).unwrap().position.x-wanted).abs()<1e-6);
+    assert_eq!(ctx.scene.node(left),original.node(left));
+    assert_eq!(ctx.scene.node(right),original.node(right));
+    ctx.undo();assert_eq!(ctx.scene,original);
+    ctx.scene.node_mut(left).unwrap().rotation.x=10.;
+    assert!(SelectionLayoutPlan::prepare(&ctx,Op::BoundsX {anchor:Anchor::End}).is_err());
+}
+
+#[test]
+fn mesh_bounds_plan_rejects_changed_asset_even_when_preview_was_valid() {
+    use cocos_editor_rs::application::{Selection,layout_import::{SelectionLayoutAnchor as Anchor,SelectionLayoutOperation as Op,SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::NodeId;
+    use std::fs;
+    let root=std::env::temp_dir().join(format!("cocos-bounds-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    fs::create_dir(&root).unwrap();let _guard=Cleanup(root.clone());
+    fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    let sample=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project");
+    for rel in ["assets/scenes/runtime-shared-mesh.scene","assets/crystal.mesh"] {
+        fs::copy(sample.join(rel),root.join(rel)).unwrap();
+    }
+    let mut ctx=real_mesh_layout_editor(root.clone());
+    ctx.selection.set(Selection::Nodes(vec![NodeId(4),NodeId(6)]));
+    let original=ctx.scene.clone();
+    let plan=SelectionLayoutPlan::prepare(&ctx,Op::BoundsY {anchor:Anchor::End}).unwrap();
+    let file=root.join("assets/crystal.mesh");
+    let bytes=fs::read_to_string(&file).unwrap();
+    // Valid JSON, different bytes; exact recheck must reject independent of mtime.
+    fs::write(&file,format!("{bytes} ")).unwrap();
+    assert!(plan.apply(&mut ctx).is_err());
+    assert_eq!(ctx.scene,original);
+    assert!(ctx.history.is_empty());
+    fs::write(file,"bad mesh").unwrap();
+    assert!(SelectionLayoutPlan::prepare(&ctx,Op::BoundsY {anchor:Anchor::End}).is_err());
+}

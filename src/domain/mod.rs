@@ -8,6 +8,7 @@ pub(crate) mod render_objects;
 pub(crate) mod renderer_asset;
 pub mod physics;
 pub mod scene;
+pub mod static_mesh;
 pub mod scriptable;
 pub mod schema;
 pub mod value;

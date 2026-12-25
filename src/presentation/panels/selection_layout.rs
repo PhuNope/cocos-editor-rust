@@ -116,6 +116,15 @@ impl SelectionLayoutTools {
             if let Err(error) = parsed { ui.colored_label(super::super::theme::palette(ui).error, error); }
         });
         ui.horizontal_wrapped(|ui| {
+            ui.label("Mesh bounds · align edge/center to first selected");
+            for op in [Op::BoundsX {anchor:self.anchor}, Op::BoundsY {anchor:self.anchor}] {
+                if ui.add_enabled(available && count>=2,egui::Button::new(op.label())).clicked() {
+                    self.preview(ctx,op);
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
             let changed = self.current(ctx).is_some_and(|p| !p.changes().is_empty());
             if ui.add_enabled(available && changed, egui::Button::new("Frame Layout")).clicked() {
                 self.frame_requested = true;

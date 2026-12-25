@@ -169,6 +169,13 @@ impl AssetRepository for FsAssetRepository {
         fs::read_to_string(p).map_err(|e| e.to_string())
     }
 
+    fn read_mesh_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        let relative = url.strip_prefix("db://assets/").ok_or("Invalid mesh asset URL")?;
+        if !relative.to_ascii_lowercase().ends_with(".mesh") { return Err("Expected .mesh asset".into()); }
+        let path = super::shader_catalog::resolve_file(&self.paths.assets_dir(), relative)?;
+        super::web_compilation::read_plain(&path, crate::domain::static_mesh::MESH_LIMIT)
+    }
+
     fn modified(&self, url: &str) -> Option<u64> {
         let m = fs::metadata(self.paths.to_path(url).ok()?).ok()?;
         m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())

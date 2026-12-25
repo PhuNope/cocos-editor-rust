@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{NodeId, Scene, Vec3};
+use crate::domain::{NodeId, Scene, Vec3, static_mesh::MeshBounds};
+use super::layout_mesh::MeshLayoutSources;
 use crate::domain::asset::runtime_scene_node_uuid;
 use super::{EditorContext, commands::{Batch, Command, NodeField, SetNodeField}};
 
@@ -262,6 +263,8 @@ pub enum SelectionLayoutOperation {
     AlignX, AlignY, DistributeX, DistributeY,
     GapX { gap: f64, anchor: SelectionLayoutAnchor },
     GapY { gap: f64, anchor: SelectionLayoutAnchor },
+    BoundsX { anchor: SelectionLayoutAnchor },
+    BoundsY { anchor: SelectionLayoutAnchor },
 }
 
 impl SelectionLayoutOperation {
@@ -275,6 +278,8 @@ impl SelectionLayoutOperation {
             Self::DistributeY => "Distribute Y",
             Self::GapX { .. } => "Gap X",
             Self::GapY { .. } => "Gap Y",
+            Self::BoundsX { .. } => "Bounds X",
+            Self::BoundsY { .. } => "Bounds Y",
         }
     }
 
@@ -286,7 +291,14 @@ impl SelectionLayoutOperation {
     fn gap(self) -> Option<(f64, SelectionLayoutAnchor)> {
         match self { Self::GapX {gap, anchor} | Self::GapY {gap, anchor} => Some((gap, anchor)), _ => None }
     }
-    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX | Self::GapX { .. }) }
+    fn bounds_anchor(self) -> Option<SelectionLayoutAnchor> {
+        match self { Self::BoundsX { anchor } | Self::BoundsY { anchor } => Some(anchor), _ => None }
+    }
+    fn bound_coordinate(self, bounds: MeshBounds, anchor: SelectionLayoutAnchor) -> f64 {
+        let (min,max)=if self.x_axis() {(bounds.min.x,bounds.max.x)} else {(bounds.min.y,bounds.max.y)};
+        match anchor { SelectionLayoutAnchor::Start=>min, SelectionLayoutAnchor::Center=>min+(max-min)*0.5, SelectionLayoutAnchor::End=>max }
+    }
+    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX | Self::GapX { .. } | Self::BoundsX { .. }) }
     fn coordinate(self, p: Vec3) -> f64 { if self.x_axis() { p.x } else { p.y } }
     fn with_coordinate(self, mut p: Vec3, coordinate: f64) -> Vec3 {
         if self.x_axis() { p.x = coordinate; } else { p.y = coordinate; }
@@ -296,10 +308,19 @@ impl SelectionLayoutOperation {
 
 /// Uses the same native snapshot and single Batch path as viewer layout
 /// import, but is bound in addition to the exact ordered selection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshBoundsChange {
+    pub node: NodeId,
+    pub before: MeshBounds,
+    pub after: MeshBounds,
+}
+
 pub struct SelectionLayoutPlan {
     inner: LayoutImportPlan,
     selected: Vec<NodeId>,
     operation: SelectionLayoutOperation,
+    mesh_sources: Option<MeshLayoutSources>,
+    bounds: Vec<MeshBoundsChange>,
 }
 
 impl SelectionLayoutPlan {
@@ -338,6 +359,10 @@ impl SelectionLayoutPlan {
             }
             owners.push((id, p));
         }
+        let mesh_sources = if operation.bounds_anchor().is_some() {
+            Some(MeshLayoutSources::capture(ctx, &selected)?)
+        } else { None };
+        let mut bounds = Vec::new();
         let mut changes = Vec::new();
         if operation.distribute() || gap.is_some() {
             owners.sort_by(|(a, ap), (b, bp)| {
@@ -349,8 +374,13 @@ impl SelectionLayoutPlan {
         let first = operation.coordinate(owners[0].1);
         let last = operation.coordinate(owners[owners.len() - 1].1);
         let end = owners.len() - 1;
+        let target_bound=if let (Some(sources),Some(anchor))=(&mesh_sources,operation.bounds_anchor()) {
+            Some(operation.bound_coordinate(sources.offset(owners[0].0),anchor)+first)
+        } else {None};
         for (index, (id, before)) in owners.into_iter().enumerate() {
-            let coordinate = if let Some((gap, anchor)) = gap {
+            let coordinate = if let (Some(sources),Some(anchor),Some(target))=(&mesh_sources,operation.bounds_anchor(),target_bound) {
+                if index==0 {first} else {target-operation.bound_coordinate(sources.offset(id),anchor)}
+            } else if let Some((gap, anchor)) = gap {
                 // Relative coordinates keep Start/End exactly fixed and the
                 // midpoint symmetric. Arithmetic stays in f64 until validated.
                 match anchor {
@@ -366,6 +396,10 @@ impl SelectionLayoutPlan {
             if !valid_position(after.x, after.y, after.z) {
                 return Err("Proposed pivot exceeds finite Float32 range".into());
             }
+            if let Some(sources)=&mesh_sources {
+                let offset=sources.offset(id);
+                bounds.push(MeshBoundsChange {node:id,before:offset.translated(before)?,after:offset.translated(after)?});
+            }
             if before != after {
                 changes.push(LayoutChange { node: id, name: scene.node(id).unwrap().name.clone(), before, after });
             }
@@ -376,21 +410,25 @@ impl SelectionLayoutPlan {
             history_version: ctx.history.version(), owner_count: selected.len(),
             changes, invalidated: false,
         };
-        Ok(Self { inner, selected, operation })
+        Ok(Self { inner, selected, operation, mesh_sources, bounds })
     }
 
     pub fn operation(&self) -> SelectionLayoutOperation { self.operation }
     pub fn changes(&self) -> &[LayoutChange] { self.inner.changes() }
+    pub fn bounds(&self) -> &[MeshBoundsChange] { &self.bounds }
 
     pub fn is_current(&self, ctx: &EditorContext) -> bool {
         Self::available(ctx) && ctx.selection.nodes() == self.selected.as_slice() && self.inner.is_current(ctx)
+            && self.mesh_sources.as_ref().is_none_or(|sources| sources.is_current(ctx))
     }
 
     pub fn apply(self, ctx: &mut EditorContext) -> Result<usize, String> {
         if !self.is_current(ctx) {
             return Err("Selection or scene changed; preview again".into());
         }
-        let label = format!("{} pivots", self.operation.label());
+        if let Some(sources) = &self.mesh_sources { sources.verify_bytes(ctx)?; }
+        let label = if self.mesh_sources.is_some() { self.operation.label().to_owned() }
+            else { format!("{} pivots", self.operation.label()) };
         self.inner.apply_named(ctx, &label)
     }
 }
