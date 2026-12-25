@@ -1466,5 +1466,14 @@ mod selection_layout_ui_tests {
         assert_eq!(env.ctx.history.len(),1);
         env.ctx.undo();
         assert_eq!(env.ctx.scene, original);
+        env.ctx.scene.node_mut(NodeId(6)).unwrap().position.x=1.;
+        let before=env.ctx.scene.clone();
+        click(&gui, &mut panel, &mut env, "Distribute Edges X");
+        assert_eq!(panel.selection_layout.current(env.ctx).unwrap().bounds().len(),3);
+        click(&gui, &mut panel, &mut env, "Frame Layout");
+        assert_eq!(env.ctx.scene,before);
+        click(&gui, &mut panel, &mut env, "Apply Layout");
+        assert!(env.ctx.scene.node(NodeId(6)).unwrap().position.x.abs()<1e-9);
+        env.ctx.undo();assert_eq!(env.ctx.scene,before);
     }
 }

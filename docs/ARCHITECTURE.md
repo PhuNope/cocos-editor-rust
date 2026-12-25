@@ -1,5 +1,10 @@
 # Architecture
 
+CRP2at extends the existing edge packing planner with automatic fixed-span
+distribution. The application owns the computed free-space gap and rejects
+insufficient span before preview. Test-only material palette oracle checks
+actual projected silhouette edges, not non-background pixels.
+
 CRP2as reuses MeshLayoutSources and the selection plan for edge-to-edge
 spacing. World-min order with stable NodeId ties, aggregate group anchor,
 and indexed extent packing stay in application; ghost/Frame/Apply use

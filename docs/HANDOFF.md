@@ -1,5 +1,22 @@
 # Handoff
 
+## 2026-12-25 · CRP2at · Mesh edge distribution and silhouette qualification
+
+CRP2as ZIP/G0 (414 tests) passed; prior four Game View tests passed,
+new Edge Gap X failed at 0px in Engine run 51764214293. Persisted
+positions and centroid assertions had passed. Pilot is disabled until
+after pixel verification. Old oracle counted every non-clear pixel at
+the split (can count unrelated border/foreign pixels). New oracle
+uses distinct authored flat triangle palettes, verifies both absolute
+edges and gap, logs non-clear split pixels to identify actual cause,
+and has synthetic foreign-row/missing/incorrect-gap negative controls.
+Native Distribute Edges X/Y uses three or more owners, original group
+min/max, equal nonnegative gaps, rejects insufficient span without
+changing history. Retains mesh-byte validation, preview/Frame/Undo.
+Paired Windows fixture brings Right to +9.25 via authored command and
+checks three visible silhouettes and two equal gaps after cold reopen;
+existing tests retain culled Right. CI pending.
+
 ## 2026-12-25 · CRP2as · Native mesh edge spacing
 
 CRP2ar Windows ZIP/G0 and saved Bounds Y silhouette all passed (runs

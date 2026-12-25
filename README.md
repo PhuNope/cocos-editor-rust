@@ -36,7 +36,7 @@ In Scene View, **Layout** previews pivot Align X/Y or Distribute X/Y for selecte
 Frame Layout fits the preview, Apply edits in one Undo step, and Cancel leaves the scene unchanged.
 **Pivot gap** and Gap X/Y use explicit world pivot spacing, with Start, Center or End fixed.
 **Bounds X/Y** aligns the selected meshes' real indexed XY extrema to the first selected; supports XY scale and Z rotation.
-**Edge Gap X/Y** packs real indexed bounds at the same numeric world-unit gap; Start/Center/End anchors the aggregate group min/midpoint/max. Zero means touching. Preview, Frame Layout and Apply (one Undo) use the same bounds; Save Scene separately.
+**Edge Gap X/Y** packs real indexed bounds at the same numeric world-unit gap; Start/Center/End anchors the aggregate group min/midpoint/max. Zero means touching. **Distribute Edges X/Y** equalizes real gaps within the original aggregate bounds (3+ meshes; rejects insufficient space). Preview, Frame Layout and Apply (one Undo) use the same bounds; Save Scene separately.
 
 Other editor flags: `--screenshot <file.png>` (draw ~120 frames, save a picture, exit),
 `--select <node name | db://url>`, `--panel <id>`, `--update-ide-api` (headless: write the IDE

@@ -137,6 +137,15 @@ impl SelectionLayoutTools {
             }
         });
         ui.horizontal_wrapped(|ui| {
+            ui.label("Mesh edges · equal gaps within original outer bounds");
+            for op in [Op::DistributeEdgesX,Op::DistributeEdgesY] {
+                if ui.add_enabled(available && count>=op.minimum(),egui::Button::new(op.label())).clicked() {
+                    self.preview(ctx,op);
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
             let changed = self.current(ctx).is_some_and(|p| !p.changes().is_empty());
             if ui.add_enabled(available && changed, egui::Button::new("Frame Layout")).clicked() {
                 self.frame_requested = true;

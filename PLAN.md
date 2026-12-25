@@ -57,7 +57,8 @@ only with evidence on a Windows host.
 - [x] CRP2ap — native pivot Align/Distribute; Windows ZIP/G0 passed, native Align Y passed after CRP2aq dispatch repair (2026-12-25).
 - [x] CRP2aq — explicit Gap X/Y, fixed anchors and dispatch repair; Windows ZIP/G0/actual Align and Gap passed (2026-12-25).
 - [x] CRP2ar — indexed mesh Bounds X/Y, Windows ZIP (412 tests), G0 and actual saved silhouette gate passed (2026-12-25).
-- [~] CRP2as — native indexed mesh Edge Gap X/Y with group Start/Center/End, preview/Undo and actual saved edge distance; Windows CI pending (2026-12-25).
+- [~] CRP2as — native indexed mesh Edge Gap X/Y; ZIP 414 tests and G0 pass, old non-clear pixel oracle reports 0px (2026-12-25).
+- [~] CRP2at — disambiguated authored material pixel oracle; automatic Distribute Edges X/Y within aggregate span, insufficient-space rejection; Windows CI pending (2026-12-25).
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

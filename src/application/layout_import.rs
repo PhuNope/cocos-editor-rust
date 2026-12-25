@@ -267,6 +267,7 @@ pub enum SelectionLayoutOperation {
     BoundsY { anchor: SelectionLayoutAnchor },
     EdgeGapX { gap: f64, anchor: SelectionLayoutAnchor },
     EdgeGapY { gap: f64, anchor: SelectionLayoutAnchor },
+    DistributeEdgesX, DistributeEdgesY,
 }
 
 impl SelectionLayoutOperation {
@@ -284,14 +285,17 @@ impl SelectionLayoutOperation {
             Self::BoundsY { .. } => "Bounds Y",
             Self::EdgeGapX { .. } => "Edge Gap X",
             Self::EdgeGapY { .. } => "Edge Gap Y",
+            Self::DistributeEdgesX => "Distribute Edges X",
+            Self::DistributeEdgesY => "Distribute Edges Y",
         }
     }
 
     pub fn minimum(self) -> usize {
-        if self.distribute() { 3 } else { 2 }
+        if self.distribute() || self.distribute_edges() { 3 } else { 2 }
     }
 
     fn distribute(self) -> bool { matches!(self, Self::DistributeX | Self::DistributeY) }
+    fn distribute_edges(self) -> bool { matches!(self, Self::DistributeEdgesX | Self::DistributeEdgesY) }
     fn gap(self) -> Option<(f64, SelectionLayoutAnchor)> {
         match self { Self::GapX {gap, anchor} | Self::GapY {gap, anchor} => Some((gap, anchor)), _ => None }
     }
@@ -305,7 +309,7 @@ impl SelectionLayoutOperation {
         let (min,max)=if self.x_axis() {(bounds.min.x,bounds.max.x)} else {(bounds.min.y,bounds.max.y)};
         match anchor { SelectionLayoutAnchor::Start=>min, SelectionLayoutAnchor::Center=>min+(max-min)*0.5, SelectionLayoutAnchor::End=>max }
     }
-    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX | Self::GapX { .. } | Self::BoundsX { .. } | Self::EdgeGapX { .. }) }
+    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX | Self::GapX { .. } | Self::BoundsX { .. } | Self::EdgeGapX { .. } | Self::DistributeEdgesX) }
     fn coordinate(self, p: Vec3) -> f64 { if self.x_axis() { p.x } else { p.y } }
     fn with_coordinate(self, mut p: Vec3, coordinate: f64) -> Vec3 {
         if self.x_axis() { p.x = coordinate; } else { p.y = coordinate; }
@@ -367,7 +371,7 @@ impl SelectionLayoutPlan {
             }
             owners.push((id, p));
         }
-        let mesh_sources = if operation.bounds_anchor().is_some() || edge_gap.is_some() {
+        let mesh_sources = if operation.bounds_anchor().is_some() || edge_gap.is_some() || operation.distribute_edges() {
             Some(MeshLayoutSources::capture(ctx, &selected)?)
         } else { None };
         let mut bounds = Vec::new();
@@ -381,7 +385,7 @@ impl SelectionLayoutPlan {
         }
         // Edge spacing has its own deterministic world-min ordering; an
         // asymmetric mesh or rotated pivot must not reorder by pivot.
-        let edge_coordinates = if let Some((gap, anchor)) = edge_gap {
+        let edge_coordinates = if edge_gap.is_some() || operation.distribute_edges() {
             let sources = mesh_sources.as_ref().expect("edge gap captures geometry");
             let mut edges = Vec::with_capacity(owners.len());
             for &(id, position) in &owners {
@@ -395,7 +399,17 @@ impl SelectionLayoutPlan {
             edges.sort_by(|a,b| a.2.partial_cmp(&b.2).unwrap().then(a.0.cmp(&b.0)));
             let min = edges[0].2;
             let max = edges.iter().map(|e| e.3).fold(f64::NEG_INFINITY, f64::max);
-            let span = edges.iter().map(|e| e.4).sum::<f64>() + gap * (edges.len()-1) as f64;
+            let sizes = edges.iter().map(|e| e.4).sum::<f64>();
+            // Automatic distribution keeps the original aggregate span,
+            // including overlapping input; reject if the meshes cannot fit.
+            let (gap, anchor) = if let Some(explicit) = edge_gap { explicit } else {
+                let free = max-min-sizes;
+                if free < -f64::EPSILON * (max-min).max(sizes).max(1.) * edges.len() as f64 {
+                    return Err("Insufficient space for non-overlapping mesh edge distribution".into());
+                }
+                (free.max(0.)/(edges.len()-1) as f64, SelectionLayoutAnchor::Start)
+            };
+            let span = sizes + gap * (edges.len()-1) as f64;
             let mut cursor = match anchor {
                 SelectionLayoutAnchor::Start => min,
                 SelectionLayoutAnchor::Center => min + (max-min-span)*0.5,
@@ -408,8 +422,13 @@ impl SelectionLayoutPlan {
                     cursor -= size + gap;
                 }
             } else {
-                for &(id, position, old_min, _, size) in &edges {
-                    coordinates.insert(id, operation.coordinate(position) + (cursor-old_min));
+                for (index,&(id, position, old_min, old_max, size)) in edges.iter().enumerate() {
+                    // In automatic mode preserve the exact last outer edge
+                    // (even when roundoff accumulates across the middle).
+                    let delta=if operation.distribute_edges() && index==edges.len()-1 {
+                        max-old_max
+                    } else { cursor-old_min };
+                    coordinates.insert(id, operation.coordinate(position) + delta);
                     cursor += size + gap;
                 }
             }

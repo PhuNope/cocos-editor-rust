@@ -1224,3 +1224,59 @@ fn mesh_edge_gap_zero_ties_and_validation() {
     ctx.scene.node_mut(left).unwrap().rotation.y=30.;
     assert!(SelectionLayoutPlan::prepare(&ctx,Op::EdgeGapY{gap:2.,anchor:Anchor::Center}).is_err());
 }
+
+#[test]
+fn mesh_edge_distribution_keeps_group_extremes_and_equal_gaps() {
+    use cocos_editor_rs::application::{Selection,layout_import::{SelectionLayoutOperation as Op,SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::{NodeId,Vec3};
+    for op in [Op::DistributeEdgesX,Op::DistributeEdgesY] {
+        let mut ctx=real_mesh_layout_editor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project"));
+        let ids=[NodeId(4),NodeId(6),NodeId(8)];
+        ctx.scene.node_mut(ids[0]).unwrap().position=Vec3::new(-20.,-24.,1.);
+        ctx.scene.node_mut(ids[0]).unwrap().rotation.z=90.;
+        ctx.scene.node_mut(ids[1]).unwrap().position=Vec3::new(-5.,-2.,2.);
+        ctx.scene.node_mut(ids[2]).unwrap().position=Vec3::new(20.,24.,3.);
+        let original=ctx.scene.clone();
+        let selected=Selection::Nodes(vec![ids[2],ids[1],ids[0]]);
+        ctx.selection.set(selected.clone());
+        let plan=SelectionLayoutPlan::prepare(&ctx,op).unwrap();
+        assert_eq!(plan.bounds().len(),3);
+        let b=plan.bounds();
+        let interval=|v:cocos_editor_rs::domain::static_mesh::MeshBounds| if op==Op::DistributeEdgesX {(v.min.x,v.max.x)} else {(v.min.y,v.max.y)};
+        let (min,max)=(interval(b[0].before).0,interval(b[2].before).1);
+        assert_eq!(interval(b[0].after).0,min);
+        assert_eq!(interval(b[2].after).1,max);
+        let a=interval(b[1].after).0-interval(b[0].after).1;
+        let c=interval(b[2].after).0-interval(b[1].after).1;
+        assert!(a>0. && (a-c).abs()<1e-8);
+        assert_eq!(ctx.scene,original);
+        assert_eq!(plan.apply(&mut ctx).unwrap(),1);
+        assert_eq!(ctx.scene.node(ids[0]),original.node(ids[0]));
+        assert_eq!(ctx.scene.node(ids[2]),original.node(ids[2]));
+        assert_eq!(ctx.selection.current(),&selected);
+        assert_eq!(ctx.history.len(),1);
+        ctx.undo();assert_eq!(ctx.scene,original);
+        ctx.redo();assert_eq!(ctx.history.len(),1);
+    }
+}
+
+#[test]
+fn mesh_edge_distribution_rejects_insufficient_span_without_destroying_redo() {
+    use cocos_editor_rs::application::{Selection,layout_import::{SelectionLayoutOperation as Op,SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::NodeId;
+    let mut ctx=real_mesh_layout_editor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project"));
+    let ids=[NodeId(4),NodeId(6),NodeId(8)];
+    // All three overlap: the original Y span cannot contain their widths.
+    ctx.selection.set(Selection::Nodes(ids.to_vec()));
+    let original=ctx.scene.clone();
+    SelectionLayoutPlan::prepare(&ctx,Op::AlignX).unwrap().apply(&mut ctx).unwrap();
+    ctx.undo();
+    let version=ctx.history.version();
+    assert!(ctx.history.can_redo());
+    assert!(SelectionLayoutPlan::prepare(&ctx,Op::DistributeEdgesY).is_err());
+    assert_eq!(ctx.scene,original);
+    assert_eq!(ctx.history.version(),version);
+    assert!(ctx.history.can_redo());
+    ctx.selection.set(Selection::Nodes(ids[..2].to_vec()));
+    assert!(SelectionLayoutPlan::prepare(&ctx,Op::DistributeEdgesX).is_err());
+}
