@@ -1,5 +1,20 @@
 # Handoff
 
+## 2026-12-25 · CRP2an · Exact Windows Job descendant qualification
+
+CRP2am saved-layout EditorApp Play/Stop passed in Engine run 51711522341.
+Editor G0 and preview ZIP both failed the same host-death fixture at
+post-parent-exit active-process count (330 passed, 1 failed, 74 ignored).
+A Job count does not identify the expected Rust child; previously the test
+could terminate the parent before that child was ready. The new private
+fixture leaf publishes its own PID atomically, and the observer retains a
+query/wait-only process handle after confirming Job membership and liveness.
+Both orphan tests require that exact leaf alive after direct parent exit and
+signaled after explicit Job cleanup. Sibling isolation, distinct exit code,
+zero members, repeated-injection rejection and last-close proof remain.
+No production Windows Job or Engine runtime behavior changed. Await actual
+Windows MSVC CI and preview artifact, not Linux Editor tests.
+
 ## 2026-12-25 · CRP2am · Windows Editor first
 
 Windows x64 MSVC is the sole active Editor platform. Existing Linux/macOS

@@ -437,9 +437,13 @@ impl WindowsGameJob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::{Command, Stdio};
+    use std::{os::windows::process::CommandExt, process::{Command, Stdio}};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE};
+    use super::super::host_process::RunDirectory;
     pub(super) const LEAF: &str = "infrastructure::game_windows_job::tests::job_fixture_leaf";
     const PARENT: &str = "infrastructure::game_windows_job::tests::job_fixture_parent";
+    const READY_LEAF: &str = "infrastructure::game_windows_job::tests::job_fixture_ready_leaf";
+    const READY_PREFIX: &str = "leaf-ready-";
 
     #[test]
     #[ignore = "internal isolated Job fixture, launched only by actual Job test"]
@@ -447,13 +451,75 @@ mod tests {
 
     #[test]
     #[ignore = "internal isolated Job fixture, launched only by actual Job test"]
+    fn job_fixture_ready_leaf() {
+        // The observer supplies a fresh private directory; never publish
+        // into a normal user temp directory when run outside the fixture.
+        let temporary = std::path::PathBuf::from(std::env::var_os("TMPDIR").expect("Missing fixture temp"));
+        assert!(temporary.is_absolute() && temporary.ends_with("job-fixture"));
+        assert_eq!(std::env::temp_dir().canonicalize().unwrap(), temporary.canonicalize().unwrap());
+        // Creating an empty PID-named marker publishes identity atomically,
+        // after this specific descendant has actually entered its test.
+        fs::File::create_new(temporary.join(format!("{READY_PREFIX}{}", std::process::id()))).unwrap();
+        thread::sleep(Duration::from_secs(60));
+    }
+
+    #[test]
+    #[ignore = "internal isolated Job fixture, launched only by actual Job test"]
     fn job_fixture_parent() {
         let mut child = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", LEAF]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .args(["--ignored", "--exact", READY_LEAF]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn().unwrap();
-        thread::sleep(Duration::from_secs(60));
-        let _ = child.kill();
-        let _ = child.wait();
+        assert!(child.wait().unwrap().success());
+    }
+
+    /// A process count alone is not a readiness barrier: a runner may attach
+    /// incidental Job members before the intended Rust descendant exists.
+    /// Hold a query/wait-only handle to the exact self-reporting leaf.
+    fn launch_ready_descendant(job: &mut WindowsGameJob, run: &RunDirectory) -> OwnedHandle {
+        let temporary = run.0.join("job-fixture");
+        fs::create_dir(&temporary).unwrap();
+        let args = [OsStr::new("--ignored"), OsStr::new("--exact"), OsStr::new(PARENT)];
+        job.launch_inner(&std::env::current_exe().unwrap(), &args, None,
+            Some((&std::env::current_dir().unwrap(), &temporary))).unwrap();
+        let start = Instant::now();
+        loop {
+            assert!(!job.child_exited(0).unwrap(), "Fixture parent exited before leaf readiness");
+            for entry in fs::read_dir(&temporary).unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name();
+                let name = name.to_str().expect("Fixture marker must be UTF-8");
+                let Some(suffix) = name.strip_prefix(READY_PREFIX) else { continue; };
+                let pid: u32 = suffix.parse().expect("Invalid fixture leaf PID");
+                assert!(pid != 0 && pid != job.child_pid().unwrap());
+                assert!(entry.file_type().unwrap().is_file());
+                // SAFETY: PID supplied by this test's private fixture only.
+                // No termination rights; verify actual Job membership before use.
+                let leaf = own(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid) }).unwrap();
+                let mut member = 0;
+                assert_ne!(unsafe { IsProcessInJob(raw(&leaf), job.handle().unwrap(), &mut member) }, 0);
+                assert_ne!(member, 0, "Ready descendant is not in the owned Job");
+                assert_eq!(unsafe { GetProcessId(raw(&leaf)) }, pid);
+                assert_eq!(unsafe { WaitForSingleObject(raw(&leaf), 0) }, WAIT_TIMEOUT, "Ready descendant exited early");
+                assert!(job.active_processes().unwrap() >= 2);
+                eprintln!("Windows Job fixture: exact leaf ready, confirmed member and live");
+                return leaf;
+            }
+            assert!(start.elapsed() < DEADLINE, "Fixture leaf readiness deadline");
+            thread::sleep(TICK);
+        }
+    }
+
+    fn assert_leaf_alive(leaf: &OwnedHandle) {
+        // SAFETY: retained query/wait-only handle to the known fixture leaf.
+        assert_eq!(unsafe { WaitForSingleObject(raw(leaf), 0) }, WAIT_TIMEOUT,
+            "Known orphan descendant must survive direct host exit");
+    }
+
+    fn assert_leaf_exited(leaf: &OwnedHandle) {
+        // SAFETY: the retained handle remains valid even after process exit.
+        assert_eq!(unsafe { WaitForSingleObject(raw(leaf), DEADLINE.as_millis() as u32) }, WAIT_OBJECT_0,
+            "Known orphan descendant must exit during Job cleanup");
     }
 
     pub(super) fn launch_fixture(job: &mut WindowsGameJob, name: &str) {
@@ -505,16 +571,18 @@ mod tests {
 
     #[test]
     fn actual_windows_job_terminates_orphan_descendants_and_preserves_sibling() {
+        let run = RunDirectory::create().unwrap();
         let mut owned = WindowsGameJob::create().unwrap();
         let mut sibling = WindowsGameJob::create().unwrap();
-        launch_fixture(&mut owned, PARENT);
+        let leaf = launch_ready_descendant(&mut owned, &run);
         launch_fixture(&mut sibling, LEAF);
-        wait_members(&owned, 2);
         wait_members(&sibling, 1);
         owned.terminate_direct().unwrap();
+        assert_leaf_alive(&leaf);
         assert!(owned.active_processes().unwrap() >= 1, "Orphan descendant must remain in Job");
         assert_eq!(owned.close().unwrap(), JobCleanup {
             direct_child_exited: true, active_processes_zero: true, job_closed: true });
+        assert_leaf_exited(&leaf);
         assert!(owned.close().is_err());
         assert!(!sibling.child_exited(0).unwrap());
         // The runner observed additional members in the sibling Job.
@@ -568,16 +636,18 @@ socket.once('close',()=>setInterval(()=>{},1000));});"#;
 
     #[test]
     fn actual_windows_job_host_death_exit_is_distinct_and_cleanup_is_explicit() {
+        let run = RunDirectory::create().unwrap();
         let mut job = WindowsGameJob::create().unwrap();
-        launch_fixture(&mut job, PARENT);
-        wait_members(&job, 2);
+        let leaf = launch_ready_descendant(&mut job, &run);
         job.inject_host_death().unwrap();
         assert!(job.child_exited(DEADLINE.as_millis() as u32).unwrap());
         assert_eq!(job.try_wait().unwrap().unwrap().code(), Some(HOST_DEATH_EXIT as i32));
+        assert_leaf_alive(&leaf);
         assert!(job.active_processes().unwrap() >= 1);
         assert!(job.inject_host_death().is_err());
         assert_eq!(job.close().unwrap(), JobCleanup {
             direct_child_exited: true, active_processes_zero: true, job_closed: true });
+        assert_leaf_exited(&leaf);
     }
 
     #[test]

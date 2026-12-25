@@ -30,6 +30,11 @@ jobs:
         run: node --test tools/package-windows-preview.test.mjs
       - name: Install exact Windows Rust MSVC toolchain
         run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
+      - name: Exact Windows Job descendant identity and cleanup
+        shell: pwsh
+        run: |
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib --target x86_64-pc-windows-msvc infrastructure::game_windows_job::tests::actual_windows_job_ -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows workspace tests
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace --target x86_64-pc-windows-msvc
       - name: Build Windows x64 Editor executable

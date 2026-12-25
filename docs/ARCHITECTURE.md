@@ -1,5 +1,9 @@
 # Architecture
 
+CRP2an adds a test-only readiness/identity barrier inside the Windows Job
+qualification fixture, not a production process-manager abstraction.
+The Windows Job receives and cleans up its real descendant as before.
+
 [Windows-first Editor delivery](CI_AND_TOOLCHAIN.md) separates native host
 packaging from game runtime target support. Package Windows x64 only, with
 source-relative host tools and verified build manifest; Engine contracts
