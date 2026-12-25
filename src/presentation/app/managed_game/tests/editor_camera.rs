@@ -589,18 +589,28 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_saved_layout() {
-    verify_saved_layout(false);
+    verify_saved_layout(SavedLayoutEdit::Imported);
 }
 
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_native_selection_layout() {
-    verify_saved_layout(true);
+    verify_saved_layout(SavedLayoutEdit::AlignY);
 }
 
-fn verify_saved_layout(native_align: bool) {
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_native_pivot_gap() {
+    verify_saved_layout(SavedLayoutEdit::GapY);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SavedLayoutEdit { Imported, AlignY, GapY }
+
+fn verify_saved_layout(edit: SavedLayoutEdit) {
     use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture, SCENE_URL};
-    use crate::application::{Selection, layout_import::{SelectionLayoutOperation, SelectionLayoutPlan}};
+    use crate::application::{Selection, layout_import::{SelectionLayoutAnchor, SelectionLayoutOperation, SelectionLayoutPlan}};
+    let center_y = match edit { SavedLayoutEdit::Imported => -2., SavedLayoutEdit::AlignY => 2., SavedLayoutEdit::GapY => 0.5 };
     use crate::domain::NodeId;
     let fixture = LayoutSaveFixture::new();
     let open = |gui: &egui::Context| {
@@ -612,15 +622,17 @@ fn verify_saved_layout(native_align: bool) {
     let first_gui = egui::Context::default();
     let mut first = open(&first_gui);
     let (mut expected, mut saved) = fixture.apply_and_save(&mut first.ctx);
-    if native_align {
+    if edit != SavedLayoutEdit::Imported {
         first.ctx.selection.set(Selection::Nodes(vec![NodeId(4), NodeId(6)]));
-        let plan = SelectionLayoutPlan::prepare(&first.ctx, SelectionLayoutOperation::AlignY).unwrap();
+        let op = if edit == SavedLayoutEdit::AlignY { SelectionLayoutOperation::AlignY }
+            else { SelectionLayoutOperation::GapY { gap: 1.5, anchor: SelectionLayoutAnchor::End } };
+        let plan = SelectionLayoutPlan::prepare(&first.ctx, op).unwrap();
         assert_eq!(plan.changes().len(), 1);
         assert_eq!(first.ctx.scene, expected);
         assert_eq!(fixture.bytes(), saved);
         assert_eq!(plan.apply(&mut first.ctx).unwrap(), 1);
         assert_eq!(fixture.bytes(), saved, "Selection Apply is not Save Scene");
-        expected.node_mut(NodeId(6)).unwrap().position.y = 2.;
+        expected.node_mut(NodeId(6)).unwrap().position.y = center_y;
         assert_eq!(first.ctx.scene, expected);
         first.ctx.save_scene();
         assert!(!first.ctx.history.is_dirty());
@@ -632,7 +644,7 @@ fn verify_saved_layout(native_align: bool) {
     let gui = egui::Context::default();
     let mut app = open(&gui);
     let assert_reopened = |ctx: &crate::application::EditorContext| {
-        if native_align {
+        if edit != SavedLayoutEdit::Imported {
             assert_eq!(ctx.scene_url.as_deref(), Some(SCENE_URL));
             assert_eq!(ctx.scene, expected);
             assert!(ctx.history.is_empty() && !ctx.history.is_dirty());
@@ -655,7 +667,7 @@ fn verify_saved_layout(native_align: bool) {
     assert_eq!(app.game.session(), Some(id));
     assert!(app.game.ready_artifact().is_some());
 
-    fn verify(frame: &CameraFrame, native_align: bool) {
+    fn verify(frame: &CameraFrame, center_y: f64) {
         let [width, height] = frame.size;
         assert_eq!(frame.rgba.len(), width * height * 4);
         let near = |p: &[u8], rgb: [u8; 3]| rgb.iter().zip(p).all(|(a,b)| a.abs_diff(*b) <= 5);
@@ -671,20 +683,18 @@ fn verify_saved_layout(native_align: bool) {
             center
         };
         let left = locate([54, 113, 182], -9.25, 2.);
-        let center = locate([54, 226, 182], 1.5, if native_align { 2. } else { -2. });
+        let center = locate([54, 226, 182], 1.5, center_y);
         assert!(left.0 < center.0);
-        if native_align {
-            assert!((left.1 - center.1).abs() < height as f64 * 0.02, "Aligned pivots must render at equal Y");
-        } else {
-            assert!(left.1 < center.1);
-        }
+        let expected_delta = height as f64 * (2. - center_y) / 20.;
+        assert!((center.1 - left.1 - expected_delta).abs() < height as f64 * 0.02,
+            "Rendered pivot spacing Y must match the saved authored gap");
         assert!(!frame.rgba.chunks_exact(4).enumerate().any(|(i,p)| i % width >= width.div_ceil(2) && near(p, [54,113,182])));
         let x = (width as f64 / 2. + height as f64 * 7. / 20.) as usize;
         assert!(x < width);
         let i = ((height / 2) * width + x) * 4;
         assert!(near(&frame.rgba[i..i+4], [14,26,46]));
     }
-    verify(app.ctx.camera_frame.as_ref().expect("ready frame"), native_align);
+    verify(app.ctx.camera_frame.as_ref().expect("ready frame"), center_y);
     let mut last = 0;
     let mut count = 0;
     let paint_deadline = Instant::now() + Duration::from_secs(16);
@@ -702,7 +712,7 @@ fn verify_saved_layout(native_align: bool) {
             if number > last {
                 let frame = app.ctx.camera_frame.as_ref().unwrap();
                 assert_eq!((frame.director_frame, frame.size), (number, size));
-                verify(frame, native_align);
+                verify(frame, center_y);
                 last = number; count += 1;
             }
         }
@@ -726,6 +736,7 @@ fn verify_saved_layout(native_align: bool) {
     assert!(app.game.quarantine().is_none());
     assert_reopened(&app.ctx);
     fixture.assert_unchanged(&saved);
-    if native_align { println!("Native selection Align Y saved/reopened, equal rendered pivots and clean Stop verified"); }
+    if edit == SavedLayoutEdit::AlignY { println!("Native selection Align Y saved/reopened, equal rendered pivots and clean Stop verified"); }
+    if edit == SavedLayoutEdit::GapY { println!("Native selection Gap Y 1.5 End saved/reopened, rendered spacing and clean Stop verified"); }
     println!("Cold reopened layout painted twice, input/blur release verified, and stopped cleanly");
 }

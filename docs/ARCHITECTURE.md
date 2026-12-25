@@ -1,5 +1,9 @@
 # Architecture
 
+CRP2aq extends the existing selection layout plan with validated pivot gap
+and anchor. The same snapshot/selection/Batch and ghost projection remain
+authoritative; the widget holds the number and anchor only for the session.
+
 CRP2ap selection layout reuses the application layout owner/snapshot/Batch
 contract, adding ordered selection and pivot operations. ScenePanel owns
 a disposable selection preview widget (separate from viewer import) and

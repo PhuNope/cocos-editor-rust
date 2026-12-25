@@ -1033,3 +1033,61 @@ fn native_selection_layout_distribution_ties_are_stable_by_id() {
     assert_eq!(changes.changes()[0].node, center);
     assert_eq!(changes.changes()[0].after.y, 4.);
 }
+
+#[test]
+fn explicit_pivot_gap_anchors_and_undo_preserve_fields() {
+    use cocos_editor_rs::application::{Selection, layout_import::{SelectionLayoutAnchor as Anchor, SelectionLayoutOperation as Op, SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::{NodeId, Vec3};
+    for (anchor, expected_x) in [(Anchor::Start,[-7.,-4.,-1.]), (Anchor::Center,[-3.,0.,3.]), (Anchor::End,[1.,4.,7.])] {
+        let mut ctx = layout_editor();
+        let ids = [NodeId(4),NodeId(6),NodeId(8)];
+        ctx.scene.node_mut(ids[0]).unwrap().position = Vec3::new(-7., 1., 2.);
+        ctx.scene.node_mut(ids[1]).unwrap().position = Vec3::new(-2., 5., 3.);
+        ctx.scene.node_mut(ids[2]).unwrap().position = Vec3::new(7., 4., 9.);
+        let original = ctx.scene.clone();
+        let selected = Selection::Nodes(vec![ids[2],ids[0],ids[1]]);
+        ctx.selection.set(selected.clone());
+        let plan = SelectionLayoutPlan::prepare(&ctx, Op::GapX { gap:3., anchor }).unwrap();
+        assert_eq!(ctx.scene, original);
+        assert!(ctx.history.is_empty());
+        assert!(plan.apply(&mut ctx).unwrap() > 0);
+        let mut expected = original.clone();
+        for (id, x) in ids.into_iter().zip(expected_x) { expected.node_mut(id).unwrap().position.x=x; }
+        assert_eq!(ctx.scene,expected);
+        assert_eq!(ctx.selection.current(), &selected);
+        assert_eq!(ctx.history.len(),1);
+        ctx.undo(); assert_eq!(ctx.scene,original);
+        ctx.redo(); assert_eq!(ctx.scene,expected);
+    }
+}
+
+#[test]
+fn explicit_pivot_gap_two_ties_zero_and_invalid_values() {
+    use cocos_editor_rs::application::{Selection, layout_import::{SelectionLayoutAnchor as Anchor, SelectionLayoutOperation as Op, SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::{NodeId,Vec3};
+    let mut ctx = layout_editor();
+    let (left,center,right)=(NodeId(4),NodeId(6),NodeId(8));
+    ctx.scene.node_mut(left).unwrap().position = Vec3::new(-7.,2.,1.);
+    ctx.scene.node_mut(center).unwrap().position = Vec3::new(0.,2.,2.);
+    let before=ctx.scene.clone();
+    ctx.selection.set(Selection::Nodes(vec![center,left]));
+    for gap in [-1.,f64::NAN,f64::INFINITY,f64::MAX] {
+        assert!(SelectionLayoutPlan::prepare(&ctx,Op::GapY { gap,anchor:Anchor::End }).is_err());
+    }
+    let tie=SelectionLayoutPlan::prepare(&ctx,Op::GapY { gap:1.5,anchor:Anchor::End }).unwrap();
+    assert_eq!(tie.changes().len(),1);
+    assert_eq!(tie.changes()[0].node,left);
+    assert_eq!(tie.changes()[0].after,Vec3::new(-7.,0.5,1.));
+    assert_eq!(tie.apply(&mut ctx).unwrap(),1);
+    assert_eq!(ctx.scene.node(right),before.node(right));
+    ctx.undo();
+    let version=ctx.history.version();
+    assert!(ctx.history.can_redo());
+    let noop=SelectionLayoutPlan::prepare(&ctx,Op::GapY { gap:0.,anchor:Anchor::Center }).unwrap();
+    assert_eq!(noop.apply(&mut ctx).unwrap(),0);
+    assert_eq!(ctx.history.version(),version);
+    assert!(ctx.history.can_redo());
+    ctx.scene.node_mut(right).unwrap().position.x=f32::MAX as f64;
+    ctx.selection.set(Selection::Nodes(vec![left,center,right]));
+    assert!(SelectionLayoutPlan::prepare(&ctx, Op::GapX {gap:f32::MAX as f64, anchor:Anchor::Start}).is_err());
+}

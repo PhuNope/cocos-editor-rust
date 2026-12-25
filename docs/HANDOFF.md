@@ -1,5 +1,18 @@
 # Handoff
 
+## 2026-12-25 · CRP2aq · Explicit pivot spacing and Windows dispatch repair
+
+CRP2ap Windows ZIP and G0 passed with 406 workspace tests. Original
+saved-layout Camera V2 passed; native Align Y was never run because the
+strict CI runner lacked its exact allowlist entry (Engine run 51753348024,
+Unknown Windows managed game qualification test). Add exact allowed names
+and a static dispatch contract test (red on the old workflow).
+Native Layout adds Gap X/Y, world pivot distance, Start/Center/End fixed
+anchor and invalid-input rejection. Changing gap/anchor discards pending
+preview; Apply one Batch, explicit Save. Gap 0 co-locates pivots.
+Paired Windows tests retain original import and Align Y, plus Gap Y 1.5
+End anchor, cold reopen saved graph and projected pixel distance. CI pending.
+
 ## 2026-12-25 · CRP2ap · Native selection layout
 
 CRP2ao Windows G0, portable EXE/ZIP startup and saved-layout Play/Stop all

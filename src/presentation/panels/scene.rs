@@ -1423,5 +1423,16 @@ mod selection_layout_ui_tests {
         assert_eq!(env.ctx.selection.current(), &selected);
         env.ctx.undo();
         assert_eq!(env.ctx.scene, original);
+        click(&gui, &mut panel, &mut env, "Gap X");
+        assert!(panel.selection_layout.current(env.ctx).is_some());
+        click(&gui, &mut panel, &mut env, "Start");
+        assert!(panel.selection_layout.current(env.ctx).is_none(), "Changing anchor discards old preview");
+        click(&gui, &mut panel, &mut env, "Gap X");
+        click(&gui, &mut panel, &mut env, "Apply Layout");
+        assert_eq!(env.ctx.scene.node(NodeId(4)).unwrap().position.x, -7.);
+        assert_eq!(env.ctx.scene.node(NodeId(6)).unwrap().position.x, -5.);
+        assert_eq!(env.ctx.scene.node(NodeId(8)).unwrap().position.x, -3.);
+        env.ctx.undo();
+        assert_eq!(env.ctx.scene, original);
     }
 }

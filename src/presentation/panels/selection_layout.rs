@@ -1,14 +1,30 @@
 //! Local Scene View pivot layout controls. Application owns preflight and
 //! commands; this widget owns the disposable preview, never authored state.
-use crate::application::{EditorContext, layout_import::{SelectionLayoutOperation as Op, SelectionLayoutPlan}};
+use crate::application::{EditorContext, layout_import::{SelectionLayoutAnchor as Anchor, SelectionLayoutOperation as Op, SelectionLayoutPlan}};
 use egui::Ui;
 
-#[derive(Default)]
 pub(super) struct SelectionLayoutTools {
     open: bool,
     plan: Option<SelectionLayoutPlan>,
     status: String,
     frame_requested: bool,
+    gap_text: String,
+    anchor: Anchor,
+}
+
+impl Default for SelectionLayoutTools {
+    fn default() -> Self {
+        Self { open: false, plan: None, status: String::new(), frame_requested: false,
+            gap_text: "2".into(), anchor: Anchor::Center }
+    }
+}
+
+fn parse_gap(text: &str) -> Result<f64, &'static str> {
+    let number = text.trim().parse::<f64>().map_err(|_| "Enter a numeric pivot gap")?;
+    if !number.is_finite() || number < 0. || !(number as f32).is_finite() {
+        return Err("Gap must be finite, non-negative and within Float32 range");
+    }
+    Ok(number)
 }
 
 impl SelectionLayoutTools {
@@ -27,6 +43,18 @@ impl SelectionLayoutTools {
 
     pub(super) fn take_frame_request(&mut self) -> bool {
         std::mem::take(&mut self.frame_requested)
+    }
+
+    fn preview(&mut self, ctx: &EditorContext, op: Op) {
+        self.plan = None;
+        self.frame_requested = false;
+        match SelectionLayoutPlan::prepare(ctx, op) {
+            Ok(plan) => {
+                self.status = format!("{}: {} changed pivot(s). Apply to edit.", op.label(), plan.changes().len());
+                self.plan = Some(plan);
+            }
+            Err(error) => self.status = error,
+        }
     }
 
     pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &mut EditorContext, locked: bool, focused: bool) {
@@ -49,18 +77,45 @@ impl SelectionLayoutTools {
         ui.horizontal_wrapped(|ui| {
             for op in Op::ALL {
                 if ui.add_enabled(available && count >= op.minimum(), egui::Button::new(op.label())).clicked() {
-                    self.plan = None;
-                    self.frame_requested = false;
-                    match SelectionLayoutPlan::prepare(ctx, op) {
-                        Ok(plan) => {
-                            self.status = format!("{}: {} changed pivot(s). Apply to edit.", op.label(), plan.changes().len());
-                            self.plan = Some(plan);
-                        }
-                        Err(error) => self.status = error,
-                    }
+                    self.preview(ctx, op);
                     ui.ctx().request_repaint();
                 }
             }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Pivot gap");
+            let edited = ui.add_enabled(available,
+                egui::TextEdit::singleline(&mut self.gap_text).desired_width(78.0)).changed();
+            let mut anchor_changed = false;
+            for anchor in Anchor::ALL {
+                if ui.add_enabled(available, egui::Button::selectable(self.anchor == anchor, anchor.label())).clicked()
+                    && self.anchor != anchor
+                {
+                    self.anchor = anchor;
+                    anchor_changed = true;
+                }
+            }
+            if edited || anchor_changed {
+                self.plan = None;
+                self.frame_requested = false;
+                self.status = "Gap settings changed. Preview again.".into();
+                ui.ctx().request_repaint();
+            }
+            let parsed = parse_gap(&self.gap_text);
+            let enabled = available && count >= 2 && parsed.is_ok();
+            for (label, x_axis) in [("Gap X", true), ("Gap Y", false)] {
+                if ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+                    && let Ok(gap) = parsed
+                {
+                    let op = if x_axis { Op::GapX { gap, anchor: self.anchor } }
+                        else { Op::GapY { gap, anchor: self.anchor } };
+                    self.preview(ctx, op);
+                    ui.ctx().request_repaint();
+                }
+            }
+            if let Err(error) = parsed { ui.colored_label(super::super::theme::palette(ui).error, error); }
+        });
+        ui.horizontal_wrapped(|ui| {
             let changed = self.current(ctx).is_some_and(|p| !p.changes().is_empty());
             if ui.add_enabled(available && changed, egui::Button::new("Frame Layout")).clicked() {
                 self.frame_requested = true;
@@ -90,5 +145,19 @@ impl SelectionLayoutTools {
         }
         if !self.status.is_empty() { ui.label(&self.status); }
         ui.separator();
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::parse_gap;
+    #[test]
+    fn gap_input_rejects_invalid_text_and_accepts_decimal_zero() {
+        for value in ["", "bad", "-0.2", "NaN", "Infinity", "3.5e39"] {
+            assert!(parse_gap(value).is_err(), "{value}");
+        }
+        assert_eq!(parse_gap(" 1.25 ").unwrap(),1.25);
+        assert_eq!(parse_gap("0").unwrap(),0.);
     }
 }

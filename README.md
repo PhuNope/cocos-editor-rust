@@ -34,6 +34,7 @@ Open an exact authored scene with `--project <folder> --scene "db://assets/scene
 Use `--check-scene` alongside these arguments for a read-only JSON startup diagnostic without opening a window.
 In Scene View, **Layout** previews pivot Align X/Y or Distribute X/Y for selected direct static mesh owners.
 Frame Layout fits the preview, Apply edits in one Undo step, and Cancel leaves the scene unchanged.
+**Pivot gap** and Gap X/Y use explicit world pivot spacing, with Start, Center or End fixed.
 
 Other editor flags: `--screenshot <file.png>` (draw ~120 frames, save a picture, exit),
 `--select <node name | db://url>`, `--panel <id>`, `--update-ide-api` (headless: write the IDE

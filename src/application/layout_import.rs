@@ -242,9 +242,26 @@ impl LayoutImportPlan {
 }
 
 /// Pivot-based native XY tools; intentionally not mesh edge/bounds editing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectionLayoutAnchor {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+
+impl SelectionLayoutAnchor {
+    pub const ALL: [Self; 3] = [Self::Start, Self::Center, Self::End];
+    pub fn label(self) -> &'static str {
+        match self { Self::Start => "Start", Self::Center => "Center", Self::End => "End" }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SelectionLayoutOperation {
     AlignX, AlignY, DistributeX, DistributeY,
+    GapX { gap: f64, anchor: SelectionLayoutAnchor },
+    GapY { gap: f64, anchor: SelectionLayoutAnchor },
 }
 
 impl SelectionLayoutOperation {
@@ -256,6 +273,8 @@ impl SelectionLayoutOperation {
             Self::AlignY => "Align Y",
             Self::DistributeX => "Distribute X",
             Self::DistributeY => "Distribute Y",
+            Self::GapX { .. } => "Gap X",
+            Self::GapY { .. } => "Gap Y",
         }
     }
 
@@ -264,7 +283,10 @@ impl SelectionLayoutOperation {
     }
 
     fn distribute(self) -> bool { matches!(self, Self::DistributeX | Self::DistributeY) }
-    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX) }
+    fn gap(self) -> Option<(f64, SelectionLayoutAnchor)> {
+        match self { Self::GapX {gap, anchor} | Self::GapY {gap, anchor} => Some((gap, anchor)), _ => None }
+    }
+    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX | Self::GapX { .. }) }
     fn coordinate(self, p: Vec3) -> f64 { if self.x_axis() { p.x } else { p.y } }
     fn with_coordinate(self, mut p: Vec3, coordinate: f64) -> Vec3 {
         if self.x_axis() { p.x = coordinate; } else { p.y = coordinate; }
@@ -293,6 +315,10 @@ impl SelectionLayoutPlan {
         if !namespace.starts_with("db://assets/") || !namespace.ends_with(".scene") {
             return Err("Open a saved project scene first".into());
         }
+        let gap = operation.gap();
+        if gap.is_some_and(|(gap, _)| gap < 0. || !gap.is_finite() || !(gap as f32).is_finite()) {
+            return Err("Pivot gap must be a finite non-negative Float32-range value".into());
+        }
         let selected = ctx.selection.nodes().to_vec();
         let ids: BTreeSet<_> = selected.iter().copied().collect();
         if selected.len() < operation.minimum() || selected.len() > MAX_OWNERS || ids.len() != selected.len() {
@@ -313,7 +339,7 @@ impl SelectionLayoutPlan {
             owners.push((id, p));
         }
         let mut changes = Vec::new();
-        if operation.distribute() {
+        if operation.distribute() || gap.is_some() {
             owners.sort_by(|(a, ap), (b, bp)| {
                 // Positions were validated; numeric ties (including -0/+0)
                 // sort deterministically by authored NodeId.
@@ -324,7 +350,15 @@ impl SelectionLayoutPlan {
         let last = operation.coordinate(owners[owners.len() - 1].1);
         let end = owners.len() - 1;
         for (index, (id, before)) in owners.into_iter().enumerate() {
-            let coordinate = if operation.distribute() {
+            let coordinate = if let Some((gap, anchor)) = gap {
+                // Relative coordinates keep Start/End exactly fixed and the
+                // midpoint symmetric. Arithmetic stays in f64 until validated.
+                match anchor {
+                    SelectionLayoutAnchor::Start => first + gap * index as f64,
+                    SelectionLayoutAnchor::Center => first + (last - first) * 0.5 + gap * (index as f64 - end as f64 * 0.5),
+                    SelectionLayoutAnchor::End => last - gap * (end - index) as f64,
+                }
+            } else if operation.distribute() {
                 if index == 0 || index == end { continue; } // exact fixed endpoints
                 first + (last - first) * index as f64 / end as f64
             } else { first };
