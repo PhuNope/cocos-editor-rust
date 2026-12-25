@@ -1,5 +1,18 @@
 # Handoff
 
+## 2026-12-25 · CRP2ap · Native selection layout
+
+CRP2ao Windows G0, portable EXE/ZIP startup and saved-layout Play/Stop all
+passed (runs 51745379729, 51745379716, 51745479496). Native Scene View
+Layout now previews Align X/Y (first selected pivot anchor) and Distribute
+X/Y (equal pivot spacing, fixed extremes) for qualified direct static
+mesh leaves, keeping Z and all other fields. An explicit Apply is one
+Batch Undo step; Cancel/observed stale state clears the read-only ghost.
+Frame Layout fits old/new pivots. Not mesh edge bounds or a 3D gizmo.
+New paired actual Windows test saves a native Align Y after prior import,
+cold reopens, checks equal projected Y of Left/Center, culled Right and
+clean Stop. Existing saved layout test is retained. CI pending.
+
 ## 2026-12-25 · CRP2ao · Windows direct authored-scene startup
 
 CRP2an native Windows ZIP, G0 (Windows and host tools) and paired Camera

@@ -32,6 +32,8 @@ cargo run -- --project sample-project --engine "<path to an engine folder>"
 
 Open an exact authored scene with `--project <folder> --scene "db://assets/scenes/runtime-shared-mesh.scene"`.
 Use `--check-scene` alongside these arguments for a read-only JSON startup diagnostic without opening a window.
+In Scene View, **Layout** previews pivot Align X/Y or Distribute X/Y for selected direct static mesh owners.
+Frame Layout fits the preview, Apply edits in one Undo step, and Cancel leaves the scene unchanged.
 
 Other editor flags: `--screenshot <file.png>` (draw ~120 frames, save a picture, exit),
 `--select <node name | db://url>`, `--panel <id>`, `--update-ide-api` (headless: write the IDE

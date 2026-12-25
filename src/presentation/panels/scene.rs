@@ -140,6 +140,7 @@ pub struct ScenePanel {
     gesture_counter: u64,
     show_grid: bool,
     bookmarks_open: bool,
+    selection_layout: super::selection_layout::SelectionLayoutTools,
     bookmark_name: String,
     bookmark_error: Option<String>,
     /// Component types whose gizmos / editor icons are hidden.
@@ -158,7 +159,7 @@ pub struct ScenePanel {
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false,
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, selection_layout: Default::default(), bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false,
             #[cfg(test)] runtime_drawn: 0,
             #[cfg(test)] runtime_menu_rect: None,
             #[cfg(test)] runtime_toggle_rect: None,
@@ -216,6 +217,13 @@ impl Panel for ScenePanel {
                 self.zoom = zoom;
                 self.pan = pan;
             }
+        }
+        if self.selection_layout.take_frame_request()
+            && let Some(plan) = self.selection_layout.current(env.ctx)
+            && let Some((zoom, pan)) = super::layout_ghost::frame(plan.changes(), rect)
+        {
+            self.zoom = zoom;
+            self.pan = pan;
         }
         let view = View { center: rect.center(), pan: self.pan, zoom: self.zoom };
 
@@ -292,6 +300,11 @@ impl Panel for ScenePanel {
         // and picked at their original transforms.
         if let Some(plan) = env.ctx.layout_import_preview().filter(|p| p.is_current(env.ctx)) {
             super::layout_ghost::draw(&painter, rect, view.center + view.pan, view.zoom, plan.changes());
+        }
+
+        if let Some(plan) = self.selection_layout.current(env.ctx) {
+            super::layout_ghost::draw_named(&painter, rect, view.center + view.pan, view.zoom,
+                plan.changes(), "Selection preview", "proposed");
         }
 
         // Selection outlines and the transform gizmo.
@@ -408,6 +421,7 @@ impl ScenePanel {
             if ui.add_enabled(!self.physics_edit.dragging(),egui::Button::new("1:1")).on_hover_text("Reset zoom").clicked() {
                 self.zoom = 1.0;
             }
+            self.selection_layout.toggle(ui);
             if ui.selectable_label(self.bookmarks_open, "Bookmarks").on_hover_text("Save or restore named project camera views").clicked() {
                 self.bookmarks_open = !self.bookmarks_open;
                 self.bookmark_error = None;
@@ -418,6 +432,8 @@ impl ScenePanel {
                 self.bookmark_panel(ui, env);
             });
         }
+        self.selection_layout.ui(ui, env.ctx,
+            self.drag.is_some() || self.box_select.is_some() || self.physics_edit.dragging(), env.focused);
         if self.drag.is_none() && env.focused && !ui.ctx().egui_wants_keyboard_input() {
             for (t, _, _, key) in Tool::ALL {
                 if ui.input(|i| i.key_pressed(key) && i.modifiers.is_none()) {
@@ -1328,5 +1344,84 @@ mod runtime_overlay_tests {
         assert_eq!(scene.runtime_drawn, 0);
         assert_eq!((ctx.scene.len(), ctx.history.len()), before);
         assert!(!session.borrow().busy());
+    }
+}
+
+#[cfg(test)]
+mod selection_layout_ui_tests {
+    use super::*;
+    use crate::{
+        application::{EditorContext, profile::EditorProfile},
+        extension::registry::Registries,
+        infrastructure::fs_repos::{FsAssetRepository, FsSceneRepository, ProjectPaths},
+    };
+    use egui::{Context, Event, PointerButton, RawInput};
+    use std::path::PathBuf;
+
+    fn frame(gui: &Context, panel: &mut ScenePanel, env: &mut PanelEnv, events: Vec<Event>) -> egui::FullOutput {
+        let mut out = gui.run_ui(RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600., 1000.))),
+            events, focused: true, ..Default::default()
+        }, |ui| panel.ui(ui, env));
+        out.textures_delta.clear();
+        out
+    }
+
+    fn find(shape: &egui::epaint::Shape, label: &str) -> Option<Pos2> {
+        match shape {
+            egui::epaint::Shape::Text(t) if t.galley.job.text == label => Some(t.pos + t.galley.size() * 0.5),
+            egui::epaint::Shape::Vec(items) => items.iter().find_map(|shape| find(shape, label)),
+            _ => None
+        }
+    }
+
+    fn click(gui: &Context, panel: &mut ScenePanel, env: &mut PanelEnv, label: &str) {
+        let _ = frame(gui, panel, env, vec![]);
+        let out = frame(gui, panel, env, vec![]);
+        let pos = out.shapes.iter().find_map(|s| find(&s.shape, label)).unwrap_or_else(|| panic!("missing {label}"));
+        frame(gui, panel, env, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(gui, panel, env, vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }]);
+        }
+        frame(gui, panel, env, vec![]);
+    }
+
+    #[test]
+    fn scene_layout_controls_preview_frame_cancel_stale_and_apply_one_undo() {
+        let paths = ProjectPaths { root: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sample-project") };
+        let mut ctx = EditorContext::new(EditorProfile::default(), Box::new(FsSceneRepository { paths: paths.clone() }),
+            Box::new(FsAssetRepository { paths, types: Default::default(), max_entries: 0 }));
+        ctx.open_scene("db://assets/scenes/runtime-shared-mesh.scene");
+        let original = ctx.scene.clone();
+        let selected = Selection::Nodes(vec![NodeId(6),NodeId(4),NodeId(8)]);
+        ctx.selection.set(selected.clone());
+        let gui = Context::default();
+        let mut panel = ScenePanel::default();
+        let reg = Registries::default();
+        let mut env = PanelEnv { ctx: &mut ctx, reg: &reg, focused: true };
+        click(&gui, &mut panel, &mut env, "Layout");
+        click(&gui, &mut panel, &mut env, "Align X");
+        assert!(panel.selection_layout.current(env.ctx).is_some());
+        click(&gui, &mut panel, &mut env, "Frame Layout");
+        let out = frame(&gui, &mut panel, &mut env, vec![]);
+        assert!(out.shapes.iter().any(|s| find(&s.shape, "Selection preview: 2 changes").is_some()));
+        assert_eq!(env.ctx.scene, original);
+        assert!(env.ctx.history.is_empty());
+        click(&gui, &mut panel, &mut env, "Cancel Layout");
+        assert!(panel.selection_layout.current(env.ctx).is_none());
+        click(&gui, &mut panel, &mut env, "Align X");
+        env.ctx.selection.set(Selection::Nodes(vec![NodeId(4),NodeId(8)]));
+        frame(&gui, &mut panel, &mut env, vec![]);
+        assert!(panel.selection_layout.current(env.ctx).is_none());
+        env.ctx.selection.set(selected.clone());
+        click(&gui, &mut panel, &mut env, "Align X");
+        click(&gui, &mut panel, &mut env, "Apply Layout");
+        assert!(panel.selection_layout.current(env.ctx).is_none());
+        assert_eq!(env.ctx.history.len(), 1);
+        assert_eq!(env.ctx.scene.node(NodeId(4)).unwrap().position.x, 0.);
+        assert_eq!(env.ctx.scene.node(NodeId(8)).unwrap().position.x, 0.);
+        assert_eq!(env.ctx.selection.current(), &selected);
+        env.ctx.undo();
+        assert_eq!(env.ctx.scene, original);
     }
 }

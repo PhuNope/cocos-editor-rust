@@ -948,3 +948,88 @@ fn layout_export_round_trips_decimal_positions_without_a_spurious_change() {
         assert!(plan.changes().is_empty(), "native export should re-import without rounding a position: {p:?}");
     }
 }
+
+#[test]
+fn native_selection_layout_align_and_distribute_preserve_other_fields_and_history() {
+    use cocos_editor_rs::application::{Selection, layout_import::{SelectionLayoutOperation as Op, SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::{NodeId, Vec3};
+    let mut ctx = layout_editor();
+    let (left,center,right) = (NodeId(4),NodeId(6),NodeId(8));
+    ctx.scene.node_mut(left).unwrap().position = Vec3::new(-9., 3., 1.);
+    ctx.scene.node_mut(center).unwrap().position = Vec3::new(2., -2., 2.);
+    ctx.scene.node_mut(right).unwrap().position = Vec3::new(7., 1., 3.);
+    let original = ctx.scene.clone();
+    // First selected is the anchor, not the first by NodeId or X.
+    let selected = Selection::Nodes(vec![center,right,left]);
+    ctx.selection.set(selected.clone());
+    let align = SelectionLayoutPlan::prepare(&ctx, Op::AlignY).unwrap();
+    assert_eq!(align.changes().len(), 2);
+    assert_eq!(ctx.scene, original);
+    assert!(ctx.history.is_empty());
+    assert_eq!(align.apply(&mut ctx).unwrap(), 2);
+    let mut expected = original.clone();
+    expected.node_mut(left).unwrap().position.y = -2.;
+    expected.node_mut(right).unwrap().position.y = -2.;
+    assert_eq!(ctx.scene, expected);
+    assert_eq!(ctx.selection.current(), &selected);
+    assert_eq!(ctx.history.len(), 1);
+    ctx.undo();
+    assert_eq!(ctx.scene, original);
+    ctx.redo();
+    assert_eq!(ctx.scene, expected);
+    let distribute = SelectionLayoutPlan::prepare(&ctx, Op::DistributeX).unwrap();
+    assert_eq!(distribute.changes().len(), 1);
+    assert_eq!(distribute.apply(&mut ctx).unwrap(), 1);
+    expected.node_mut(center).unwrap().position.x = -1.;
+    assert_eq!(ctx.scene, expected);
+    assert_eq!(ctx.history.len(), 2);
+    ctx.undo();
+    assert_eq!(ctx.scene.node(center).unwrap().position.x, 2.);
+    ctx.redo();
+    assert_eq!(ctx.scene, expected);
+}
+
+#[test]
+fn native_selection_layout_rejects_stale_busy_and_mixed_selection_and_keeps_redo_for_noop() {
+    use cocos_editor_rs::application::{Selection, layout_import::{SelectionLayoutOperation as Op, SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::NodeId;
+    let mut ctx = layout_editor();
+    let (left,center,right) = (NodeId(4),NodeId(6),NodeId(8));
+    let original = ctx.scene.clone();
+    ctx.selection.set(Selection::Nodes(vec![left,center]));
+    assert!(SelectionLayoutPlan::prepare(&ctx, Op::DistributeY).is_err());
+    let stale = SelectionLayoutPlan::prepare(&ctx, Op::AlignX).unwrap();
+    ctx.selection.set(Selection::Nodes(vec![right,center]));
+    assert!(stale.apply(&mut ctx).is_err());
+    ctx.selection.set(Selection::Nodes(vec![left,NodeId(2)]));
+    assert!(SelectionLayoutPlan::prepare(&ctx, Op::AlignX).is_err());
+    ctx.selection.set(Selection::Nodes(vec![left,center,right]));
+    ctx.playing=true;
+    assert!(SelectionLayoutPlan::prepare(&ctx, Op::AlignX).is_err());
+    ctx.playing=false;
+    SelectionLayoutPlan::prepare(&ctx, Op::AlignX).unwrap().apply(&mut ctx).unwrap();
+    ctx.undo();
+    let version = ctx.history.version();
+    assert!(ctx.history.can_redo());
+    let noop = SelectionLayoutPlan::prepare(&ctx, Op::DistributeX).unwrap();
+    assert_eq!(noop.apply(&mut ctx).unwrap(), 0);
+    assert_eq!(ctx.history.version(), version);
+    assert!(ctx.history.can_redo());
+    assert_eq!(ctx.scene, original);
+}
+
+#[test]
+fn native_selection_layout_distribution_ties_are_stable_by_id() {
+    use cocos_editor_rs::application::{Selection, layout_import::{SelectionLayoutOperation as Op, SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::NodeId;
+    let mut ctx = layout_editor();
+    let (left,center,right) = (NodeId(4),NodeId(6),NodeId(8));
+    ctx.scene.node_mut(left).unwrap().position.y = 0.;
+    ctx.scene.node_mut(center).unwrap().position.y = 0.;
+    ctx.scene.node_mut(right).unwrap().position.y = 8.;
+    ctx.selection.set(Selection::Nodes(vec![right,center,left]));
+    let changes = SelectionLayoutPlan::prepare(&ctx, Op::DistributeY).unwrap();
+    assert_eq!(changes.changes().len(), 1);
+    assert_eq!(changes.changes()[0].node, center);
+    assert_eq!(changes.changes()[0].after.y, 4.);
+}

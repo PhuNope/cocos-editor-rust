@@ -1,5 +1,10 @@
 # Architecture
 
+CRP2ap selection layout reuses the application layout owner/snapshot/Batch
+contract, adding ordered selection and pivot operations. ScenePanel owns
+a disposable selection preview widget (separate from viewer import) and
+shares existing read-only XY ghost/frame rendering. No Engine schema changes.
+
 CRP2ao keeps initial scene selection in EditorApp composition; an explicit
 canonical scene URL is resolved by the existing asset index and SceneRepository.
 The headless --check-scene route uses this same app, not a separate parser.

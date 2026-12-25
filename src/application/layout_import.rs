@@ -222,6 +222,10 @@ impl LayoutImportPlan {
     /// Apply exactly one existing native Batch command. Invalid/stale/no-op
     /// imports never execute a command and therefore keep the redo branch.
     pub fn apply(self, ctx: &mut EditorContext) -> Result<usize, String> {
+        self.apply_named(ctx, "Import viewer layout")
+    }
+
+    fn apply_named(self, ctx: &mut EditorContext, label: &str) -> Result<usize, String> {
         if !self.is_current(ctx) {
             return Err("Scene or editor state changed; preview the layout again".into());
         }
@@ -230,9 +234,129 @@ impl LayoutImportPlan {
         let items: Vec<Box<dyn Command>> = self.changes.into_iter()
             .map(|c| Box::new(SetNodeField::new(c.node, NodeField::Position(c.after))) as Box<dyn Command>)
             .collect();
-        if !ctx.execute(Box::new(Batch::new("Import viewer layout", items))) {
+        if !ctx.execute(Box::new(Batch::new(label, items))) {
             return Err("Could not apply layout command".into());
         }
         Ok(count)
+    }
+}
+
+/// Pivot-based native XY tools; intentionally not mesh edge/bounds editing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionLayoutOperation {
+    AlignX, AlignY, DistributeX, DistributeY,
+}
+
+impl SelectionLayoutOperation {
+    pub const ALL: [Self; 4] = [Self::AlignX, Self::AlignY, Self::DistributeX, Self::DistributeY];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AlignX => "Align X",
+            Self::AlignY => "Align Y",
+            Self::DistributeX => "Distribute X",
+            Self::DistributeY => "Distribute Y",
+        }
+    }
+
+    pub fn minimum(self) -> usize {
+        if self.distribute() { 3 } else { 2 }
+    }
+
+    fn distribute(self) -> bool { matches!(self, Self::DistributeX | Self::DistributeY) }
+    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX) }
+    fn coordinate(self, p: Vec3) -> f64 { if self.x_axis() { p.x } else { p.y } }
+    fn with_coordinate(self, mut p: Vec3, coordinate: f64) -> Vec3 {
+        if self.x_axis() { p.x = coordinate; } else { p.y = coordinate; }
+        p
+    }
+}
+
+/// Uses the same native snapshot and single Batch path as viewer layout
+/// import, but is bound in addition to the exact ordered selection.
+pub struct SelectionLayoutPlan {
+    inner: LayoutImportPlan,
+    selected: Vec<NodeId>,
+    operation: SelectionLayoutOperation,
+}
+
+impl SelectionLayoutPlan {
+    pub fn available(ctx: &EditorContext) -> bool {
+        editor_ready(ctx) && !ctx.layout_import_preview().is_some_and(|plan| plan.is_current(ctx))
+    }
+
+    pub fn prepare(ctx: &EditorContext, operation: SelectionLayoutOperation) -> Result<Self, String> {
+        if !Self::available(ctx) {
+            return Err("Stop preview/build, exit Prefab Edit and close any active viewer layout preview".into());
+        }
+        let namespace = ctx.scene_url.as_deref().ok_or("Open a saved scene first")?;
+        if !namespace.starts_with("db://assets/") || !namespace.ends_with(".scene") {
+            return Err("Open a saved project scene first".into());
+        }
+        let selected = ctx.selection.nodes().to_vec();
+        let ids: BTreeSet<_> = selected.iter().copied().collect();
+        if selected.len() < operation.minimum() || selected.len() > MAX_OWNERS || ids.len() != selected.len() {
+            return Err(format!("Select at least {} distinct mesh owners (maximum {MAX_OWNERS})", operation.minimum()));
+        }
+        let scene = &ctx.scene;
+        let eligible: BTreeSet<_> = expected_owners(scene, namespace)?.into_values().collect();
+        if !ids.is_subset(&eligible) {
+            return Err("Selection must contain only eligible direct-root static mesh owners".into());
+        }
+        let mut owners = Vec::with_capacity(selected.len());
+        for &id in &selected {
+            let node = scene.node(id).ok_or("Missing selected owner")?;
+            let p = node.position;
+            if !valid_position(p.x, p.y, p.z) {
+                return Err(format!("Invalid pivot for {}", node.name));
+            }
+            owners.push((id, p));
+        }
+        let mut changes = Vec::new();
+        if operation.distribute() {
+            owners.sort_by(|(a, ap), (b, bp)| {
+                // Positions were validated; numeric ties (including -0/+0)
+                // sort deterministically by authored NodeId.
+                operation.coordinate(*ap).partial_cmp(&operation.coordinate(*bp)).unwrap().then(a.cmp(b))
+            });
+        }
+        let first = operation.coordinate(owners[0].1);
+        let last = operation.coordinate(owners[owners.len() - 1].1);
+        let end = owners.len() - 1;
+        for (index, (id, before)) in owners.into_iter().enumerate() {
+            let coordinate = if operation.distribute() {
+                if index == 0 || index == end { continue; } // exact fixed endpoints
+                first + (last - first) * index as f64 / end as f64
+            } else { first };
+            let after = operation.with_coordinate(before, coordinate);
+            if !valid_position(after.x, after.y, after.z) {
+                return Err("Proposed pivot exceeds finite Float32 range".into());
+            }
+            if before != after {
+                changes.push(LayoutChange { node: id, name: scene.node(id).unwrap().name.clone(), before, after });
+            }
+        }
+        changes.sort_by_key(|change| change.node);
+        let inner = LayoutImportPlan {
+            scene_url: namespace.into(), snapshot: scene.clone(),
+            history_version: ctx.history.version(), owner_count: selected.len(),
+            changes, invalidated: false,
+        };
+        Ok(Self { inner, selected, operation })
+    }
+
+    pub fn operation(&self) -> SelectionLayoutOperation { self.operation }
+    pub fn changes(&self) -> &[LayoutChange] { self.inner.changes() }
+
+    pub fn is_current(&self, ctx: &EditorContext) -> bool {
+        Self::available(ctx) && ctx.selection.nodes() == self.selected.as_slice() && self.inner.is_current(ctx)
+    }
+
+    pub fn apply(self, ctx: &mut EditorContext) -> Result<usize, String> {
+        if !self.is_current(ctx) {
+            return Err("Selection or scene changed; preview again".into());
+        }
+        let label = format!("{} pivots", self.operation.label());
+        self.inner.apply_named(ctx, &label)
     }
 }

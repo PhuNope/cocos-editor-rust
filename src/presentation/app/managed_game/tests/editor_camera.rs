@@ -589,7 +589,19 @@ fn verify(shutdown: Shutdown, profile: ManagedGameProfile, effect: Override) {
 #[test]
 #[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
 fn actual_editor_camera_saved_layout() {
+    verify_saved_layout(false);
+}
+
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_native_selection_layout() {
+    verify_saved_layout(true);
+}
+
+fn verify_saved_layout(native_align: bool) {
     use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture, SCENE_URL};
+    use crate::application::{Selection, layout_import::{SelectionLayoutOperation, SelectionLayoutPlan}};
+    use crate::domain::NodeId;
     let fixture = LayoutSaveFixture::new();
     let open = |gui: &egui::Context| {
         let mut app = EditorApp::new(gui, Some(fixture.root().join("unused.png")), None, None,
@@ -599,12 +611,37 @@ fn actual_editor_camera_saved_layout() {
     };
     let first_gui = egui::Context::default();
     let mut first = open(&first_gui);
-    let (expected, saved) = fixture.apply_and_save(&mut first.ctx);
+    let (mut expected, mut saved) = fixture.apply_and_save(&mut first.ctx);
+    if native_align {
+        first.ctx.selection.set(Selection::Nodes(vec![NodeId(4), NodeId(6)]));
+        let plan = SelectionLayoutPlan::prepare(&first.ctx, SelectionLayoutOperation::AlignY).unwrap();
+        assert_eq!(plan.changes().len(), 1);
+        assert_eq!(first.ctx.scene, expected);
+        assert_eq!(fixture.bytes(), saved);
+        assert_eq!(plan.apply(&mut first.ctx).unwrap(), 1);
+        assert_eq!(fixture.bytes(), saved, "Selection Apply is not Save Scene");
+        expected.node_mut(NodeId(6)).unwrap().position.y = 2.;
+        assert_eq!(first.ctx.scene, expected);
+        first.ctx.save_scene();
+        assert!(!first.ctx.history.is_dirty());
+        saved = fixture.bytes();
+        assert_eq!(serde_json::from_slice::<crate::domain::Scene>(&saved).unwrap(), expected);
+    }
     drop(first);
     // A new app, repository and graph (not the live scene after Apply).
     let gui = egui::Context::default();
     let mut app = open(&gui);
-    fixture.assert_reopened(&app.ctx, &expected);
+    let assert_reopened = |ctx: &crate::application::EditorContext| {
+        if native_align {
+            assert_eq!(ctx.scene_url.as_deref(), Some(SCENE_URL));
+            assert_eq!(ctx.scene, expected);
+            assert!(ctx.history.is_empty() && !ctx.history.is_dirty());
+            assert!(ctx.selection.nodes().is_empty());
+        } else {
+            fixture.assert_reopened(ctx, &expected);
+        }
+    };
+    assert_reopened(&app.ctx);
     app.screenshot = None;
     click_camera(&gui, &mut app, "camera-play");
     let id = app.game.session().expect("Play Camera V2 must reserve a real session");
@@ -618,7 +655,7 @@ fn actual_editor_camera_saved_layout() {
     assert_eq!(app.game.session(), Some(id));
     assert!(app.game.ready_artifact().is_some());
 
-    fn verify(frame: &CameraFrame) {
+    fn verify(frame: &CameraFrame, native_align: bool) {
         let [width, height] = frame.size;
         assert_eq!(frame.rgba.len(), width * height * 4);
         let near = |p: &[u8], rgb: [u8; 3]| rgb.iter().zip(p).all(|(a,b)| a.abs_diff(*b) <= 5);
@@ -634,15 +671,20 @@ fn actual_editor_camera_saved_layout() {
             center
         };
         let left = locate([54, 113, 182], -9.25, 2.);
-        let center = locate([54, 226, 182], 1.5, -2.);
-        assert!(left.0 < center.0 && left.1 < center.1);
+        let center = locate([54, 226, 182], 1.5, if native_align { 2. } else { -2. });
+        assert!(left.0 < center.0);
+        if native_align {
+            assert!((left.1 - center.1).abs() < height as f64 * 0.02, "Aligned pivots must render at equal Y");
+        } else {
+            assert!(left.1 < center.1);
+        }
         assert!(!frame.rgba.chunks_exact(4).enumerate().any(|(i,p)| i % width >= width.div_ceil(2) && near(p, [54,113,182])));
         let x = (width as f64 / 2. + height as f64 * 7. / 20.) as usize;
         assert!(x < width);
         let i = ((height / 2) * width + x) * 4;
         assert!(near(&frame.rgba[i..i+4], [14,26,46]));
     }
-    verify(app.ctx.camera_frame.as_ref().expect("ready frame"));
+    verify(app.ctx.camera_frame.as_ref().expect("ready frame"), native_align);
     let mut last = 0;
     let mut count = 0;
     let paint_deadline = Instant::now() + Duration::from_secs(16);
@@ -660,7 +702,7 @@ fn actual_editor_camera_saved_layout() {
             if number > last {
                 let frame = app.ctx.camera_frame.as_ref().unwrap();
                 assert_eq!((frame.director_frame, frame.size), (number, size));
-                verify(frame);
+                verify(frame, native_align);
                 last = number; count += 1;
             }
         }
@@ -682,7 +724,8 @@ fn actual_editor_camera_saved_layout() {
     assert_eq!(app.game.last_terminal(), Some((id, GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
     assert_eq!(app.check_runtime_admission(), Ok(()));
     assert!(app.game.quarantine().is_none());
-    fixture.assert_reopened(&app.ctx, &expected);
+    assert_reopened(&app.ctx);
     fixture.assert_unchanged(&saved);
+    if native_align { println!("Native selection Align Y saved/reopened, equal rendered pivots and clean Stop verified"); }
     println!("Cold reopened layout painted twice, input/blur release verified, and stopped cleanly");
 }

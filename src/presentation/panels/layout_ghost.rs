@@ -40,6 +40,10 @@ pub(super) fn frame(changes: &[LayoutChange], rect: Rect) -> Option<(f32, Vec2)>
 }
 
 pub(super) fn draw(painter: &Painter, rect: Rect, origin: Pos2, zoom: f32, changes: &[LayoutChange]) {
+    draw_named(painter, rect, origin, zoom, changes, "Layout preview", "import");
+}
+
+pub(super) fn draw_named(painter: &Painter, rect: Rect, origin: Pos2, zoom: f32, changes: &[LayoutChange], title: &str, kind: &str) {
     if changes.is_empty() { return; }
     let mut outside = 0;
     for change in changes {
@@ -57,15 +61,15 @@ pub(super) fn draw(painter: &Painter, rect: Rect, origin: Pos2, zoom: f32, chang
             painter.circle_stroke(b, 9.0, Stroke::new(1.8, IMPORTED));
             painter.line_segment([b - vec2(5.0, 0.0), b + vec2(5.0, 0.0)], Stroke::new(1.0, IMPORTED));
             painter.line_segment([b - vec2(0.0, 5.0), b + vec2(0.0, 5.0)], Stroke::new(1.0, IMPORTED));
-            painter.text(b + vec2(11.0, -11.0), Align2::LEFT_BOTTOM, format!("{} (import)", change.name),
+            painter.text(b + vec2(11.0, -11.0), Align2::LEFT_BOTTOM, format!("{} ({kind})", change.name),
                 FontId::proportional(11.0), IMPORTED);
         } else { outside += 1; }
     }
-    let caption = if outside == 0 { format!("Layout preview: {} changes", changes.len()) }
-        else { format!("Layout preview: {} changes · {outside} destination(s) outside view", changes.len()) };
+    let caption = if outside == 0 { format!("{title}: {} changes", changes.len()) }
+        else { format!("{title}: {} changes · {outside} destination(s) outside view", changes.len()) };
     painter.text(rect.left_top() + vec2(8.0, 8.0), Align2::LEFT_TOP, caption, FontId::proportional(12.0), IMPORTED);
     painter.text(rect.left_bottom() + vec2(8.0, -6.0), Align2::LEFT_BOTTOM, "Amber: authored", FontId::proportional(11.0), AUTHORED);
-    painter.text(rect.left_bottom() + vec2(112.0, -6.0), Align2::LEFT_BOTTOM, "Aqua: import", FontId::proportional(11.0), IMPORTED);
+    painter.text(rect.left_bottom() + vec2(112.0, -6.0), Align2::LEFT_BOTTOM, format!("Aqua: {kind}"), FontId::proportional(11.0), IMPORTED);
 }
 
 #[cfg(test)]

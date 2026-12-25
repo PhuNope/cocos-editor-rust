@@ -10,6 +10,7 @@ pub mod hierarchy;
 pub mod inspector;
 pub mod layout_import;
 pub mod layout_export;
+mod selection_layout;
 mod layout_ghost;
 pub mod scene;
 pub mod settings;
