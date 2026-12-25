@@ -102,10 +102,20 @@ impl EditorApp {
 
         ctx.set_script_parser(Box::new(crate::infrastructure::ts_scripts::TsSchemaParser));
         ctx.refresh_assets();
-        let first_scene = ctx.assets.iter().find(|a| a.asset_type == "scene").map(|a| a.url.clone());
-        match first_scene {
-            Some(u) => ctx.open_scene(&u),
-            None => seed_sample_scene(&mut ctx),
+        if let Some(url) = launch.initial_scene.as_deref() {
+            // An explicit URL must resolve exactly to a scanned scene asset.
+            // Never fall back to another scene or seed one on a failed request.
+            if ctx.assets.iter().any(|a| !a.is_dir && a.asset_type == "scene" && a.url == url) {
+                ctx.open_scene(url);
+            } else {
+                ctx.console.error(format!("--scene: scene asset not found: {url}"));
+            }
+        } else {
+            let first_scene = ctx.assets.iter().find(|a| a.asset_type == "scene").map(|a| a.url.clone());
+            match first_scene {
+                Some(u) => ctx.open_scene(&u),
+                None => seed_sample_scene(&mut ctx),
+            }
         }
         if let Some(name) = select.as_deref().filter(|s| s.starts_with("db://")) {
             ctx.selection.set(crate::application::Selection::Asset(name.to_owned()));
@@ -625,7 +635,10 @@ fn seed_sample_scene(ctx: &mut EditorContext) {
 pub fn update_ide_api_headless() {
     let mut errors = Vec::new();
     let profile = loader::load_profile(&mut errors);
-    let launch = LaunchOptions::from_args(&std::env::args().collect::<Vec<_>>());
+    let launch = LaunchOptions::from_args(&std::env::args().collect::<Vec<_>>()).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2);
+    });
     let paths = ProjectPaths { root: launch.project.clone().unwrap_or_else(loader::project_root) };
     let scenes = FsSceneRepository { paths: paths.clone() };
     let assets = FsAssetRepository { paths: paths.clone(), types: AssetTypeTable::default(), max_entries: 20_000 };
@@ -648,13 +661,29 @@ pub fn update_ide_api_headless() {
 pub struct LaunchOptions {
     pub project: Option<PathBuf>,
     pub engine: Option<String>,
+    pub initial_scene: Option<String>,
 }
 
 impl LaunchOptions {
-    pub fn from_args(args: &[String]) -> Self {
+    pub fn from_args(args: &[String]) -> Result<Self, String> {
         // The Dashboard -> editor contract lives in the shared crate.
+        // --scene is Editor-local; do not change the shared launch contract.
         let a = cocos_shared::contract::EditorArgs::parse(args);
-        Self { project: a.project, engine: a.engine.map(|e| e.display().to_string()) }
+        let mut scene_flags = args.iter().enumerate().filter(|(_, arg)| arg.as_str() == "--scene");
+        let initial_scene = if let Some((index, _)) = scene_flags.next() {
+            if scene_flags.next().is_some() || args.iter().filter(|arg| arg.as_str() == "--project").count() != 1 || a.project.as_ref().is_none_or(|p| p.as_os_str().is_empty() || p.to_string_lossy().starts_with("--")) {
+                return Err("--scene requires one explicit --project and one scene URL".into());
+            }
+            let url = args.get(index + 1).ok_or("--scene requires a db://assets/...scene URL")?;
+            let relative = url.strip_prefix("db://assets/").ok_or("--scene requires a db://assets/...scene URL")?;
+            if !relative.ends_with(".scene") || relative.split('/').any(|segment|
+                segment.is_empty() || segment == "." || segment == ".." || segment.chars().any(|c| matches!(c, ':' | '\\' | '?' | '#' | '\0')))
+            {
+                return Err("--scene requires a canonical db://assets/...scene URL".into());
+            }
+            Some(url.clone())
+        } else { None };
+        Ok(Self { project: a.project, engine: a.engine.map(|e| e.display().to_string()), initial_scene })
     }
 
     /// The Dashboard decides the engine: it overrides the project's saved one.
@@ -664,6 +693,25 @@ impl LaunchOptions {
             ctx.refresh_engine();
         }
     }
+}
+
+/// Read-only packaged binary qualification: use the same app composition
+/// and scene startup path, but never drive the screenshot or native viewport.
+pub fn check_initial_scene(launch: LaunchOptions, select: Option<String>) -> Result<serde_json::Value, String> {
+    let url = launch.initial_scene.clone().ok_or("--check-scene requires --scene")?;
+    let project = launch.project.as_ref().ok_or("--check-scene requires --project")?;
+    if !project.join("assets").is_dir() {
+        return Err("--check-scene requires an existing project assets directory".into());
+    }
+    let app = EditorApp::new(&egui::Context::default(), Some(PathBuf::new()), select, None, launch);
+    if app.ctx.scene_url.as_deref() != Some(url.as_str()) {
+        return Err(format!("--check-scene: could not open {url}"));
+    }
+    let selected_node = app.ctx.selection.nodes().first().and_then(|id| app.ctx.scene.node(*id)).map(|n| n.name.as_str());
+    Ok(serde_json::json!({
+        "scene_url": url, "scene_name": app.ctx.scene.name, "node_count": app.ctx.scene.nodes().count(),
+        "selected_node": selected_node, "dirty": app.ctx.history.is_dirty()
+    }))
 }
 
 /// Shown when the editor is started directly: projects open from the Dashboard.
@@ -823,7 +871,7 @@ mod physics_debugger_ui_tests {
         fs::create_dir(root.0.join("assets")).unwrap();
         let gui = egui::Context::default();
         let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
-            LaunchOptions { project: Some(root.0.clone()), engine: None });
+            LaunchOptions { project: Some(root.0.clone()), engine: None, ..Default::default() });
         assert_eq!(app.physics_preview_mode, AuthoredPreviewMode::Finite);
         click_preview_control(&gui, &mut app, "Playback");
         click_preview_control(&gui, &mut app, "Continuous");
@@ -873,7 +921,7 @@ mod physics_debugger_ui_tests {
         fs::create_dir(root.0.join("assets")).unwrap();
         let gui = egui::Context::default();
         let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
-            LaunchOptions { project: Some(root.0.clone()), engine: None });
+            LaunchOptions { project: Some(root.0.clone()), engine: None, ..Default::default() });
         app.screenshot = None;
         app.ctx.scene.name = "Captured scene".into();
         app.ctx.profile.project.design_width = 640.;
@@ -922,7 +970,7 @@ mod physics_debugger_ui_tests {
         fs::create_dir(root.0.join("assets")).unwrap();
         let gui = egui::Context::default();
         let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
-            LaunchOptions { project: Some(root.0.clone()), engine: None });
+            LaunchOptions { project: Some(root.0.clone()), engine: None, ..Default::default() });
         // No UI draw with screenshot disabled: exercise the app admission
         // and real message router without writing IDE/layout files.
         app.screenshot = None;
@@ -1011,7 +1059,7 @@ mod physics_debugger_ui_tests {
         fs::create_dir(root.0.join("assets")).unwrap();
         let gui = egui::Context::default();
         let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
-            LaunchOptions { project: Some(root.0.clone()), engine: None });
+            LaunchOptions { project: Some(root.0.clone()), engine: None, ..Default::default() });
         // Don't drive screenshot/layout side effects in this owner test.
         app.screenshot = None;
         app.ctx.scene = authored_fixture::authored_scene().unwrap();
@@ -1362,7 +1410,7 @@ mod physics_debugger_ui_tests {
         fs::create_dir(root.0.join("assets")).unwrap();
         let gui = egui::Context::default();
         let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
-            LaunchOptions { project: Some(root.0.clone()), engine: None });
+            LaunchOptions { project: Some(root.0.clone()), engine: None, ..Default::default() });
         assert!(app.start_configured_physics_preview().is_err());
         app.screenshot = None;
         assert!(app.start_configured_physics_preview().is_err());
@@ -1387,7 +1435,7 @@ mod physics_debugger_ui_tests {
         // Existing screenshot test mode suppresses IDE writes/layout saves.
         // No actual screenshot is requested within this short test.
         let mut app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
-            LaunchOptions { project: Some(root.0.clone()), engine: None });
+            LaunchOptions { project: Some(root.0.clone()), engine: None, ..Default::default() });
         frame(&gui, &mut app, vec![]);
         assert!(!app.workbench.is_open(PANEL_ID));
         assert!(app.reg.panel(PANEL_ID).is_some());
@@ -1416,5 +1464,83 @@ mod physics_debugger_ui_tests {
         assert_eq!(app.start_trusted_physics_preview(request), Err(crate::presentation::physics_debug_session_owner::PreviewStartError::Screenshot));
         assert!(!app.physics_debugger.borrow().busy());
         assert_eq!(app.ctx.history.len(), before);
+    }
+}
+
+#[cfg(test)]
+mod startup_scene_tests {
+    use super::*;
+    use std::{fs, sync::atomic::{AtomicU64, Ordering}};
+    const MAIN: &str = "db://assets/scenes/aaa.scene";
+    const TARGET: &str = "db://assets/scenes/runtime-shared-mesh.scene";
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Project(PathBuf);
+    impl Project {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("cocos-startup-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir(&root).unwrap();
+            fs::create_dir_all(root.join("assets/scenes")).unwrap();
+            fs::write(root.join("assets/scenes/aaa.scene"), serde_json::to_vec(&crate::domain::Scene::new("Other")).unwrap()).unwrap();
+            fs::write(root.join("assets/scenes/runtime-shared-mesh.scene"), include_bytes!("../../sample-project/assets/scenes/runtime-shared-mesh.scene")).unwrap();
+            Self(root)
+        }
+        fn args(&self, scene: &str) -> Vec<String> {
+            vec!["editor".into(), "--project".into(), self.0.display().to_string(), "--scene".into(), scene.into()]
+        }
+    }
+    impl Drop for Project { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    #[test]
+    fn startup_scene_arguments_reject_ambiguous_or_noncanonical_urls() {
+        let p = Project::new();
+        assert_eq!(LaunchOptions::from_args(&p.args(TARGET)).unwrap().initial_scene.as_deref(), Some(TARGET));
+        for url in ["", "--select", "assets/main.scene", "db://assets/../main.scene", "db://assets//main.scene", "db://assets/./main.scene", "db://assets/a\\main.scene", "db://assets/main.png", "db://assets/main.scene?x"] {
+            assert!(LaunchOptions::from_args(&p.args(url)).is_err(), "{url}");
+        }
+        let mut args = p.args(TARGET);
+        args.extend(["--scene".into(), MAIN.into()]);
+        assert!(LaunchOptions::from_args(&args).is_err());
+        let mut args = p.args(TARGET);
+        args.extend(["--project".into(), p.0.display().to_string()]);
+        assert!(LaunchOptions::from_args(&args).is_err());
+        let mut args = p.args(TARGET);
+        args.pop();
+        assert!(LaunchOptions::from_args(&args).is_err());
+        assert!(LaunchOptions::from_args(&["editor".into(), "--scene".into(), TARGET.into()]).is_err());
+        assert!(LaunchOptions::from_args(&["editor".into()]).unwrap().initial_scene.is_none());
+    }
+
+    #[test]
+    fn startup_scene_opens_exact_asset_before_selection_and_does_not_write() {
+        let p = Project::new();
+        let path = p.0.join("assets/scenes/runtime-shared-mesh.scene");
+        let before = fs::read(&path).unwrap();
+        let first = EditorApp::new(&egui::Context::default(), Some(p.0.join("unused.png")), None, None,
+            LaunchOptions { project: Some(p.0.clone()), ..Default::default() });
+        assert_eq!(first.ctx.scene_url.as_deref(), Some(MAIN));
+        let launch = LaunchOptions::from_args(&p.args(TARGET)).unwrap();
+        let result = check_initial_scene(launch, Some("Left".into())).unwrap();
+        assert_eq!(result["scene_url"], TARGET);
+        assert_eq!(result["scene_name"], "Shared Crystals");
+        assert_eq!(result["node_count"], 5);
+        assert_eq!(result["selected_node"], "Left");
+        assert_eq!(result["dirty"], false);
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert!(!p.0.join("settings").exists());
+        assert!(!p.0.join("tsconfig.json").exists());
+    }
+
+    #[test]
+    fn startup_scene_missing_or_corrupt_never_opens_another_scene() {
+        let p = Project::new();
+        for url in ["db://assets/scenes/missing.scene", TARGET] {
+            if url == TARGET { fs::write(p.0.join("assets/scenes/runtime-shared-mesh.scene"), b"invalid").unwrap(); }
+            let launch = LaunchOptions::from_args(&p.args(url)).unwrap();
+            let app = EditorApp::new(&egui::Context::default(), Some(p.0.join("unused.png")), None, None, launch.clone());
+            assert!(app.ctx.scene_url.is_none());
+            assert!(check_initial_scene(launch, None).is_err());
+        }
+        assert!(p.0.join("assets/scenes/aaa.scene").exists());
+        assert!(!p.0.join("settings").exists());
     }
 }

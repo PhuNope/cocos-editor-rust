@@ -11,8 +11,10 @@ const manifestName = 'BuildInfo.json';
 const directories = ['data','extensions','sample-project','cocos-shared/engine-features',
     'tools/semantic-index','tools/serialization-runtime','tools/shader-compilation'];
 const excluded = new Set(['node_modules','target','dist','temp','build','library','local','.git','.idea','.vscode']);
-const required = [executable,'Run-Editor.cmd','README-Windows.txt','Native-Layout.json',
-    'data/profile.json','tools/semantic-index/package.json'];
+const sharedScene = 'sample-project/assets/scenes/runtime-shared-mesh.scene';
+const sampleSettings = 'sample-project/settings/project.json';
+const required = [executable,'Run-Editor.cmd','Run-Shared-Mesh.cmd','README-Windows.txt','Native-Layout.json',
+    'data/profile.json','tools/semantic-index/package.json',sharedScene,sampleSettings];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function requirePe64(bytes) {
@@ -63,6 +65,12 @@ export async function packageWindowsPreview({repo,exe,out,sha}) {
     const files=[];
     for(const dir of directories) files.push(...await tree(join(repo,dir),dir,true));
     const fixture=join(repo,'tests/fixtures/viewer-layout-v1.json'); await regular(fixture);
+    await regular(join(repo,sharedScene));
+    await regular(join(repo,sampleSettings));
+    const settings = JSON.parse(await readFile(join(repo,sampleSettings),'utf8'));
+    assert.ok(settings && typeof settings === 'object' && !Array.isArray(settings),'Expected sample project settings object');
+    // Only the copied sample loses the developer-specific Engine checkout.
+    settings.engine_path = '';
     await mkdir(out); // no overwrite, and caller supplies an existing parent
     for(const f of files) {
         const dst=join(out,f.rel);
@@ -71,15 +79,22 @@ export async function packageWindowsPreview({repo,exe,out,sha}) {
     }
     await copyFile(exe,join(out,executable));
     await copyFile(fixture,join(out,'Native-Layout.json'));
-    await writeFile(join(out,'Run-Editor.cmd'),[
+    await writeFile(join(out,sampleSettings),JSON.stringify(settings,null,2)+'\n');
+    const launcher = args => [
         '@echo off','setlocal','pushd "%~dp0" || exit /b 1',
-        '"%~dp0cocos_editor_rs.exe" --project "%~dp0sample-project" %*',
+        '"%~dp0cocos_editor_rs.exe" --project "%~dp0sample-project"'+args+' %*',
         'set "RESULT=%ERRORLEVEL%"','popd','exit /b %RESULT%',''
-    ].join('\r\n'),{flag:'wx'});
+    ].join('\r\n');
+    await writeFile(join(out,'Run-Editor.cmd'),launcher(''),{flag:'wx'});
+    await writeFile(join(out,'Run-Shared-Mesh.cmd'),
+        launcher(' --scene "db://assets/scenes/runtime-shared-mesh.scene" --select "Left"'),{flag:'wx'});
     await writeFile(join(out,'README-Windows.txt'),[
         'Cocos Rust Editor - Windows x64 MSVC preview',
         'Commit: '+sha,
         'Extract the complete artifact into a writable folder. Double-click Run-Editor.cmd.',
+        'Run-Shared-Mesh.cmd opens the Shared Crystals scene and selects Left for the layout/Camera V2 sample.',
+        'The packaged sample has no developer-specific Engine path. Set your local Engine path explicitly.',
+        'Check startup without a window: Run-Shared-Mesh.cmd --check-scene',
         'The sample project, assets, data, extensions, engine-features and host tooling are included.',
         'For a different project, open a terminal and use cocos_editor_rs.exe --project "D:\\MyProject".',
         'Managed Camera Play V2 requires the matching Engine checkout, Node and Chrome configured explicitly.',

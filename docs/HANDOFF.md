@@ -1,5 +1,18 @@
 # Handoff
 
+## 2026-12-25 · CRP2ao · Windows direct authored-scene startup
+
+CRP2an native Windows ZIP, G0 (Windows and host tools) and paired Camera
+Play/Stop all passed (runs 51720897335, 51720897346, 51720979570).
+CRP2ao adds Editor-local --scene with canonical asset identity and no
+fallback for explicit missing/corrupt assets. --check-scene uses the same
+EditorApp startup without driving a window or writing IDE/layout files.
+The Windows preview includes Run-Shared-Mesh.cmd, opens Shared Crystals
+and selects Left, and clears the source machine Engine path only in the
+packaged sample. CI runs that exact executable via the launcher and
+re-verifies package hashes before upload. See CRP2AO_STARTUP_SCENE.md.
+Paired cold reopen now uses the startup route. Native CI pending.
+
 ## 2026-12-25 · CRP2an · Exact Windows Job descendant qualification
 
 CRP2am saved-layout EditorApp Play/Stop passed in Engine run 51711522341.

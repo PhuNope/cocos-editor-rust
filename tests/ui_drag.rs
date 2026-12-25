@@ -35,7 +35,7 @@ impl Harness {
         let _ = std::fs::remove_dir_all(&root);
         copy_dir(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/sample-project")), &root);
         let ctx = egui::Context::default();
-        let launch = LaunchOptions { project: Some(root.clone()), engine: None };
+        let launch = LaunchOptions { project: Some(root.clone()), engine: None, ..Default::default() };
         // A screenshot path keeps the run quiet: no IDE files, no saved layout.
         let shot: PathBuf = root.join("ui-test.png");
         let app = EditorApp::new(&ctx, Some(shot), None, None, launch);

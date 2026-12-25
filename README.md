@@ -1,6 +1,6 @@
 # Cocos-style Editor (Rust)
 
-> **Windows-first (2026-12-25):** Windows x64 MSVC is the sole active Editor host until completion. Download tested preview ZIPs from [Windows Editor preview ZIP](https://github.com/PhuNope/cocos-editor-rust/actions/workflows/windows-preview.yml); extract and run `Run-Editor.cmd`. Engine game targets remain independent. Linux/macOS Editor work is deferred.
+> **Windows-first (2026-12-25):** Windows x64 MSVC is the sole active Editor host until completion. Download tested preview ZIPs from [Windows Editor preview ZIP](https://github.com/PhuNope/cocos-editor-rust/actions/workflows/windows-preview.yml); extract and run `Run-Editor.cmd`, or `Run-Shared-Mesh.cmd` to open Shared Crystals and select Left. Engine game targets remain independent. Linux/macOS Editor work is deferred.
 
 A desktop game editor in the spirit of Cocos Creator 3.8, written in **Rust** with
 [eframe/egui](https://github.com/emilk/egui). A separate **Dashboard** program manages projects and
@@ -30,13 +30,14 @@ starts the Dashboard. To open a project directly (what the Dashboard does):
 cargo run -- --project sample-project --engine "<path to an engine folder>"
 ```
 
+Open an exact authored scene with `--project <folder> --scene "db://assets/scenes/runtime-shared-mesh.scene"`.
+Use `--check-scene` alongside these arguments for a read-only JSON startup diagnostic without opening a window.
+
 Other editor flags: `--screenshot <file.png>` (draw ~120 frames, save a picture, exit),
 `--select <node name | db://url>`, `--panel <id>`, `--update-ide-api` (headless: write the IDE
 declaration files and exit). The Dashboard takes `--screenshot` too.
 
-**Windows toolchain:** this repo builds with the GNU toolchain (`x86_64-pc-windows-gnu`).
-`.cargo/config.toml` points `dlltool` at an absolute MinGW path on the original machine; change it
-on yours (see `AGENTS.md` → Toolchain).
+**Windows toolchain:** active preview and CI use `x86_64-pc-windows-msvc`. The older GNU configuration remains historical; see `AGENTS.md` → Toolchain.
 
 ## Where to read next
 

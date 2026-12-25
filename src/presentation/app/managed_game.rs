@@ -172,7 +172,7 @@ mod tests {
         fs::create_dir(root.0.join("assets")).unwrap();
         let gui = egui::Context::default();
         let app = EditorApp::new(&gui, Some(root.0.join("unused.png")), None, None,
-            LaunchOptions { project: Some(root.0.clone()), engine: None });
+            LaunchOptions { project: Some(root.0.clone()), engine: None, ..Default::default() });
         (root, gui, app)
     }
 

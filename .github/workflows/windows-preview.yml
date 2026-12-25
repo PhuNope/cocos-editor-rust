@@ -44,12 +44,37 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = Join-Path $env:GITHUB_WORKSPACE 'target/x86_64-pc-windows-msvc/debug/cocos_editor_rs.exe'
-          $out = Join-Path $env:RUNNER_TEMP 'Cocos-Rust-Windows-x64'
+          $out = Join-Path $env:RUNNER_TEMP 'Cocos Rust Windows x64'
           node tools/package-windows-preview.mjs $env:GITHUB_WORKSPACE $exe $out $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/package-windows-preview.mjs --verify $out
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "COCOS_WINDOWS_PREVIEW_DIR=$out" >> $env:GITHUB_ENV
+      - name: Execute packaged Shared Mesh launcher and verify immutable startup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $out = $env:COCOS_WINDOWS_PREVIEW_DIR
+          $result = & (Join-Path $out 'Run-Shared-Mesh.cmd') --check-scene
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = $result | ConvertFrom-Json
+          if ($report.scene_url -ne 'db://assets/scenes/runtime-shared-mesh.scene' -or
+              $report.scene_name -ne 'Shared Crystals' -or $report.node_count -ne 5 -or
+              $report.selected_node -ne 'Left' -or $report.dirty -ne $false) {
+            throw "Incorrect packaged startup report: $result"
+          }
+          Write-Host "Packaged startup verified: $result"
+          $exe = Join-Path $out 'cocos_editor_rs.exe'
+          $project = Join-Path $out 'sample-project'
+          & $exe --project $project --scene 'db://assets/scenes/missing.scene' --check-scene
+          if ($LASTEXITCODE -ne 2) { throw 'Missing scene must fail without fallback' }
+          & $exe --project $project --scene 'db://assets/../main.scene' --check-scene
+          if ($LASTEXITCODE -ne 2) { throw 'Noncanonical scene URL must fail' }
+          & $exe --project $project --check-scene
+          if ($LASTEXITCODE -ne 2) { throw 'Check requires an explicit scene' }
+          node tools/package-windows-preview.mjs --verify $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload exact tested Windows preview (no release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

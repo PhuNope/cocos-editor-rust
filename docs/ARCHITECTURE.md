@@ -1,5 +1,10 @@
 # Architecture
 
+CRP2ao keeps initial scene selection in EditorApp composition; an explicit
+canonical scene URL is resolved by the existing asset index and SceneRepository.
+The headless --check-scene route uses this same app, not a separate parser.
+No Dashboard contract or Engine runtime schema change.
+
 CRP2an adds a test-only readiness/identity barrier inside the Windows Job
 qualification fixture, not a production process-manager abstraction.
 The Windows Job receives and cleans up its real descendant as before.

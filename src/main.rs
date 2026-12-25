@@ -3,6 +3,8 @@
 //! `--select <node name | db://url>`: start with that selected. `--panel <id>`: open a panel.
 //! `--project <folder> --engine <folder>`: what the Dashboard passes. Started without a project
 //! (and not for a check), the editor starts the Dashboard instead and exits.
+//! `--scene <db://assets/...scene>`: directly open that authored scene.
+//! `--check-scene`: read-only startup diagnostic (no native viewport).
 
 use std::path::PathBuf;
 
@@ -74,7 +76,17 @@ fn main() -> eframe::Result {
     let panel = args.iter().position(|a| a == "--panel").and_then(|i| args.get(i + 1)).cloned();
     let select = args.iter().position(|a| a == "--select").and_then(|i| args.get(i + 1)).cloned();
     let screenshot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
-    let launch = LaunchOptions::from_args(&args);
+    let launch = LaunchOptions::from_args(&args).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2);
+    });
+    if args.iter().any(|arg| arg == "--check-scene") {
+        match cocos_editor_rs::presentation::app::check_initial_scene(launch, select) {
+            Ok(report) => println!("{report}"),
+            Err(error) => { eprintln!("{error}"); std::process::exit(2); }
+        }
+        return Ok(());
+    }
     if launch.project.is_none() && screenshot.is_none() {
         // Projects open from the Dashboard: start it straight away and leave.
         let dashboard = GateApp::dashboard_exe();

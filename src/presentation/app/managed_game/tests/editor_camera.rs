@@ -593,8 +593,7 @@ fn actual_editor_camera_saved_layout() {
     let fixture = LayoutSaveFixture::new();
     let open = |gui: &egui::Context| {
         let mut app = EditorApp::new(gui, Some(fixture.root().join("unused.png")), None, None,
-            LaunchOptions { project: Some(fixture.root().to_owned()), engine: None });
-        app.ctx.open_scene(SCENE_URL);
+            LaunchOptions { project: Some(fixture.root().to_owned()), initial_scene: Some(SCENE_URL.into()), ..Default::default() });
         LayoutSaveFixture::viewport(&mut app.ctx);
         app
     };
