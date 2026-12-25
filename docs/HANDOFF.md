@@ -1,5 +1,18 @@
 # Handoff
 
+## 2026-12-25 · CRP2as · Native mesh edge spacing
+
+CRP2ar Windows ZIP/G0 and saved Bounds Y silhouette all passed (runs
+51760390344, 51760390295, 51760513852; 412 workspace tests). Edge Gap X/Y
+uses indexed geometry with the same bounded asset snapshot and exact
+Apply revalidation. Sort by world minimum edge then NodeId, pack
+nonnegative gap between adjacent bounds; Start/End preserve group
+min/max, Center preserves group midpoint, even originally overlapping
+meshes. Preview+Frame+Cancel, one Batch Undo, separate Save. Paired
+actual Windows Edge Gap X 1.5 End uses unequal scales and pixel silhouette
+distance after Save/cold reopen, then input/Stop. CI pending. Next: equal
+automatic edge distribution within fixed original group span.
+
 ## 2026-12-25 · CRP2ar · Indexed mesh bounds alignment
 
 CRP2aq Windows ZIP/G0 (409 tests), original and native Align Y and Gap Y

@@ -1156,3 +1156,71 @@ fn mesh_bounds_plan_rejects_changed_asset_even_when_preview_was_valid() {
     fs::write(file,"bad mesh").unwrap();
     assert!(SelectionLayoutPlan::prepare(&ctx,Op::BoundsY {anchor:Anchor::End}).is_err());
 }
+
+#[test]
+fn mesh_edge_gap_uses_geometry_and_group_anchors() {
+    use cocos_editor_rs::application::{Selection,layout_import::{SelectionLayoutAnchor as Anchor,SelectionLayoutOperation as Op,SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::{NodeId,Vec3};
+    for anchor in Anchor::ALL {
+        let mut ctx=real_mesh_layout_editor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project"));
+        let ids=[NodeId(4),NodeId(6),NodeId(8)];
+        // Overlapping original bounds; the widest middle owner defines the
+        // group's end, not the last owner in minimum-edge order.
+        ctx.scene.node_mut(ids[0]).unwrap().position=Vec3::new(-6.,2.,1.);
+        ctx.scene.node_mut(ids[0]).unwrap().rotation.z=90.;
+        ctx.scene.node_mut(ids[1]).unwrap().scale.x=3.;
+        ctx.scene.node_mut(ids[1]).unwrap().position=Vec3::new(0.,-3.,2.);
+        ctx.scene.node_mut(ids[2]).unwrap().position=Vec3::new(4.,1.,3.);
+        let original=ctx.scene.clone();
+        let selected=Selection::Nodes(vec![ids[2],ids[0],ids[1]]);
+        ctx.selection.set(selected.clone());
+        let p=SelectionLayoutPlan::prepare(&ctx,Op::EdgeGapX {gap:1.5,anchor}).unwrap();
+        let bounds=p.bounds();
+        assert_eq!(bounds.len(),3);
+        let mut order=bounds.iter().collect::<Vec<_>>();
+        order.sort_by(|a,b|a.before.min.x.partial_cmp(&b.before.min.x).unwrap().then(a.node.cmp(&b.node)));
+        for pair in order.windows(2) {
+            assert!((pair[1].after.min.x-pair[0].after.max.x-1.5).abs()<1e-8);
+        }
+        let old_min=bounds.iter().map(|b|b.before.min.x).fold(f64::INFINITY,f64::min);
+        let old_max=bounds.iter().map(|b|b.before.max.x).fold(f64::NEG_INFINITY,f64::max);
+        let new_min=order[0].after.min.x;
+        let new_max=order.last().unwrap().after.max.x;
+        let error=match anchor {Anchor::Start=>new_min-old_min,Anchor::Center=>(new_min+new_max-old_min-old_max)*0.5,Anchor::End=>new_max-old_max};
+        assert!(error.abs()<1e-8);
+        let mut expected=original.clone();
+        for change in p.changes() {expected.node_mut(change.node).unwrap().position=change.after;}
+        assert_eq!(ctx.scene,original);
+        assert!(p.apply(&mut ctx).unwrap()>0);
+        assert_eq!(ctx.scene,expected);
+        assert_eq!(ctx.selection.current(),&selected);
+        assert_eq!(ctx.history.len(),1);
+        ctx.undo();assert_eq!(ctx.scene,original);
+        ctx.redo();assert_eq!(ctx.scene,expected);
+    }
+}
+
+#[test]
+fn mesh_edge_gap_zero_ties_and_validation() {
+    use cocos_editor_rs::application::{Selection,layout_import::{SelectionLayoutAnchor as Anchor,SelectionLayoutOperation as Op,SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::NodeId;
+    let mut ctx=real_mesh_layout_editor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project"));
+    let (left,right)=(NodeId(4),NodeId(8));
+    ctx.selection.set(Selection::Nodes(vec![right,left]));
+    for gap in [-1.,f64::NAN,f64::INFINITY,f64::MAX] {
+        assert!(SelectionLayoutPlan::prepare(&ctx,Op::EdgeGapY{gap,anchor:Anchor::Start}).is_err());
+    }
+    let p=SelectionLayoutPlan::prepare(&ctx,Op::EdgeGapY{gap:0.,anchor:Anchor::Start}).unwrap();
+    let bounds=p.bounds();
+    assert_eq!(bounds[0].node,left);
+    assert_eq!(bounds[1].node,right);
+    assert!((bounds[0].after.max.y-bounds[1].after.min.y).abs()<1e-9);
+    assert_eq!(bounds[0].before,bounds[0].after);
+    assert_eq!(p.apply(&mut ctx).unwrap(),1);
+    let version=ctx.history.version();
+    let no_op=SelectionLayoutPlan::prepare(&ctx,Op::EdgeGapY{gap:0.,anchor:Anchor::Start}).unwrap();
+    assert_eq!(no_op.apply(&mut ctx).unwrap(),0);
+    assert_eq!(ctx.history.version(),version);
+    ctx.scene.node_mut(left).unwrap().rotation.y=30.;
+    assert!(SelectionLayoutPlan::prepare(&ctx,Op::EdgeGapY{gap:2.,anchor:Anchor::Center}).is_err());
+}

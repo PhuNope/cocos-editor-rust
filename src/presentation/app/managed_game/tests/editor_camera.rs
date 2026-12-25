@@ -610,13 +610,22 @@ fn actual_editor_camera_native_mesh_bounds() {
     verify_saved_layout(SavedLayoutEdit::BoundsY);
 }
 
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_native_mesh_edge_gap() {
+    verify_saved_layout(SavedLayoutEdit::EdgeGapX);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SavedLayoutEdit { Imported, AlignY, GapY, BoundsY }
+enum SavedLayoutEdit { Imported, AlignY, GapY, BoundsY, EdgeGapX }
 
 fn verify_saved_layout(edit: SavedLayoutEdit) {
     use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture, SCENE_URL};
     use crate::application::{Selection, layout_import::{SelectionLayoutAnchor, SelectionLayoutOperation, SelectionLayoutPlan}};
-    let center_y = match edit { SavedLayoutEdit::Imported => -2., SavedLayoutEdit::AlignY => 2., SavedLayoutEdit::GapY => 0.5, SavedLayoutEdit::BoundsY => 2. - 6. * 0.72 + 6. };
+    let center_y = match edit { SavedLayoutEdit::Imported | SavedLayoutEdit::EdgeGapX => -2., SavedLayoutEdit::AlignY => 2., SavedLayoutEdit::GapY => 0.5, SavedLayoutEdit::BoundsY => 2. - 6. * 0.72 + 6. };
+    let left_x = if edit==SavedLayoutEdit::EdgeGapX {
+        1.5 - f64::from(3.6_f32) - 1.5 - f64::from(3.6_f32)*0.72
+    } else { -9.25 };
     use crate::domain::NodeId;
     let fixture = LayoutSaveFixture::new();
     let open = |gui: &egui::Context| {
@@ -634,6 +643,7 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             SavedLayoutEdit::AlignY => SelectionLayoutOperation::AlignY,
             SavedLayoutEdit::GapY => SelectionLayoutOperation::GapY {gap:1.5,anchor:SelectionLayoutAnchor::End},
             SavedLayoutEdit::BoundsY => SelectionLayoutOperation::BoundsY {anchor:SelectionLayoutAnchor::Start},
+            SavedLayoutEdit::EdgeGapX => SelectionLayoutOperation::EdgeGapX {gap:1.5,anchor:SelectionLayoutAnchor::End},
             SavedLayoutEdit::Imported => unreachable!(),
         };
         let plan = SelectionLayoutPlan::prepare(&first.ctx, op).unwrap();
@@ -642,7 +652,13 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
         assert_eq!(fixture.bytes(), saved);
         assert_eq!(plan.apply(&mut first.ctx).unwrap(), 1);
         assert_eq!(fixture.bytes(), saved, "Selection Apply is not Save Scene");
-        expected.node_mut(NodeId(6)).unwrap().position.y = center_y;
+        if edit==SavedLayoutEdit::EdgeGapX {
+            let actual=first.ctx.scene.node(NodeId(4)).unwrap().position.x;
+            assert!((actual-left_x).abs()<1e-9);
+            expected.node_mut(NodeId(4)).unwrap().position.x=actual;
+        } else {
+            expected.node_mut(NodeId(6)).unwrap().position.y = center_y;
+        }
         assert_eq!(first.ctx.scene, expected);
         first.ctx.save_scene();
         assert!(!first.ctx.history.is_dirty());
@@ -677,7 +693,7 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
     assert_eq!(app.game.session(), Some(id));
     assert!(app.game.ready_artifact().is_some());
 
-    fn verify(frame: &CameraFrame, center_y: f64, check_bounds: bool) {
+    fn verify(frame: &CameraFrame, left_x: f64, center_y: f64, edit: SavedLayoutEdit) {
         let [width, height] = frame.size;
         assert_eq!(frame.rgba.len(), width * height * 4);
         let near = |p: &[u8], rgb: [u8; 3]| rgb.iter().zip(p).all(|(a,b)| a.abs_diff(*b) <= 5);
@@ -692,13 +708,13 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             assert!((center.1 - (height as f64 / 2. - height as f64 * y / 20.)).abs() < height as f64 * 0.08);
             center
         };
-        let left = locate([54, 113, 182], -9.25, 2.);
+        let left = locate([54, 113, 182], left_x, 2.);
         let center = locate([54, 226, 182], 1.5, center_y);
         assert!(left.0 < center.0);
         let expected_delta = height as f64 * (2. - center_y) / 20.;
         assert!((center.1 - left.1 - expected_delta).abs() < height as f64 * 0.02,
             "Rendered pivot spacing Y must match the saved authored gap");
-        if check_bounds {
+        if edit==SavedLayoutEdit::BoundsY {
             // The imported Left and Center use different scales. Their
             // lowest visible geometry should now coincide, not their pivots.
             let split=(width as f64/2.-height as f64*4./20.) as usize;
@@ -713,13 +729,30 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             let b=bottom[1].expect("Center mesh silhouette");
             assert!(a.abs_diff(b)<=3,"Aligned mesh min Y edges differ: {a} vs {b}");
         }
+        if edit==SavedLayoutEdit::EdgeGapX {
+            // A positive world-space gap separates the actual silhouettes,
+            // not just their centers. Right owner remains off camera.
+            let split=(width as f64/2.-height as f64*2.85/20.) as usize;
+            let mut left_edge=None::<usize>;
+            let mut right_edge=None::<usize>;
+            for (i,p) in frame.rgba.chunks_exact(4).enumerate() {
+                let x=i%width;
+                if !near(p,[14,26,46]) {
+                    if x<split {left_edge=Some(left_edge.map_or(x,|old|old.max(x)));}
+                    else {right_edge=Some(right_edge.map_or(x,|old|old.min(x)));}
+                }
+            }
+            let pixels=right_edge.expect("Center silhouette")-left_edge.expect("Left silhouette")-1;
+            assert!((pixels as f64-height as f64*1.5/20.).abs()<=3.,
+                "Mesh edge gap differs: {pixels}px");
+        }
         assert!(!frame.rgba.chunks_exact(4).enumerate().any(|(i,p)| i % width >= width.div_ceil(2) && near(p, [54,113,182])));
         let x = (width as f64 / 2. + height as f64 * 7. / 20.) as usize;
         assert!(x < width);
         let i = ((height / 2) * width + x) * 4;
         assert!(near(&frame.rgba[i..i+4], [14,26,46]));
     }
-    verify(app.ctx.camera_frame.as_ref().expect("ready frame"), center_y, edit==SavedLayoutEdit::BoundsY);
+    verify(app.ctx.camera_frame.as_ref().expect("ready frame"), left_x, center_y, edit);
     let mut last = 0;
     let mut count = 0;
     let paint_deadline = Instant::now() + Duration::from_secs(16);
@@ -737,7 +770,7 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             if number > last {
                 let frame = app.ctx.camera_frame.as_ref().unwrap();
                 assert_eq!((frame.director_frame, frame.size), (number, size));
-                verify(frame, center_y, edit==SavedLayoutEdit::BoundsY);
+                verify(frame, left_x, center_y, edit);
                 last = number; count += 1;
             }
         }
@@ -764,5 +797,6 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
     if edit == SavedLayoutEdit::AlignY { println!("Native selection Align Y saved/reopened, equal rendered pivots and clean Stop verified"); }
     if edit == SavedLayoutEdit::GapY { println!("Native selection Gap Y 1.5 End saved/reopened, rendered spacing and clean Stop verified"); }
     if edit == SavedLayoutEdit::BoundsY { println!("Native mesh Bounds Y Start saved/reopened, equal silhouette edges and clean Stop verified"); }
+    if edit == SavedLayoutEdit::EdgeGapX { println!("Native mesh Edge Gap X 1.5 End saved/reopened, actual silhouette gap and clean Stop verified"); }
     println!("Cold reopened layout painted twice, input/blur release verified, and stopped cleanly");
 }

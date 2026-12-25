@@ -1453,5 +1453,18 @@ mod selection_layout_ui_tests {
         assert_eq!(env.ctx.scene.node(NodeId(6)).unwrap().position.y,0.);
         env.ctx.undo();
         assert_eq!(env.ctx.scene, original);
+        click(&gui, &mut panel, &mut env, "Start");
+        click(&gui, &mut panel, &mut env, "Edge Gap X");
+        let plan=panel.selection_layout.current(env.ctx).unwrap();
+        assert_eq!(plan.bounds().len(),3);
+        for pair in plan.bounds().windows(2) {
+            assert!((pair[1].after.min.x-pair[0].after.max.x-2.).abs()<1e-8);
+        }
+        click(&gui, &mut panel, &mut env, "Frame Layout");
+        assert_eq!(env.ctx.scene, original);
+        click(&gui, &mut panel, &mut env, "Apply Layout");
+        assert_eq!(env.ctx.history.len(),1);
+        env.ctx.undo();
+        assert_eq!(env.ctx.scene, original);
     }
 }

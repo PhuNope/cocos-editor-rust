@@ -265,6 +265,8 @@ pub enum SelectionLayoutOperation {
     GapY { gap: f64, anchor: SelectionLayoutAnchor },
     BoundsX { anchor: SelectionLayoutAnchor },
     BoundsY { anchor: SelectionLayoutAnchor },
+    EdgeGapX { gap: f64, anchor: SelectionLayoutAnchor },
+    EdgeGapY { gap: f64, anchor: SelectionLayoutAnchor },
 }
 
 impl SelectionLayoutOperation {
@@ -280,6 +282,8 @@ impl SelectionLayoutOperation {
             Self::GapY { .. } => "Gap Y",
             Self::BoundsX { .. } => "Bounds X",
             Self::BoundsY { .. } => "Bounds Y",
+            Self::EdgeGapX { .. } => "Edge Gap X",
+            Self::EdgeGapY { .. } => "Edge Gap Y",
         }
     }
 
@@ -291,6 +295,9 @@ impl SelectionLayoutOperation {
     fn gap(self) -> Option<(f64, SelectionLayoutAnchor)> {
         match self { Self::GapX {gap, anchor} | Self::GapY {gap, anchor} => Some((gap, anchor)), _ => None }
     }
+    fn edge_gap(self) -> Option<(f64, SelectionLayoutAnchor)> {
+        match self { Self::EdgeGapX {gap, anchor} | Self::EdgeGapY {gap, anchor} => Some((gap, anchor)), _ => None }
+    }
     fn bounds_anchor(self) -> Option<SelectionLayoutAnchor> {
         match self { Self::BoundsX { anchor } | Self::BoundsY { anchor } => Some(anchor), _ => None }
     }
@@ -298,7 +305,7 @@ impl SelectionLayoutOperation {
         let (min,max)=if self.x_axis() {(bounds.min.x,bounds.max.x)} else {(bounds.min.y,bounds.max.y)};
         match anchor { SelectionLayoutAnchor::Start=>min, SelectionLayoutAnchor::Center=>min+(max-min)*0.5, SelectionLayoutAnchor::End=>max }
     }
-    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX | Self::GapX { .. } | Self::BoundsX { .. }) }
+    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX | Self::GapX { .. } | Self::BoundsX { .. } | Self::EdgeGapX { .. }) }
     fn coordinate(self, p: Vec3) -> f64 { if self.x_axis() { p.x } else { p.y } }
     fn with_coordinate(self, mut p: Vec3, coordinate: f64) -> Vec3 {
         if self.x_axis() { p.x = coordinate; } else { p.y = coordinate; }
@@ -337,8 +344,9 @@ impl SelectionLayoutPlan {
             return Err("Open a saved project scene first".into());
         }
         let gap = operation.gap();
-        if gap.is_some_and(|(gap, _)| gap < 0. || !gap.is_finite() || !(gap as f32).is_finite()) {
-            return Err("Pivot gap must be a finite non-negative Float32-range value".into());
+        let edge_gap = operation.edge_gap();
+        if gap.or(edge_gap).is_some_and(|(gap, _)| gap < 0. || !gap.is_finite() || !(gap as f32).is_finite()) {
+            return Err("Gap must be a finite non-negative Float32-range value".into());
         }
         let selected = ctx.selection.nodes().to_vec();
         let ids: BTreeSet<_> = selected.iter().copied().collect();
@@ -359,7 +367,7 @@ impl SelectionLayoutPlan {
             }
             owners.push((id, p));
         }
-        let mesh_sources = if operation.bounds_anchor().is_some() {
+        let mesh_sources = if operation.bounds_anchor().is_some() || edge_gap.is_some() {
             Some(MeshLayoutSources::capture(ctx, &selected)?)
         } else { None };
         let mut bounds = Vec::new();
@@ -371,6 +379,43 @@ impl SelectionLayoutPlan {
                 operation.coordinate(*ap).partial_cmp(&operation.coordinate(*bp)).unwrap().then(a.cmp(b))
             });
         }
+        // Edge spacing has its own deterministic world-min ordering; an
+        // asymmetric mesh or rotated pivot must not reorder by pivot.
+        let edge_coordinates = if let Some((gap, anchor)) = edge_gap {
+            let sources = mesh_sources.as_ref().expect("edge gap captures geometry");
+            let mut edges = Vec::with_capacity(owners.len());
+            for &(id, position) in &owners {
+                let local = sources.offset(id);
+                let before = local.translated(position)?;
+                edges.push((id, position, operation.bound_coordinate(before, SelectionLayoutAnchor::Start),
+                    operation.bound_coordinate(before, SelectionLayoutAnchor::End),
+                    operation.bound_coordinate(local, SelectionLayoutAnchor::End)
+                        - operation.bound_coordinate(local, SelectionLayoutAnchor::Start)));
+            }
+            edges.sort_by(|a,b| a.2.partial_cmp(&b.2).unwrap().then(a.0.cmp(&b.0)));
+            let min = edges[0].2;
+            let max = edges.iter().map(|e| e.3).fold(f64::NEG_INFINITY, f64::max);
+            let span = edges.iter().map(|e| e.4).sum::<f64>() + gap * (edges.len()-1) as f64;
+            let mut cursor = match anchor {
+                SelectionLayoutAnchor::Start => min,
+                SelectionLayoutAnchor::Center => min + (max-min-span)*0.5,
+                SelectionLayoutAnchor::End => max,
+            };
+            let mut coordinates = std::collections::BTreeMap::new();
+            if anchor == SelectionLayoutAnchor::End {
+                for &(id, position, _, old_max, size) in edges.iter().rev() {
+                    coordinates.insert(id, operation.coordinate(position) + (cursor-old_max));
+                    cursor -= size + gap;
+                }
+            } else {
+                for &(id, position, old_min, _, size) in &edges {
+                    coordinates.insert(id, operation.coordinate(position) + (cursor-old_min));
+                    cursor += size + gap;
+                }
+            }
+            owners = edges.into_iter().map(|(id, position, ..)| (id, position)).collect();
+            Some(coordinates)
+        } else { None };
         let first = operation.coordinate(owners[0].1);
         let last = operation.coordinate(owners[owners.len() - 1].1);
         let end = owners.len() - 1;
@@ -378,7 +423,9 @@ impl SelectionLayoutPlan {
             Some(operation.bound_coordinate(sources.offset(owners[0].0),anchor)+first)
         } else {None};
         for (index, (id, before)) in owners.into_iter().enumerate() {
-            let coordinate = if let (Some(sources),Some(anchor),Some(target))=(&mesh_sources,operation.bounds_anchor(),target_bound) {
+            let coordinate = if let Some(coordinates) = &edge_coordinates {
+                coordinates[&id]
+            } else if let (Some(sources),Some(anchor),Some(target))=(&mesh_sources,operation.bounds_anchor(),target_bound) {
                 if index==0 {first} else {target-operation.bound_coordinate(sources.offset(id),anchor)}
             } else if let Some((gap, anchor)) = gap {
                 // Relative coordinates keep Start/End exactly fixed and the

@@ -1,4 +1,4 @@
-//! Local Scene View pivot layout controls. Application owns preflight and
+//! Local Scene View pivot and mesh layout controls. Application owns preflight and
 //! commands; this widget owns the disposable preview, never authored state.
 use crate::application::{EditorContext, layout_import::{SelectionLayoutAnchor as Anchor, SelectionLayoutOperation as Op, SelectionLayoutPlan}};
 use egui::Ui;
@@ -20,7 +20,7 @@ impl Default for SelectionLayoutTools {
 }
 
 fn parse_gap(text: &str) -> Result<f64, &'static str> {
-    let number = text.trim().parse::<f64>().map_err(|_| "Enter a numeric pivot gap")?;
+    let number = text.trim().parse::<f64>().map_err(|_| "Enter a numeric gap")?;
     if !number.is_finite() || number < 0. || !(number as f32).is_finite() {
         return Err("Gap must be finite, non-negative and within Float32 range");
     }
@@ -29,7 +29,7 @@ fn parse_gap(text: &str) -> Result<f64, &'static str> {
 
 impl SelectionLayoutTools {
     pub(super) fn toggle(&mut self, ui: &mut Ui) {
-        if ui.selectable_label(self.open, "Layout").on_hover_text("Align and distribute selected mesh pivots").clicked() {
+        if ui.selectable_label(self.open, "Layout").on_hover_text("Align and space selected mesh pivots or real edges").clicked() {
             self.open = !self.open;
             self.plan = None;
             self.status.clear();
@@ -83,7 +83,7 @@ impl SelectionLayoutTools {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label("Pivot gap");
+            ui.label("Gap (world units)");
             let edited = ui.add_enabled(available,
                 egui::TextEdit::singleline(&mut self.gap_text).desired_width(78.0)).changed();
             let mut anchor_changed = false;
@@ -103,12 +103,24 @@ impl SelectionLayoutTools {
             }
             let parsed = parse_gap(&self.gap_text);
             let enabled = available && count >= 2 && parsed.is_ok();
+            ui.label("Pivot:");
             for (label, x_axis) in [("Gap X", true), ("Gap Y", false)] {
                 if ui.add_enabled(enabled, egui::Button::new(label)).clicked()
                     && let Ok(gap) = parsed
                 {
                     let op = if x_axis { Op::GapX { gap, anchor: self.anchor } }
                         else { Op::GapY { gap, anchor: self.anchor } };
+                    self.preview(ctx, op);
+                    ui.ctx().request_repaint();
+                }
+            }
+            ui.label("Mesh edges:");
+            for (label, x_axis) in [("Edge Gap X", true), ("Edge Gap Y", false)] {
+                if ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+                    && let Ok(gap) = parsed
+                {
+                    let op = if x_axis { Op::EdgeGapX { gap, anchor: self.anchor } }
+                        else { Op::EdgeGapY { gap, anchor: self.anchor } };
                     self.preview(ctx, op);
                     ui.ctx().request_repaint();
                 }

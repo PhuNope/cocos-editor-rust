@@ -1,5 +1,10 @@
 # Architecture
 
+CRP2as reuses MeshLayoutSources and the selection plan for edge-to-edge
+spacing. World-min order with stable NodeId ties, aggregate group anchor,
+and indexed extent packing stay in application; ghost/Frame/Apply use
+the existing bounds plan. No packet or scene format changes.
+
 CRP2ar separates pure indexed geometry validation/projection (domain) from
 asset-bound layout snapshots (application), using the bounded read_mesh_bytes
 port and same plain-file resolver as managed runtime. Bounds plans retain
