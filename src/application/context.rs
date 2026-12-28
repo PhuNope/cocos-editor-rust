@@ -106,6 +106,7 @@ pub struct EditorContext {
     pub templates: TemplateRegistry,
     pub asset_types: AssetTypeTable,
     pub assets: Vec<AssetInfo>,
+    recent_assets: super::recent_assets::RecentAssets,
     pub ui_requests: Vec<UiRequest>,
     /// Key/value data owned by extensions; data-driven panels bind their widgets here.
     pub store: BTreeMap<String, Json>,
@@ -217,6 +218,7 @@ impl EditorContext {
             templates: TemplateRegistry::default(),
             asset_types: AssetTypeTable::default(),
             assets: Vec::new(),
+            recent_assets: Default::default(),
             ui_requests: Vec::new(),
             store: BTreeMap::new(),
             keymap: Keymap::default(),
@@ -687,11 +689,11 @@ impl EditorContext {
         self.console.info("Created a new scene");
     }
 
-    pub fn open_scene(&mut self, url: &str) {
+    pub fn open_scene(&mut self, url: &str) -> bool {
         if self.prefab_edit.is_some() {
             self.console
                 .error("Exit prefab edit mode before opening a scene");
-            return;
+            return false;
         }
         match self.scenes.load(url) {
             Ok(s) => {
@@ -700,8 +702,9 @@ impl EditorContext {
                 self.history.clear();
                 self.selection.clear();
                 self.console.info(format!("Opened {url}"));
+                true
             }
-            Err(e) => self.console.error(format!("Can't open {url}: {e}")),
+            Err(e) => { self.console.error(format!("Can't open {url}: {e}")); false },
         }
     }
 
@@ -2279,17 +2282,17 @@ impl EditorContext {
 
     /// Open the project in the code editor (VS Code / WebStorm / custom), optionally at a file.
     /// The IDE files are written first so the editor suggests the engine API.
-    pub fn open_in_ide(&mut self, file_url: Option<&str>) {
+    pub fn open_in_ide(&mut self, file_url: Option<&str>) -> bool {
         let root = self
             .assets_repo()
             .absolute_path("db://assets")
             .and_then(|a| a.parent().map(|p| p.to_path_buf()));
-        let Some(root) = root else { return };
+        let Some(root) = root else { return false };
         // Always refresh: the engine may have been compiled or changed since.
         self.refresh_engine();
         self.update_ide_api();
         let file = file_url.and_then(|u| self.assets_repo().absolute_path(u));
-        let Some(l) = &self.launcher else { return };
+        let Some(l) = &self.launcher else { return false };
         let p = &self.profile.programs;
         match l.open_in_ide(
             &root,
@@ -2298,8 +2301,8 @@ impl EditorContext {
             &p.script_editor_path,
             &p.script_editor_args,
         ) {
-            Ok(what) => self.console.log(format!("Opened the project in {what}")),
-            Err(e) => self.console.error(e),
+            Ok(what) => {self.console.log(format!("Opened the project in {what}"));true},
+            Err(e) => {self.console.error(e);false},
         }
     }
 
@@ -2610,6 +2613,9 @@ impl EditorContext {
             Ok(p) => self.profile = p,
             Err(e) => self.console.warn(format!("Saved settings ignored: {e}")),
         }
+        if let Some(recent)=store.load(SettingsScope::RecentAssets) {
+            self.recent_assets=super::recent_assets::RecentAssets::from_json(&recent);
+        }
         if let Some(k) = store.load(SettingsScope::Shortcuts) {
             self.keymap.load_overrides(&k);
         }
@@ -2670,6 +2676,7 @@ impl EditorContext {
             }
             SettingsScope::Shortcuts => self.keymap.reset_all(),
             SettingsScope::Layout => {}
+            SettingsScope::RecentAssets => self.recent_assets.clear(),
         }
         self.save_settings(scope);
     }
@@ -2695,6 +2702,7 @@ impl EditorContext {
             }
             SettingsScope::Shortcuts => self.keymap.overrides_json(),
             SettingsScope::Layout => return,
+            SettingsScope::RecentAssets => self.recent_assets.json(),
         };
         self.save_setting_value(scope, &value);
     }
@@ -2705,6 +2713,20 @@ impl EditorContext {
         {
             self.console.error(format!("Can't save settings: {e}"));
         }
+    }
+
+    pub fn recent_assets(&self)->&[super::recent_assets::RecentAsset] {self.recent_assets.entries()}
+    pub fn remember_asset(&mut self,a:&AssetInfo) {
+        if !a.is_dir && self.recent_assets.remember(super::recent_assets::RecentAsset {uuid:a.uuid.clone(),url:a.url.clone()}) {
+            self.save_settings(SettingsScope::RecentAssets);
+        }
+    }
+    pub fn remember_asset_url(&mut self,url:&str) {
+        if let Some(a)=self.assets.iter().find(|a|a.url==url).cloned(){self.remember_asset(&a);}
+    }
+    pub fn clear_recent_assets(&mut self) {
+        self.recent_assets.clear();
+        self.save_settings(SettingsScope::RecentAssets);
     }
 
     // ---- store ----------------------------------------------------------------------------

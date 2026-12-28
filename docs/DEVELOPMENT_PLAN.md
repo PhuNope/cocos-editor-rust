@@ -1,13 +1,23 @@
 # Development plan — cocos-editor-rust
 
+## 2026-12-28 · GD1b · Searchable creation and Recent Assets
+
+- [~] GD1b — Ctrl+Shift+N Create Node, Ctrl+Shift+A Add Component
+  from registered templates/schema. Explicit confirmation and target/history
+  preflight; no component/asset creation during search. Multi-selection
+  component additions with required components in one Batch. Quick Open
+  recent 20 successful resource opens, project-scoped user-local persistence,
+  fresh identity validation, Clear Recent. Windows qualification pending.
+  Next GD1c workspaces/DPI and keyboard polish.
+
 ## 2026-12-28 · GD1a · Command Palette and Quick Open
 
-- [~] GD1a — Ctrl+Shift+P searches registered menu commands and effective
+- [x] GD1a — Ctrl+Shift+P searches registered menu commands and effective
   shortcuts; Ctrl+O opens typed asset finder (t:scene/prefab/script/model).
   Native modal, deterministic ranking, arrows/Enter/Escape, single router
   dispatch, disabled reasons, exact asset identity and unsaved-scene guard.
   Scene opens; prefab edit never instantiates; other asset selects Inspector.
-  Windows ZIP/G0 and paired regressions pending. GD1b searchable creation next.
+  Windows ZIP (427 tests), G0 and seven paired regressions passed.
 
 ## 2026-12-28 · GD0 / CRP2av native Group Center
 

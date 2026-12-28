@@ -2455,6 +2455,18 @@
         "order": -1
       },
       {
+        "path": "Node",
+        "label": "Create Node...",
+        "message": "create-node-palette",
+        "order": -2
+      },
+      {
+        "path": "Node",
+        "label": "Add Component...",
+        "message": "add-component-palette",
+        "order": -1
+      },
+      {
         "path": "Edit",
         "label": "Command Palette...",
         "message": "command-palette",
@@ -2757,6 +2769,14 @@
       }
     ],
     "shortcuts": [
+      {
+        "message": "create-node-palette",
+        "win": "ctrl+shift+n"
+      },
+      {
+        "message": "add-component-palette",
+        "win": "ctrl+shift+a"
+      },
       {
         "message": "command-palette",
         "win": "ctrl+shift+p"

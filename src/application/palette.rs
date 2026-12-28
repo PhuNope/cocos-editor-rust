@@ -5,7 +5,7 @@ use crate::domain::asset::AssetInfo;
 use super::{EditorContext,Selection,UiRequest,search::SearchQuery};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum PaletteMode { Commands, QuickOpen }
+pub enum PaletteMode { Commands, QuickOpen, CreateNode, AddComponent }
 
 #[derive(Clone,Debug)]
 pub struct PaletteEntry {
@@ -16,6 +16,7 @@ pub struct PaletteEntry {
     pub message: String,
     pub args: Json,
     pub disabled: Option<String>,
+    pub recent_rank: Option<usize>,
 }
 
 impl PaletteEntry {
@@ -40,8 +41,11 @@ pub fn rank<'a>(entries:&'a [PaletteEntry],text:&str,limit:usize)->Vec<&'a Palet
             else if label.contains(phrase.as_str()) {2} else {3};
         Some((score,e))
     }).collect::<Vec<_>>();
-    hits.sort_by(|(a,x),(b,y)|a.cmp(b).then_with(||x.label.to_lowercase().cmp(&y.label.to_lowercase()))
-        .then_with(||x.detail.cmp(&y.detail)).then_with(||x.key().cmp(&y.key())));
+    hits.sort_by(|(a,x),(b,y)| {
+        let recent=if query.is_empty() {x.recent_rank.unwrap_or(usize::MAX).cmp(&y.recent_rank.unwrap_or(usize::MAX))} else {std::cmp::Ordering::Equal};
+        recent.then(a.cmp(b)).then_with(||x.label.to_lowercase().cmp(&y.label.to_lowercase()))
+        .then_with(||x.detail.cmp(&y.detail)).then_with(||x.key().cmp(&y.key()))
+    });
     hits.into_iter().take(limit).map(|(_,e)|e).collect()
 }
 
@@ -71,7 +75,7 @@ pub fn assets(ctx:&EditorContext)->Vec<PaletteEntry> {
         label:a.name.clone(),detail:a.url.clone(),
         kind:match &a.sub_type {Some(t)=>format!("{} {t}",a.asset_type),None=>a.asset_type.clone()},
         shortcut:None,message:"quick-open-asset".into(),args:json!({"url":a.url,"uuid":a.uuid}),
-        disabled:asset_reason(ctx,a)
+        disabled:asset_reason(ctx,a),recent_rank:ctx.recent_assets().iter().position(|r|r.matches(a))
     }).collect()
 }
 
@@ -88,16 +92,106 @@ pub fn open_asset(ctx:&mut EditorContext,args:&Json)->Result<(),String> {
     let a=matches.next().filter(|a|a.url==url && !a.is_dir).cloned().ok_or("Asset moved or no longer exists")?;
     if matches.next().is_some() {return Err("Duplicate asset identity".into());}
     if let Some(reason)=asset_reason(ctx,&a) {return Err(reason);}
-    match a.asset_type.as_str() {
+    let opened=match a.asset_type.as_str() {
         "scene"=>ctx.open_scene(&a.url),
         "prefab"=>ctx.enter_prefab_edit(&a.url),
         "script"=>ctx.open_in_ide(Some(&a.url)),
         _=>{
-            ctx.selection.set(Selection::Asset(a.url));
+            ctx.selection.set(Selection::Asset(a.url.clone()));
             ctx.ui_requests.push(UiRequest::OpenPanel("inspector".into()));
+            true
+        }
+    };
+    if !opened {return Err("Asset could not be opened".into());}
+    ctx.remember_asset(&a);
+    Ok(())
+}
+
+fn edit_reason(ctx:&EditorContext)->Option<String> {
+    (ctx.playing || ctx.runtime_reserved() || ctx.build_busy() || ctx.packages_busy())
+        .then(||"Stop Play/build/package operation first".into())
+}
+fn stamp(ctx:&EditorContext)->Json {
+    json!({"scene":ctx.scene_url,"prefab":ctx.prefab_edit_url(),"version":ctx.history.version()})
+}
+fn confirm_stamp(ctx:&EditorContext,args:&Json)->Result<(),String> {
+    if let Some(reason)=edit_reason(ctx){return Err(reason);}
+    if args.get("stamp")!=Some(&stamp(ctx)) {return Err("Scene changed; reopen creation palette".into());}
+    Ok(())
+}
+
+pub fn node_templates(ctx:&EditorContext)->Vec<PaletteEntry> {
+    let parent=ctx.insertion_parent();
+    ctx.templates.iter().map(|t|PaletteEntry {
+        label:t.menu.rsplit('/').next().unwrap_or(&t.menu).into(),
+        detail:format!("Node/Create/{} · {}",t.menu,t.id),
+        kind:"node".into(),shortcut:None,message:"palette-create-node".into(),
+        args:json!({"template":t.id,"parent":parent.0,"stamp":stamp(ctx)}),
+        disabled:edit_reason(ctx),recent_rank:None
+    }).collect()
+}
+pub fn create_node(ctx:&mut EditorContext,args:&Json)->Result<(),String> {
+    confirm_stamp(ctx,args)?;
+    let parent=crate::domain::NodeId(args.get("parent").and_then(Json::as_u64).ok_or("Missing parent")?);
+    if parent!=ctx.insertion_parent() || !ctx.scene.contains(parent){return Err("Insertion parent changed".into());}
+    let template=args.get("template").and_then(Json::as_str).ok_or("Missing node template")?;
+    if ctx.templates.get(template).is_none(){return Err("Node template no longer registered".into());}
+    ctx.create_from_template(template,Some(parent)).ok_or("Create Node failed".into()).map(|_|())
+}
+
+fn component_reason(ctx:&EditorContext,type_id:&str)->Option<String> {
+    if let Some(r)=edit_reason(ctx){return Some(r);}
+    let Some(s)=ctx.schemas.get(type_id).filter(|s|!s.scriptable && !s.serializable && s.category!="hidden") else {
+        return Some("Component is not available".into());
+    };
+    let nodes=ctx.selection.nodes();
+    if nodes.is_empty(){return Some("Select one or more nodes".into());}
+    let unique=nodes.iter().collect::<std::collections::BTreeSet<_>>();
+    if unique.len()!=nodes.len(){return Some("Invalid duplicate selection".into());}
+    for &id in nodes {
+        let Some(node)=ctx.scene.node(id).filter(|_|id!=ctx.scene.root || ctx.prefab_edit_url().is_some()) else {
+            return Some("Select editable scene nodes, not the scene root".into());
+        };
+        if type_id==crate::domain::render_objects::TYPE
+            && crate::domain::render_objects::features(node).count()>=crate::domain::render_objects::LIMIT {
+            return Some(format!("{} has reached the Render Objects feature limit",node.name));
+        }
+        if s.disallow_multiple && node.component(type_id).is_some(){
+            return Some(format!("{} already has {}",node.name,s.label()));
+        }
+        if s.requires.iter().any(|r|ctx.schemas.get(r).is_none()){
+            return Some("Required component schema unavailable".into());
         }
     }
-    Ok(())
+    None
+}
+pub fn components(ctx:&EditorContext)->Vec<PaletteEntry> {
+    let nodes=ctx.selection.nodes().iter().map(|id|id.0).collect::<Vec<_>>();
+    ctx.schemas.components().filter(|s|s.category!="hidden").map(|s|PaletteEntry {
+        label:s.label(),detail:format!("{} · {}",s.category,s.id),
+        kind:"component".into(),shortcut:None,message:"palette-add-component".into(),
+        args:json!({"type":s.id,"nodes":nodes,"stamp":stamp(ctx)}),
+        disabled:component_reason(ctx,&s.id),recent_rank:None
+    }).collect()
+}
+pub fn add_component(ctx:&mut EditorContext,args:&Json)->Result<(),String> {
+    use super::{commands::{AddComponent,Batch,Command},templates::NodeFactory};
+    confirm_stamp(ctx,args)?;
+    let selected=ctx.selection.nodes().to_vec();
+    let expected=selected.iter().map(|id|id.0).collect::<Vec<_>>();
+    if args.get("nodes")!=Some(&json!(expected)){return Err("Selection changed".into());}
+    let type_id=args.get("type").and_then(Json::as_str).ok_or("Missing component type")?;
+    if let Some(reason)=component_reason(ctx,type_id){return Err(reason);}
+    let mut edits:Vec<Box<dyn Command>>=Vec::new();
+    for id in selected {
+        let node=ctx.scene.node(id).cloned().ok_or("Selected node disappeared")?;
+        let factory=NodeFactory{schemas:&ctx.schemas};
+        for component in factory.with_requirements(&mut ctx.scene,&node,type_id) {
+            edits.push(Box::new(AddComponent{node:id,component}));
+        }
+    }
+    if ctx.execute(Box::new(Batch::new(&format!("Add {type_id} to selection"),edits))){Ok(())}
+    else {Err("Add Component failed; scene edits rolled back".into())}
 }
 
 #[cfg(test)]
@@ -105,7 +199,7 @@ mod tests {
     use super::*;
     fn entry(label:&str,detail:&str,kind:&str,message:&str)->PaletteEntry {
         PaletteEntry {label:label.into(),detail:detail.into(),kind:kind.into(),shortcut:None,
-            message:message.into(),args:serde_json::Value::Null,disabled:None}
+            message:message.into(),args:serde_json::Value::Null,disabled:None,recent_rank:None}
     }
 
     #[test]
@@ -120,6 +214,15 @@ mod tests {
         assert_eq!(result.iter().map(|e|e.message.as_str()).collect::<Vec<_>>(),["save","save-scene","save-as","auto"]);
         let shuffled=entries.into_iter().rev().collect::<Vec<_>>();
         assert_eq!(rank(&shuffled,"save",100).iter().map(|e|e.message.as_str()).collect::<Vec<_>>(),["save","save-scene","save-as","auto"]);
+    }
+
+    #[test]
+    fn recent_assets_lead_only_unfiltered_search() {
+        let mut entries=vec![entry("Alpha","path","scene","a"),entry("Zeta","path","scene","z")];
+        entries[1].recent_rank=Some(0);
+        assert_eq!(rank(&entries,"",80)[0].message,"z");
+        assert_eq!(rank(&entries,"t:scene",80)[0].message,"a");
+        assert_eq!(rank(&entries,"alpha",80)[0].message,"a");
     }
 
     #[test]

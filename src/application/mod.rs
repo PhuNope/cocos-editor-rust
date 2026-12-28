@@ -15,6 +15,7 @@ pub mod keymap;
 pub mod messages;
 pub mod packages;
 pub mod palette;
+pub mod recent_assets;
 pub mod ports;
 pub mod profile;
 pub(crate) mod render_features;

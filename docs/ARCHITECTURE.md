@@ -1,5 +1,11 @@
 # Architecture
 
+GD1b extends application/palette.rs with typed creation records and
+document/selection/history stamps; NodeFactory + Batch remain the only
+creation path. recent_assets.rs owns bounded MRU identity records, using a
+separate SettingsScope::RecentAssets file per canonical project in user
+settings, not project data. UI modal routes distinct creation modes.
+
 GD1a: application/palette.rs owns deterministic search records, asset
 lookup and document-switch admission. presentation/palette.rs composes
 registered menus/Keymap/MessageRouter, hosts transient modal and consumes

@@ -120,17 +120,25 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("load-empty-scene", O, |c, _| c.new_scene());
     r.on("command-palette", O, |c, _| c.ui_requests.push(UiRequest::OpenPalette(super::palette::PaletteMode::Commands)));
     r.on("quick-open", O, |c, _| c.ui_requests.push(UiRequest::OpenPalette(super::palette::PaletteMode::QuickOpen)));
+    r.on("create-node-palette", O, |c, _| c.ui_requests.push(UiRequest::OpenPalette(super::palette::PaletteMode::CreateNode)));
+    r.on("add-component-palette", O, |c, _| c.ui_requests.push(UiRequest::OpenPalette(super::palette::PaletteMode::AddComponent)));
+    r.on("palette-create-node", O, |c, a| {
+        if let Err(reason)=super::palette::create_node(c,a){c.console.warn(reason);}
+    });
+    r.on("palette-add-component", O, |c, a| {
+        if let Err(reason)=super::palette::add_component(c,a){c.console.warn(reason);}
+    });
     r.on("quick-open-asset", O, |c, a| {
         if let Err(reason)=super::palette::open_asset(c,a) {c.console.warn(format!("Quick Open: {reason}"));}
     });
     r.on("open-scene", O, |c, a| {
         if let Some(u) = str_arg(a, "url") {
-            c.open_scene(&u.to_owned());
+            if c.open_scene(u){c.remember_asset_url(u);}
         }
     });
     r.on("edit-prefab", O, |c, a| {
         if let Some(u) = str_arg(a, "url") {
-            c.enter_prefab_edit(&u.to_owned());
+            if c.enter_prefab_edit(u){c.remember_asset_url(u);}
         }
     });
     r.on("save-prefab-edit", O, |c, _| c.save_prefab_edit());
@@ -234,7 +242,7 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("stop-preview", O, |c, _| c.stop_editor_preview());
     r.on("open-project-in-ide", O, |c, a| {
         let file = str_arg(a, "file").map(str::to_owned);
-        c.open_in_ide(file.as_deref());
+        if c.open_in_ide(file.as_deref()) && let Some(url)=file.as_deref(){c.remember_asset_url(url);}
     });
     r.on("compile-engine", O, |c, _| c.compile_engine());
     r.on("update-ide-api", O, |c, _| {

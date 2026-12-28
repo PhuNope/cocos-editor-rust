@@ -1383,3 +1383,38 @@ fn quick_open_assets_uses_exact_identity_and_rejects_dirty_scene_switch() {
     assert_eq!(ctx.scene_url.as_deref(),Some(other.url.as_str()));
     assert!(ctx.history.is_empty());
 }
+
+#[test]
+fn quick_open_recent_history_persists_per_project_without_project_writes() {
+    use cocos_editor_rs::application::{palette,ports::SettingsStore,settings::SettingsScope};
+    use cocos_editor_rs::infrastructure::fs_repos::{FsSettingsStore,ProjectPaths};
+    use serde_json::json;
+    use std::fs;
+    let sample=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project");
+    let temp=std::env::temp_dir().join(format!("cocos-recent-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    fs::create_dir_all(&temp).unwrap();let _cleanup=Cleanup(temp.clone());
+    let make=|root|FsSettingsStore{user_dir:temp.clone(),project:ProjectPaths{root}};
+    let mut ctx=real_mesh_layout_editor(sample.clone());
+    ctx.set_settings_store(Box::new(make(sample.clone())));
+    let a=ctx.assets.iter().find(|a|a.url.ends_with("/crystal.mesh")).unwrap().clone();
+    assert!(palette::open_asset(&mut ctx,&json!({"uuid":"wrong","url":a.url})).is_err());
+    assert!(ctx.recent_assets().is_empty());
+    palette::open_asset(&mut ctx,&json!({"uuid":a.uuid,"url":a.url})).unwrap();
+    assert_eq!(ctx.recent_assets()[0].url,a.url);
+    assert!(ctx.history.is_empty());
+    let mut reopened=real_mesh_layout_editor(sample.clone());
+    reopened.set_settings_store(Box::new(make(sample.clone())));reopened.load_settings();
+    assert_eq!(reopened.recent_assets(),ctx.recent_assets());
+    let entries=palette::assets(&reopened);
+    assert_eq!(palette::rank(&entries,"",80)[0].detail,a.url);
+    assert!(make(temp.join("other-project")).load(SettingsScope::RecentAssets).is_none());
+    reopened.assets.retain(|asset|asset.url!=a.url);
+    assert!(palette::assets(&reopened).iter().all(|entry|entry.recent_rank.is_none()));
+    reopened.clear_recent_assets();
+    let mut fresh=real_mesh_layout_editor(sample.clone());
+    fresh.set_settings_store(Box::new(make(sample)));fresh.load_settings();
+    assert!(fresh.recent_assets().is_empty());
+}

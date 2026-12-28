@@ -1,5 +1,25 @@
 # Handoff
 
+## 2026-12-28 · GD1b · Create palettes and Recent Assets
+
+Ctrl+Shift+N / Node > Create Node, Ctrl+Shift+A / Node > Add Component.
+Template/factory path reused (including Canvas handling); no creation on
+typing. Component schema excludes hidden, ScriptableObject and plain
+serializable types; preflight selection, document revision, required
+schemas, disallowMultiple and Render Objects limit, apply all selected
+nodes/requirements as one native Batch. Reject stale selection and
+busy editor state. Recent successful Quick Open and normal scene/prefab/
+script opens tracked by UUID+URL, latest 20, deduplicated, project-specific
+user settings hash, bounded 64 KiB read, empty search recent first, clear
+on explicit click; stale identities not displayed. No prefab instantiate
+on open. No runtime code. Windows qualification pending. GD1c next.
+
+GD1a confirmed: [Windows ZIP / 427 workspace tests](https://github.com/PhuNope/cocos-editor-rust/actions/runs/52330085132/artifacts/18065241505),
+[G0](https://github.com/PhuNope/cocos-editor-rust/actions/runs/52330085660),
+[seven actual Game View regressions](https://github.com/PhuNope/cc-engine-custom/actions/runs/52330205127)
+all passed. Native egui keyboard interaction tested; local physical GUI
+not manually exercised.
+
 ## 2026-12-28 · GD1a · Command Palette / Quick Open
 
 Ctrl+Shift+P / Edit > Command Palette and Ctrl+O / File > Quick Open.

@@ -114,7 +114,7 @@ impl EditorApp {
         } else {
             let first_scene = ctx.assets.iter().find(|a| a.asset_type == "scene").map(|a| a.url.clone());
             match first_scene {
-                Some(u) => ctx.open_scene(&u),
+                Some(u) => {ctx.open_scene(&u);},
                 None => seed_sample_scene(&mut ctx),
             }
         }
@@ -1575,6 +1575,9 @@ mod palette_ui_tests {
         let gui=egui::Context::default();
         let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
             LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        app.ctx.set_settings_store(Box::new(crate::infrastructure::fs_repos::FsSettingsStore {
+            user_dir:fixture.root().join("user-settings"),project:crate::infrastructure::fs_repos::ProjectPaths{root:fixture.root().to_owned()}
+        }));
         let original=app.ctx.scene.clone();
         app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Edited Left".into()))));
         app.ctx.execute(Box::new(SetNodeField::new(NodeId(6),NodeField::Name("Edited Center".into()))));
@@ -1611,4 +1614,57 @@ mod palette_ui_tests {
         assert_eq!(app.ctx.scene,before);
         assert!(app.ctx.history.is_dirty());
     }
+    #[test]
+    fn creation_palettes_are_explicit_and_batch_components_undo_together() {
+        let fixture=LayoutSaveFixture::new();
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        let original=app.ctx.scene.len();
+        let ctrl_shift=Modifiers {ctrl:true,shift:true,..Modifiers::NONE};
+        let mut ids=Vec::new();
+        for _ in 0..2 {
+            app.ctx.selection.clear();
+            frame(&gui,&mut app,vec![]);
+            key(&gui,&mut app,Key::N,ctrl_shift);
+            assert!(app.palette.is_open());
+            frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+            frame(&gui,&mut app,vec![Event::Text("empty node".into())]);
+            assert_eq!(app.ctx.scene.len(),original+ids.len());
+            key(&gui,&mut app,Key::Enter,Modifiers::NONE);
+            assert!(!app.palette.is_open());
+            ids.push(app.ctx.selection.nodes()[0]);
+            assert_eq!(app.ctx.scene.len(),original+ids.len());
+        }
+        app.ctx.selection.set(Selection::Nodes(ids.clone()));
+        let before=app.ctx.scene.clone();
+        frame(&gui,&mut app,vec![]);
+        key(&gui,&mut app,Key::A,ctrl_shift);
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        frame(&gui,&mut app,vec![Event::Text("cc.Sprite".into())]);
+        assert_eq!(app.ctx.scene,before);
+        key(&gui,&mut app,Key::Enter,Modifiers::NONE);
+        assert!(!app.palette.is_open());
+        for id in &ids {
+            let node=app.ctx.scene.node(*id).unwrap();
+            assert!(node.component("cc.Sprite").is_some());
+            assert!(node.component("cc.UITransform").is_some());
+        }
+        assert_eq!(app.ctx.history.len(),3);
+        app.ctx.undo();
+        for id in &ids {assert!(app.ctx.scene.node(*id).unwrap().components.is_empty());}
+        app.ctx.redo();
+        let after=app.ctx.scene.clone();
+        let version=app.ctx.history.version();
+        frame(&gui,&mut app,vec![]);
+        key(&gui,&mut app,Key::A,ctrl_shift);
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        frame(&gui,&mut app,vec![Event::Text("cc.Sprite".into())]);
+        key(&gui,&mut app,Key::Enter,Modifiers::NONE);
+        assert!(app.palette.is_open(),"duplicate component must be disabled");
+        key(&gui,&mut app,Key::Escape,Modifiers::NONE);
+        assert_eq!(app.ctx.scene,after);
+        assert_eq!(app.ctx.history.version(),version);
+    }
+
 }

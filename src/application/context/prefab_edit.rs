@@ -4,17 +4,18 @@ use super::{EditorContext, History, PrefabEditSession, Scene};
 use crate::domain::prefab::{PrefabAsset, PrefabFile, PrefabVariant, apply_overrides, diff_prefabs};
 
 impl EditorContext {
-    pub fn enter_prefab_edit(&mut self, url: &str) {
+    pub fn enter_prefab_edit(&mut self, url: &str) -> bool {
         if self.prefab_edit.is_some() {
             self.console.error("Already editing a prefab. Save or exit first.");
-            return;
+            return false;
         }
         if self.playing || self.runtime_reserved() {
             self.console.error("Stop the preview before editing a prefab");
-            return;
+            return false;
         }
-        if let Err(error) = self.open_prefab_document(url) {
-            self.console.error(error);
+        match self.open_prefab_document(url) {
+            Ok(())=>true,
+            Err(error)=>{self.console.error(error);false}
         }
     }
 

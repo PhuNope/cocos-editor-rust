@@ -50,7 +50,7 @@ fn commands(ctx:&EditorContext,reg:&Registries,router:&MessageRouter)->Vec<Palet
                 else {action_disabled(ctx,&m.message)};
             let e=PaletteEntry {label:m.label.clone(),detail:m.path.clone(),kind:"command".into(),
                 shortcut:ctx.keymap.key_for(&m.message,&m.args).map(|s|super::menus::pretty_shortcut(&s)),
-                message:m.message.clone(),args:m.args.clone(),disabled};
+                message:m.message.clone(),args:m.args.clone(),disabled,recent_rank:None};
             seen.insert(e.key()).then_some(e)
         }).collect()
 }
@@ -103,20 +103,31 @@ impl PaletteWindow {
         if keys.escape {self.close(gui);return;}
         let entries=match mode {
             PaletteMode::Commands=>commands(ctx,reg,router),
-            PaletteMode::QuickOpen=>palette::assets(ctx)
+            PaletteMode::QuickOpen=>palette::assets(ctx),
+            PaletteMode::CreateNode=>palette::node_templates(ctx),
+            PaletteMode::AddComponent=>palette::components(ctx)
         };
         let first=self.initial_focus;
         let mut chosen=None;
         let mut cancel=false;
+        let mut clear_recent=false;
+        let title=match mode {PaletteMode::Commands=>"Command Palette",PaletteMode::QuickOpen=>"Quick Open",
+            PaletteMode::CreateNode=>"Create Node",PaletteMode::AddComponent=>"Add Component"};
+        let action=match mode {PaletteMode::CreateNode=>"Create",PaletteMode::AddComponent=>"Add",_=>"Open"};
         let response=egui::Modal::new(Id::new("editor-palette")).show(gui,|ui| {
             ui.set_min_width(570.0);
             ui.set_max_width(680.0);
             ui.horizontal(|ui|{
-                ui.heading(if mode==PaletteMode::Commands {"Command Palette"} else {"Quick Open"});
+                ui.heading(title);
                 if ui.button("Cancel").clicked(){cancel=true;}
+                if mode==PaletteMode::QuickOpen && !ctx.recent_assets().is_empty() && ui.button("Clear Recent").clicked(){clear_recent=true;}
             });
-            ui.label(if mode==PaletteMode::Commands {"Search registered commands, menu paths and shortcuts."}
-                else {"Find assets by name/path. Type filter: t:scene, t:prefab, t:script."});
+            match mode {
+                PaletteMode::Commands=>{ui.label("Search registered commands, menu paths and shortcuts.");}
+                PaletteMode::QuickOpen=>{ui.label("Recent assets first when search is empty. Type filter: t:scene, t:prefab, t:script.");}
+                PaletteMode::CreateNode=>{ui.label(format!("Create from template under {} (Canvas templates may use/create Canvas).",ctx.scene.node(ctx.insertion_parent()).map(|n|n.name.as_str()).unwrap_or("Scene")));}
+                PaletteMode::AddComponent=>{ui.label(format!("Add a registered component to {} selected node(s); one Undo for all.",ctx.selection.nodes().len()));}
+            }
             let search=ui.add(egui::TextEdit::singleline(&mut self.query)
                 .id(Id::new(SEARCH_ID)).desired_width(f32::INFINITY).hint_text("Search..."));
             if first || !search.has_focus() {search.request_focus();}
@@ -135,17 +146,20 @@ impl PaletteWindow {
                     let row=ui.add_enabled(e.disabled.is_none(),egui::Button::selectable(index==Some(i),text));
                     if row.clicked(){chosen=Some(e.key());}
                     if index==Some(i)&&(keys.up||keys.down){row.scroll_to_me(Some(egui::Align::Center));}
-                    ui.label(egui::RichText::new(format!("{}  ·  {}",e.kind,e.detail)).small().weak());
+                    ui.label(egui::RichText::new(format!("{}{}  ·  {}",if mode==PaletteMode::QuickOpen && e.recent_rank.is_some() {"Recent · "} else {""},e.kind,e.detail)).small().weak());
                     if let Some(reason)=&e.disabled {ui.label(egui::RichText::new(reason).small().weak());}
                     ui.separator();
                 }
             });
-            ui.label(egui::RichText::new(format!("{} result(s){}   ↑/↓ Select   Enter Open   Esc Cancel",
+            ui.label(egui::RichText::new(format!("{} result(s){}   ↑/↓ Select   Enter {action}   Esc Cancel",
                 results.len(),if results.len()==LIMIT {" (limited)"} else {""})).small().weak());
             if keys.enter {chosen=self.selected.clone();}
         });
         self.initial_focus=false;
         if cancel || response.should_close() {self.close(gui);return;}
+        if clear_recent {
+            ctx.clear_recent_assets();self.selected=None;self.initial_focus=true;gui.request_repaint();return;
+        }
         if let Some(key)=chosen
             && let Some(entry)=entries.iter().find(|e|e.key()==key && e.disabled.is_none())
             && router.has(&entry.message)

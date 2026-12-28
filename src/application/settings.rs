@@ -16,6 +16,8 @@ pub enum SettingsScope {
     Shortcuts,
     /// Window layout (per user).
     Layout,
+    /// Per user and per project: recent resource identities.
+    RecentAssets,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
