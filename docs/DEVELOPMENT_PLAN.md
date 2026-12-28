@@ -1,5 +1,15 @@
 # Development plan — cocos-editor-rust
 
+## 2026-12-28 · Godot-inspired Editor expansion
+
+[Godot-inspired Editor roadmap](GODOT_EDITOR_ROADMAP.md) (GD0–GD18) adds
+a pinned upstream source and gap study, plus Windows-first staged authoring,
+asset identity/import, 2D/3D tools, real Game View/debugging, scripting,
+animation/UI, rendering, input/audio, export and extensions. Adapt workflows
+to Rust/egui and Cocos V2 TypeScript; preserve Unity-style functionality and
+existing phase IDs, not a Godot port. Planning only. Next GD0/CRP2av native
+group-center placement, then GD1a command palette and typed Quick Open.
+
 ## 2026-12-21 · Managed Camera V2
 
 - [x] CRP2b — execute world Sprite groups in Builtin WebGL2 queues with layer filters, Material overrides and stencil.
@@ -45,9 +55,9 @@
 - [x] CRP2ap — native pivot Align/Distribute; Windows ZIP/G0 passed, native Align Y passed after CRP2aq dispatch repair (2026-12-25).
 - [x] CRP2aq — explicit Gap X/Y, fixed anchors and dispatch repair; Windows ZIP/G0/actual Align and Gap passed (2026-12-25).
 - [x] CRP2ar — indexed mesh Bounds X/Y, Windows ZIP (412 tests), G0 and actual saved silhouette gate passed (2026-12-25).
-- [~] CRP2as — native indexed mesh Edge Gap X/Y; ZIP 414 tests and G0 pass, old non-clear pixel oracle reports 0px (2026-12-25).
-- [~] CRP2at — automatic Distribute Edges X/Y; Windows ZIP/G0 417 tests pass; palette gap 37px vs expected 35.8px, absolute projection assertion failed (2026-12-25).
-- [~] CRP2au — measured Camera viewport/crop projection, palette XY and asymmetric three-owner actual fixture; independent Stop and Windows gates, replay evidence (2026-12-28).
+- [x] CRP2as — native indexed mesh Edge Gap X/Y; actual Windows silhouette gate passed in CRP2au (2026-12-28).
+- [x] CRP2at — native Distribute Edges X/Y; asymmetric three-owner actual Windows silhouette gate passed in CRP2au (2026-12-28).
+- [x] CRP2au — measured Camera viewport/crop projection, palette XY and asymmetric three-owner fixture; Windows ZIP (420 tests), G0 and six actual saved-layout replay cases passed (2026-12-28).
 
 ## CURRENT POLICY — 2026-12-05: new runtime only
 

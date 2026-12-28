@@ -1,5 +1,23 @@
 # Handoff
 
+## 2026-12-28 · Godot-inspired roadmap and CRP2au confirmed
+
+GD0–GD18 planned in [GODOT_EDITOR_ROADMAP.md](GODOT_EDITOR_ROADMAP.md);
+Windows x64 only, preserve current architecture and all existing roadmap
+contracts. Next CRP2av native aggregate group center, then GD1a searchable
+command palette and typed Quick Open. No feature code shipped in this update.
+
+CRP2au exact Editor f3ecbf5e18f942c68e096b51f253d2af48d243d3:
+[Windows ZIP / 420 tests](https://github.com/PhuNope/cocos-editor-rust/actions/runs/52311899782),
+[G0](https://github.com/PhuNope/cocos-editor-rust/actions/runs/52311899920),
+[paired actual saved-layout replay](https://github.com/PhuNope/cc-engine-custom/actions/runs/52312126058)
+all passed. Bounds Y 298/298px; Edge Gap X 37px vs 36.38px expected;
+Distribute Edges X gaps 63/62px vs 61.93px. Camera render 764x485 vs
+screenshot crop 756x477; projection calibrated, tolerance unchanged;
+initial and two live frames, actual explicit Stop/Join passed. The
+older pending notes below are historical; CRP2as/at/au are qualified on
+these scoped Windows fixtures. Physical local GUI not manually tested.
+
 ## 2026-12-28 · CRP2au · Measured Camera qualification
 
 CRP2at ZIP/G0 417 tests pass; Engine run 51775963999 showed actual

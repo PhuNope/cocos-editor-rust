@@ -1,5 +1,13 @@
 # Architecture
 
+## Planned Godot-inspired authoring boundaries (2026-12-28)
+
+See [GODOT_EDITOR_ROADMAP.md](GODOT_EDITOR_ROADMAP.md). Extend existing
+Action/MessageRouter and Workbench; introduce document-owned History/Selection
+and stable asset metadata through repository ports, separate authored Scene
+View from managed Game View through versioned runtime session adapters.
+No dependency reversal or duplicated renderer; no new code in this planning change.
+
 CRP2au qualification-only Camera projection sidecar is associated with
 the existing single-slot frame ACK, parsed boundedly in Rust tests only.
 WorldToScreen basis and canvas crop transform yield PNG cell boundaries;
