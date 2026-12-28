@@ -40,6 +40,8 @@ jobs:
           cocos-shared/engine-features/ManagedGraph.ts
       - name: Runtime serialization tests
         run: node --test tools/serialization-runtime/runtime.test.cjs
+      - name: Command Palette and Quick Open menu contract
+        run: node --test tools/palette-contract.test.mjs
       - name: Static scene-format contract
         run: node tools/check-scene-format.mjs
       - name: Shader delivery detached signature and trust policy

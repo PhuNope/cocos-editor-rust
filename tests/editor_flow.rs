@@ -1350,3 +1350,36 @@ fn mesh_group_center_validation_and_noop_keep_history() {
     assert_eq!(ctx.scene,original);
     assert!(ctx.history.is_empty());
 }
+
+#[test]
+fn quick_open_assets_uses_exact_identity_and_rejects_dirty_scene_switch() {
+    use cocos_editor_rs::application::{messages::{MessageRouter,register_builtin},commands::{SetNodeField,NodeField},Selection};
+    use cocos_editor_rs::domain::NodeId;
+    use serde_json::json;
+    let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project");
+    let mut ctx=real_mesh_layout_editor(root);
+    let mut router=MessageRouter::default();register_builtin(&mut router);
+    let scene=ctx.assets.iter().find(|a|a.url==LAYOUT_SCENE_URL).unwrap().clone();
+    let other=ctx.assets.iter().find(|a|a.asset_type=="scene" && a.url!=scene.url).unwrap().clone();
+    let asset=ctx.assets.iter().find(|a|a.url.ends_with("/crystal.mesh")).unwrap().clone();
+    let original=ctx.scene.clone();
+    ctx.post("quick-open-asset",json!({"url":other.url,"uuid":scene.uuid}));
+    router.pump(&mut ctx);
+    assert_eq!(ctx.scene,original);
+    ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Dirty Left".into()))));
+    let dirty=ctx.scene.clone();
+    ctx.post("quick-open-asset",json!({"url":other.url,"uuid":other.uuid}));
+    router.pump(&mut ctx);
+    assert_eq!(ctx.scene,dirty);
+    assert!(ctx.history.is_dirty());
+    ctx.post("quick-open-asset",json!({"url":asset.url,"uuid":asset.uuid}));
+    router.pump(&mut ctx);
+    assert_eq!(ctx.selection.current(),&Selection::Asset(asset.url.clone()));
+    assert_eq!(ctx.scene,dirty);
+    assert!(ctx.history.is_dirty());
+    ctx.undo();
+    ctx.post("quick-open-asset",json!({"url":other.url,"uuid":other.uuid}));
+    router.pump(&mut ctx);
+    assert_eq!(ctx.scene_url.as_deref(),Some(other.url.as_str()));
+    assert!(ctx.history.is_empty());
+}

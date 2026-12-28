@@ -14,6 +14,7 @@ mod layout_mesh;
 pub mod keymap;
 pub mod messages;
 pub mod packages;
+pub mod palette;
 pub mod ports;
 pub mod profile;
 pub(crate) mod render_features;

@@ -1,5 +1,11 @@
 # Architecture
 
+GD1a: application/palette.rs owns deterministic search records, asset
+lookup and document-switch admission. presentation/palette.rs composes
+registered menus/Keymap/MessageRouter, hosts transient modal and consumes
+navigation keys; requests routed via UiRequest::OpenPalette. No arbitrary
+message/path parsing, no dependency from application to egui/extension.
+
 CRP2av extends SelectionLayoutOperation with GroupCenterX/Y absolute
 target; the same asset-bound plan computes aggregate indexed bounds and
 a uniform translation without mutating the graph until Batch Apply.

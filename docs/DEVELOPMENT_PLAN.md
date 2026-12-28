@@ -1,12 +1,21 @@
 # Development plan — cocos-editor-rust
 
+## 2026-12-28 · GD1a · Command Palette and Quick Open
+
+- [~] GD1a — Ctrl+Shift+P searches registered menu commands and effective
+  shortcuts; Ctrl+O opens typed asset finder (t:scene/prefab/script/model).
+  Native modal, deterministic ranking, arrows/Enter/Escape, single router
+  dispatch, disabled reasons, exact asset identity and unsaved-scene guard.
+  Scene opens; prefab edit never instantiates; other asset selects Inspector.
+  Windows ZIP/G0 and paired regressions pending. GD1b searchable creation next.
+
 ## 2026-12-28 · GD0 / CRP2av native Group Center
 
-- [~] CRP2av — Scene View Layout Group Center X/Y, absolute numerical
+- [x] CRP2av — Scene View Layout Group Center X/Y, absolute numerical
   target for union of indexed mesh bounds; translate selection as a group,
   preserve internal spacing/other transforms, ghost/Frame/Apply/Cancel,
   one Undo and explicit Save. Reject stale/invalid geometry and numerically
-  unrepresentable placement. Windows ZIP/G0 and actual Game View pending.
+  unrepresentable placement. Windows ZIP/G0 and all seven actual Game View cases passed.
   GD1a Command Palette + typed Quick Open follows acceptance.
 
 ## 2026-12-28 · Godot-inspired Editor expansion

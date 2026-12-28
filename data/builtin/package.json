@@ -2450,6 +2450,18 @@
     "menu": [
       {
         "path": "File",
+        "label": "Quick Open...",
+        "message": "quick-open",
+        "order": -1
+      },
+      {
+        "path": "Edit",
+        "label": "Command Palette...",
+        "message": "command-palette",
+        "order": -1
+      },
+      {
+        "path": "File",
         "label": "New Scene",
         "message": "load-empty-scene",
         "order": 0
@@ -2745,6 +2757,14 @@
       }
     ],
     "shortcuts": [
+      {
+        "message": "command-palette",
+        "win": "ctrl+shift+p"
+      },
+      {
+        "message": "quick-open",
+        "win": "ctrl+o"
+      },
       {
         "message": "undo",
         "win": "ctrl+z"

@@ -1,5 +1,23 @@
 # Handoff
 
+## 2026-12-28 · GD1a · Command Palette / Quick Open
+
+Ctrl+Shift+P / Edit > Command Palette and Ctrl+O / File > Quick Open.
+Search registered actions with shortcut hints; type-filtered asset search
+by name/path; explicit click/Enter only, Escape consumes key without
+clearing scene selection. Modal caps results at 80, stable ranking and
+identity. Revalidate exact asset URL/UUID using fresh bounded repository
+scan; block dirty scene switch and play/build/package conflicts. Prefab
+opens edit mode (never instantiate); script opens configured IDE;
+other assets select Inspector. Ctrl+P remains Play. Menu contract red
+before additions then green. New pure and egui EditorApp tests, Windows
+verification pending. GD1b next (node/component creation and recent assets).
+
+GD0/CRP2av confirmed: [Windows ZIP](https://github.com/PhuNope/cocos-editor-rust/actions/runs/52327875655/artifacts/18062608819),
+[G0](https://github.com/PhuNope/cocos-editor-rust/actions/runs/52327875482),
+[seven actual Game View cases](https://github.com/PhuNope/cc-engine-custom/actions/runs/52327992519)
+all passed including Group Center Y=1, Save/reopen and explicit Stop/Join.
+
 ## 2026-12-28 · GD0 / CRP2av · Native group center
 
 Layout target text supports signed decimals; Group Center X or Y

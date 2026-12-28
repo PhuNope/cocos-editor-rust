@@ -118,6 +118,11 @@ pub fn register_builtin(r: &mut MessageRouter) {
         c.save_scene_as(&url);
     });
     r.on("load-empty-scene", O, |c, _| c.new_scene());
+    r.on("command-palette", O, |c, _| c.ui_requests.push(UiRequest::OpenPalette(super::palette::PaletteMode::Commands)));
+    r.on("quick-open", O, |c, _| c.ui_requests.push(UiRequest::OpenPalette(super::palette::PaletteMode::QuickOpen)));
+    r.on("quick-open-asset", O, |c, a| {
+        if let Err(reason)=super::palette::open_asset(c,a) {c.console.warn(format!("Quick Open: {reason}"));}
+    });
     r.on("open-scene", O, |c, a| {
         if let Some(u) = str_arg(a, "url") {
             c.open_scene(&u.to_owned());

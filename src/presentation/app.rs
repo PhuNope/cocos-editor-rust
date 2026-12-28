@@ -34,6 +34,7 @@ pub struct EditorApp {
     reg: Registries,
     router: MessageRouter,
     workbench: Workbench,
+    palette: super::palette::PaletteWindow,
     screenshot: Option<ScreenshotJob>,
     title: String,
     /// When the engine folder was last checked for changes.
@@ -141,7 +142,7 @@ impl EditorApp {
             crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild::from_host_environment()
         };
         let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
-        Self { ctx, reg, router, workbench, screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, game: ManagedGameWorkerOwner::default(), physics_debugger, physics_preview_tools,
+        Self { ctx, reg, router, workbench, palette: Default::default(), screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, game: ManagedGameWorkerOwner::default(), physics_debugger, physics_preview_tools,
             physics_preview_mode: AuthoredPreviewMode::Finite }
     }
 
@@ -509,6 +510,7 @@ impl EditorApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();
         if self.closing_frame(ui) { return; }
+        self.palette.capture_keys(&ectx);
         self.drive_screenshot(&ectx);
         let gaming = self.poll_managed_game();
         if self.poll_physics_debug_session() || gaming {
@@ -535,7 +537,7 @@ impl EditorApp {
             }
             self.ctx.camera_captured = false;
         }
-        if !was_captured && !self.ctx.camera_captured {
+        if !was_captured && !self.ctx.camera_captured && !self.palette.is_open() {
             shortcuts::process(&ectx, self.workbench.focused.as_deref(), &mut self.ctx);
         }
         // Hot reload: notice scripts and files changed outside the editor.
@@ -554,7 +556,9 @@ impl EditorApp {
         {
             self.ctx.selection.select_node(n);
         }
+        self.palette.show(&ectx,&mut self.ctx,&self.reg,&self.router);
         self.router.pump(&mut self.ctx);
+        self.palette.receive_requests(&mut self.ctx,&ectx);
         // Engine jobs report into the console; notice engine edits every few seconds.
         if self.ctx.poll_build() {
             ectx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -1542,5 +1546,69 @@ mod startup_scene_tests {
         }
         assert!(p.0.join("assets/scenes/aaa.scene").exists());
         assert!(!p.0.join("settings").exists());
+    }
+}
+
+#[cfg(test)]
+mod palette_ui_tests {
+    use super::*;
+    use crate::{application::{Selection,commands::{SetNodeField,NodeField}},domain::NodeId,
+        infrastructure::layout_save_fixture::{LayoutSaveFixture,SCENE_URL}};
+    use egui::{Event,Key,Modifiers,RawInput};
+
+    fn frame(gui:&egui::Context,app:&mut EditorApp,events:Vec<Event>) {
+        let mut output=gui.run_ui(RawInput {
+            screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.,900.))),
+            focused:true,events,..Default::default()
+        },|ui|app.draw(ui));
+        output.textures_delta.clear();
+    }
+
+    fn key(gui:&egui::Context,app:&mut EditorApp,key:Key,modifiers:Modifiers) {
+        frame(gui,app,vec![Event::Key {key,physical_key:None,pressed:true,repeat:false,modifiers},
+            Event::Key {key,physical_key:None,pressed:false,repeat:false,modifiers}]);
+    }
+
+    #[test]
+    fn command_palette_and_quick_open_execute_once_and_cancel_without_mutation() {
+        let fixture=LayoutSaveFixture::new();
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        let original=app.ctx.scene.clone();
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Edited Left".into()))));
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(6),NodeField::Name("Edited Center".into()))));
+        app.ctx.selection.select_node(NodeId(4));
+        let selection=app.ctx.selection.current().clone();
+        frame(&gui,&mut app,vec![]);
+        key(&gui,&mut app,Key::P,Modifiers {ctrl:true,shift:true,..Modifiers::NONE});
+        assert!(app.palette.is_open());
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        frame(&gui,&mut app,vec![Event::Text("undo".into())]);
+        assert_eq!(app.ctx.scene.node(NodeId(6)).unwrap().name,"Edited Center");
+        key(&gui,&mut app,Key::Enter,Modifiers::NONE);
+        assert!(!app.palette.is_open());
+        assert_eq!(app.ctx.scene.node(NodeId(6)).unwrap().name,original.node(NodeId(6)).unwrap().name);
+        assert_eq!(app.ctx.scene.node(NodeId(4)).unwrap().name,"Edited Left");
+        // Open with shortcut, filter, cancel; Escape must not clear selection.
+        frame(&gui,&mut app,vec![]);
+        key(&gui,&mut app,Key::O,Modifiers {ctrl:true,..Modifiers::NONE});
+        assert!(app.palette.is_open());
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        frame(&gui,&mut app,vec![Event::Text("crystal t:model".into())]);
+        let before=app.ctx.scene.clone();
+        key(&gui,&mut app,Key::Escape,Modifiers::NONE);
+        assert!(!app.palette.is_open());
+        assert_eq!(app.ctx.selection.current(),&selection);
+        assert_eq!(app.ctx.scene,before);
+        frame(&gui,&mut app,vec![]);
+        key(&gui,&mut app,Key::O,Modifiers {ctrl:true,..Modifiers::NONE});
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        frame(&gui,&mut app,vec![Event::Text("crystal t:model".into())]);
+        key(&gui,&mut app,Key::Enter,Modifiers::NONE);
+        assert!(!app.palette.is_open());
+        assert_eq!(app.ctx.selection.current(),&Selection::Asset("db://assets/crystal.mesh".into()));
+        assert_eq!(app.ctx.scene,before);
+        assert!(app.ctx.history.is_dirty());
     }
 }

@@ -73,6 +73,7 @@ fn field_edit(
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiRequest {
     OpenPanel(String),
+    OpenPalette(super::palette::PaletteMode),
     ClosePanel(String),
     ResetLayout,
     RenameNode(NodeId),
