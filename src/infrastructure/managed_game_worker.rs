@@ -318,7 +318,7 @@ mod tests {
                 wait.recv_timeout(WAIT).unwrap();
                 let proof = evidence(&context, assets.identity().clone());
                 let frame_id = context.session();
-                let frame = |director_frame| CameraFrame { session: frame_id, director_frame, size: [1, 1], rgba: Arc::new(vec![1, 2, 3, 255]) };
+                let frame = |director_frame| CameraFrame { session: frame_id, director_frame, size: [1, 1], rgba: Arc::new(vec![1, 2, 3, 255]), projection: None };
                 context.publish_frame(frame(0))?;
                 assert_eq!(context.publish_frame(frame(0)), Err(GameFailure::Protocol));
                 assert_eq!(context.publish_frame(frame(1)), Err(GameFailure::Protocol));

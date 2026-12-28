@@ -1,5 +1,20 @@
 # Handoff
 
+## 2026-12-28 · CRP2au · Measured Camera qualification
+
+CRP2at ZIP/G0 417 tests pass; Engine run 51775963999 showed actual
+37 empty columns vs 35.8 predicted, absolute edge mismatch 3.08px,
+15 foreign bottom pixels; Distribute skipped. Do not widen tolerance.
+Fixture-only sidecar captures actual Camera worldToScreen basis, CSS
+canvas/crop, backing/window dimensions and Director frame for CDP and
+live readback. Rust maps to PNG coordinates and uses pixel-cell edges.
+Bounds Y palette tip rejects unrelated bottom strip. Distribute Right
+scale X=1 vs Left=.72: middle -0.504 and both gaps 2.554; pivot spacing
+would fail. Exact private PNG wire unchanged; production no sidecar.
+Retain three numbered decoded fixture frames and metrics for replay on
+CI failure; pixel assertion recorded until explicit Stop/Join. Independent
+visual steps preserve each failure. Windows actual qualification pending.
+
 ## 2026-12-25 · CRP2at · Mesh edge distribution and silhouette qualification
 
 CRP2as ZIP/G0 (414 tests) passed; prior four Game View tests passed,

@@ -242,7 +242,7 @@ fn game_input_is_opt_in_and_escape_returns_control_to_the_editor() {
     app.ctx.camera_input = Some(queue.clone());
     app.ctx.game_phase = Some(GameRuntimePhase::Running);
     app.ctx.camera_frame = Some(std::sync::Arc::new(CameraFrame {
-        session, director_frame: 1, size: [2, 1], rgba: std::sync::Arc::new(vec![255; 8]),
+        session, director_frame: 1, size: [2, 1], rgba: std::sync::Arc::new(vec![255; 8]), projection: None,
     }));
     let mut panel = GamePanel::default();
     let mut draw = |events| {
@@ -652,6 +652,11 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             let right=Vec3::new(9.25,0.,0.);
             first.ctx.execute(Box::new(SetNodeField::new(NodeId(8),NodeField::Position(right))));
             expected.node_mut(NodeId(8)).unwrap().position=right;
+            // Unequal outer widths: pivot spacing would put Center at zero
+            // and cannot pass the two edge-gap assertions.
+            let scale=Vec3::new(1.,0.72,0.72);
+            first.ctx.execute(Box::new(SetNodeField::new(NodeId(8),NodeField::Scale(scale))));
+            expected.node_mut(NodeId(8)).unwrap().scale=scale;
             first.ctx.save_scene();
             saved=fixture.bytes();
             first.ctx.selection.set(Selection::Nodes(vec![NodeId(8),NodeId(4),NodeId(6)]));
@@ -678,7 +683,7 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             expected.node_mut(NodeId(4)).unwrap().position.x=actual;
         } else if edit==SavedLayoutEdit::DistributeEdgesX {
             let actual=first.ctx.scene.node(NodeId(6)).unwrap().position.x;
-            assert!(actual.abs()<1e-9);
+            assert!((actual+f64::from(3.6_f32)*(1.-0.72)*0.5).abs()<1e-9);
             expected.node_mut(NodeId(6)).unwrap().position.x=actual;
         } else {
             expected.node_mut(NodeId(6)).unwrap().position.y = center_y;
@@ -722,82 +727,87 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
         assert_eq!(frame.rgba.len(), width * height * 4);
         let near = |p: &[u8], rgb: [u8; 3]| rgb.iter().zip(p).all(|(a,b)| a.abs_diff(*b) <= 5);
         let distribute=edit==SavedLayoutEdit::DistributeEdgesX;
-        let center_x=if distribute {0.} else {1.5};
+        let center_x=if distribute {-f64::from(3.6_f32)*(1.-0.72)*0.5} else {1.5};
+        let value=frame.projection.as_ref().expect("Missing measured fixture Camera projection");
+        let projection=mesh_layout_pixels::Projection::parse(value,frame.size).unwrap();
+        println!("Camera projection frame {}: {}",frame.director_frame,value);
+        let project=|x,y|projection.project(x,y);
         let locate = |rgb, x: f64, y: f64, start:usize, end:usize| {
             let (mut sum_x, mut sum_y, mut count) = (0, 0, 0);
             for (i, p) in frame.rgba.chunks_exact(4).enumerate() {
                 if i%width>=start && i%width<end && near(p, rgb) { sum_x += i % width; sum_y += i / width; count += 1; }
             }
             assert!(count > 40);
-            let center = (sum_x as f64 / count as f64, sum_y as f64 / count as f64);
-            assert!((center.0 - (width as f64 / 2. + height as f64 * x / 20.)).abs() < height as f64 * 0.08);
-            assert!((center.1 - (height as f64 / 2. - height as f64 * y / 20.)).abs() < height as f64 * 0.08);
+            let center = (sum_x as f64 / count as f64+0.5, sum_y as f64 / count as f64+0.5);
+            let expected=project(x,y);
+            assert!((center.0 - expected.0).abs() < height as f64 * 0.08);
+            assert!((center.1 - expected.1).abs() < height as f64 * 0.08);
             center
         };
         let left = locate([54, 113, 182], left_x, 2.,0,if distribute {width/2} else {width});
         let center = locate([54, 226, 182], center_x, center_y,0,width);
         assert!(left.0 < center.0);
-        let expected_delta = height as f64 * (2. - center_y) / 20.;
+        let expected_delta = project(center_x,center_y).1-project(left_x,2.).1;
         assert!((center.1 - left.1 - expected_delta).abs() < height as f64 * 0.02,
             "Rendered pivot spacing Y must match the saved authored gap");
         if edit==SavedLayoutEdit::BoundsY {
-            // The imported Left and Center use different scales. Their
-            // lowest visible geometry should now coincide, not their pivots.
-            let split=(width as f64/2.-height as f64*4./20.) as usize;
-            let mut bottom=[None::<usize>;2];
-            for (i,p) in frame.rgba.chunks_exact(4).enumerate() {
-                if !near(p,[14,26,46]) {
-                    let side=if i%width>=split {1} else {0};
-                    bottom[side]=Some(bottom[side].map_or(i/width,|old|old.max(i/width)));
-                }
-            }
-            let a=bottom[0].expect("Left mesh silhouette");
-            let b=bottom[1].expect("Center mesh silhouette");
-            assert!(a.abs_diff(b)<=3,"Aligned mesh min Y edges differ: {a} vs {b}");
+            let b=mesh_layout_pixels::crystal_bounds(frame.size,&frame.rgba,&[(true,0,width),(false,0,width)]).unwrap();
+            let y=project(left_x,2.-6.*0.72).1;
+            let (a,c)=(b[0].max_y+1,b[1].max_y+1);
+            println!("Bounds Y palette bottom {a} / {c}, projected {y:.2}");
+            assert!(a.abs_diff(c)<=3 && (a as f64-y).abs()<=3. && (c as f64-y).abs()<=3.,"Aligned mesh min Y edges differ");
         }
         if edit==SavedLayoutEdit::EdgeGapX {
-            // The old non-clear/split oracle counted any foreign pixels
-            // as geometry, including an unrelated or letterboxed row.
-            // Identify rendered triangle colors and check both absolute
-            // edges as well as the distance; do not infer from pivots.
-            let edges=mesh_layout_pixels::crystal_edges(frame.size,&frame.rgba,&[(true,0,width),(false,0,width)]).unwrap();
-            let (a,b)=(edges[0].1,edges[1].0);
-            let project=|x:f64|width as f64*0.5+height as f64*x/20.;
-            let expected_a=project(left_x+f64::from(3.6_f32)*0.72);
-            let expected_b=project(1.5-f64::from(3.6_f32));
-            let split=project(-2.85) as usize;
-            let foreign_strip=(0..height).filter_map(|y|{
-                let i=(y*width+split)*4;
-                let p=&frame.rgba[i..i+4];
-                (!near(p,[14,26,46])).then_some((y,[p[0],p[1],p[2],p[3]]))
-            }).collect::<Vec<_>>();
-            println!("Edge Gap frame {:?}: palette edges {a}..{b}, projected {expected_a:.2}..{expected_b:.2}; non-clear split pixels {}, sample {:?}",frame.size,foreign_strip.len(),foreign_strip.iter().take(5).collect::<Vec<_>>());
-            assert!((a as f64-expected_a).abs()<=3. && (b as f64-expected_b).abs()<=3.,"Rendered mesh edge position mismatch");
-            assert!(mesh_layout_pixels::verify_gap(a,b,height as f64*1.5/20.,3.),"Rendered mesh edge gap differs: {a}..{b}");
+            let edges=mesh_layout_pixels::crystal_bounds(frame.size,&frame.rgba,&[(true,0,width),(false,0,width)]).unwrap();
+            let (a,b)=(edges[0].max_x,edges[1].min_x);
+            let expected_a=project(left_x+f64::from(3.6_f32)*0.72,2.).0;
+            let expected_b=project(1.5-f64::from(3.6_f32),center_y).0;
+            println!("Edge Gap frame {:?}: pixel boundaries {}..{b}, projected {expected_a:.2}..{expected_b:.2}",frame.size,a+1);
+            assert!(((a+1) as f64-expected_a).abs()<=3. && (b as f64-expected_b).abs()<=3.,"Rendered mesh edge position mismatch");
+            assert!(mesh_layout_pixels::verify_gap(a,b,expected_b-expected_a,3.),"Rendered mesh edge gap differs: {a}..{b}");
         }
         if distribute {
             let right=locate([54,113,182],9.25,0.,width/2,width);
             assert!(center.0<right.0);
-            let edges=mesh_layout_pixels::crystal_edges(frame.size,&frame.rgba,&[(true,0,width/2),(false,0,width),(true,width/2,width)]).unwrap();
+            let edges=mesh_layout_pixels::crystal_bounds(frame.size,&frame.rgba,&[(true,0,width/2),(false,0,width),(true,width/2,width)]).unwrap();
             let half=f64::from(3.6_f32);
-            let project=|x:f64|width as f64*0.5+height as f64*x/20.;
-            let expected=[(-9.25-half*0.72,-9.25+half*0.72),(-half,half),(9.25-half*0.72,9.25+half*0.72)];
-            for (&(a,b),&(x,y)) in edges.iter().zip(&expected) {
-                assert!((a as f64-project(x)).abs()<=3. && (b as f64-project(y)).abs()<=3.,"Unexpected distribution silhouette {a}..{b}");
+            let expected=[(-9.25-half*0.72,-9.25+half*0.72),(center_x-half,center_x+half),(9.25-half,9.25+half)];
+            for (b,&(x,y)) in edges.iter().zip(&expected) {
+                assert!((b.min_x as f64-project(x,0.).0).abs()<=3. && ((b.max_x+1) as f64-project(y,0.).0).abs()<=3.,"Unexpected distribution silhouette {b:?}");
             }
-            let gap=height as f64*(9.25-half*0.72-half)/20.;
+            let gap=project(expected[1].0,0.).0-project(expected[0].1,0.).0;
             println!("Distribute Edges X frame {:?}: edges {edges:?}, expected gap {gap:.2}px",frame.size);
-            assert!(mesh_layout_pixels::verify_gap(edges[0].1,edges[1].0,gap,3.));
-            assert!(mesh_layout_pixels::verify_gap(edges[1].1,edges[2].0,gap,3.));
+            assert!(mesh_layout_pixels::verify_gap(edges[0].max_x,edges[1].min_x,gap,3.));
+            assert!(mesh_layout_pixels::verify_gap(edges[1].max_x,edges[2].min_x,gap,3.));
         } else {
             assert!(!frame.rgba.chunks_exact(4).enumerate().any(|(i,p)| i % width >= width.div_ceil(2) && near(p, [54,113,182])));
-            let x = (width as f64 / 2. + height as f64 * 7. / 20.) as usize;
+            let x = project(7.,0.).0 as usize;
             assert!(x < width);
-            let i = ((height / 2) * width + x) * 4;
+            let y=project(7.,0.).1 as usize;
+            assert!(y<height);
+            let i = (y * width + x) * 4;
             assert!(near(&frame.rgba[i..i+4], [14,26,46]));
         }
     }
-    verify(app.ctx.camera_frame.as_ref().expect("ready frame"), left_x, center_y, edit);
+    // Retain just the fixture's first three decoded frames and matching
+    // metrics; a pixel assertion must not prevent normal explicit Stop.
+    let label=match edit {SavedLayoutEdit::Imported=>"imported",SavedLayoutEdit::AlignY=>"align-y",SavedLayoutEdit::GapY=>"gap-y",
+        SavedLayoutEdit::BoundsY=>"bounds-y",SavedLayoutEdit::EdgeGapX=>"edge-gap-x",SavedLayoutEdit::DistributeEdgesX=>"distribute-edges-x"};
+    let mut pixel_failures=Vec::new();
+    let mut observe=|frame:&CameraFrame| {
+        if let Some(root)=std::env::var_os("COCOS_LAYOUT_EVIDENCE_DIR") {
+            let root=std::path::PathBuf::from(root);
+            assert!(root.is_absolute());
+            std::fs::create_dir_all(&root).unwrap();
+            let base=root.join(format!("{label}-{}",frame.director_frame));
+            image::save_buffer(base.with_extension("png"),&frame.rgba,frame.size[0] as u32,frame.size[1] as u32,image::ColorType::Rgba8).unwrap();
+            std::fs::write(base.with_extension("json"),serde_json::to_vec_pretty(&frame.projection).unwrap()).unwrap();
+        }
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(||verify(frame,left_x,center_y,edit))).is_err() {
+            pixel_failures.push(frame.director_frame);
+        }
+    };
+    observe(app.ctx.camera_frame.as_ref().expect("ready frame"));
     let mut last = 0;
     let mut count = 0;
     let paint_deadline = Instant::now() + Duration::from_secs(16);
@@ -815,7 +825,7 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             if number > last {
                 let frame = app.ctx.camera_frame.as_ref().unwrap();
                 assert_eq!((frame.director_frame, frame.size), (number, size));
-                verify(frame, left_x, center_y, edit);
+                observe(frame);
                 last = number; count += 1;
             }
         }
@@ -839,6 +849,8 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
     assert!(app.game.quarantine().is_none());
     assert_reopened(&app.ctx);
     fixture.assert_unchanged(&saved);
+    println!("Explicit input/blur and Stop/Join passed independently of pixel observations");
+    assert!(pixel_failures.is_empty(),"Pixel verification failed on Director packets {pixel_failures:?}; explicit Stop/Join passed");
     if edit == SavedLayoutEdit::AlignY { println!("Native selection Align Y saved/reopened, equal rendered pivots and clean Stop verified"); }
     if edit == SavedLayoutEdit::GapY { println!("Native selection Gap Y 1.5 End saved/reopened, rendered spacing and clean Stop verified"); }
     if edit == SavedLayoutEdit::BoundsY { println!("Native mesh Bounds Y Start saved/reopened, equal silhouette edges and clean Stop verified"); }

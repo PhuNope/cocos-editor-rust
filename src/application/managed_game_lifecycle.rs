@@ -20,6 +20,9 @@ pub(crate) struct CameraFrame {
     pub director_frame: u64,
     pub size: [usize; 2],
     pub rgba: std::sync::Arc<Vec<u8>>,
+    /// Private fixture-only capture measurement; not part of production wire format.
+    #[cfg(test)]
+    pub projection: Option<serde_json::Value>,
 }
 
 /// Identity of a verified game-purpose receipt and independently captured

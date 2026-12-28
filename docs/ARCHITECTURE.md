@@ -1,5 +1,10 @@
 # Architecture
 
+CRP2au qualification-only Camera projection sidecar is associated with
+the existing single-slot frame ACK, parsed boundedly in Rust tests only.
+WorldToScreen basis and canvas crop transform yield PNG cell boundaries;
+no production wire, Camera planner or layout history changes.
+
 CRP2at extends the existing edge packing planner with automatic fixed-span
 distribution. The application owns the computed free-space gap and rejects
 insufficient span before preview. Test-only material palette oracle checks

@@ -9,7 +9,25 @@ const MAX_SIDE: u32 = 1024;
 pub(super) fn read(control: &Path, session: GameSessionId) -> Result<CameraFrame, GameFailure> {
     let bytes = read_plain(&control.join("editor-frame.png"), MAX_BYTES)
         .map_err(|_| GameFailure::Protocol)?;
-    decode(&bytes, session)
+    #[allow(unused_mut)]
+    let mut frame=decode(&bytes, session)?;
+    #[cfg(test)]
+    {frame.projection=projection(&control.join("editor-frame.projection.json"),None)?;}
+    Ok(frame)
+}
+
+#[cfg(test)]
+fn projection(path:&Path, packet:Option<u64>)->Result<Option<serde_json::Value>,GameFailure> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind()==ErrorKind::NotFound=>return Ok(None),
+        Ok(meta) if meta.is_file()=>{},
+        _=>return Err(GameFailure::Protocol),
+    }
+    let data=read_plain(path,8192).map_err(|_|GameFailure::Protocol)?;
+    let value:serde_json::Value=serde_json::from_slice(&data).map_err(|_|GameFailure::Protocol)?;
+    if value["packet"].as_u64()!=packet {return Err(GameFailure::Protocol);}
+    fs::remove_file(path).map_err(|_|GameFailure::Protocol)?;
+    Ok(Some(value))
 }
 
 const HEADER: usize = 16;
@@ -54,6 +72,8 @@ impl LiveFrames {
             }
         };
         frame.director_frame = number;
+        #[cfg(test)]
+        {frame.projection=projection(&control.join("editor-live.frame.projection.json"),Some(number))?;}
         fs::remove_file(path).map_err(|_| GameFailure::Protocol)?;
         self.last = number;
         self.received = Instant::now();
@@ -70,7 +90,7 @@ fn decode(bytes: &[u8], session: GameSessionId) -> Result<CameraFrame, GameFailu
     reader.limits(limits);
     let image = reader.decode().map_err(|_| GameFailure::Protocol)?.into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
-    Ok(CameraFrame { session, director_frame: 0, size, rgba: std::sync::Arc::new(image.into_raw()) })
+    Ok(CameraFrame { session, director_frame: 0, size, rgba: std::sync::Arc::new(image.into_raw()), #[cfg(test)] projection: None })
 }
 
 #[cfg(test)]
@@ -127,6 +147,29 @@ mod tests {
         assert!(!std::sync::Arc::ptr_eq(&repeated.rgba, &new_image.rgba));
         stream.received = Instant::now() - MAX_GAP;
         assert!(matches!(stream.poll(dir), Err(GameFailure::Protocol)));
+    }
+
+    #[test]
+    fn fixture_projection_is_bound_to_the_exact_packet_and_consumed() {
+        let root=crate::infrastructure::host_process::RunDirectory::create().unwrap();
+        let dir=&root.0;
+        let id=ManagedGameLifecycle::default().begin().unwrap();
+        fs::write(dir.join("editor-frame.png"),png(1)).unwrap();
+        fs::write(dir.join("editor-frame.projection.json"),br#"{"source":"cdp"}"#).unwrap();
+        assert_eq!(read(dir,id).unwrap().projection.unwrap()["source"],"cdp");
+        let mut stream=LiveFrames::subscribe(dir,id).unwrap();
+        let slot=dir.join("editor-live.frame");
+        let meta=dir.join("editor-live.frame.projection.json");
+        let mut packet=id.get().to_be_bytes().to_vec();
+        packet.extend(2u64.to_be_bytes());
+        packet.extend(png(1));
+        fs::write(&slot,packet).unwrap();
+        fs::write(&meta,br#"{"source":"readback","packet":3}"#).unwrap();
+        assert!(stream.poll(dir).is_err());
+        assert!(slot.exists()&&meta.exists());
+        fs::write(&meta,br#"{"source":"readback","packet":2}"#).unwrap();
+        assert_eq!(stream.poll(dir).unwrap().unwrap().projection.unwrap()["packet"],2);
+        assert!(!slot.exists()&&!meta.exists());
     }
 
     #[test]
