@@ -214,6 +214,10 @@ pub fn register_builtin(r: &mut MessageRouter) {
             c.ui_requests.push(UiRequest::ClosePanel(p.to_owned()));
         }
     });
+    r.on("workspace-scene", O, |c, _| c.ui_requests.push(UiRequest::SelectWorkspace("scene".into())));
+    r.on("workspace-game", O, |c, _| c.ui_requests.push(UiRequest::SelectWorkspace("game".into())));
+    r.on("workspace-restore", O, |c, _| c.ui_requests.push(UiRequest::RestoreCustomWorkspace));
+    r.on("toggle-scene-focus", O, |c, _| c.ui_requests.push(UiRequest::ToggleSceneFocus));
     r.on("reset-layout", O, |c, _| {
         c.ui_requests.push(UiRequest::ResetLayout)
     });

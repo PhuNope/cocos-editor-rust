@@ -19,3 +19,17 @@ test('creation palettes have distinct routes and rebindable shortcuts',()=>{
   assert.equal(keys.filter(x=>x.win===win).length,1,win);
  }
 });
+test('workspace controls are data-driven and focus shortcut does not collide',()=>{
+ for (const message of ['workspace-scene','workspace-game','workspace-restore','toggle-scene-focus']) {
+  assert.equal(menus.filter(x=>x.message===message).length,1,message);
+ }
+ assert.equal(keys.filter(x=>x.message==='toggle-scene-focus' && x.win==='ctrl+shift+f').length,1);
+ assert.equal(keys.filter(x=>x.win==='ctrl+shift+f').length,1);
+ const layouts=JSON.parse(readFileSync(new URL('../data/workspaces.json',import.meta.url),'utf8'));
+ const ids=node=>[...(node.panels??[]),...(node.children??[]).flatMap(ids)];
+ for(const [name,layout] of Object.entries(layouts)) {
+  assert.equal(new Set(ids(layout)).size,ids(layout).length,name);
+  assert.ok(ids(layout).includes('scene') && ids(layout).includes('game'),name);
+ }
+ assert.equal(Object.keys(layouts).length,2);
+});

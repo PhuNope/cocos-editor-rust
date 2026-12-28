@@ -1,5 +1,7 @@
 # Architecture
 
+GD1c.1: data/workspaces.json + loader define named layouts. Workbench owns custom DockSnapshot in existing per-user Layout JSON; Scene Focus is a transient render branch over the same scene panel instance, not another document or layout. UiRequest routes workspace/focus actions; no scene history mutation.
+
 GD1b extends application/palette.rs with typed creation records and
 document/selection/history stamps; NodeFactory + Batch remain the only
 creation path. recent_assets.rs owns bounded MRU identity records, using a

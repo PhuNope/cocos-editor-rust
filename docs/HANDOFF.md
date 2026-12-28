@@ -1,5 +1,9 @@
 # Handoff
 
+## 2026-12-28 · GD1c.1 · Workspace presets and Scene Focus
+
+Panel > Workspace > Scene Editing / Game Preview / Restore Custom Layout. Ctrl+Shift+F toggles transient Scene Focus; dock/floating tree and prior focus survive, settings never persist the focus view. Opening other panels exits focus. First preset switch snapshots custom docks; restore survives restart via backward-compatible user Layout JSON. Reset Layout clears backup. No scene writes/history/runtime changes. Local 6 Node contracts/packaging pass, egui integration test added; Windows qualification pending. GD1b ZIP/G0/7 Game View pass, separate cold-reopen create-target deadline failed; exact job rerun requested. GD1c.2 DPI and keyboard navigation next.
+
 ## 2026-12-28 · GD1b · Create palettes and Recent Assets
 
 Ctrl+Shift+N / Node > Create Node, Ctrl+Shift+A / Node > Add Component.

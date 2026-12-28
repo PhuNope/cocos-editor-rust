@@ -73,6 +73,10 @@ pub fn load_layout() -> LayoutNode {
     serde_json::from_str::<File>(DEFAULT_LAYOUT).map(|f| f.layout).unwrap_or_default()
 }
 
+pub fn load_workspaces() -> std::collections::BTreeMap<String, LayoutNode> {
+    serde_json::from_str(include_str!("../../data/workspaces.json")).expect("embedded workspace layouts")
+}
+
 /// The built-in manifest first, then every extension folder, sorted by name.
 pub fn load_manifests(errors: &mut Vec<String>) -> Vec<LoadedManifest> {
     let mut out = Vec::new();

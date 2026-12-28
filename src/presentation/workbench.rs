@@ -34,16 +34,29 @@ enum LayoutOp {
     Reset,
 }
 
-#[derive(Serialize, Deserialize)]
-struct SavedLayout {
+#[derive(Clone, Serialize, Deserialize)]
+struct DockSnapshot {
     layout: LayoutNode,
     #[serde(default)]
     floating: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    focused: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedLayout {
+    #[serde(flatten)]
+    current: DockSnapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom: Option<DockSnapshot>,
 }
 
 pub struct Workbench {
     pub layout: LayoutNode,
     default_layout: LayoutNode,
+    workspaces: BTreeMap<String, LayoutNode>,
+    custom: Option<DockSnapshot>,
+    focus_return: Option<Option<String>>,
     floating: Vec<String>,
     instances: BTreeMap<String, Box<dyn Panel>>,
     pub focused: Option<String>,
@@ -57,6 +70,9 @@ impl Workbench {
     pub fn new(layout: LayoutNode) -> Self {
         Self {
             default_layout: layout.clone(),
+            workspaces: crate::infrastructure::loader::load_workspaces(),
+            custom: None,
+            focus_return: None,
             layout,
             floating: Vec::new(),
             instances: BTreeMap::new(),
@@ -70,14 +86,68 @@ impl Workbench {
     /// Restore a saved layout (unknown panels are dropped when drawn).
     pub fn restore(&mut self, saved: &serde_json::Value) {
         if let Ok(s) = serde_json::from_value::<SavedLayout>(saved.clone()) {
-            self.layout = s.layout;
-            self.floating = s.floating;
+            self.exit_scene_focus();
+            self.layout = s.current.layout;
+            self.floating = s.current.floating;
+            self.custom = s.custom;
             self.layout.prune();
+            self.focused = s.current.focused.filter(|p| self.is_open(p))
+                .or_else(|| self.layout.panel_ids().into_iter().find(|p| p == "scene"))
+                .or_else(|| self.layout.panel_ids().into_iter().next());
         }
     }
 
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::to_value(SavedLayout { layout: self.layout.clone(), floating: self.floating.clone() }).unwrap_or_default()
+        serde_json::to_value(SavedLayout { current: self.snapshot(), custom: self.custom.clone() }).unwrap_or_default()
+    }
+
+    fn snapshot(&self) -> DockSnapshot {
+        DockSnapshot {
+            layout: self.layout.clone(),
+            floating: self.floating.clone(),
+            focused: self.focus_return.as_ref().unwrap_or(&self.focused).clone(),
+        }
+    }
+
+    pub fn scene_focused(&self) -> bool { self.focus_return.is_some() }
+
+    fn exit_scene_focus(&mut self) {
+        if let Some(previous) = self.focus_return.take() {
+            self.focused = previous;
+        }
+    }
+
+    fn toggle_scene_focus(&mut self) {
+        if self.scene_focused() {
+            self.exit_scene_focus();
+        } else {
+            self.focus_return = Some(self.focused.clone());
+            self.focused = Some("scene".into());
+        }
+    }
+
+    fn select_workspace(&mut self, id: &str) {
+        let Some(layout) = self.workspaces.get(id).cloned() else { return };
+        self.exit_scene_focus();
+        if self.custom.is_none() {
+            self.custom = Some(self.snapshot());
+        }
+        self.layout = layout;
+        self.floating.clear();
+        self.focused = Some(id.to_owned());
+        self.dirty = true;
+    }
+
+    fn restore_custom_workspace(&mut self) {
+        self.exit_scene_focus();
+        if let Some(custom) = self.custom.take() {
+            self.layout = custom.layout;
+            self.floating = custom.floating;
+            self.focused = custom.focused.filter(|p| self.is_open(p))
+                .or_else(|| self.layout.panel_ids().into_iter().find(|p| p == "scene"))
+                .or_else(|| self.layout.panel_ids().into_iter().next());
+            self.dirty = true;
+        }
     }
 
     pub fn handle_requests(&mut self, ctx: &mut EditorContext, reg: &Registries) {
@@ -86,6 +156,8 @@ impl Workbench {
             match r {
                 UiRequest::OpenPanel(id) => match reg.panel(&id) {
                     Some(p) => {
+                        if self.scene_focused() && id != "scene" { self.exit_scene_focus(); }
+                        if self.scene_focused() { continue; }
                         if self.floating.contains(&id) {
                             // Reopening a floating panel must not create a
                             // duplicate docked instance of the same panel.
@@ -101,8 +173,11 @@ impl Workbench {
                     }
                     None => ctx.console.warn(format!("No panel named '{id}'")),
                 },
-                UiRequest::ClosePanel(id) => self.ops.push(LayoutOp::Close(id)),
-                UiRequest::ResetLayout => self.ops.push(LayoutOp::Reset),
+                UiRequest::ClosePanel(id) => { self.exit_scene_focus(); self.ops.push(LayoutOp::Close(id)); },
+                UiRequest::ResetLayout => { self.exit_scene_focus(); self.ops.push(LayoutOp::Reset); },
+                UiRequest::SelectWorkspace(id) => { self.apply_ops(); self.select_workspace(&id); },
+                UiRequest::RestoreCustomWorkspace => { self.apply_ops(); self.restore_custom_workspace(); },
+                UiRequest::ToggleSceneFocus => { self.apply_ops(); self.toggle_scene_focus(); },
                 other => keep.push(other),
             }
         }
@@ -114,6 +189,23 @@ impl Workbench {
     pub fn show(&mut self, ui: &mut Ui, ctx: &mut EditorContext, reg: &Registries) {
         ctx.refresh_layout_import_preview();
         if !self.is_open("layout-import") { ctx.discard_layout_import_preview(); }
+        if self.scene_focused() {
+            let restore = ui.horizontal(|ui| {
+                ui.label("Scene Focus");
+                ui.button("Restore Workspace").clicked()
+            }).inner;
+            let rect = ui.available_rect_before_wrap();
+            ui.allocate_rect(rect, Sense::hover());
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect)
+                .id_salt(("panel", "scene")).layout(egui::Layout::top_down(egui::Align::Min)));
+            child.set_clip_rect(rect);
+            self.show_panel(&mut child, "scene", ctx, reg);
+            if restore {
+                self.exit_scene_focus();
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         let rect = ui.available_rect_before_wrap();
         self.center = rect.center();
         ui.allocate_rect(rect, Sense::hover());
@@ -174,6 +266,8 @@ impl Workbench {
                 LayoutOp::Reset => {
                     self.layout = self.default_layout.clone();
                     self.floating.clear();
+                    self.custom = None;
+                    self.focused = Some("scene".into());
                 }
             }
         }

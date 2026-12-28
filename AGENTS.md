@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD1c.1: use existing Workbench and data/workspaces.json; Scene Focus is transient and must never replace the persisted dock layout. Custom backup/restore uses user Layout settings, not project files or History. See docs/GD1C_WORKSPACE_PLAN.md.
+
 ## CURRENT POLICY — 2026-12-25: Windows Editor first
 
 The owner's active Editor host target is **Windows x64 (MSVC)** only until

@@ -1615,6 +1615,70 @@ mod palette_ui_tests {
         assert!(app.ctx.history.is_dirty());
     }
     #[test]
+    fn workspace_focus_and_presets_preserve_dirty_document_and_custom_docks() {
+        let fixture=LayoutSaveFixture::new();
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Dirty Left".into()))));
+        app.ctx.selection.select_node(NodeId(4));
+        app.ctx.post("open-panel",serde_json::json!({"panel":"layout-import"}));
+        frame(&gui,&mut app,vec![]);
+        let custom=app.workbench.to_json();
+        let original_focus=app.workbench.focused.clone();
+        let selection=app.ctx.selection.current().clone();
+        let scene=app.ctx.scene.clone();
+        let revision=app.ctx.history.version();
+        let keys=Modifiers {ctrl:true,shift:true,..Modifiers::NONE};
+        frame(&gui,&mut app,vec![Event::Key { key:Key::F,physical_key:None,pressed:true,repeat:false,modifiers:keys }]);
+        assert!(app.workbench.scene_focused());
+        frame(&gui,&mut app,vec![Event::Key { key:Key::F,physical_key:None,pressed:true,repeat:true,modifiers:keys }]);
+        assert!(app.workbench.scene_focused(),"held shortcut must not toggle again");
+        assert_eq!(app.workbench.to_json(),custom);
+        frame(&gui,&mut app,vec![Event::Key { key:Key::F,physical_key:None,pressed:false,repeat:false,modifiers:keys }]);
+        key(&gui,&mut app,Key::F,keys);
+        assert!(!app.workbench.scene_focused());
+        assert_eq!(app.workbench.focused,original_focus);
+        assert_eq!(app.workbench.to_json(),custom);
+        app.ctx.post("workspace-game",serde_json::json!({}));
+        frame(&gui,&mut app,vec![]);
+        assert_eq!(app.workbench.focused.as_deref(),Some("game"));
+        assert!(!app.workbench.is_open("layout-import"));
+        let saved=app.workbench.to_json();
+        let mut reopened=Workbench::new(loader::load_layout());
+        reopened.restore(&saved);
+        assert_eq!(reopened.to_json(),saved);
+        assert_eq!(reopened.focused.as_deref(),Some("game"));
+        app.ctx.ui_requests.push(crate::application::UiRequest::RestoreCustomWorkspace);
+        reopened.handle_requests(&mut app.ctx,&app.reg);
+        assert_eq!(reopened.to_json(),custom);
+        app.ctx.post("workspace-scene",serde_json::json!({}));
+        frame(&gui,&mut app,vec![]);
+        assert_eq!(app.workbench.focused.as_deref(),Some("scene"));
+        app.ctx.post("workspace-restore",serde_json::json!({}));
+        frame(&gui,&mut app,vec![]);
+        assert_eq!(app.workbench.to_json(),custom);
+        key(&gui,&mut app,Key::F,keys);
+        app.ctx.post("open-panel",serde_json::json!({"panel":"inspector"}));
+        frame(&gui,&mut app,vec![]);
+        assert!(!app.workbench.scene_focused());
+        assert_eq!(app.workbench.focused.as_deref(),Some("inspector"));
+        assert_eq!(app.ctx.scene,scene);
+        assert_eq!(app.ctx.selection.current(),&selection);
+        assert_eq!(app.ctx.history.version(),revision);
+        assert!(app.ctx.history.is_dirty());
+        app.ctx.post("workspace-game",serde_json::json!({}));
+        app.ctx.post("reset-layout",serde_json::json!({}));
+        frame(&gui,&mut app,vec![]);
+        assert_eq!(app.workbench.layout,loader::load_layout());
+        assert!(app.workbench.to_json().get("custom").is_none());
+        let old=serde_json::json!({"layout":loader::load_layout(),"floating":["layout-import"]});
+        reopened.restore(&old);
+        assert!(reopened.is_open("layout-import"));
+        assert!(!reopened.scene_focused());
+    }
+
+    #[test]
     fn creation_palettes_are_explicit_and_batch_components_undo_together() {
         let fixture=LayoutSaveFixture::new();
         let gui=egui::Context::default();

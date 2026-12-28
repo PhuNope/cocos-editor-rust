@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-28 · GD1c.1 · Workspace presets and Scene Focus
+
+- [~] Data-defined scene/game layouts, custom backup/restore, nonpersistent Scene Focus with keyboard toggle, explicit restore, no repeat; native egui regression added. Windows ZIP and paired qualification pending. GD1c.2 DPI/keyboard next.
+
 ## 2026-12-28 · GD1b · Searchable creation and Recent Assets
 
 - [~] GD1b — Ctrl+Shift+N Create Node, Ctrl+Shift+A Add Component

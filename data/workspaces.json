@@ -1,0 +1,99 @@
+{
+  "scene": {
+    "direction": "row",
+    "children": [
+      {
+        "percent": 0.25,
+        "direction": "column",
+        "children": [
+          {
+            "panels": [
+              "hierarchy"
+            ]
+          },
+          {
+            "panels": [
+              "assets"
+            ]
+          }
+        ]
+      },
+      {
+        "percent": 0.5,
+        "direction": "column",
+        "children": [
+          {
+            "percent": 0.7,
+            "panels": [
+              "scene",
+              "game"
+            ]
+          },
+          {
+            "percent": 0.3,
+            "panels": [
+              "console",
+              "history",
+              "extensions"
+            ]
+          }
+        ]
+      },
+      {
+        "percent": 0.25,
+        "panels": [
+          "inspector"
+        ]
+      }
+    ]
+  },
+  "game": {
+    "direction": "row",
+    "children": [
+      {
+        "percent": 0.18,
+        "direction": "column",
+        "children": [
+          {
+            "panels": [
+              "hierarchy"
+            ]
+          },
+          {
+            "panels": [
+              "assets"
+            ]
+          }
+        ]
+      },
+      {
+        "percent": 0.64,
+        "direction": "column",
+        "children": [
+          {
+            "percent": 0.82,
+            "panels": [
+              "scene",
+              "game"
+            ],
+            "active": 1
+          },
+          {
+            "percent": 0.18,
+            "panels": [
+              "console",
+              "history",
+              "extensions"
+            ]
+          }
+        ]
+      },
+      {
+        "percent": 0.18,
+        "panels": [
+          "inspector"
+        ]
+      }
+    ]
+  }
+}

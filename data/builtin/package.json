@@ -2631,6 +2631,30 @@
         "order": 0
       },
       {
+        "path": "Panel/Workspace",
+        "label": "Scene Editing",
+        "message": "workspace-scene",
+        "order": 0
+      },
+      {
+        "path": "Panel/Workspace",
+        "label": "Game Preview",
+        "message": "workspace-game",
+        "order": 1
+      },
+      {
+        "path": "Panel/Workspace",
+        "label": "Restore Custom Layout",
+        "message": "workspace-restore",
+        "order": 2
+      },
+      {
+        "path": "Panel/Workspace",
+        "label": "Toggle Scene Focus",
+        "message": "toggle-scene-focus",
+        "order": 3
+      },
+      {
         "path": "Panel",
         "label": "Reset Layout",
         "message": "reset-layout",
@@ -2769,6 +2793,10 @@
       }
     ],
     "shortcuts": [
+      {
+        "message": "toggle-scene-focus",
+        "win": "ctrl+shift+f"
+      },
       {
         "message": "create-node-palette",
         "win": "ctrl+shift+n"
