@@ -1,5 +1,10 @@
 # Architecture
 
+CRP2av extends SelectionLayoutOperation with GroupCenterX/Y absolute
+target; the same asset-bound plan computes aggregate indexed bounds and
+a uniform translation without mutating the graph until Batch Apply.
+No new runtime contract; bounds overlay and stale snapshots reused.
+
 ## Planned Godot-inspired authoring boundaries (2026-12-28)
 
 See [GODOT_EDITOR_ROADMAP.md](GODOT_EDITOR_ROADMAP.md). Extend existing

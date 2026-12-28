@@ -268,6 +268,8 @@ pub enum SelectionLayoutOperation {
     EdgeGapX { gap: f64, anchor: SelectionLayoutAnchor },
     EdgeGapY { gap: f64, anchor: SelectionLayoutAnchor },
     DistributeEdgesX, DistributeEdgesY,
+    GroupCenterX { target: f64 },
+    GroupCenterY { target: f64 },
 }
 
 impl SelectionLayoutOperation {
@@ -287,6 +289,8 @@ impl SelectionLayoutOperation {
             Self::EdgeGapY { .. } => "Edge Gap Y",
             Self::DistributeEdgesX => "Distribute Edges X",
             Self::DistributeEdgesY => "Distribute Edges Y",
+            Self::GroupCenterX { .. } => "Group Center X",
+            Self::GroupCenterY { .. } => "Group Center Y",
         }
     }
 
@@ -302,6 +306,9 @@ impl SelectionLayoutOperation {
     fn edge_gap(self) -> Option<(f64, SelectionLayoutAnchor)> {
         match self { Self::EdgeGapX {gap, anchor} | Self::EdgeGapY {gap, anchor} => Some((gap, anchor)), _ => None }
     }
+    fn group_center(self) -> Option<f64> {
+        match self { Self::GroupCenterX { target } | Self::GroupCenterY { target } => Some(target), _ => None }
+    }
     fn bounds_anchor(self) -> Option<SelectionLayoutAnchor> {
         match self { Self::BoundsX { anchor } | Self::BoundsY { anchor } => Some(anchor), _ => None }
     }
@@ -309,7 +316,7 @@ impl SelectionLayoutOperation {
         let (min,max)=if self.x_axis() {(bounds.min.x,bounds.max.x)} else {(bounds.min.y,bounds.max.y)};
         match anchor { SelectionLayoutAnchor::Start=>min, SelectionLayoutAnchor::Center=>min+(max-min)*0.5, SelectionLayoutAnchor::End=>max }
     }
-    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX | Self::GapX { .. } | Self::BoundsX { .. } | Self::EdgeGapX { .. } | Self::DistributeEdgesX) }
+    fn x_axis(self) -> bool { matches!(self, Self::AlignX | Self::DistributeX | Self::GapX { .. } | Self::BoundsX { .. } | Self::EdgeGapX { .. } | Self::DistributeEdgesX | Self::GroupCenterX { .. }) }
     fn coordinate(self, p: Vec3) -> f64 { if self.x_axis() { p.x } else { p.y } }
     fn with_coordinate(self, mut p: Vec3, coordinate: f64) -> Vec3 {
         if self.x_axis() { p.x = coordinate; } else { p.y = coordinate; }
@@ -352,6 +359,10 @@ impl SelectionLayoutPlan {
         if gap.or(edge_gap).is_some_and(|(gap, _)| gap < 0. || !gap.is_finite() || !(gap as f32).is_finite()) {
             return Err("Gap must be a finite non-negative Float32-range value".into());
         }
+        let group_center = operation.group_center();
+        if group_center.is_some_and(|target| !target.is_finite() || !(target as f32).is_finite()) {
+            return Err("Group center must be a finite Float32-range world coordinate".into());
+        }
         let selected = ctx.selection.nodes().to_vec();
         let ids: BTreeSet<_> = selected.iter().copied().collect();
         if selected.len() < operation.minimum() || selected.len() > MAX_OWNERS || ids.len() != selected.len() {
@@ -371,7 +382,7 @@ impl SelectionLayoutPlan {
             }
             owners.push((id, p));
         }
-        let mesh_sources = if operation.bounds_anchor().is_some() || edge_gap.is_some() || operation.distribute_edges() {
+        let mesh_sources = if operation.bounds_anchor().is_some() || edge_gap.is_some() || operation.distribute_edges() || group_center.is_some() {
             Some(MeshLayoutSources::capture(ctx, &selected)?)
         } else { None };
         let mut bounds = Vec::new();
@@ -435,6 +446,18 @@ impl SelectionLayoutPlan {
             owners = edges.into_iter().map(|(id, position, ..)| (id, position)).collect();
             Some(coordinates)
         } else { None };
+        // The group center is the midpoint of the union of indexed bounds,
+        // not the average of pivots or the first selection's center.
+        let group_translation = if let Some(target) = group_center {
+            let sources = mesh_sources.as_ref().expect("group center captures geometry");
+            let (mut min,mut max)=(f64::INFINITY,f64::NEG_INFINITY);
+            for &(id,position) in &owners {
+                let world=sources.offset(id).translated(position)?;
+                min=min.min(operation.bound_coordinate(world,SelectionLayoutAnchor::Start));
+                max=max.max(operation.bound_coordinate(world,SelectionLayoutAnchor::End));
+            }
+            Some((target-(min+(max-min)*0.5),min,max,target))
+        } else { None };
         let first = operation.coordinate(owners[0].1);
         let last = operation.coordinate(owners[owners.len() - 1].1);
         let end = owners.len() - 1;
@@ -444,6 +467,8 @@ impl SelectionLayoutPlan {
         for (index, (id, before)) in owners.into_iter().enumerate() {
             let coordinate = if let Some(coordinates) = &edge_coordinates {
                 coordinates[&id]
+            } else if let Some((delta,..))=group_translation {
+                operation.coordinate(before)+delta
             } else if let (Some(sources),Some(anchor),Some(target))=(&mesh_sources,operation.bounds_anchor(),target_bound) {
                 if index==0 {first} else {target-operation.bound_coordinate(sources.offset(id),anchor)}
             } else if let Some((gap, anchor)) = gap {
@@ -468,6 +493,18 @@ impl SelectionLayoutPlan {
             }
             if before != after {
                 changes.push(LayoutChange { node: id, name: scene.node(id).unwrap().name.clone(), before, after });
+            }
+        }
+        if let Some((_,old_min,old_max,target))=group_translation {
+            let (new_min,new_max)=bounds.iter().fold((f64::INFINITY,f64::NEG_INFINITY),|(lo,hi),b|
+                (lo.min(operation.bound_coordinate(b.after,SelectionLayoutAnchor::Start)),
+                 hi.max(operation.bound_coordinate(b.after,SelectionLayoutAnchor::End))));
+            // Extremely large coordinates can round a whole group to one
+            // point even in f64. Reject rather than silently distort it.
+            let tolerance=(old_max-old_min).max(1.)*1e-9;
+            if ((new_max-new_min)-(old_max-old_min)).abs()>tolerance
+                || (new_min+(new_max-new_min)*0.5-target).abs()>tolerance {
+                return Err("Group translation cannot preserve bounds at this coordinate".into());
             }
         }
         changes.sort_by_key(|change| change.node);

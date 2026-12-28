@@ -1146,11 +1146,13 @@ fn mesh_bounds_plan_rejects_changed_asset_even_when_preview_was_valid() {
     ctx.selection.set(Selection::Nodes(vec![NodeId(4),NodeId(6)]));
     let original=ctx.scene.clone();
     let plan=SelectionLayoutPlan::prepare(&ctx,Op::BoundsY {anchor:Anchor::End}).unwrap();
+    let group=SelectionLayoutPlan::prepare(&ctx,Op::GroupCenterY {target:1.}).unwrap();
     let file=root.join("assets/crystal.mesh");
     let bytes=fs::read_to_string(&file).unwrap();
     // Valid JSON, different bytes; exact recheck must reject independent of mtime.
     fs::write(&file,format!("{bytes} ")).unwrap();
     assert!(plan.apply(&mut ctx).is_err());
+    assert!(group.apply(&mut ctx).is_err());
     assert_eq!(ctx.scene,original);
     assert!(ctx.history.is_empty());
     fs::write(file,"bad mesh").unwrap();
@@ -1279,4 +1281,72 @@ fn mesh_edge_distribution_rejects_insufficient_span_without_destroying_redo() {
     assert!(ctx.history.can_redo());
     ctx.selection.set(Selection::Nodes(ids[..2].to_vec()));
     assert!(SelectionLayoutPlan::prepare(&ctx,Op::DistributeEdgesX).is_err());
+}
+
+#[test]
+fn mesh_group_center_translates_all_owners_to_absolute_bounds_center() {
+    use cocos_editor_rs::application::{Selection, layout_import::{SelectionLayoutOperation as Op,SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::{NodeId,Vec3};
+    for (op,x_axis,target) in [
+        (Op::GroupCenterX { target: -4.25 },true,-4.25),
+        (Op::GroupCenterY { target: 2.5 },false,2.5),
+    ] {
+        let mut ctx=real_mesh_layout_editor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project"));
+        let (left,center,right)=(NodeId(4),NodeId(6),NodeId(8));
+        ctx.scene.node_mut(left).unwrap().position=Vec3::new(-10.,-6.,1.);
+        ctx.scene.node_mut(left).unwrap().rotation.z=90.;
+        ctx.scene.node_mut(center).unwrap().position=Vec3::new(3.,4.,2.);
+        let selected=Selection::Nodes(vec![center,left]);
+        ctx.selection.set(selected.clone());
+        let before=ctx.scene.clone();
+        let plan=SelectionLayoutPlan::prepare(&ctx,op).unwrap();
+        assert_eq!(plan.changes().len(),2);
+        let bounds=plan.bounds();
+        let interval=|v:cocos_editor_rs::domain::static_mesh::MeshBounds| if x_axis {(v.min.x,v.max.x)} else {(v.min.y,v.max.y)};
+        let (min,max)=bounds.iter().map(|b|interval(b.after)).fold((f64::INFINITY,f64::NEG_INFINITY),|(lo,hi),(l,h)|(lo.min(l),hi.max(h)));
+        assert!((min+(max-min)*0.5-target).abs()<1e-8);
+        let coord=|v:Vec3|if x_axis {v.x}else{v.y};
+        let delta=coord(plan.changes()[0].after)-coord(plan.changes()[0].before);
+        assert!((coord(plan.changes()[1].after)-coord(plan.changes()[1].before)-delta).abs()<1e-8);
+        let mut expected=before.clone();
+        for c in plan.changes() {
+            let p=if x_axis {Vec3::new(c.before.x+delta,c.before.y,c.before.z)} else {Vec3::new(c.before.x,c.before.y+delta,c.before.z)};
+            assert!((coord(c.after)-coord(p)).abs()<1e-8);
+            assert_eq!(if x_axis {c.after.y} else {c.after.x},if x_axis {p.y} else {p.x});
+            assert_eq!(c.after.z,p.z);
+            expected.node_mut(c.node).unwrap().position=c.after;
+        }
+        assert_eq!(ctx.scene,before);
+        assert!(ctx.history.is_empty());
+        assert_eq!(plan.apply(&mut ctx).unwrap(),2);
+        assert_eq!(ctx.scene,expected);
+        assert_eq!(ctx.scene.node(right),before.node(right));
+        assert_eq!(ctx.selection.current(),&selected);
+        assert_eq!(ctx.history.len(),1);
+        ctx.undo();assert_eq!(ctx.scene,before);
+        ctx.redo();assert_eq!(ctx.scene,expected);
+    }
+}
+
+#[test]
+fn mesh_group_center_validation_and_noop_keep_history() {
+    use cocos_editor_rs::application::{Selection, layout_import::{SelectionLayoutOperation as Op,SelectionLayoutPlan}};
+    use cocos_editor_rs::domain::NodeId;
+    let mut ctx=real_mesh_layout_editor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample-project"));
+    ctx.selection.set(Selection::Nodes(vec![NodeId(4),NodeId(8)]));
+    let original=ctx.scene.clone();
+    for target in [f64::NAN,f64::INFINITY,f64::MAX,f32::MAX as f64] {
+        assert!(SelectionLayoutPlan::prepare(&ctx,Op::GroupCenterX{target}).is_err());
+    }
+    // Symmetric left/right owners: aggregate center X is exactly zero.
+    let plan=SelectionLayoutPlan::prepare(&ctx,Op::GroupCenterX{target:0.}).unwrap();
+    assert!(plan.changes().is_empty());
+    let version=ctx.history.version();
+    assert_eq!(plan.apply(&mut ctx).unwrap(),0);
+    assert_eq!(ctx.history.version(),version);
+    let stale=SelectionLayoutPlan::prepare(&ctx,Op::GroupCenterX{target:1.}).unwrap();
+    ctx.selection.set(Selection::Nodes(vec![NodeId(4),NodeId(6)]));
+    assert!(stale.apply(&mut ctx).is_err());
+    assert_eq!(ctx.scene,original);
+    assert!(ctx.history.is_empty());
 }

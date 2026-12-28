@@ -1475,5 +1475,21 @@ mod selection_layout_ui_tests {
         click(&gui, &mut panel, &mut env, "Apply Layout");
         assert!(env.ctx.scene.node(NodeId(6)).unwrap().position.x.abs()<1e-9);
         env.ctx.undo();assert_eq!(env.ctx.scene,before);
+        env.ctx.scene.node_mut(NodeId(4)).unwrap().position.x-=2.;
+        let before=env.ctx.scene.clone();
+        click(&gui, &mut panel, &mut env, "Group Center X");
+        let plan=panel.selection_layout.current(env.ctx).unwrap();
+        assert_eq!(plan.bounds().len(),3);
+        let (min,max)=plan.bounds().iter().fold((f64::INFINITY,f64::NEG_INFINITY),|(lo,hi),b|
+            (lo.min(b.after.min.x),hi.max(b.after.max.x)));
+        assert!((min+max).abs()<1e-8);
+        click(&gui, &mut panel, &mut env, "Frame Layout");
+        assert_eq!(env.ctx.scene,before);
+        click(&gui, &mut panel, &mut env, "Cancel Layout");
+        assert!(panel.selection_layout.current(env.ctx).is_none());
+        click(&gui, &mut panel, &mut env, "Group Center X");
+        click(&gui, &mut panel, &mut env, "Apply Layout");
+        assert_eq!(env.ctx.history.len(),1);
+        env.ctx.undo();assert_eq!(env.ctx.scene,before);
     }
 }

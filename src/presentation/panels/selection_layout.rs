@@ -9,13 +9,14 @@ pub(super) struct SelectionLayoutTools {
     status: String,
     frame_requested: bool,
     gap_text: String,
+    target_text: String,
     anchor: Anchor,
 }
 
 impl Default for SelectionLayoutTools {
     fn default() -> Self {
         Self { open: false, plan: None, status: String::new(), frame_requested: false,
-            gap_text: "2".into(), anchor: Anchor::Center }
+            gap_text: "2".into(), target_text: "0".into(), anchor: Anchor::Center }
     }
 }
 
@@ -27,9 +28,17 @@ fn parse_gap(text: &str) -> Result<f64, &'static str> {
     Ok(number)
 }
 
+fn parse_target(text: &str) -> Result<f64, &'static str> {
+    let number = text.trim().parse::<f64>().map_err(|_| "Enter a numeric world coordinate")?;
+    if !number.is_finite() || !(number as f32).is_finite() {
+        return Err("Target must be finite and within Float32 range");
+    }
+    Ok(number)
+}
+
 impl SelectionLayoutTools {
     pub(super) fn toggle(&mut self, ui: &mut Ui) {
-        if ui.selectable_label(self.open, "Layout").on_hover_text("Align and space selected mesh pivots or real edges").clicked() {
+        if ui.selectable_label(self.open, "Layout").on_hover_text("Align, space or center selected mesh bounds").clicked() {
             self.open = !self.open;
             self.plan = None;
             self.status.clear();
@@ -146,6 +155,26 @@ impl SelectionLayoutTools {
             }
         });
         ui.horizontal_wrapped(|ui| {
+            ui.label("Group Center · absolute world coordinate");
+            if ui.add_enabled(available,egui::TextEdit::singleline(&mut self.target_text)
+                .desired_width(78.0)).changed() {
+                self.plan = None;
+                self.frame_requested = false;
+                self.status = "Group center target changed. Preview again.".into();
+                ui.ctx().request_repaint();
+            }
+            let parsed = parse_target(&self.target_text);
+            for (label,x_axis) in [("Group Center X",true),("Group Center Y",false)] {
+                if ui.add_enabled(available && count>=2 && parsed.is_ok(),egui::Button::new(label)).clicked()
+                    && let Ok(target)=parsed
+                {
+                    self.preview(ctx,if x_axis {Op::GroupCenterX {target}} else {Op::GroupCenterY {target}});
+                    ui.ctx().request_repaint();
+                }
+            }
+            if let Err(error)=parsed { ui.colored_label(super::super::theme::palette(ui).error,error); }
+        });
+        ui.horizontal_wrapped(|ui| {
             let changed = self.current(ctx).is_some_and(|p| !p.changes().is_empty());
             if ui.add_enabled(available && changed, egui::Button::new("Frame Layout")).clicked() {
                 self.frame_requested = true;
@@ -181,7 +210,15 @@ impl SelectionLayoutTools {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_gap;
+    use super::{parse_gap,parse_target};
+    #[test]
+    fn group_center_input_accepts_signed_world_coordinates_only() {
+        for value in ["", "bad", "NaN", "Infinity", "3.5e39"] {
+            assert!(parse_target(value).is_err(), "{value}");
+        }
+        assert_eq!(parse_target(" -1.25 ").unwrap(),-1.25);
+        assert_eq!(parse_target("0").unwrap(),0.);
+    }
     #[test]
     fn gap_input_rejects_invalid_text_and_accepts_decimal_zero() {
         for value in ["", "bad", "-0.2", "NaN", "Infinity", "3.5e39"] {

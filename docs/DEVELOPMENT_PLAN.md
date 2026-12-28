@@ -1,5 +1,14 @@
 # Development plan — cocos-editor-rust
 
+## 2026-12-28 · GD0 / CRP2av native Group Center
+
+- [~] CRP2av — Scene View Layout Group Center X/Y, absolute numerical
+  target for union of indexed mesh bounds; translate selection as a group,
+  preserve internal spacing/other transforms, ghost/Frame/Apply/Cancel,
+  one Undo and explicit Save. Reject stale/invalid geometry and numerically
+  unrepresentable placement. Windows ZIP/G0 and actual Game View pending.
+  GD1a Command Palette + typed Quick Open follows acceptance.
+
 ## 2026-12-28 · Godot-inspired Editor expansion
 
 [Godot-inspired Editor roadmap](GODOT_EDITOR_ROADMAP.md) (GD0–GD18) adds

@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-28 · GD0 / CRP2av · Native group center
+
+Layout target text supports signed decimals; Group Center X or Y
+computes the aggregate indexed mesh AABB midpoint and offsets every
+selected eligible direct-root mesh owner along the chosen axis only.
+Before/after bounds, Frame Layout and stale geometry validation reuse
+SelectionLayoutPlan. No-op preserves history, target edit cancels preview,
+Apply is one native Batch; Save is explicit. Reject nonfinite/overflow
+and precision collapse. Tests cover X/Y with rotated/unequal meshes,
+selection order, Undo/Redo, invalid input, no-op/stale asset and actual
+Scene View controls. Paired Windows fixture imports two visible owners
+at (-9.25,2) and (1.5,-2), target aggregate Y=1, common delta 1.84;
+unselected off-camera owner unchanged. Save, Undo/Redo, cold reopen,
+projection-based silhouette bounds and midpoint on initial + live
+frames, explicit Stop/Join. Windows gates pending. Next GD1a.
+
 ## 2026-12-28 · Godot-inspired roadmap and CRP2au confirmed
 
 GD0–GD18 planned in [GODOT_EDITOR_ROADMAP.md](GODOT_EDITOR_ROADMAP.md);

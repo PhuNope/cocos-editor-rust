@@ -624,13 +624,23 @@ fn actual_editor_camera_native_mesh_distribute_edges() {
     verify_saved_layout(SavedLayoutEdit::DistributeEdgesX);
 }
 
+#[test]
+#[ignore = "requires Engine, Chromium and delegated Linux cgroup or Windows Job"]
+fn actual_editor_camera_native_mesh_group_center() {
+    verify_saved_layout(SavedLayoutEdit::GroupCenterY);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SavedLayoutEdit { Imported, AlignY, GapY, BoundsY, EdgeGapX, DistributeEdgesX }
+enum SavedLayoutEdit { Imported, AlignY, GapY, BoundsY, EdgeGapX, DistributeEdgesX, GroupCenterY }
+
+// The original two visible silhouettes have aggregate Y bounds [-8, 6.32].
+// Target midpoint +1 => translate both by +1.84 (not align pivots).
+const GROUP_CENTER_DELTA: f64 = 1. - (-8. + (2. + 6. * 0.72 + 8.) * 0.5);
 
 fn verify_saved_layout(edit: SavedLayoutEdit) {
     use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture, SCENE_URL};
     use crate::application::{Selection, layout_import::{SelectionLayoutAnchor, SelectionLayoutOperation, SelectionLayoutPlan}};
-    let center_y = match edit { SavedLayoutEdit::Imported | SavedLayoutEdit::EdgeGapX | SavedLayoutEdit::DistributeEdgesX => -2., SavedLayoutEdit::AlignY => 2., SavedLayoutEdit::GapY => 0.5, SavedLayoutEdit::BoundsY => 2. - 6. * 0.72 + 6. };
+    let center_y = match edit { SavedLayoutEdit::Imported | SavedLayoutEdit::EdgeGapX | SavedLayoutEdit::DistributeEdgesX => -2., SavedLayoutEdit::AlignY => 2., SavedLayoutEdit::GapY => 0.5, SavedLayoutEdit::BoundsY => 2. - 6. * 0.72 + 6., SavedLayoutEdit::GroupCenterY => -2.+GROUP_CENTER_DELTA };
     let left_x = if edit==SavedLayoutEdit::EdgeGapX {
         1.5 - f64::from(3.6_f32) - 1.5 - f64::from(3.6_f32)*0.72
     } else { -9.25 };
@@ -669,13 +679,15 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             SavedLayoutEdit::BoundsY => SelectionLayoutOperation::BoundsY {anchor:SelectionLayoutAnchor::Start},
             SavedLayoutEdit::EdgeGapX => SelectionLayoutOperation::EdgeGapX {gap:1.5,anchor:SelectionLayoutAnchor::End},
             SavedLayoutEdit::DistributeEdgesX => SelectionLayoutOperation::DistributeEdgesX,
+            SavedLayoutEdit::GroupCenterY => SelectionLayoutOperation::GroupCenterY {target:1.},
             SavedLayoutEdit::Imported => unreachable!(),
         };
         let plan = SelectionLayoutPlan::prepare(&first.ctx, op).unwrap();
-        assert_eq!(plan.changes().len(), 1);
+        let change_count=if edit==SavedLayoutEdit::GroupCenterY {2} else {1};
+        assert_eq!(plan.changes().len(), change_count);
         assert_eq!(first.ctx.scene, expected);
         assert_eq!(fixture.bytes(), saved);
-        assert_eq!(plan.apply(&mut first.ctx).unwrap(), 1);
+        assert_eq!(plan.apply(&mut first.ctx).unwrap(), change_count);
         assert_eq!(fixture.bytes(), saved, "Selection Apply is not Save Scene");
         if edit==SavedLayoutEdit::EdgeGapX {
             let actual=first.ctx.scene.node(NodeId(4)).unwrap().position.x;
@@ -685,6 +697,18 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             let actual=first.ctx.scene.node(NodeId(6)).unwrap().position.x;
             assert!((actual+f64::from(3.6_f32)*(1.-0.72)*0.5).abs()<1e-9);
             expected.node_mut(NodeId(6)).unwrap().position.x=actual;
+        } else if edit==SavedLayoutEdit::GroupCenterY {
+            let left_y=first.ctx.scene.node(NodeId(4)).unwrap().position.y;
+            let actual_center_y=first.ctx.scene.node(NodeId(6)).unwrap().position.y;
+            assert!((left_y-(2.+GROUP_CENTER_DELTA)).abs()<1e-9);
+            assert!((actual_center_y-center_y).abs()<1e-9);
+            expected.node_mut(NodeId(4)).unwrap().position.y=left_y;
+            expected.node_mut(NodeId(6)).unwrap().position.y=actual_center_y;
+            // The entire translation is one history step and not a save.
+            first.ctx.undo();
+            assert_eq!(first.ctx.scene,serde_json::from_slice::<crate::domain::Scene>(&saved).unwrap());
+            assert_eq!(fixture.bytes(),saved);
+            first.ctx.redo();
         } else {
             expected.node_mut(NodeId(6)).unwrap().position.y = center_y;
         }
@@ -744,10 +768,11 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             assert!((center.1 - expected.1).abs() < height as f64 * 0.08);
             center
         };
-        let left = locate([54, 113, 182], left_x, 2.,0,if distribute {width/2} else {width});
+        let left_y=if edit==SavedLayoutEdit::GroupCenterY {2.+GROUP_CENTER_DELTA} else {2.};
+        let left = locate([54, 113, 182], left_x, left_y,0,if distribute {width/2} else {width});
         let center = locate([54, 226, 182], center_x, center_y,0,width);
         assert!(left.0 < center.0);
-        let expected_delta = project(center_x,center_y).1-project(left_x,2.).1;
+        let expected_delta = project(center_x,center_y).1-project(left_x,left_y).1;
         assert!((center.1 - left.1 - expected_delta).abs() < height as f64 * 0.02,
             "Rendered pivot spacing Y must match the saved authored gap");
         if edit==SavedLayoutEdit::BoundsY {
@@ -765,6 +790,22 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
             println!("Edge Gap frame {:?}: pixel boundaries {}..{b}, projected {expected_a:.2}..{expected_b:.2}",frame.size,a+1);
             assert!(((a+1) as f64-expected_a).abs()<=3. && (b as f64-expected_b).abs()<=3.,"Rendered mesh edge position mismatch");
             assert!(mesh_layout_pixels::verify_gap(a,b,expected_b-expected_a,3.),"Rendered mesh edge gap differs: {a}..{b}");
+        }
+        if edit==SavedLayoutEdit::GroupCenterY {
+            let b=mesh_layout_pixels::crystal_bounds(frame.size,&frame.rgba,&[(true,0,width),(false,0,width)]).unwrap();
+            // Absolute projected extrema as well as common translation:
+            // reject moving only one mesh, aligning pivots, or centering the mean.
+            let expected=[(left_y-6.*0.72,left_y+6.*0.72),(center_y-6.,center_y+6.)];
+            for (bounds,&(min,max)) in b.iter().zip(&expected) {
+                assert!((bounds.min_y as f64-project(0.,max).1).abs()<=3.
+                    && ((bounds.max_y+1) as f64-project(0.,min).1).abs()<=3.,
+                    "Unexpected group center silhouette {bounds:?}");
+            }
+            let top=b.iter().map(|v|v.min_y).min().unwrap();
+            let bottom=b.iter().map(|v|v.max_y+1).max().unwrap();
+            let center=(top as f64+bottom as f64)*0.5;
+            println!("Group Center Y palette top {top}, bottom {bottom}, midpoint {center:.2}, projected {:.2}",project(0.,1.).1);
+            assert!((center-project(0.,1.).1).abs()<=3.,"Rendered union midpoint differs");
         }
         if distribute {
             let right=locate([54,113,182],9.25,0.,width/2,width);
@@ -792,7 +833,7 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
     // Retain just the fixture's first three decoded frames and matching
     // metrics; a pixel assertion must not prevent normal explicit Stop.
     let label=match edit {SavedLayoutEdit::Imported=>"imported",SavedLayoutEdit::AlignY=>"align-y",SavedLayoutEdit::GapY=>"gap-y",
-        SavedLayoutEdit::BoundsY=>"bounds-y",SavedLayoutEdit::EdgeGapX=>"edge-gap-x",SavedLayoutEdit::DistributeEdgesX=>"distribute-edges-x"};
+        SavedLayoutEdit::BoundsY=>"bounds-y",SavedLayoutEdit::EdgeGapX=>"edge-gap-x",SavedLayoutEdit::DistributeEdgesX=>"distribute-edges-x",SavedLayoutEdit::GroupCenterY=>"group-center-y"};
     let mut pixel_failures=Vec::new();
     let mut observe=|frame:&CameraFrame| {
         if let Some(root)=std::env::var_os("COCOS_LAYOUT_EVIDENCE_DIR") {
@@ -856,5 +897,6 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
     if edit == SavedLayoutEdit::BoundsY { println!("Native mesh Bounds Y Start saved/reopened, equal silhouette edges and clean Stop verified"); }
     if edit == SavedLayoutEdit::EdgeGapX { println!("Native mesh Edge Gap X 1.5 End saved/reopened, actual silhouette gap and clean Stop verified"); }
     if edit == SavedLayoutEdit::DistributeEdgesX { println!("Native mesh Distribute Edges X saved/reopened, equal silhouette gaps and clean Stop verified"); }
+    if edit == SavedLayoutEdit::GroupCenterY { println!("Native mesh Group Center Y saved/reopened, translated silhouette bounds and clean Stop verified"); }
     println!("Cold reopened layout painted twice, input/blur release verified, and stopped cleanly");
 }
