@@ -9,7 +9,7 @@ const SEARCH_ID: &str="editor-command-palette-search";
 const LIMIT:usize=80;
 
 #[derive(Default)]
-struct Keys {escape:bool,enter:bool,up:bool,down:bool}
+struct Keys {escape:bool,enter:bool,up:bool,down:bool,page_up:bool,page_down:bool}
 
 #[derive(Default)]
 pub(super) struct PaletteWindow {
@@ -57,6 +57,8 @@ fn commands(ctx:&EditorContext,reg:&Registries,router:&MessageRouter)->Vec<Palet
 
 impl PaletteWindow {
     pub(super) fn is_open(&self)->bool {self.mode.is_some()}
+    #[cfg(test)]
+    pub(super) fn selected_key(&self)->Option<&str>{self.selected.as_deref()}
 
     pub(super) fn receive_requests(&mut self,ctx:&mut EditorContext,gui:&Context) {
         let mut keep=vec![];
@@ -86,8 +88,10 @@ impl PaletteWindow {
             let escape=i.consume_key(Modifiers::NONE,Key::Escape);
             let up=i.consume_key(Modifiers::NONE,Key::ArrowUp);
             let down=i.consume_key(Modifiers::NONE,Key::ArrowDown);
+            let page_up=i.consume_key(Modifiers::NONE,Key::PageUp);
+            let page_down=i.consume_key(Modifiers::NONE,Key::PageDown);
             i.consume_key(Modifiers::NONE,Key::Enter);
-            Keys {escape,enter,up,down}
+            Keys {escape,enter,up,down,page_up,page_down}
         });
     }
 
@@ -114,10 +118,16 @@ impl PaletteWindow {
         let title=match mode {PaletteMode::Commands=>"Command Palette",PaletteMode::QuickOpen=>"Quick Open",
             PaletteMode::CreateNode=>"Create Node",PaletteMode::AddComponent=>"Add Component"};
         let action=match mode {PaletteMode::CreateNode=>"Create",PaletteMode::AddComponent=>"Add",_=>"Open"};
+        let viewport=gui.content_rect();
+        // Logical points, not physical pixels: keep the search and actions
+        // reachable at 150/200% native DPI and small editor windows.
+        let width=(viewport.width()-48.0).clamp(120.0,570.0);
+        let result_height=(viewport.height()-170.0).clamp(48.0,355.0);
+        let page_rows=(result_height/54.0).floor().max(1.0) as usize;
         let response=egui::Modal::new(Id::new("editor-palette")).show(gui,|ui| {
-            ui.set_min_width(570.0);
-            ui.set_max_width(680.0);
-            ui.horizontal(|ui|{
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            ui.horizontal_wrapped(|ui|{
                 ui.heading(title);
                 if ui.button("Cancel").clicked(){cancel=true;}
                 if mode==PaletteMode::QuickOpen && !ctx.recent_assets().is_empty() && ui.button("Clear Recent").clicked(){clear_recent=true;}
@@ -137,21 +147,23 @@ impl PaletteWindow {
             if !results.is_empty() {
                 if keys.down {index=Some(index.map_or(0,|i|(i+1).min(results.len()-1)));}
                 if keys.up {index=Some(index.map_or(results.len()-1,|i|i.saturating_sub(1)));}
+                if keys.page_down {index=Some(index.map_or(0,|i|(i+page_rows).min(results.len()-1)));}
+                if keys.page_up {index=Some(index.map_or(0,|i|i.saturating_sub(page_rows)));}
             }
             self.selected=index.map(|i|results[i].key());
             if results.is_empty() {ui.label("No matching results.");}
-            egui::ScrollArea::vertical().max_height(355.0).show(ui,|ui|{
+            egui::ScrollArea::vertical().max_height(result_height).show(ui,|ui|{
                 for (i,e) in results.iter().enumerate() {
                     let text=match &e.shortcut {Some(key)=>format!("{}     {key}",e.label),None=>e.label.clone()};
                     let row=ui.add_enabled(e.disabled.is_none(),egui::Button::selectable(index==Some(i),text));
                     if row.clicked(){chosen=Some(e.key());}
-                    if index==Some(i)&&(keys.up||keys.down){row.scroll_to_me(Some(egui::Align::Center));}
+                    if index==Some(i)&&(keys.up||keys.down||keys.page_up||keys.page_down){row.scroll_to_me(Some(egui::Align::Center));}
                     ui.label(egui::RichText::new(format!("{}{}  ·  {}",if mode==PaletteMode::QuickOpen && e.recent_rank.is_some() {"Recent · "} else {""},e.kind,e.detail)).small().weak());
                     if let Some(reason)=&e.disabled {ui.label(egui::RichText::new(reason).small().weak());}
                     ui.separator();
                 }
             });
-            ui.label(egui::RichText::new(format!("{} result(s){}   ↑/↓ Select   Enter {action}   Esc Cancel",
+            ui.label(egui::RichText::new(format!("{} result(s){}   ↑/↓ or PgUp/PgDn Select   Enter {action}   Esc Cancel",
                 results.len(),if results.len()==LIMIT {" (limited)"} else {""})).small().weak());
             if keys.enter {chosen=self.selected.clone();}
         });

@@ -79,6 +79,7 @@ pub enum UiRequest {
     SelectWorkspace(String),
     RestoreCustomWorkspace,
     ToggleSceneFocus,
+    CycleDockFocus(bool),
     RenameNode(NodeId),
     FrameSelection,
     FrameLayoutImportPreview,
@@ -2612,6 +2613,10 @@ impl EditorContext {
         if let Some(p) = store.load(SettingsScope::Project) {
             merge_json(profile.get_mut("project").unwrap_or(&mut Json::Null), p);
         }
+        // A damaged display-scale key must not discard unrelated preferences.
+        if profile.get("ui_scale").and_then(Json::as_str).and_then(super::profile::ui_scale_factor).is_none() {
+            profile["ui_scale"] = Json::from("100%");
+        }
         match serde_json::from_value(profile) {
             Ok(p) => self.profile = p,
             Err(e) => self.console.warn(format!("Saved settings ignored: {e}")),
@@ -2646,6 +2651,10 @@ impl EditorContext {
 
     /// Change one setting live. Returns false when the value doesn't fit the setting.
     pub fn set_setting(&mut self, key: &str, v: Json) -> bool {
+        if key == "ui_scale" && v.as_str().and_then(super::profile::ui_scale_factor).is_none() {
+            self.console.warn("Unsupported editor UI scale");
+            return false;
+        }
         if let Some(k) = key.strip_prefix("store.") {
             self.store_set(k, v);
             return true;

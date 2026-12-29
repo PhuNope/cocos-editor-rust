@@ -11,6 +11,8 @@ pub use cocos_shared::style::ThemeProfile;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorProfile {
+    /// Per-user editor UI scale, relative to native monitor DPI.
+    pub ui_scale: String,
     pub scene: SceneProfile,
     pub console: ConsoleProfile,
     pub project: ProjectProfile,
@@ -141,9 +143,23 @@ pub struct HistoryProfile {
 }
 
 
+/// One source of truth for the accepted relative UI scales.
+pub fn ui_scale_factor(value: &str) -> Option<f32> {
+    Some(match value {
+        "75%" => 0.75, "100%" => 1.0, "125%" => 1.25,
+        "150%" => 1.5, "175%" => 1.75, "200%" => 2.0,
+        _ => return None,
+    })
+}
+
+impl EditorProfile {
+    pub fn ui_zoom_factor(&self) -> f32 { ui_scale_factor(&self.ui_scale).unwrap_or(1.0) }
+}
+
 impl Default for EditorProfile {
     fn default() -> Self {
         Self {
+            ui_scale: "100%".into(),
             scene: SceneProfile::default(),
             console: ConsoleProfile::default(),
             project: ProjectProfile::default(),

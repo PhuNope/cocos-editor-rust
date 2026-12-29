@@ -217,6 +217,14 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("workspace-scene", O, |c, _| c.ui_requests.push(UiRequest::SelectWorkspace("scene".into())));
     r.on("workspace-game", O, |c, _| c.ui_requests.push(UiRequest::SelectWorkspace("game".into())));
     r.on("workspace-restore", O, |c, _| c.ui_requests.push(UiRequest::RestoreCustomWorkspace));
+    r.on("set-ui-scale", O, |c, a| {
+        if let Some(scale) = str_arg(a, "scale")
+            && c.set_setting("ui_scale", Json::from(scale)) {
+            c.save_settings(super::settings::SettingsScope::Preferences);
+        }
+    });
+    r.on("next-dock-tab", O, |c, _| c.ui_requests.push(UiRequest::CycleDockFocus(false)));
+    r.on("previous-dock-tab", O, |c, _| c.ui_requests.push(UiRequest::CycleDockFocus(true)));
     r.on("toggle-scene-focus", O, |c, _| c.ui_requests.push(UiRequest::ToggleSceneFocus));
     r.on("reset-layout", O, |c, _| {
         c.ui_requests.push(UiRequest::ResetLayout)

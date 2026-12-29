@@ -150,6 +150,29 @@ impl Workbench {
         }
     }
 
+    /// Keyboard cycle visits existing dock tabs in visual tree order only.
+    /// Floating windows keep their own focus and never get recreated.
+    fn cycle_dock_focus(&mut self, backwards: bool, reg: &Registries) {
+        self.exit_scene_focus();
+        let mut seen = std::collections::BTreeSet::new();
+        let tabs: Vec<_> = self.layout.panel_ids().into_iter()
+            .filter(|id| reg.panel(id).is_some() && seen.insert(id.clone())).collect();
+        if tabs.is_empty() { return; }
+        let index = self.focused.as_ref().and_then(|id| tabs.iter().position(|p| p == id));
+        let next = match (index, backwards) {
+            (Some(i), true) => (i + tabs.len() - 1) % tabs.len(),
+            (Some(i), false) => (i + 1) % tabs.len(),
+            (None, true) => tabs.len() - 1,
+            (None, false) => 0,
+        };
+        let id = &tabs[next];
+        if let Some(panel) = reg.panel(id) {
+            self.layout.open(id, panel.dock);
+            self.focused = Some(id.clone());
+            self.dirty = true;
+        }
+    }
+
     pub fn handle_requests(&mut self, ctx: &mut EditorContext, reg: &Registries) {
         let mut keep = Vec::new();
         for r in std::mem::take(&mut ctx.ui_requests) {
@@ -178,6 +201,7 @@ impl Workbench {
                 UiRequest::SelectWorkspace(id) => { self.apply_ops(); self.select_workspace(&id); },
                 UiRequest::RestoreCustomWorkspace => { self.apply_ops(); self.restore_custom_workspace(); },
                 UiRequest::ToggleSceneFocus => { self.apply_ops(); self.toggle_scene_focus(); },
+                UiRequest::CycleDockFocus(backwards) => { self.apply_ops(); self.cycle_dock_focus(backwards, reg); },
                 other => keep.push(other),
             }
         }

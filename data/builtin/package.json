@@ -2655,6 +2655,72 @@
         "order": 3
       },
       {
+        "path": "Panel/UI Scale",
+        "label": "75%",
+        "message": "set-ui-scale",
+        "args": {
+          "scale": "75%"
+        },
+        "order": 0
+      },
+      {
+        "path": "Panel/UI Scale",
+        "label": "100%",
+        "message": "set-ui-scale",
+        "args": {
+          "scale": "100%"
+        },
+        "order": 1
+      },
+      {
+        "path": "Panel/UI Scale",
+        "label": "125%",
+        "message": "set-ui-scale",
+        "args": {
+          "scale": "125%"
+        },
+        "order": 2
+      },
+      {
+        "path": "Panel/UI Scale",
+        "label": "150%",
+        "message": "set-ui-scale",
+        "args": {
+          "scale": "150%"
+        },
+        "order": 3
+      },
+      {
+        "path": "Panel/UI Scale",
+        "label": "175%",
+        "message": "set-ui-scale",
+        "args": {
+          "scale": "175%"
+        },
+        "order": 4
+      },
+      {
+        "path": "Panel/UI Scale",
+        "label": "200%",
+        "message": "set-ui-scale",
+        "args": {
+          "scale": "200%"
+        },
+        "order": 5
+      },
+      {
+        "path": "Panel/Workspace",
+        "label": "Next Dock Tab",
+        "message": "next-dock-tab",
+        "order": 4
+      },
+      {
+        "path": "Panel/Workspace",
+        "label": "Previous Dock Tab",
+        "message": "previous-dock-tab",
+        "order": 5
+      },
+      {
         "path": "Panel",
         "label": "Reset Layout",
         "message": "reset-layout",
@@ -2793,6 +2859,14 @@
       }
     ],
     "shortcuts": [
+      {
+        "message": "next-dock-tab",
+        "win": "ctrl+alt+right"
+      },
+      {
+        "message": "previous-dock-tab",
+        "win": "ctrl+alt+left"
+      },
       {
         "message": "toggle-scene-focus",
         "win": "ctrl+shift+f"
@@ -3162,6 +3236,20 @@
           {
             "title": "Appearance",
             "fields": [
+              {
+                "key": "ui_scale",
+                "kind": "enum",
+                "label": "UI Scale",
+                "tooltip": "Relative to Windows monitor DPI. 100% follows the operating system.",
+                "options": [
+                  "75%",
+                  "100%",
+                  "125%",
+                  "150%",
+                  "175%",
+                  "200%"
+                ]
+              },
               {
                 "key": "theme.font_size",
                 "kind": "float",

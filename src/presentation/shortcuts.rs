@@ -64,7 +64,7 @@ pub fn process(ctx_ui: &egui::Context, focused_panel: Option<&str>, ctx: &mut Ed
                 continue;
             }
             let Some(ch) = parse(&s.key) else { continue };
-            let pressed = i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, modifiers, repeat, .. } if *key == ch.key && mods_match(*modifiers, ch.mods) && (!*repeat || s.message != "toggle-scene-focus")));
+            let pressed = i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, modifiers, repeat, .. } if *key == ch.key && mods_match(*modifiers, ch.mods) && (!*repeat || !matches!(s.message.as_str(), "toggle-scene-focus" | "next-dock-tab" | "previous-dock-tab"))));
             if pressed {
                 fired.push((s.message.clone(), s.args.clone()));
             }

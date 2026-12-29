@@ -33,3 +33,16 @@ test('workspace controls are data-driven and focus shortcut does not collide',()
  }
  assert.equal(Object.keys(layouts).length,2);
 });
+test('display scale and dock navigation use persisted preferences and registered routes',()=>{
+ const prefs=manifest.contributions.settings.find(s=>s.id==='preferences');
+ const scale=prefs.sections.flatMap(s=>s.fields).find(f=>f.key==='ui_scale');
+ assert.deepEqual(scale.options,['75%','100%','125%','150%','175%','200%']);
+ const defaults=JSON.parse(readFileSync(new URL('../data/profile.json',import.meta.url),'utf8'));
+ assert.equal(defaults.ui_scale,'100%');
+ assert.deepEqual(menus.filter(m=>m.message==='set-ui-scale').map(m=>m.args.scale),scale.options);
+ for (const [message,win] of [['next-dock-tab','ctrl+alt+right'],['previous-dock-tab','ctrl+alt+left']]) {
+  assert.equal(menus.filter(x=>x.message===message).length,1);
+  assert.equal(keys.filter(x=>x.message===message && x.win===win).length,1);
+  assert.equal(keys.filter(x=>x.win===win).length,1);
+ }
+});

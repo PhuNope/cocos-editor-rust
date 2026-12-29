@@ -96,6 +96,10 @@ impl EditorApp {
         ctx.load_settings();
         launch.apply(&mut ctx);
         theme::install(egui_ctx, &ctx.profile.theme);
+        // Windows native DPI remains owned by eframe. Persist only the extra
+        // user zoom; egui's Cmd+0/+/− shortcuts would compete with keymap.
+        egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        egui_ctx.set_zoom_factor(ctx.profile.ui_zoom_factor());
         for e in errors {
             ctx.console.error(e);
         }
@@ -574,6 +578,8 @@ impl EditorApp {
             ectx.request_repaint_after(std::time::Duration::from_secs(3));
         }
         self.workbench.handle_requests(&mut self.ctx, &self.reg);
+        // Apply live preferences on the next egui pass, including resets.
+        ectx.set_zoom_factor(self.ctx.profile.ui_zoom_factor());
         // Save the layout once a drag or resize has finished.
         if self.workbench.dirty && self.screenshot.is_none() && !ectx.input(|i| i.pointer.any_down()) {
             self.workbench.dirty = false;
@@ -1614,6 +1620,90 @@ mod palette_ui_tests {
         assert_eq!(app.ctx.scene,before);
         assert!(app.ctx.history.is_dirty());
     }
+    #[test]
+    fn display_preferences_and_dock_keyboard_work_at_injected_windows_dpi() {
+        use crate::application::settings::SettingsScope;
+        let fixture=LayoutSaveFixture::new();
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        let bind_store=|| Box::new(crate::infrastructure::fs_repos::FsSettingsStore {
+            user_dir:fixture.root().join("display-prefs"),project:crate::infrastructure::fs_repos::ProjectPaths{root:fixture.root().to_owned()}
+        });
+        app.ctx.set_settings_store(bind_store());
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Dirty Left".into()))));
+        app.ctx.selection.select_node(NodeId(4));
+        let scene=app.ctx.scene.clone();
+        let selection=app.ctx.selection.current().clone();
+        let revision=app.ctx.history.version();
+        let dock_ids=app.workbench.layout.panel_ids();
+        let scaled_frame=|gui:&egui::Context, app:&mut EditorApp, dpi:f32, events:Vec<Event>| {
+            let mut raw=RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440./dpi,900./dpi))),
+                focused:true,events,..Default::default()};
+            raw.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point=Some(dpi);
+            let _=gui.run_ui(raw,|ui|app.draw(ui));
+        };
+        assert!(app.ctx.set_setting("ui_scale",serde_json::json!("100%")));
+        for dpi in [1.,1.5,2.] {
+            scaled_frame(&gui,&mut app,dpi,vec![]);
+            scaled_frame(&gui,&mut app,dpi,vec![]);
+            assert!((gui.pixels_per_point()-dpi).abs()<0.001);
+            app.ctx.post("command-palette",serde_json::json!({}));
+            for _ in 0..3 {scaled_frame(&gui,&mut app,dpi,vec![]);}
+            assert!(app.palette.is_open());
+            let search=gui.read_response(egui::Id::new("editor-command-palette-search")).unwrap();
+            assert!(gui.content_rect().expand(1.0).contains_rect(search.rect),"search reachable at DPI {dpi}: {:?}",search.rect);
+            let start=app.palette.selected_key().unwrap().to_owned();
+            scaled_frame(&gui,&mut app,dpi,vec![Event::Key{key:Key::PageDown,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers::NONE}]);
+            assert_ne!(app.palette.selected_key(),Some(start.as_str()));
+            scaled_frame(&gui,&mut app,dpi,vec![Event::Key{key:Key::PageUp,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers::NONE}]);
+            assert_eq!(app.palette.selected_key(),Some(start.as_str()));
+            scaled_frame(&gui,&mut app,dpi,vec![Event::Key{key:Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers::NONE},
+                Event::Key{key:Key::PageDown,physical_key:None,pressed:false,repeat:false,modifiers:Modifiers::NONE},
+                Event::Key{key:Key::PageUp,physical_key:None,pressed:false,repeat:false,modifiers:Modifiers::NONE},
+                Event::Key{key:Key::Escape,physical_key:None,pressed:false,repeat:false,modifiers:Modifiers::NONE}]);
+            assert!(!app.palette.is_open());
+        }
+        app.ctx.post("set-ui-scale",serde_json::json!({"scale":"150%"}));
+        for _ in 0..3 {scaled_frame(&gui,&mut app,2.,vec![]);}
+        assert!((gui.pixels_per_point()-3.).abs()<0.001);
+        assert_eq!(app.ctx.setting("ui_scale"),serde_json::json!("150%"));
+        let saved=app.ctx.setting("ui_scale");
+        assert!(!app.ctx.set_setting("ui_scale",serde_json::json!("999%")));
+        app.ctx.set_settings_store(bind_store());
+        app.ctx.load_settings();
+        assert_eq!(app.ctx.setting("ui_scale"),saved);
+        // Reset scale through the registered menu message and navigate tabs.
+        app.ctx.post("set-ui-scale",serde_json::json!({"scale":"100%"}));
+        app.ctx.post("open-panel",serde_json::json!({"panel":"scene"}));
+        frame(&gui,&mut app,vec![]);
+        frame(&gui,&mut app,vec![]);
+        let mods=Modifiers{ctrl:true,alt:true,..Modifiers::NONE};
+        key(&gui,&mut app,Key::ArrowRight,mods);
+        assert_eq!(app.workbench.focused.as_deref(),Some("game"));
+        key(&gui,&mut app,Key::ArrowLeft,mods);
+        assert_eq!(app.workbench.focused.as_deref(),Some("scene"));
+        // Wrap from first dock item to last, then back; no duplicate panels.
+        app.ctx.post("open-panel",serde_json::json!({"panel":dock_ids.first().unwrap()}));
+        frame(&gui,&mut app,vec![]);
+        key(&gui,&mut app,Key::ArrowLeft,mods);
+        assert_eq!(app.workbench.focused.as_ref(),dock_ids.last());
+        key(&gui,&mut app,Key::ArrowRight,mods);
+        assert_eq!(app.workbench.focused.as_ref(),dock_ids.first());
+        assert_eq!(app.workbench.layout.panel_ids(),dock_ids);
+        assert_eq!(app.ctx.scene,scene);
+        assert_eq!(app.ctx.selection.current(),&selection);
+        assert_eq!(app.ctx.history.version(),revision);
+        assert!(app.ctx.history.is_dirty());
+        let store=bind_store();
+        use crate::application::ports::SettingsStore;
+        assert_eq!(store.load(SettingsScope::Preferences).unwrap()["ui_scale"],"100%");
+        store.save(SettingsScope::Preferences,&serde_json::json!({"ui_scale":"broken","scene":{"grid_visible":false}})).unwrap();
+        app.ctx.load_settings();
+        assert_eq!(app.ctx.setting("ui_scale"),serde_json::json!("100%"));
+        assert!(!app.ctx.profile.scene.grid_visible);
+    }
+
     #[test]
     fn workspace_focus_and_presets_preserve_dirty_document_and_custom_docks() {
         let fixture=LayoutSaveFixture::new();

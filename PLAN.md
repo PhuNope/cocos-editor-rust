@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD1c.2 · DPI and keyboard navigation
+
+- [~] UI Scale presets and Preferences, relative to native DPI; compact palette and PgUp/PgDn; dock tab focus cycle through keymap. Windows egui injected DPI and persist/restore tests added, native CI pending. Physical multi-monitor QA remains. Next GD2a document identity/history.
+
 ## 2026-12-28 · GD1c.1 · Workspace presets and Scene Focus
 
 - [~] Data-defined scene/game layouts, custom backup/restore, nonpersistent Scene Focus with keyboard toggle, explicit restore, no repeat; native egui regression added. Windows ZIP and paired qualification pending. GD1c.2 DPI/keyboard next.
