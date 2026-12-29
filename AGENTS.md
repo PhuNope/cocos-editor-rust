@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD2b: Scene document close requires a current token/ID/history/dirty snapshot and explicit Save/Discard/Cancel when dirty. Save All writes addressed docs without activation; new files exclusive. Do not silently discard or resurface unsaved discarded data on Reopen. Owner requests implement whole named phase then test/build together. See docs/GD2B_SCENE_TABS_PLAN.md.
+
 GD2a.1: Scene Documents shares active EditorContext façade; never apply a local NodeId/gesture from one activation to another. SceneDocuments moves graph/History/Selection/CameraView together. Do not bypass workspace dirty close or overwrite guards. See docs/GD2A_DOCUMENT_PLAN.md.
 
 GD1c.2: UI scale is a user Preference relative to native monitor DPI; do not set native screen DPI or scale scene/game camera settings. Dock cycle uses message routes/keymap and never creates another panel/document or changes selection. See docs/GD1C_DPI_PLAN.md.

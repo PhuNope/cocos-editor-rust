@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD2b · Native scene tabs, save all, close decisions
+
+- [~] Entire GD2b phase implemented (tabs/New, exact Open, Save All, Save As exclusive creation, Close/Close Others/Reopen, explicit Save/Discard/Cancel and OS close). Verify full phase once after coding. GD2c atomic named saves, external conflict detection/recovery next.
+
 ## 2026-12-29 · GD2a.1 · Independent scene documents
 
 - [~] Scene document ID, move-only detached Scene/History/Selection/CameraView, explicit open/switch/close inactive clean, safe Save As and OS-close guard, reset stale gestures. File > Scene Documents panel; native Windows actual route test pending. GD2b tabs/New/Save All/close decisions, GD2c external change recovery.

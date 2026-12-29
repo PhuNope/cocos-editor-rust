@@ -381,9 +381,17 @@ impl EditorApp {
         let ctx = ui.ctx().clone();
         let requested = ctx.input(|input| input.viewport().close_requested());
         if requested {
+            if !self.closing_after_cleanup && self.ctx.pending_scene_close().is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                return false;
+            }
             if !self.closing_after_cleanup && self.ctx.workspace_has_dirty_documents() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.ctx.console.warn("Save or undo dirty scene documents before closing the editor (File > Scene Documents)");
+                // A dirty prefab or running worker must be handled through its
+                // existing owner before a document close decision is admitted.
+                if !self.ctx.request_quit_scene_documents() {
+                    self.ctx.console.warn("Save/exit prefab or stop running operations before closing");
+                }
                 self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-documents".into()));
                 ctx.request_repaint();
                 return true;
@@ -521,6 +529,21 @@ impl EditorApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();
         if self.closing_frame(ui) { return; }
+        if self.ctx.pending_scene_close().is_some() {
+            egui::CentralPanel::default().show(ui,|ui|{
+                ui.centered_and_justified(|ui|ui.label("Scene Documents"));
+            });
+            super::scene_tabs::close_dialog(&ectx,&mut self.ctx);
+            self.router.pump(&mut self.ctx);
+            if self.ctx.take_scene_quit_approval() {
+                self.closing_after_cleanup=true;
+                self.ctx.request_build_shutdown();
+                self.physics_debugger.borrow_mut().request_stop();
+                if let Some(id)=self.game.session() { let _=self.stop_managed_game(id); }
+            }
+            ectx.request_repaint();
+            return;
+        }
         self.palette.capture_keys(&ectx);
         self.drive_screenshot(&ectx);
         let gaming = self.poll_managed_game();
@@ -535,6 +558,14 @@ impl EditorApp {
             menus::menu_bar(ui, &mut self.ctx, &self.reg);
         });
         egui::Panel::top("toolbar").frame(egui::Frame::new().fill(pal.fill_important).inner_margin(egui::Margin::symmetric(4, 3))).show(ui, |ui| self.toolbar(ui));
+        // Keep legacy single-scene layout geometry unchanged. Once the scene
+        // workspace is engaged, expose a dedicated native tab strip.
+        if self.ctx.scene_documents_engaged() && self.ctx.prefab_edit_url().is_none() {
+            egui::Panel::top("scene-tabs").frame(egui::Frame::new().fill(pal.fill_emphasis).inner_margin(egui::Margin::symmetric(4,2))).show(ui,|ui|{
+                super::scene_tabs::show(ui,&mut self.ctx);
+            });
+        }
+
         egui::Panel::bottom("status").frame(egui::Frame::new().fill(pal.fill_emphasis).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| self.status_bar(ui));
         self.ctx.camera_visible = false;
         let was_captured = self.ctx.camera_captured;
@@ -1687,6 +1718,9 @@ mod palette_ui_tests {
         let mut output=gui.run_ui(raw,|ui|app.draw(ui));
         output.textures_delta.clear();
         assert!(output.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|c|matches!(c,egui::ViewportCommand::CancelClose)));
+        let prompt=app.ctx.pending_scene_close().unwrap();
+        assert!(prompt.quitting);
+        assert!(app.ctx.resolve_scene_close(prompt.token,crate::application::context::SceneCloseDecision::Cancel));
         frame(&gui,&mut app,vec![]);
         assert!(app.workbench.is_open("scene-documents"));
         frame(&gui,&mut app,vec![]);
@@ -1718,6 +1752,123 @@ mod palette_ui_tests {
         assert!(app.ctx.close_parked_scene_document(b));
         assert_eq!(app.ctx.scene_document_info().len(),1);
         assert!(!app.ctx.workspace_has_dirty_documents());
+    }
+
+    #[test]
+    fn scene_tabs_save_all_partial_failure_close_decisions_and_reopen() {
+        use crate::application::context::SceneCloseDecision;
+        use crate::application::ports::SceneRepository;
+        const B:&str="db://assets/scenes/second.scene";
+        let fixture=LayoutSaveFixture::new();
+        let path_b=fixture.root().join("assets/scenes/second.scene");
+        std::fs::write(&path_b,fixture.bytes()).unwrap();
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        let route=|app:&mut EditorApp,message:&str,args:serde_json::Value| {
+            app.ctx.post(message,args);
+            app.router.pump(&mut app.ctx);
+        };
+        app.ctx.refresh_assets();
+        let a=app.ctx.active_scene_document_id();
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Saved A".into()))));
+        route(&mut app,"open-scene",serde_json::json!({"url":B}));
+        let b=app.ctx.active_scene_document_id();
+        assert_ne!(a,b);
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Saved B".into()))));
+        // Normal New route creates a third scene even while A/B dirty.
+        route(&mut app,"load-empty-scene",serde_json::json!({}));
+        let c=app.ctx.active_scene_document_id();
+        assert_ne!(b,c);
+        assert!(app.ctx.scene_url.is_none());
+        assert!(app.ctx.scene_document_info().iter().find(|r|r.id==c).unwrap().dirty);
+        assert_eq!(app.ctx.scene_document_info().len(),3);
+        // Force a real write failure for parked B. All docs remain open.
+        std::fs::remove_file(&path_b).unwrap();
+        std::fs::create_dir(&path_b).unwrap();
+        route(&mut app,"save-all-scenes",serde_json::json!({}));
+        let rows=app.ctx.scene_document_info();
+        assert_eq!(app.ctx.active_scene_document_id(),c);
+        assert_eq!(rows.len(),3);
+        assert!(!rows.iter().find(|r|r.id==a).unwrap().dirty);
+        assert!(rows.iter().find(|r|r.id==b).unwrap().dirty);
+        assert!(!rows.iter().find(|r|r.id==c).unwrap().dirty);
+        let c_url=app.ctx.scene_url.clone().unwrap();
+        let repo=crate::infrastructure::fs_repos::FsSceneRepository {paths:crate::infrastructure::fs_repos::ProjectPaths {root:fixture.root().to_owned()}};
+        assert_eq!(repo.load(SCENE_URL).unwrap().node(NodeId(4)).unwrap().name,"Saved A");
+        assert!(repo.load(&c_url).is_ok());
+        assert!(repo.save_new(SCENE_URL,&app.ctx.scene).is_err());
+        assert_eq!(repo.load(SCENE_URL).unwrap().node(NodeId(4)).unwrap().name,"Saved A");
+        // Close Others includes B and preserves all documents if Save fails.
+        route(&mut app,"close-other-scenes",serde_json::json!({"id":c.0}));
+        let prompt=app.ctx.pending_scene_close().unwrap();
+        assert_eq!(prompt.documents.len(),2);
+        assert!(!app.ctx.resolve_scene_close(prompt.token,SceneCloseDecision::Save));
+        assert_eq!(app.ctx.scene_document_info().len(),3);
+        let refreshed=app.ctx.pending_scene_close().unwrap();
+        assert_ne!(refreshed.token,prompt.token);
+        assert!(app.ctx.resolve_scene_close(refreshed.token,SceneCloseDecision::Cancel));
+        std::fs::remove_dir(&path_b).unwrap();
+        std::fs::write(&path_b,fixture.bytes()).unwrap();
+        // Use the actual interactive tab button to activate B.
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        let rect=gui.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("scene-tab-test",b.0)))).unwrap();
+        let click=|gui:&egui::Context,app:&mut EditorApp,pos:egui::Pos2| {
+            frame(gui,app,vec![Event::PointerMoved(pos),Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:true,modifiers:Modifiers::NONE}]);
+            frame(gui,app,vec![Event::PointerMoved(pos),Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:false,modifiers:Modifiers::NONE}]);
+        };
+        click(&gui,&mut app,rect.center());
+        assert_eq!(app.ctx.active_scene_document_id(),b);
+        assert_eq!(app.ctx.scene.node(NodeId(4)).unwrap().name,"Saved B");
+        assert!(app.ctx.history.is_dirty());
+        // Ctrl+W opens a decision. Cancel via actual modal click, no loss.
+        frame(&gui,&mut app,vec![]);
+        key(&gui,&mut app,Key::W,Modifiers{ctrl:true,..Modifiers::NONE});
+        assert!(app.ctx.pending_scene_close().is_some());
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        let cancel=gui.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("scene-close-test-cancel"))).unwrap();
+        click(&gui,&mut app,cancel.center());
+        assert!(app.ctx.pending_scene_close().is_none());
+        assert_eq!(app.ctx.active_scene_document_id(),b);
+        // Stale confirmation cannot discard a later edit.
+        assert!(app.ctx.request_close_scene_document(b));
+        let stale=app.ctx.pending_scene_close().unwrap();
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Later B".into()))));
+        assert!(!app.ctx.resolve_scene_close(stale.token,SceneCloseDecision::Discard));
+        assert_eq!(app.ctx.scene.node(NodeId(4)).unwrap().name,"Later B");
+        // Explicit discard closes B, Reopen reads disk, not discarded edits.
+        assert!(app.ctx.request_close_scene_document(b));
+        let discard=app.ctx.pending_scene_close().unwrap();
+        assert!(app.ctx.resolve_scene_close(discard.token,SceneCloseDecision::Discard));
+        assert_eq!(app.ctx.active_scene_document_id(),c);
+        assert_eq!(app.ctx.scene_document_info().len(),2);
+        route(&mut app,"reopen-closed-scene",serde_json::json!({}));
+        let reopened=app.ctx.active_scene_document_id();
+        assert_ne!(reopened,b);
+        assert_eq!(app.ctx.scene_url.as_deref(),Some(B));
+        assert_ne!(app.ctx.scene.node(NodeId(4)).unwrap().name,"Later B");
+        assert!(!app.ctx.history.is_dirty());
+        // Save As must create a distinct file while preserving this ID.
+        route(&mut app,"save-as-scene",serde_json::json!({}));
+        assert_eq!(app.ctx.active_scene_document_id(),reopened);
+        assert_ne!(app.ctx.scene_url.as_deref(),Some(B));
+        assert!(repo.load(B).is_ok());
+        // Close Others clean; then last tab leaves a clean empty shell.
+        assert!(app.ctx.request_close_other_scenes(reopened));
+        assert_eq!(app.ctx.scene_document_info().len(),1);
+        assert!(app.ctx.request_close_scene_document(reopened));
+        assert!(app.ctx.scene_url.is_none());
+        assert!(!app.ctx.workspace_has_dirty_documents());
+        route(&mut app,"load-empty-scene",serde_json::json!({}));
+        assert_eq!(app.ctx.scene_document_info().len(),1);
+        assert!(app.ctx.workspace_has_dirty_documents());
+        assert!(app.ctx.request_quit_scene_documents());
+        let quit=app.ctx.pending_scene_close().unwrap();
+        assert!(quit.quitting);
+        assert!(app.ctx.resolve_scene_close(quit.token,SceneCloseDecision::Save));
+        assert!(app.ctx.take_scene_quit_approval());
+        assert!(!app.ctx.workspace_has_dirty_documents());
+        assert!(app.ctx.scene_url.is_some());
     }
 
     #[test]

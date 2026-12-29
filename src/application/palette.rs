@@ -67,7 +67,11 @@ fn asset_reason(ctx:&EditorContext,a:&AssetInfo)->Option<String> {
     if a.asset_type=="scene" && ctx.scene_url.as_deref()==Some(a.url.as_str()) {
         return Some("Scene is already open".into());
     }
-    if matches!(a.asset_type.as_str(),"scene"|"prefab") {scene_switch_reason(ctx)} else {None}
+    match a.asset_type.as_str() {
+        "scene"=>ctx.scene_document_switch_reason().map(str::to_owned),
+        "prefab"=>scene_switch_reason(ctx),
+        _=>None,
+    }
 }
 
 pub fn assets(ctx:&EditorContext)->Vec<PaletteEntry> {
@@ -93,7 +97,7 @@ pub fn open_asset(ctx:&mut EditorContext,args:&Json)->Result<(),String> {
     if matches.next().is_some() {return Err("Duplicate asset identity".into());}
     if let Some(reason)=asset_reason(ctx,&a) {return Err(reason);}
     let opened=match a.asset_type.as_str() {
-        "scene"=>ctx.open_scene(&a.url),
+        "scene"=>ctx.open_scene_document(&a.url),
         "prefab"=>ctx.enter_prefab_edit(&a.url),
         "script"=>ctx.open_in_ide(Some(&a.url)),
         _=>{

@@ -10,12 +10,30 @@ const MAX_DOCUMENTS: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SceneDocumentId(pub u64);
 
+#[derive(Clone, Debug)]
 pub struct SceneDocumentInfo {
     pub id: SceneDocumentId,
     pub url: Option<String>,
     pub name: String,
     pub dirty: bool,
     pub active: bool,
+    pub version: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneCloseDecision { Save, Discard, Cancel }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CloseStamp { id: SceneDocumentId, url: Option<String>, version: u64, dirty: bool }
+
+struct PendingClose { token: u64, targets: Vec<CloseStamp>, quitting: bool, error: Option<String> }
+
+#[derive(Clone, Debug)]
+pub struct SceneClosePrompt {
+    pub token: u64,
+    pub documents: Vec<SceneDocumentInfo>,
+    pub quitting: bool,
+    pub error: Option<String>,
 }
 
 struct ParkedScene {
@@ -33,11 +51,16 @@ pub(super) struct SceneDocuments {
     engaged: bool,
     parked: BTreeMap<SceneDocumentId, ParkedScene>,
     view: Option<CameraView>,
+    recently_closed: Vec<String>,
+    pending: Option<PendingClose>,
+    next_close_token: u64,
+    quit_approved: bool,
 }
 
 impl Default for SceneDocuments {
     fn default() -> Self {
-        Self { active: SceneDocumentId(1), next: 2, epoch: 1, engaged: false, parked: BTreeMap::new(), view: None }
+        Self { active: SceneDocumentId(1), next: 2, epoch: 1, engaged: false, parked: BTreeMap::new(), view: None, recently_closed: Vec::new(),
+            pending: None, next_close_token: 1, quit_approved: false }
     }
 }
 
@@ -50,7 +73,13 @@ impl SceneDocuments {
     fn bump(&mut self) { self.epoch = self.epoch.checked_add(1).expect("scene activation exhaustion"); }
 }
 
-fn same_url(a: &str, b: &str) -> bool { a.to_lowercase() == b.to_lowercase() }
+fn path_key(url: &str) -> String {
+    // Windows lookup is case-insensitive and treats redundant separators and
+    // trailing dots/spaces as aliases. Never bypass the open-file guard.
+    url.split('/').filter(|seg| !seg.is_empty() && *seg != ".")
+        .map(|seg|seg.trim_end_matches([' ', '.']).to_lowercase()).collect::<Vec<_>>().join("/")
+}
+fn same_url(a: &str, b: &str) -> bool { path_key(a) == path_key(b) }
 
 impl EditorContext {
     pub fn active_scene_document_id(&self) -> SceneDocumentId { self.documents.active }
@@ -61,13 +90,16 @@ impl EditorContext {
         if let Ok(view) = view.validate() { self.documents.view = Some(view); }
     }
     pub fn scene_workspace_active(&self) -> bool { !self.documents.parked.is_empty() }
+    pub fn scene_documents_engaged(&self) -> bool { self.documents.engaged }
+    pub fn has_recently_closed_scene(&self) -> bool { !self.documents.recently_closed.is_empty() }
+    pub fn take_scene_quit_approval(&mut self) -> bool { std::mem::take(&mut self.documents.quit_approved) }
     pub(super) fn engaged_workspace_dirty(&self) -> bool {
-        self.documents.engaged && self.history.is_dirty()
+        self.documents.engaged && (self.scene_url.is_none() || self.history.is_dirty())
     }
 
     pub fn scene_document_info(&self) -> Vec<SceneDocumentInfo> {
         let mut rows: Vec<_> = self.documents.parked.iter().map(|(id, p)| SceneDocumentInfo {
-            id: *id, url: p.url.clone(), name: p.scene.name.clone(), dirty: p.history.is_dirty(), active: false,
+            id: *id, url: p.url.clone(), name: p.scene.name.clone(), dirty: p.url.is_none() || p.history.is_dirty(), active: false, version: p.history.version(),
         }).collect();
         // When a prefab stage is open, its owner scene is parked separately.
         let (scene, url, history) = match &self.prefab_edit {
@@ -75,19 +107,19 @@ impl EditorContext {
             None => (&self.scene, &self.scene_url, &self.history),
         };
         rows.push(SceneDocumentInfo { id: self.documents.active, url: url.clone(),
-            name: scene.name.clone(), dirty: history.is_dirty(), active: true });
+            name: scene.name.clone(), dirty: history.is_dirty() || (self.documents.engaged && url.is_none()),
+            active: true, version: history.version() });
         rows.sort_by_key(|r| r.id);
         rows
     }
 
     pub fn workspace_has_dirty_documents(&self) -> bool {
-        self.documents.engaged && (self.history.is_dirty()
-            || self.prefab_edit.as_ref().is_some_and(|s| s.history.is_dirty())
-            || self.documents.parked.values().any(|p| p.history.is_dirty()))
+        self.history.is_dirty() || self.scene_document_info().iter().any(|p| p.dirty)
     }
 
     pub fn scene_document_switch_reason(&self) -> Option<&'static str> {
-        if self.prefab_edit.is_some() { Some("Save/exit the prefab stage first") }
+        if self.documents.pending.is_some() { Some("Finish the close confirmation first") }
+        else if self.prefab_edit.is_some() { Some("Save/exit the prefab stage first") }
         else if self.playing || self.runtime_reserved() || self.build_busy() || self.packages_busy() {
             Some("Stop Play/build/package operation first")
         } else { None }
@@ -142,7 +174,7 @@ impl EditorContext {
         let incoming = ParkedScene { scene, url: Some(url.into()),
             history: History::new(self.profile.history.limit, self.profile.history.merge_window_ms),
             selection: SelectionService::default(), view: None };
-        self.switch_document(id, incoming);
+        self.open_new_document(id, incoming);
         self.remember_asset_url(url);
         true
     }
@@ -155,6 +187,41 @@ impl EditorContext {
             return false;
         };
         self.switch_document(id, incoming);
+        true
+    }
+
+    /// Empty post-close shell is not an unsaved user document.
+    fn empty_shell(&self) -> bool {
+        !self.documents.engaged && self.scene_url.is_none()
+            && !self.history.is_dirty() && self.scene.len() <= 1
+    }
+
+    fn open_new_document(&mut self, id: SceneDocumentId, incoming: ParkedScene) {
+        let placeholder = self.empty_shell().then_some(self.documents.active);
+        self.switch_document(id, incoming);
+        if let Some(old) = placeholder { self.documents.parked.remove(&old); }
+    }
+
+    fn new_empty_document(&mut self) -> (SceneDocumentId, ParkedScene) {
+        (self.documents.allocate(), ParkedScene { scene: Scene::new("New Scene"), url: None,
+            history: History::new(self.profile.history.limit, self.profile.history.merge_window_ms),
+            selection: SelectionService::default(), view: None })
+    }
+
+    pub fn new_scene_document(&mut self) -> bool {
+        if !self.allow_scene_document_switch() { return false; }
+        if self.documents.parked.len() + 1 >= MAX_DOCUMENTS {
+            self.console.warn("Close a scene before opening more (16 document limit)");
+            return false;
+        }
+        let (id, incoming) = self.new_empty_document();
+        self.open_new_document(id, incoming);
+        if self.templates.get("main-camera").is_some() {
+            self.create_from_template("main-camera", Some(self.scene.root));
+            self.history.clear();
+            self.selection = SelectionService::default();
+        }
+        // Even untouched untitled documents require first save or discard.
         true
     }
 
@@ -190,11 +257,11 @@ impl EditorContext {
     pub fn close_parked_scene_document(&mut self, id: SceneDocumentId) -> bool {
         if !self.allow_scene_document_switch() { return false; }
         let Some(doc) = self.documents.parked.get(&id) else { return false; };
-        if doc.history.is_dirty() {
+        if doc.url.is_none() || doc.history.is_dirty() {
             self.console.warn("Activate and save or undo this scene before closing");
             return false;
         }
-        self.documents.parked.remove(&id);
+        if let Some(doc) = self.documents.parked.remove(&id) { self.record_closed_url(doc.url); }
         true
     }
 
@@ -205,11 +272,195 @@ impl EditorContext {
     /// Prevent losing an open document's backing file when the workspace
     /// contains multiple documents. Includes rename/delete of parent folders.
     pub(super) fn workspace_owns_path(&self, url: &str) -> bool {
-        if !self.scene_workspace_active() { return false; }
-        let path = url.trim_end_matches('/').to_lowercase();
+        if !self.documents.engaged { return false; }
+        let path = path_key(url);
         let prefix = format!("{path}/");
         self.scene_document_info().iter().any(|d| d.url.as_ref().is_some_and(|u| {
-            let u = u.to_lowercase(); u == path || u.starts_with(&prefix)
+            let u = path_key(u); u == path || u.starts_with(&prefix)
         }))
     }
+
+    fn fresh_scene_url(&self, name: &str) -> Result<String, String> {
+        // Fresh scan and exclusive creation cover stale cache, duplicate names
+        // and a different process winning the same path between scan and save.
+        let assets = self.asset_repo.scan()?;
+        let base = name.replace(['/', '\\', ':', '<', '>', '"', '|', '?', '*'], "_");
+        let base = base.trim_matches([' ', '.']);
+        let base = if base.is_empty() { "New Scene" } else { base };
+        let open = self.scene_document_info();
+        for i in 0..10_000 {
+            let suffix = if i == 0 { String::new() } else { format!("-{i:03}") };
+            let url = format!("db://assets/{base}{suffix}.scene");
+            if !assets.iter().any(|a| same_url(&a.url,&url))
+                && !open.iter().any(|d|d.url.as_deref().is_some_and(|u|same_url(u,&url))) {
+                return Ok(url);
+            }
+        }
+        Err("No available scene filename".into())
+    }
+
+    /// Write directly from the addressed document, without activation or
+    /// selection/history transfer. Only mark that document saved on success.
+    fn write_scene_document(&mut self, id: SceneDocumentId, copy: bool) -> Result<(), String> {
+        if self.prefab_edit.is_some() { return Err("Save/exit the prefab stage first".into()); }
+        let active = id == self.documents.active;
+        let (scene, old_url) = if active {
+            (&self.scene, &self.scene_url)
+        } else {
+            let doc = self.documents.parked.get(&id).ok_or("Scene document no longer open")?;
+            (&doc.scene, &doc.url)
+        };
+        let fresh = copy || old_url.is_none();
+        let url = if fresh { self.fresh_scene_url(&scene.name)? } else { old_url.clone().unwrap() };
+        if fresh { self.scenes.save_new(&url, scene)?; }
+        else { self.scenes.save(&url, scene)?; }
+        if active {
+            self.scene_url = Some(url.clone());
+            self.history.mark_saved();
+        } else if let Some(doc) = self.documents.parked.get_mut(&id) {
+            doc.url = Some(url.clone());
+            doc.history.mark_saved();
+        }
+        self.console.info(format!("Saved {url}"));
+        Ok(())
+    }
+
+    pub fn save_active_scene_document(&mut self, copy: bool) -> bool {
+        match self.write_scene_document(self.documents.active, copy) {
+            Ok(()) => { self.refresh_assets(); true }
+            Err(error) => { self.console.error(format!("Can't save scene: {error}")); false }
+        }
+    }
+
+    fn save_document_ids(&mut self, ids: &[SceneDocumentId]) -> bool {
+        let rows = self.scene_document_info();
+        let mut saved = 0;
+        let mut failed = 0;
+        for id in ids {
+            let Some(row) = rows.iter().find(|r| r.id == *id) else { failed += 1; continue };
+            if !row.dirty { continue; }
+            match self.write_scene_document(*id, false) {
+                Ok(()) => saved += 1,
+                Err(error) => {
+                    failed += 1;
+                    self.console.error(format!("Can't save {}: {error}", row.url.as_deref().unwrap_or(&row.name)));
+                }
+            }
+        }
+        if saved > 0 { self.refresh_assets(); }
+        self.console.info(format!("Save documents: {saved} saved, {failed} failed"));
+        failed == 0
+    }
+
+    pub fn save_all_scene_documents(&mut self) -> bool {
+        if !self.allow_scene_document_switch() { return false; }
+        let ids: Vec<_> = self.scene_document_info().iter().map(|r|r.id).collect();
+        self.save_document_ids(&ids)
+    }
+
+    fn record_closed_url(&mut self, url: Option<String>) {
+        if let Some(url) = url {
+            self.documents.recently_closed.retain(|u|!same_url(u,&url));
+            self.documents.recently_closed.push(url);
+            if self.documents.recently_closed.len() > MAX_DOCUMENTS { self.documents.recently_closed.remove(0); }
+        }
+    }
+
+    pub fn reopen_last_closed_scene(&mut self) -> bool {
+        if !self.allow_scene_document_switch() { return false; }
+        let Some(url) = self.documents.recently_closed.last().cloned() else { return false };
+        self.refresh_assets();
+        if !self.open_scene_document(&url) { return false; }
+        self.documents.recently_closed.pop();
+        true
+    }
+
+    fn close_stamps(&self, ids: &[SceneDocumentId]) -> Option<Vec<CloseStamp>> {
+        let rows = self.scene_document_info();
+        ids.iter().map(|id| rows.iter().find(|r|r.id==*id).map(|r| CloseStamp {
+            id: *id, url: r.url.clone(), version: r.version, dirty: r.dirty,
+        })).collect()
+    }
+
+    fn stage_document_close(&mut self, ids: Vec<SceneDocumentId>, quitting: bool) -> bool {
+        if !self.allow_scene_document_switch() { return false; }
+        if ids.is_empty() { return true; }
+        let Some(stamps) = self.close_stamps(&ids) else { return false; };
+        if !stamps.iter().any(|s|s.dirty) && !quitting { return self.close_document_ids(&ids); }
+        let token = self.documents.next_close_token;
+        self.documents.next_close_token = token.checked_add(1).expect("close token exhaustion");
+        self.outbox.clear();
+        self.documents.pending = Some(PendingClose { token, targets: stamps, quitting, error: None });
+        true
+    }
+
+    pub fn request_close_scene_document(&mut self, id: SceneDocumentId) -> bool {
+        self.stage_document_close(vec![id], false)
+    }
+    pub fn request_close_other_scenes(&mut self, keep: SceneDocumentId) -> bool {
+        let rows = self.scene_document_info();
+        if !rows.iter().any(|r|r.id == keep) { return false; }
+        self.stage_document_close(rows.into_iter().filter(|r|r.id!=keep).map(|r|r.id).collect(), false)
+    }
+    pub fn request_quit_scene_documents(&mut self) -> bool {
+        let ids = self.scene_document_info().iter().map(|r|r.id).collect();
+        self.stage_document_close(ids,true)
+    }
+
+    pub(super) fn close_confirmation_pending(&self) -> bool { self.documents.pending.is_some() }
+
+    pub fn pending_scene_close(&self) -> Option<SceneClosePrompt> {
+        let pending = self.documents.pending.as_ref()?;
+        let rows = self.scene_document_info();
+        let documents = pending.targets.iter().filter_map(|s|rows.iter().find(|r|r.id==s.id).cloned()).collect();
+        Some(SceneClosePrompt { token: pending.token, documents, quitting: pending.quitting, error: pending.error.clone() })
+    }
+
+    pub fn resolve_scene_close(&mut self, token:u64, decision:SceneCloseDecision)->bool {
+        if self.documents.pending.as_ref().is_none_or(|p|p.token!=token) { return false; }
+        let pending = self.documents.pending.take().expect("verified close token");
+        if decision == SceneCloseDecision::Cancel { return true; }
+        if !self.allow_scene_document_switch() { return false; }
+        let ids: Vec<_> = pending.targets.iter().map(|s|s.id).collect();
+        if self.close_stamps(&ids).as_ref()!=Some(&pending.targets) {
+            self.console.warn("Scene changed after close confirmation; review again");
+            return false;
+        }
+        if decision == SceneCloseDecision::Save && !self.save_document_ids(&ids) {
+            self.console.warn("Some scenes could not be saved; all documents remain open");
+            // Successful saves remain clean. Re-stage with fresh stamps.
+            self.stage_document_close(ids, pending.quitting);
+            if let Some(retry)=self.documents.pending.as_mut() {
+                retry.error=Some("Some scenes could not be saved. All documents remain open. Cancel to inspect the Console, or retry.".into());
+            }
+            return false;
+        }
+        if pending.quitting {
+            self.documents.quit_approved = true;
+            return true;
+        }
+        self.close_document_ids(&ids)
+    }
+
+    fn close_document_ids(&mut self, ids: &[SceneDocumentId]) -> bool {
+        // Choose a nearby surviving tab before removing active state.
+        let rows = self.scene_document_info();
+        if ids.contains(&self.documents.active) {
+            let active = self.documents.active;
+            let next = rows.iter().filter(|r|!ids.contains(&r.id) && r.id>active).map(|r|r.id).next()
+                .or_else(||rows.iter().rev().filter(|r|!ids.contains(&r.id)).map(|r|r.id).next());
+            if let Some(next) = next {
+                if !self.activate_scene_document(next) { return false; }
+            } else {
+                let (id, incoming) = self.new_empty_document();
+                self.switch_document(id,incoming);
+                self.documents.engaged = false;
+            }
+        }
+        for id in ids {
+            if let Some(doc) = self.documents.parked.remove(id) { self.record_closed_url(doc.url); }
+        }
+        true
+    }
+
 }

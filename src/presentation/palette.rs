@@ -21,9 +21,11 @@ pub(super) struct PaletteWindow {
 }
 
 fn action_disabled(ctx:&EditorContext,message:&str)->Option<String> {
-    if matches!(message,"load-empty-scene"|"open-scene"|"edit-prefab") {
-        return palette::scene_switch_reason(ctx);
+    if matches!(message,"load-empty-scene"|"open-scene"|"save-all-scenes"|"close-active-scene"|"close-other-scenes"|"reopen-closed-scene") {
+        if message=="reopen-closed-scene" && !ctx.has_recently_closed_scene() { return Some("No closed scene".into()); }
+        return ctx.scene_document_switch_reason().map(str::to_owned);
     }
+    if message=="edit-prefab" { return palette::scene_switch_reason(ctx); }
     if message=="exit-prefab-edit" && ctx.history.is_dirty() {
         return Some("Save prefab edits first".into());
     }

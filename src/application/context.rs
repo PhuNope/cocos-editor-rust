@@ -193,7 +193,7 @@ impl EditorVisualPreview {
 
 mod prefab_edit;
 mod scene_documents;
-pub use scene_documents::{SceneDocumentId, SceneDocumentInfo};
+pub use scene_documents::{SceneCloseDecision, SceneClosePrompt, SceneDocumentId, SceneDocumentInfo};
 
 struct PrefabEditSession {
     source: String,
@@ -274,6 +274,9 @@ impl EditorContext {
 
     /// Queue a message; the shell routes it to every handler registered for its name.
     pub fn post(&mut self, name: &str, args: Json) {
+        if self.close_confirmation_pending() && name != "resolve-scene-close" {
+            return;
+        }
         self.outbox.push_back(Message {
             name: name.to_owned(),
             args,
@@ -730,11 +733,7 @@ impl EditorContext {
             self.save_prefab_edit();
             return;
         }
-        let url = self
-            .scene_url
-            .clone()
-            .unwrap_or_else(|| self.free_scene_url(&self.scene.name.clone()));
-        self.save_scene_as(&url);
+        self.save_active_scene_document(false);
     }
 
     pub fn save_scene_as(&mut self, url: &str) {

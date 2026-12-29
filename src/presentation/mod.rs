@@ -7,6 +7,7 @@ pub mod drawers;
 pub mod menus;
 pub mod object_field;
 mod palette;
+mod scene_tabs;
 pub mod panels;
 pub mod ping;
 pub mod shortcuts;

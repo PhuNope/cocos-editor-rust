@@ -1,5 +1,7 @@
 # Architecture
 
+GD2b: SceneDocuments owns pending close token and document stamp; application performs direct targeted writes, no document swaps on Save All. SceneRepository::save_new exclusive port, FsSceneRepository publishes complete temp file via hardlink (refuses existing target). presentation/scene_tabs.rs is only projection and modal; EditorApp pauses workbench/shortcuts during decision, quit joins existing lifecycle. Open routes preserve previous graph. Recently closed stores URLs only. GD2c retains named conflict detection/recovery scope.
+
 GD2a.1: application/context/scene_documents.rs owns parked graphs and histories using session IDs, active graph remains EditorContext façade. Activate moves both scene/history and selection as one transaction, no file writes; CameraView persisted in memory per document. Workbench clears scene-dependent transient panel instances on activation epoch; prefab stage keeps prior view; palette stamps include epoch. Cross-document clipboard remap deferred; guard dirty shutdown.
 
 GD1c.2: EditorProfile owns the relative UI scale setting; EditorApp applies egui zoom factor on the composition root (native DPI supplied by eframe), disables conflicting built-in zoom keys. Workbench uses UiRequest::CycleDockFocus for existing registered dock tabs; PaletteWindow consumes page navigation and sizes result scroll from logical content rect. Existing preference/keymap stores; no project or runtime changes.

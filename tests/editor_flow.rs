@@ -27,6 +27,12 @@ impl SceneRepository for MemScenes {
         self.0.borrow_mut().insert(url.into(), serde_json::to_string(scene).unwrap());
         Ok(())
     }
+    fn save_new(&self, url:&str, scene:&Scene)->Result<(),String> {
+        let mut rows=self.0.borrow_mut();
+        if rows.contains_key(url) {return Err("exists".into());}
+        rows.insert(url.into(),serde_json::to_string(scene).unwrap());
+        Ok(())
+    }
 }
 
 struct NoAssets;
@@ -1352,7 +1358,7 @@ fn mesh_group_center_validation_and_noop_keep_history() {
 }
 
 #[test]
-fn quick_open_assets_uses_exact_identity_and_rejects_dirty_scene_switch() {
+fn quick_open_assets_uses_exact_identity_and_parks_dirty_scene() {
     use cocos_editor_rs::application::{messages::{MessageRouter,register_builtin},commands::{SetNodeField,NodeField},Selection};
     use cocos_editor_rs::domain::NodeId;
     use serde_json::json;
@@ -1368,8 +1374,12 @@ fn quick_open_assets_uses_exact_identity_and_rejects_dirty_scene_switch() {
     assert_eq!(ctx.scene,original);
     ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Dirty Left".into()))));
     let dirty=ctx.scene.clone();
+    let original_id=ctx.active_scene_document_id();
     ctx.post("quick-open-asset",json!({"url":other.url,"uuid":other.uuid}));
     router.pump(&mut ctx);
+    assert_eq!(ctx.scene_url.as_deref(),Some(other.url.as_str()));
+    assert!(!ctx.history.is_dirty());
+    assert!(ctx.activate_scene_document(original_id));
     assert_eq!(ctx.scene,dirty);
     assert!(ctx.history.is_dirty());
     ctx.post("quick-open-asset",json!({"url":asset.url,"uuid":asset.uuid}));

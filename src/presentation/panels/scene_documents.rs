@@ -1,4 +1,4 @@
-//! Scene workspace entry point for GD2a.1. Native scene tabs follow in GD2b.
+//! Scene workspace panel and asset chooser; normal scene tabs are also in the shell.
 use crate::extension::api::{Panel, PanelEnv};
 use egui::Ui;
 use serde_json::json;
@@ -9,13 +9,16 @@ pub struct SceneDocumentsPanel { search: String }
 impl Panel for SceneDocumentsPanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
         ui.heading("Scene Documents");
-        ui.label("Each scene keeps its own Undo, selection and camera. Save writes only the active scene.");
+        ui.label("Each scene keeps its own Undo, selection and camera. Save writes the active scene; Save All writes dirty scenes to their own files.");
         let reason=env.ctx.scene_document_switch_reason();
         if let Some(reason)=reason {ui.label(egui::RichText::new(reason).weak());}
         let rows=env.ctx.scene_document_info();
         ui.add_enabled_ui(reason.is_none(), |ui| {
-            ui.horizontal(|ui| {
-                if ui.add_enabled(env.ctx.history.is_dirty(), egui::Button::new("Save Active")).clicked() {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("New").clicked(){env.ctx.post("load-empty-scene",json!({}));}
+                if ui.button("Save All").clicked(){env.ctx.post("save-all-scenes",json!({}));}
+                if ui.add_enabled(env.ctx.has_recently_closed_scene(),egui::Button::new("Reopen Closed")).clicked(){env.ctx.post("reopen-closed-scene",json!({}));}
+                if ui.add_enabled(rows.iter().any(|d|d.active&&d.dirty), egui::Button::new("Save Active")).clicked() {
                     env.ctx.post("save-scene", json!({}));
                 }
             });
@@ -27,7 +30,7 @@ impl Panel for SceneDocumentsPanel {
                         if ui.selectable_label(row.active, label).on_hover_text(row.url.as_deref().unwrap_or("Untitled")).clicked() && !row.active {
                             env.ctx.post("activate-scene-document",json!({"id":row.id.0}));
                         }
-                        if !row.active && ui.add_enabled(!row.dirty,egui::Button::new("Close")).on_hover_text("Close inactive clean scene").clicked() {
+                        if ui.button("Close").on_hover_text("Close scene (confirm if dirty)").clicked() {
                             env.ctx.post("close-scene-document",json!({"id":row.id.0}));
                         }
                     });
@@ -50,6 +53,6 @@ impl Panel for SceneDocumentsPanel {
                 }
             });
         });
-        ui.label(egui::RichText::new("Dirty inactive scenes must be activated and saved or undone before closing.").small().weak());
+        ui.label(egui::RichText::new("Dirty scene close offers Save, Discard or Cancel. Reopen loads the last closed named file from disk.").small().weak());
     }
 }

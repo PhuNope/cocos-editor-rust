@@ -113,11 +113,27 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("undo", O, |c, _| c.undo());
     r.on("redo", O, |c, _| c.redo());
     r.on("save-scene", O, |c, _| c.save_scene());
-    r.on("save-as-scene", O, |c, _| {
-        let url = c.free_scene_url(&c.scene.name.clone());
-        c.save_scene_as(&url);
+    r.on("save-as-scene", O, |c, _| { c.save_active_scene_document(true); });
+    r.on("save-all-scenes", O, |c, _| { c.save_all_scene_documents(); });
+    r.on("load-empty-scene", O, |c, _| { c.new_scene_document(); });
+    r.on("close-active-scene", O, |c, _| { c.request_close_scene_document(c.active_scene_document_id()); });
+    r.on("close-other-scenes", O, |c, a| {
+        let id = a.get("id").and_then(Json::as_u64).map(super::context::SceneDocumentId)
+            .unwrap_or_else(|| c.active_scene_document_id());
+        c.request_close_other_scenes(id);
     });
-    r.on("load-empty-scene", O, |c, _| c.new_scene());
+    r.on("reopen-closed-scene", O, |c, _| { c.reopen_last_closed_scene(); });
+    r.on("resolve-scene-close", O, |c, a| {
+        use super::context::SceneCloseDecision;
+        let Some(token)=a.get("token").and_then(Json::as_u64) else {return};
+        let decision=match a.get("decision").and_then(Json::as_str) {
+            Some("save")=>SceneCloseDecision::Save,
+            Some("discard")=>SceneCloseDecision::Discard,
+            Some("cancel")=>SceneCloseDecision::Cancel,
+            _=>return,
+        };
+        c.resolve_scene_close(token,decision);
+    });
     r.on("command-palette", O, |c, _| c.ui_requests.push(UiRequest::OpenPalette(super::palette::PaletteMode::Commands)));
     r.on("quick-open", O, |c, _| c.ui_requests.push(UiRequest::OpenPalette(super::palette::PaletteMode::QuickOpen)));
     r.on("create-node-palette", O, |c, _| c.ui_requests.push(UiRequest::OpenPalette(super::palette::PaletteMode::CreateNode)));
@@ -141,12 +157,12 @@ pub fn register_builtin(r: &mut MessageRouter) {
     });
     r.on("close-scene-document", O, |c, a| {
         if let Some(id) = a.get("id").and_then(Json::as_u64) {
-            c.close_parked_scene_document(super::context::SceneDocumentId(id));
+            c.request_close_scene_document(super::context::SceneDocumentId(id));
         }
     });
     r.on("open-scene", O, |c, a| {
         if let Some(u) = str_arg(a, "url") {
-            if c.open_scene(u){c.remember_asset_url(u);}
+            if c.open_scene_document(u){c.remember_asset_url(u);}
         }
     });
     r.on("edit-prefab", O, |c, a| {

@@ -7,6 +7,10 @@ use crate::domain::asset::AssetInfo;
 pub trait SceneRepository {
     fn load(&self, url: &str) -> Result<Scene, String>;
     fn save(&self, url: &str, scene: &Scene) -> Result<(), String>;
+    /// Publish a new scene only if destination does not exist. No overwrite.
+    fn save_new(&self, _url: &str, _scene: &Scene) -> Result<(), String> {
+        Err("Scene repository does not support exclusive creation".into())
+    }
 }
 
 pub trait AssetRepository {

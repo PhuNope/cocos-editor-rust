@@ -9,3 +9,12 @@ test('Scene Documents opens through the existing extension menu route',()=>{
  const source=readFileSync(new URL('../src/presentation/core_extension.rs',import.meta.url),'utf8');
  assert.match(source,/register_panel\("scene-documents"/);
 });
+test('GD2b menu actions and shortcuts remain unique and use the registered routes',()=>{
+ const menus=manifest.contributions.menu, keys=manifest.contributions.shortcuts;
+ for(const [message,key] of [['load-empty-scene','ctrl+n'],['save-all-scenes','ctrl+alt+s'],['close-active-scene','ctrl+w'],['reopen-closed-scene','ctrl+shift+t']]){
+  assert.equal(menus.filter(m=>m.message===message).length,1,message);
+  assert.equal(keys.filter(k=>k.message===message&&k.win===key).length,1);
+  assert.equal(keys.filter(k=>k.win===key).length,1);
+ }
+ assert.equal(menus.filter(m=>m.message==='close-other-scenes').length,1);
+});

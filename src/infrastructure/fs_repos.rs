@@ -58,6 +58,26 @@ impl SceneRepository for FsSceneRepository {
         fs::write(&tmp, text).map_err(|e| e.to_string())?;
         fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
+
+    fn save_new(&self, url: &str, scene: &Scene) -> Result<(), String> {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = self.paths.to_path(url)?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let text = serde_json::to_vec_pretty(scene).map_err(|e| e.to_string())?;
+        let tmp = path.with_extension(format!("scene.{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
+        let written = file.write_all(&text).and_then(|_| file.sync_all());
+        drop(file);
+        // Hard link publishes a complete file atomically and refuses an
+        // existing destination. Never fall back to overwrite on Windows.
+        let result = written.and_then(|_| fs::hard_link(&tmp, &path));
+        let _ = fs::remove_file(&tmp);
+        result.map_err(|e| e.to_string())
+    }
 }
 
 pub struct FsAssetRepository {

@@ -2500,6 +2500,30 @@
       },
       {
         "path": "File",
+        "label": "Save All Scenes",
+        "message": "save-all-scenes",
+        "order": 6
+      },
+      {
+        "path": "File",
+        "label": "Close Scene",
+        "message": "close-active-scene",
+        "order": 7
+      },
+      {
+        "path": "File",
+        "label": "Close Other Scenes",
+        "message": "close-other-scenes",
+        "order": 8
+      },
+      {
+        "path": "File",
+        "label": "Reopen Closed Scene",
+        "message": "reopen-closed-scene",
+        "order": 9
+      },
+      {
+        "path": "File",
         "label": "Scene Documents...",
         "message": "open-panel",
         "args": { "panel": "scene-documents" },
@@ -2866,6 +2890,18 @@
       }
     ],
     "shortcuts": [
+      {
+        "message": "save-all-scenes",
+        "win": "ctrl+alt+s"
+      },
+      {
+        "message": "close-active-scene",
+        "win": "ctrl+w"
+      },
+      {
+        "message": "reopen-closed-scene",
+        "win": "ctrl+shift+t"
+      },
       {
         "message": "next-dock-tab",
         "win": "ctrl+alt+right"
