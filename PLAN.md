@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD2a.1 · Independent scene documents
+
+- [~] Scene document ID, move-only detached Scene/History/Selection/CameraView, explicit open/switch/close inactive clean, safe Save As and OS-close guard, reset stale gestures. File > Scene Documents panel; native Windows actual route test pending. GD2b tabs/New/Save All/close decisions, GD2c external change recovery.
+
 ## 2026-12-29 · GD1c.2 · DPI and keyboard navigation
 
 - [~] UI Scale presets and Preferences, relative to native DPI; compact palette and PgUp/PgDn; dock tab focus cycle through keymap. Windows egui injected DPI and persist/restore tests added, native CI pending. Physical multi-monitor QA remains. Next GD2a document identity/history.

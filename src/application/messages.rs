@@ -131,6 +131,19 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("quick-open-asset", O, |c, a| {
         if let Err(reason)=super::palette::open_asset(c,a) {c.console.warn(format!("Quick Open: {reason}"));}
     });
+    r.on("open-scene-document", O, |c, a| {
+        if let Some(url) = str_arg(a, "url") { c.open_scene_document(url); }
+    });
+    r.on("activate-scene-document", O, |c, a| {
+        if let Some(id) = a.get("id").and_then(Json::as_u64) {
+            c.activate_scene_document(super::context::SceneDocumentId(id));
+        }
+    });
+    r.on("close-scene-document", O, |c, a| {
+        if let Some(id) = a.get("id").and_then(Json::as_u64) {
+            c.close_parked_scene_document(super::context::SceneDocumentId(id));
+        }
+    });
     r.on("open-scene", O, |c, a| {
         if let Some(u) = str_arg(a, "url") {
             if c.open_scene(u){c.remember_asset_url(u);}

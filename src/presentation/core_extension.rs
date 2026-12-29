@@ -47,7 +47,9 @@ impl EditorExtension for CoreExtension {
 fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presentation::physics_debug_session_owner::SharedPhysicsDebugger>) {
         h.register_panel("hierarchy", "Hierarchy", DockHint::Left, Rc::new(|| Box::new(HierarchyPanel::default())));
         h.register_panel("assets", "Assets", DockHint::Left, Rc::new(|| Box::new(AssetsPanel::default())));
-        h.register_panel("scene", "Scene", DockHint::Center, Rc::new(move || Box::new(ScenePanel::with_runtime_debugger(runtime_debugger.clone()))));
+        h.register_panel("scene-documents", "Scene Documents", DockHint::Float,
+        Rc::new(|| Box::new(crate::presentation::panels::scene_documents::SceneDocumentsPanel::default())));
+    h.register_panel("scene", "Scene", DockHint::Center, Rc::new(move || Box::new(ScenePanel::with_runtime_debugger(runtime_debugger.clone()))));
         h.register_panel("console", "Console", DockHint::Bottom, Rc::new(|| Box::new(ConsolePanel::default())));
         h.register_panel("inspector", "Inspector", DockHint::Right, Rc::new(|| Box::new(InspectorPanel::default())));
         h.register_panel("extensions", "Extension Manager", DockHint::Bottom, Rc::new(|| Box::new(ExtensionsPanel::default())));

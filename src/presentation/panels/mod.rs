@@ -13,6 +13,7 @@ pub mod layout_export;
 mod selection_layout;
 mod layout_ghost;
 pub mod scene;
+pub mod scene_documents;
 pub mod settings;
 
 mod physics_gizmos;

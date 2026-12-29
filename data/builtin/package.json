@@ -2500,6 +2500,13 @@
       },
       {
         "path": "File",
+        "label": "Scene Documents...",
+        "message": "open-panel",
+        "args": { "panel": "scene-documents" },
+        "order": 5
+      },
+      {
+        "path": "File",
         "label": "Export Viewer Layout...",
         "message": "open-panel",
         "args": { "panel": "layout-export" },

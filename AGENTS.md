@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD2a.1: Scene Documents shares active EditorContext façade; never apply a local NodeId/gesture from one activation to another. SceneDocuments moves graph/History/Selection/CameraView together. Do not bypass workspace dirty close or overwrite guards. See docs/GD2A_DOCUMENT_PLAN.md.
+
 GD1c.2: UI scale is a user Preference relative to native monitor DPI; do not set native screen DPI or scale scene/game camera settings. Dock cycle uses message routes/keymap and never creates another panel/document or changes selection. See docs/GD1C_DPI_PLAN.md.
 
 GD1c.1: use existing Workbench and data/workspaces.json; Scene Focus is transient and must never replace the persisted dock layout. Custom backup/restore uses user Layout settings, not project files or History. See docs/GD1C_WORKSPACE_PLAN.md.

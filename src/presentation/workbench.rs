@@ -64,6 +64,7 @@ pub struct Workbench {
     /// Set when the layout changed and should be saved.
     pub dirty: bool,
     center: egui::Pos2,
+    document_epoch: Option<u64>,
 }
 
 impl Workbench {
@@ -80,6 +81,7 @@ impl Workbench {
             ops: Vec::new(),
             dirty: false,
             center: pos2(700.0, 450.0),
+            document_epoch: None,
         }
     }
 
@@ -211,6 +213,18 @@ impl Workbench {
     }
 
     pub fn show(&mut self, ui: &mut Ui, ctx: &mut EditorContext, reg: &Registries) {
+        let epoch = ctx.scene_document_epoch();
+        if self.document_epoch.replace(epoch).is_some_and(|old| old != epoch) {
+            // Local NodeIds can repeat across documents. Recreate panels
+            // that own drag/rename/inspector/preview state, not their docks.
+            for id in ["scene", "hierarchy", "inspector", "layout-import", "layout-export"] {
+                self.instances.remove(id);
+            }
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            ui.ctx().memory_mut(|m| {
+                if let Some(id) = m.focused() { m.surrender_focus(id); }
+            });
+        }
         ctx.refresh_layout_import_preview();
         if !self.is_open("layout-import") { ctx.discard_layout_import_preview(); }
         if self.scene_focused() {

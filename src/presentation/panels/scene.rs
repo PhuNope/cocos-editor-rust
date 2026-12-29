@@ -197,7 +197,9 @@ impl Panel for ScenePanel {
         if !self.initialized {
             self.show_grid = prof.grid_visible;
             self.initialized = true;
-            self.frame_all(env, ui.available_rect_before_wrap());
+            if env.ctx.scene_document_view().is_none_or(|view| self.restore_camera(view, env).is_err()) {
+                self.frame_all(env, ui.available_rect_before_wrap());
+            }
         }
         self.toolbar(ui, env);
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -346,6 +348,7 @@ impl Panel for ScenePanel {
             }
         }
 
+        if let Ok(view) = self.camera_view() { env.ctx.set_scene_document_view(view); }
         // Overlay text: zoom and design size.
         let info = format!("{:.0}%   {}×{}", self.zoom * 100.0, env.ctx.profile.project.design_width, env.ctx.profile.project.design_height);
         painter.text(rect.right_bottom() - vec2(8.0, 6.0), Align2::RIGHT_BOTTOM, info, FontId::monospace(11.0), pal.text_weak);

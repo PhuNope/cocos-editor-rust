@@ -41,8 +41,10 @@ impl EditorContext {
         let scene = Scene::from_prefab(&info.name, asset.root, asset.nodes)?;
         let history = History::new(self.profile.history.limit, self.profile.history.merge_window_ms);
         self.invalidate_layout_import_preview();
+        self.history.end_gesture();
+        let view = self.enter_prefab_view();
         self.prefab_edit = Some(PrefabEditSession {
-            source, base, url: url.clone(),
+            view, source, base, url: url.clone(),
             scene: std::mem::replace(&mut self.scene, scene),
             scene_url: self.scene_url.take(),
             history: std::mem::replace(&mut self.history, history),
@@ -112,6 +114,7 @@ impl EditorContext {
         self.scene_url = session.scene_url;
         self.history = session.history;
         self.selection = session.selection;
+        self.return_prefab_view(session.view);
         self.console.info(format!("Closed prefab {}", session.url));
     }
 }

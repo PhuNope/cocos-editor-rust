@@ -381,6 +381,13 @@ impl EditorApp {
         let ctx = ui.ctx().clone();
         let requested = ctx.input(|input| input.viewport().close_requested());
         if requested {
+            if !self.closing_after_cleanup && self.ctx.workspace_has_dirty_documents() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.ctx.console.warn("Save or undo dirty scene documents before closing the editor (File > Scene Documents)");
+                self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-documents".into()));
+                ctx.request_repaint();
+                return true;
+            }
             if !self.closing_after_cleanup && !self.ctx.build_busy()
                 && !self.physics_debugger.borrow().busy() && self.game.session().is_none()
             {
@@ -1620,6 +1627,99 @@ mod palette_ui_tests {
         assert_eq!(app.ctx.scene,before);
         assert!(app.ctx.history.is_dirty());
     }
+    #[test]
+    fn scene_documents_route_isolates_colliding_nodes_history_and_camera() {
+        use crate::application::camera_bookmarks::CameraView;
+        use crate::domain::Vec2;
+        const B:&str="db://assets/scenes/second.scene";
+        let fixture=LayoutSaveFixture::new();
+        let path_b=fixture.root().join("assets/scenes/second.scene");
+        std::fs::write(&path_b,fixture.bytes()).unwrap();
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        app.ctx.refresh_assets();
+        let node=NodeId(4);
+        let a=app.ctx.active_scene_document_id();
+        let original=app.ctx.scene.node(node).unwrap().name.clone();
+        let view_a=CameraView{center:Vec2::new(12.,34.),zoom:1.5};
+        app.ctx.set_scene_document_view(view_a);
+        app.ctx.execute(Box::new(SetNodeField::new(node,NodeField::Name("Scene A edit".into()))));
+        app.ctx.selection.select_node(node);
+        let version_a=app.ctx.history.version();
+        let stale_creation=crate::application::palette::node_templates(&app.ctx).first().unwrap().args.clone();
+        // Route then pump explicitly to test the entry point without a UI frame
+        // changing the camera or using the captured ScenePanel state.
+        app.ctx.post("open-scene-document",serde_json::json!({"url":B}));
+        app.ctx.post("undo",serde_json::json!({})); // stale command from A
+        app.router.pump(&mut app.ctx);
+        let b=app.ctx.active_scene_document_id();
+        assert_ne!(a,b);
+        assert_eq!(app.ctx.scene_url.as_deref(),Some(B));
+        assert_eq!(app.ctx.scene.node(node).unwrap().name,original);
+        assert!(!app.ctx.history.is_dirty());
+        assert!(!app.ctx.history.can_undo());
+        assert!(app.ctx.selection.nodes().is_empty());
+        assert!(app.ctx.scene_document_view().is_none());
+        assert!(crate::application::palette::create_node(&mut app.ctx,&stale_creation).is_err());
+        app.ctx.playing=true;
+        assert!(!app.ctx.activate_scene_document(a));
+        app.ctx.playing=false;
+        let view_b=CameraView{center:Vec2::new(-9.,2.),zoom:0.75};
+        app.ctx.set_scene_document_view(view_b);
+        app.ctx.execute(Box::new(SetNodeField::new(node,NodeField::Name("Scene B edit".into()))));
+        app.ctx.selection.select_node(NodeId(6));
+        app.ctx.undo(); // B only: undo to clean, redo remains
+        assert_eq!(app.ctx.scene.node(node).unwrap().name,original);
+        assert!(!app.ctx.history.is_dirty());
+        assert!(app.ctx.history.can_redo());
+        app.ctx.post("activate-scene-document",serde_json::json!({"id":a.0}));
+        app.router.pump(&mut app.ctx);
+        assert_eq!(app.ctx.scene.node(node).unwrap().name,"Scene A edit");
+        assert_eq!(app.ctx.history.version(),version_a);
+        assert!(app.ctx.history.is_dirty());
+        assert_eq!(app.ctx.selection.nodes(),&[node]);
+        assert_eq!(app.ctx.scene_document_view(),Some(view_a));
+        assert!(app.ctx.workspace_has_dirty_documents());
+        // OS close must be cancelled, even with an idle host and dirty A.
+        let mut raw=RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.,900.))),focused:true,..Default::default()};
+        raw.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
+        let mut output=gui.run_ui(raw,|ui|app.draw(ui));
+        output.textures_delta.clear();
+        assert!(output.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|c|matches!(c,egui::ViewportCommand::CancelClose)));
+        frame(&gui,&mut app,vec![]);
+        assert!(app.workbench.is_open("scene-documents"));
+        frame(&gui,&mut app,vec![]);
+        assert_eq!(app.ctx.scene_document_view(),Some(view_a));
+        assert!(!app.ctx.open_scene_document("db://assets/scenes/missing.scene"));
+        assert_eq!(app.ctx.active_scene_document_id(),a);
+        app.ctx.save_scene_as(B); // disallow collision with parked B
+        assert_eq!(app.ctx.scene_url.as_deref(),Some(SCENE_URL));
+        assert_eq!(std::fs::read(&path_b).unwrap(),fixture.bytes());
+        app.ctx.delete_asset(B);
+        app.ctx.rename_asset("db://assets/scenes","renamed");
+        assert!(path_b.is_file());
+        app.ctx.save_scene();
+        assert!(!app.ctx.history.is_dirty());
+        assert!(app.ctx.open_scene_document(B));
+        assert_eq!(app.ctx.active_scene_document_id(),b);
+        assert_eq!(app.ctx.scene.node(node).unwrap().name, original);
+        assert!(app.ctx.history.can_redo());
+        assert_eq!(app.ctx.selection.nodes(),&[NodeId(6)]);
+        assert_eq!(app.ctx.scene_document_view(),Some(view_b));
+        app.ctx.redo();
+        assert_eq!(app.ctx.scene.node(node).unwrap().name,"Scene B edit");
+        assert!(app.ctx.history.is_dirty());
+        assert!(app.ctx.activate_scene_document(a));
+        assert!(!app.ctx.close_parked_scene_document(b)); // dirty inactive cannot be discarded
+        assert!(app.ctx.activate_scene_document(b));
+        app.ctx.undo();
+        assert!(app.ctx.activate_scene_document(a));
+        assert!(app.ctx.close_parked_scene_document(b));
+        assert_eq!(app.ctx.scene_document_info().len(),1);
+        assert!(!app.ctx.workspace_has_dirty_documents());
+    }
+
     #[test]
     fn display_preferences_and_dock_keyboard_work_at_injected_windows_dpi() {
         use crate::application::settings::SettingsScope;

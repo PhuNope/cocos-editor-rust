@@ -41,7 +41,7 @@ jobs:
       - name: Runtime serialization tests
         run: node --test tools/serialization-runtime/runtime.test.cjs
       - name: Command Palette and Quick Open menu contract
-        run: node --test tools/palette-contract.test.mjs
+        run: node --test tools/palette-contract.test.mjs tools/scene-documents-contract.test.mjs
       - name: Static scene-format contract
         run: node tools/check-scene-format.mjs
       - name: Shader delivery detached signature and trust policy

@@ -112,7 +112,7 @@ fn edit_reason(ctx:&EditorContext)->Option<String> {
         .then(||"Stop Play/build/package operation first".into())
 }
 fn stamp(ctx:&EditorContext)->Json {
-    json!({"scene":ctx.scene_url,"prefab":ctx.prefab_edit_url(),"version":ctx.history.version()})
+    json!({"scene":ctx.scene_url,"prefab":ctx.prefab_edit_url(),"version":ctx.history.version(),"activation":ctx.scene_document_epoch()})
 }
 fn confirm_stamp(ctx:&EditorContext,args:&Json)->Result<(),String> {
     if let Some(reason)=edit_reason(ctx){return Err(reason);}

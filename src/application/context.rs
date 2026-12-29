@@ -100,6 +100,7 @@ pub struct EditorContext {
     pub scene: Scene,
     pub scene_url: Option<String>,
     pub history: History,
+    documents: scene_documents::SceneDocuments,
     layout_import_preview: Option<super::layout_import::LayoutImportPlan>,
     pub selection: SelectionService,
     pub console: Console,
@@ -191,6 +192,8 @@ impl EditorVisualPreview {
 }
 
 mod prefab_edit;
+mod scene_documents;
+pub use scene_documents::{SceneDocumentId, SceneDocumentInfo};
 
 struct PrefabEditSession {
     source: String,
@@ -200,6 +203,7 @@ struct PrefabEditSession {
     scene: Scene,
     scene_url: Option<String>,
     history: History,
+    view: Option<super::camera_bookmarks::CameraView>,
 }
 
 impl EditorContext {
@@ -214,6 +218,7 @@ impl EditorContext {
             scene: Scene::new("New Scene"),
             scene_url: None,
             history,
+            documents: Default::default(),
             layout_import_preview: None,
             selection: SelectionService::default(),
             console,
@@ -675,6 +680,10 @@ impl EditorContext {
     // ---- scenes ---------------------------------------------------------------------------
 
     pub fn new_scene(&mut self) {
+        if self.scene_workspace_active() || self.engaged_workspace_dirty() {
+            self.console.warn("Save or undo the active scene and close inactive clean documents before creating a new scene");
+            return;
+        }
         if self.prefab_edit.is_some() {
             self.console
                 .error("Exit prefab edit mode before creating a scene");
@@ -683,8 +692,9 @@ impl EditorContext {
         let mut scene = Scene::new("New Scene");
         std::mem::swap(&mut self.scene, &mut scene);
         self.scene_url = None;
+        self.replace_legacy_scene_identity();
         self.history.clear();
-        self.selection.clear();
+        self.selection = SelectionService::default();
         if self.templates.get("main-camera").is_some() {
             self.create_from_template("main-camera", Some(self.scene.root));
             self.history.clear();
@@ -694,6 +704,7 @@ impl EditorContext {
     }
 
     pub fn open_scene(&mut self, url: &str) -> bool {
+        if self.scene_workspace_active() || self.engaged_workspace_dirty() { return self.open_scene_document(url); }
         if self.prefab_edit.is_some() {
             self.console
                 .error("Exit prefab edit mode before opening a scene");
@@ -703,8 +714,9 @@ impl EditorContext {
             Ok(s) => {
                 self.scene = s;
                 self.scene_url = Some(url.to_owned());
+                self.replace_legacy_scene_identity();
                 self.history.clear();
-                self.selection.clear();
+                self.selection = SelectionService::default();
                 self.console.info(format!("Opened {url}"));
                 true
             }
@@ -728,6 +740,10 @@ impl EditorContext {
     pub fn save_scene_as(&mut self, url: &str) {
         if self.prefab_edit.is_some() {
             self.console.error("Exit prefab edit mode before saving a scene as a new file");
+            return;
+        }
+        if self.parked_document_owns_url(url) {
+            self.console.warn("Cannot Save As over another open scene document");
             return;
         }
         match self.scenes.save(url, &self.scene) {
@@ -1861,6 +1877,10 @@ impl EditorContext {
     }
 
     pub fn delete_asset(&mut self, url: &str) {
+        if self.workspace_owns_path(url) {
+            self.console.warn("Close the open scene documents before changing their asset paths");
+            return;
+        }
         match self.asset_repo.delete(url) {
             Ok(()) => self.console.log(format!("Deleted {url}")),
             Err(e) => self.console.error(e),
@@ -1872,6 +1892,10 @@ impl EditorContext {
     }
 
     pub fn rename_asset(&mut self, url: &str, name: &str) {
+        if self.workspace_owns_path(url) {
+            self.console.warn("Close the open scene documents before changing their asset paths");
+            return;
+        }
         match self.asset_repo.rename(url, name) {
             Ok(u) => {
                 self.console.log(format!("Renamed to {u}"));

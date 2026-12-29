@@ -115,6 +115,11 @@ impl History {
         Ok(Some(label))
     }
 
+    /// End a drag merge boundary before moving between document activations.
+    pub fn end_gesture(&mut self) {
+        if let Some(top) = self.undo.last_mut() { top.gesture = None; }
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
