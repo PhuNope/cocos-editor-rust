@@ -77,3 +77,5 @@ pub mod schema_migration;
 pub mod scene_guides;
 
 pub mod tile_authoring;
+
+pub mod scene_helpers2d;

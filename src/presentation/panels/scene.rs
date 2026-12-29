@@ -14,6 +14,7 @@ use crate::presentation::theme::{self, c32};
 use super::physics_gizmos::{self,PhysicsGizmoMode};
 use super::physics_edit::PhysicsEdit;
 use super::shape_edit::ShapeEdit;
+use super::scene_helpers2d::Helpers2D;
 use super::scene_snap;
 use crate::application::scene_guides::{Guide,GuideAxis,SceneGuides};
 
@@ -166,6 +167,7 @@ pub struct ScenePanel {
     physics_gizmos: PhysicsGizmoMode,
     physics_edit: PhysicsEdit,
     shape_edit: ShapeEdit,
+    helpers2d: Helpers2D,
     runtime_debugger: Option<crate::presentation::physics_debug_session_owner::SharedPhysicsDebugger>,
     runtime_overlay: bool,
     #[cfg(test)]
@@ -180,7 +182,7 @@ pub struct ScenePanel {
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, guide_drag:None, initialized: false, editor_state_revision:None, show_grid: true, bookmarks_open: false, selection_layout: Default::default(), bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), shape_edit: ShapeEdit::default(), runtime_debugger: None, runtime_overlay: false,
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, guide_drag:None, initialized: false, editor_state_revision:None, show_grid: true, bookmarks_open: false, selection_layout: Default::default(), bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), shape_edit: ShapeEdit::default(), helpers2d: Helpers2D::default(), runtime_debugger: None, runtime_overlay: false,
             #[cfg(test)] viewport_rect:None,
             #[cfg(test)] runtime_drawn: 0,
             #[cfg(test)] runtime_menu_rect: None,
@@ -264,6 +266,13 @@ impl Panel for ScenePanel {
                 self.zoom = zoom;
                 self.pan = pan;
             }
+        }
+        if self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging()&&!self.shape_edit.dragging()
+            &&let Some(frame)=self.helpers2d.take_frame(env.ctx)
+            &&let Some((lo,hi))=scene_snap::bounds(&frame.corners(1.)){
+            let w=(hi.x-lo.x).max(1.) as f32;let h=(hi.y-lo.y).max(1.) as f32;
+            let z=((rect.width()*0.8/w).min(rect.height()*0.8/h)).clamp(prof.min_zoom,prof.max_zoom);
+            if z.is_finite()&&z>0.{self.zoom=z;self.pan=vec2(-frame.center.x as f32*z,frame.center.y as f32*z);}
         }
         let view = View { center: rect.center(), pan: self.pan, zoom: self.zoom };
 
@@ -380,6 +389,7 @@ impl Panel for ScenePanel {
         }
         self.physics_edit.paint(&painter,&env.ctx,&to_screen);
         self.shape_edit.paint(&painter,&env.ctx,&to_screen);
+        self.helpers2d.paint(&painter,&env.ctx,display_scene,&to_screen);
         self.draw_guides(&painter,rect,&view,env.ctx.scene_guides());
 
         self.handle_input(ui, &resp, rect, &view, env, gizmo_at, &order);
@@ -464,6 +474,8 @@ impl ScenePanel {
             let was_shape=self.shape_edit.enabled;
             self.shape_edit.toolbar(ui,env.ctx,self.drag.is_some()||self.box_select.is_some()||self.guide_drag.is_some()||self.physics_edit.dragging());
             if !was_shape&&self.shape_edit.enabled{self.physics_edit.enabled=false;self.physics_edit.cancel_authoring_gesture();}
+            self.helpers2d.toolbar(ui,env.ctx,self.drag.is_some()||self.box_select.is_some()||self.guide_drag.is_some()||self.physics_edit.dragging()||self.shape_edit.dragging());
+
             if self.tool == Tool::Move {
                 ui.label(egui::RichText::new("V: vertex snap").small().weak())
                     .on_hover_text("Hold V while moving to snap a vertex to another node");
@@ -1746,6 +1758,23 @@ mod selection_layout_ui_tests {
             frame(gui, panel, env, vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }]);
         }
         frame(gui, panel, env, vec![]);
+    }
+
+    #[test]
+    fn gd6d_actual_camera_menu_frames_editor_without_scene_history(){
+        let fixture=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();
+        let mut ctx=fixture.open();let id=ctx.scene.create_node(ctx.scene.root,"Reference cam",None).unwrap();
+        let c=crate::domain::ComponentId(ctx.scene.alloc_id());
+        let n=ctx.scene.node_mut(id).unwrap();n.position=Vec3::new(321.,123.,400.);
+        n.components.push(crate::domain::Component{id:c,type_id:"cc.Camera".into(),enabled:true,
+            props:[("projection".into(),Value::Enum(0)),("orthoHeight".into(),Value::Float(90.))].into_iter().collect()});
+        ctx.selection.select_node(id);let original=ctx.scene.clone();let version=ctx.history.version();
+        let reg=Registries::default();let gui=Context::default();let mut panel=ScenePanel{initialized:true,..Default::default()};
+        let mut env=PanelEnv{ctx:&mut ctx,reg:&reg,focused:true};
+        click(&gui,&mut panel,&mut env,"Camera 2D");
+        click(&gui,&mut panel,&mut env,"Frame Camera (view only)");
+        assert_eq!(env.ctx.scene,original);assert_eq!(env.ctx.history.version(),version);
+        assert!((panel.pan.x+321.*panel.zoom).abs()<1e-3&&(panel.pan.y-123.*panel.zoom).abs()<1e-3);
     }
 
     #[test]

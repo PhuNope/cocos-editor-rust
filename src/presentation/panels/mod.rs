@@ -40,3 +40,5 @@ pub mod asset_bundles;
 mod shape_edit;
 
 pub mod tile_authoring;
+
+mod scene_helpers2d;
