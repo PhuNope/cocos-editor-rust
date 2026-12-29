@@ -116,7 +116,7 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("save-as-scene", O, |c, _| { c.save_active_scene_document(true); });
     r.on("save-all-scenes", O, |c, _| { c.save_all_scene_documents(); });
     r.on("load-empty-scene", O, |c, _| { c.new_scene_document(); });
-    r.on("close-active-scene", O, |c, _| { c.request_close_scene_document(c.active_scene_document_id()); });
+    r.on("close-active-scene", O, |c, _| { if c.prefab_edit_url().is_some(){c.request_close_prefab(false);}else{c.request_close_scene_document(c.active_scene_document_id());} });
     r.on("close-other-scenes", O, |c, a| {
         let id = a.get("id").and_then(Json::as_u64).map(super::context::SceneDocumentId)
             .unwrap_or_else(|| c.active_scene_document_id());
@@ -185,7 +185,23 @@ pub fn register_builtin(r: &mut MessageRouter) {
         }
     });
     r.on("save-prefab-edit", O, |c, _| c.save_prefab_edit());
-    r.on("exit-prefab-edit", O, |c, _| c.exit_prefab_edit(false));
+    r.on("exit-prefab-edit", O, |c, _| {c.request_close_prefab(false);});
+    r.on("resolve-prefab-close", O, |c, a| {
+        use super::context::SceneCloseDecision;
+        let Some(token)=a.get("token").and_then(Json::as_u64) else{return};
+        let decision=match a.get("decision").and_then(Json::as_str){
+            Some("save")=>SceneCloseDecision::Save,
+            Some("discard")=>SceneCloseDecision::Discard,
+            Some("cancel")=>SceneCloseDecision::Cancel,
+            _=>return,
+        };
+        c.resolve_prefab_close(token,decision);
+    });
+    r.on("set-scene-reference",O,|c,a|{
+        if let (Some(id),Some(visible))=(a.get("id").and_then(Json::as_u64),a.get("visible").and_then(Json::as_bool)){
+            c.set_scene_reference(super::context::SceneDocumentId(id),visible);
+        }
+    });
     r.on("apply-prefab-field", O, |c, a| {
         if let Some((node, field)) = prefab_field_arg(a) {
             c.apply_prefab_field(node, field);

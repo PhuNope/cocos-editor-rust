@@ -647,6 +647,71 @@ fn missing_or_changed_base_never_inserts_or_overwrites_a_variant() {
 }
 
 #[test]
+fn prefab_stage_close_is_token_guarded_and_restores_owner() {
+    use cocos_editor_rs::application::{commands::{NodeField, SetNodeField}, context::{AuthoringStageId, SceneCloseDecision}, camera_bookmarks::CameraView};
+    use cocos_editor_rs::domain::Vec2;
+    let (mut ctx, files) = prefab_edit_fixture();
+    let url = "db://assets/Big Slime.prefab";
+    let base = "db://assets/prefabs/Slime.prefab";
+    let original = files.read_text(url).unwrap();
+    let mut router = MessageRouter::default();
+    register_builtin(&mut router);
+    let owner = ctx.active_scene_document_id();
+    let owner_root = ctx.scene.root;
+    ctx.execute(Box::new(SetNodeField::new(owner_root, NodeField::Name("Owner draft".into()))));
+    ctx.selection.select_node(owner_root);
+    let camera = CameraView{center:Vec2::new(5.,9.),zoom:2.};
+    ctx.set_scene_document_view(camera);
+    let owner_graph=ctx.scene.clone();
+    let owner_version=ctx.history.version();
+    ctx.post("edit-prefab", serde_json::json!({"url":url}));
+    ctx.post("undo", serde_json::json!({})); // scene-local queue must not run in prefab
+    router.pump(&mut ctx);
+    let stage=ctx.authoring_stage_id();
+    assert!(matches!(stage,AuthoringStageId::Prefab{owner: id,..} if id==owner));
+    assert!(!ctx.history.is_dirty());
+    assert!(!ctx.enter_prefab_edit(base)); // no nested graph swap or implicit discard
+    assert_eq!(ctx.capture_build_snapshot().scene, owner_graph);
+    ctx.toggle_editor_preview();
+    assert!(!ctx.playing);
+    let root=ctx.scene.root;
+    ctx.execute(Box::new(SetNodeField::new(root,NodeField::Name("Prefab draft".into()))));
+    ctx.post("exit-prefab-edit",serde_json::json!({}));
+    ctx.post("undo",serde_json::json!({}));
+    router.pump(&mut ctx);
+    let first=ctx.pending_prefab_close().unwrap();
+    assert_eq!(first.stage,stage);
+    assert!(ctx.history.is_dirty());
+    assert!(!ctx.resolve_prefab_close(first.token+1,SceneCloseDecision::Discard));
+    assert!(ctx.resolve_prefab_close(first.token,SceneCloseDecision::Cancel));
+    assert_eq!(ctx.authoring_stage_id(),stage);
+    assert_eq!(files.read_text(url).unwrap(),original);
+    assert!(ctx.request_close_prefab(false));
+    let second=ctx.pending_prefab_close().unwrap();
+    assert!(!ctx.resolve_prefab_close(first.token,SceneCloseDecision::Discard));
+    files.write_text(url,&format!("{original}\n")).unwrap(); // external bytes conflict
+    assert!(!ctx.resolve_prefab_close(second.token,SceneCloseDecision::Save));
+    let retry=ctx.pending_prefab_close().unwrap();
+    assert!(retry.error.is_some());
+    assert!(ctx.history.is_dirty());
+    assert_eq!(files.read_text(url).unwrap(),format!("{original}\n"));
+    assert!(ctx.resolve_prefab_close(retry.token,SceneCloseDecision::Discard));
+    assert_eq!(ctx.authoring_stage_id(),AuthoringStageId::Scene(owner));
+    assert_eq!(ctx.scene,owner_graph);
+    assert_eq!(ctx.history.version(),owner_version);
+    assert_eq!(ctx.scene_document_view(),Some(camera));
+    assert_eq!(ctx.selection.nodes(),&[owner_root]);
+    assert!(ctx.history.is_dirty());
+    ctx.undo();
+    assert!(!ctx.history.is_dirty());
+    assert!(ctx.enter_prefab_edit(url));
+    assert_ne!(ctx.authoring_stage_id(),stage);
+    assert!(!ctx.resolve_prefab_close(retry.token,SceneCloseDecision::Discard));
+    assert!(ctx.request_close_prefab(false));
+    assert!(ctx.prefab_edit_url().is_none());
+}
+
+#[test]
 fn material_inspector_switches_pass_and_edits_only_the_selected_variant() {
     use cocos_editor_rs::{
         application::Selection,

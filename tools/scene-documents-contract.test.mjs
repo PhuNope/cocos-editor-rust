@@ -29,3 +29,15 @@ test('Scene Safety is a registered File panel, with scene conflict/recovery comm
   assert.ok(routes.includes('"'+m+'"'),m);
  }
 });
+test('Prefab stage close and reference composition use explicit message routes',()=>{
+ const routes=readFileSync(new URL('../src/application/messages.rs',import.meta.url),'utf8');
+ const shell=readFileSync(new URL('../src/presentation/scene_tabs.rs',import.meta.url),'utf8');
+ const graph=readFileSync(new URL('../src/application/context/prefab_edit.rs',import.meta.url),'utf8');
+ for(const m of ['exit-prefab-edit','resolve-prefab-close','set-scene-reference']){
+  assert.ok(routes.includes('"'+m+'"'),m);
+  assert.ok(shell.includes('"'+m+'"'),m);
+ }
+ assert.match(routes,/r\.on\("exit-prefab-edit"[^\n]*request_close_prefab/);
+ assert.match(graph,/write_text_checked/);
+ for(const text of ['Save & Exit','Discard & Exit','Cancel','Pin as Scene Reference'])assert.ok(shell.includes(text),text);
+});

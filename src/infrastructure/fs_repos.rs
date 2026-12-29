@@ -218,6 +218,19 @@ impl AssetRepository for FsAssetRepository {
         fs::rename(&tmp, &p).map_err(|e| e.to_string())
     }
 
+    fn write_text_checked(&self,url:&str,expected:&str,text:&str)->Result<(),String>{
+        use super::atomic_scene_file::{publish,read_bounded};
+        const LIMIT:usize=512*1024;
+        if text.len()>LIMIT {return Err("Prefab exceeds authoring text limit".into());}
+        let path=self.paths.to_path(url)?;
+        publish(&path,text.as_bytes(),false,||{
+            if read_bounded(&path,LIMIT)?.as_deref()!=Some(expected.as_bytes()) {
+                return Err("Prefab changed or disappeared on disk; reopen before saving".into());
+            }
+            Ok(())
+        })
+    }
+
     fn root_label(&self) -> String {
         self.paths.root.display().to_string()
     }

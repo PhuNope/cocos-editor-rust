@@ -21,14 +21,13 @@ pub(super) struct PaletteWindow {
 }
 
 fn action_disabled(ctx:&EditorContext,message:&str)->Option<String> {
+    if message=="close-active-scene" && ctx.prefab_edit_url().is_some(){return None;}
     if matches!(message,"load-empty-scene"|"open-scene"|"save-all-scenes"|"close-active-scene"|"close-other-scenes"|"reopen-closed-scene") {
         if message=="reopen-closed-scene" && !ctx.has_recently_closed_scene() { return Some("No closed scene".into()); }
         return ctx.scene_document_switch_reason().map(str::to_owned);
     }
     if message=="edit-prefab" { return palette::scene_switch_reason(ctx); }
-    if message=="exit-prefab-edit" && ctx.history.is_dirty() {
-        return Some("Save prefab edits first".into());
-    }
+    if matches!(message,"save-prefab-edit"|"exit-prefab-edit") && ctx.prefab_edit_url().is_none() {return Some("No prefab stage open".into());}
     if (ctx.playing || ctx.runtime_reserved() || ctx.build_busy() || ctx.packages_busy())
         && !matches!(message,"open-panel"|"close-panel"|"stop-preview") {
         return Some("Stop Play/build/package operation first".into());

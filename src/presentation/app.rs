@@ -200,7 +200,7 @@ impl EditorApp {
             }
             let playing = self.ctx.playing && target == "editor";
             let play = egui::Button::new(if playing { "⏹" } else { "▶" }).selected(playing);
-            if ui.add_enabled(!self.ctx.runtime_reserved(), play).on_hover_text("Preview (Ctrl+P)").clicked() {
+            if ui.add_enabled(!self.ctx.runtime_reserved() && self.ctx.prefab_edit_url().is_none(), play).on_disabled_hover_text("Exit Prefab Stage before Preview").on_hover_text("Preview (Ctrl+P)").clicked() {
                 self.ctx.post("preview", serde_json::json!({ "target": target }));
             }
             self.camera_control(ui);
@@ -398,7 +398,7 @@ impl EditorApp {
         let ctx = ui.ctx().clone();
         let requested = ctx.input(|input| input.viewport().close_requested());
         if requested {
-            if !self.closing_after_cleanup && self.ctx.pending_scene_close().is_some() {
+            if !self.closing_after_cleanup && (self.ctx.pending_scene_close().is_some() || self.ctx.pending_prefab_close().is_some()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 return false;
             }
@@ -546,6 +546,15 @@ impl EditorApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let ectx = ui.ctx().clone();
         if self.closing_frame(ui) { return; }
+        if self.ctx.pending_prefab_close().is_some(){
+            egui::CentralPanel::default().show(ui,|ui|{
+                ui.centered_and_justified(|ui|ui.label("Prefab Stage"));
+            });
+            super::scene_tabs::prefab_close_dialog(&ectx,&mut self.ctx);
+            self.router.pump(&mut self.ctx);
+            ectx.request_repaint();
+            return;
+        }
         if self.ctx.pending_scene_close().is_some() {
             egui::CentralPanel::default().show(ui,|ui|{
                 ui.centered_and_justified(|ui|ui.label("Scene Documents"));
@@ -577,7 +586,11 @@ impl EditorApp {
         egui::Panel::top("toolbar").frame(egui::Frame::new().fill(pal.fill_important).inner_margin(egui::Margin::symmetric(4, 3))).show(ui, |ui| self.toolbar(ui));
         // Keep legacy single-scene layout geometry unchanged. Once the scene
         // workspace is engaged, expose a dedicated native tab strip.
-        if self.ctx.scene_documents_engaged() && self.ctx.prefab_edit_url().is_none() {
+        if self.ctx.prefab_edit_url().is_some(){
+            egui::Panel::top("prefab-stage").frame(egui::Frame::new().fill(pal.fill_emphasis).inner_margin(egui::Margin::symmetric(4,2))).show(ui,|ui|{
+                super::scene_tabs::prefab_stage_bar(ui,&mut self.ctx);
+            });
+        } else if self.ctx.scene_documents_engaged() {
             egui::Panel::top("scene-tabs").frame(egui::Frame::new().fill(pal.fill_emphasis).inner_margin(egui::Margin::symmetric(4,2))).show(ui,|ui|{
                 super::scene_tabs::show(ui,&mut self.ctx);
             });
@@ -1682,6 +1695,128 @@ mod palette_ui_tests {
         assert_eq!(app.ctx.scene,before);
         assert!(app.ctx.history.is_dirty());
     }
+    #[test]
+    fn prefab_stage_ui_close_cancel_save_quit_and_atomic_conflict(){
+        use crate::application::{context::SceneCloseDecision,ports::AssetRepository};
+        use crate::infrastructure::fs_repos::{FsAssetRepository,ProjectPaths};
+        use crate::domain::asset::AssetTypeTable;
+        const PREFAB:&str="db://assets/Slime.prefab";
+        let fixture=LayoutSaveFixture::new();
+        let path=fixture.root().join("assets/Slime.prefab");
+        let contents=include_str!("../../sample-project/assets/prefabs/Slime.prefab");
+        std::fs::write(&path,contents).unwrap();
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        app.ctx.refresh_assets();
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Owner stays dirty".into()))));
+        let graph=app.ctx.scene.clone();
+        frame(&gui,&mut app,vec![]);
+        crate::presentation::ping::request_select_node(&gui,NodeId(4));
+        app.ctx.post("edit-prefab",serde_json::json!({"url":PREFAB}));
+        app.router.pump(&mut app.ctx);
+        assert_eq!(app.ctx.prefab_edit_url(),Some(PREFAB));
+        frame(&gui,&mut app,vec![]);
+        assert_eq!(app.ctx.selection.nodes(),&[app.ctx.scene.root]);
+        app.ctx.rename_asset(PREFAB,"Renamed.prefab");
+        app.ctx.delete_asset(PREFAB);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),contents);
+        let root=app.ctx.scene.root;
+        app.ctx.execute(Box::new(SetNodeField::new(root,NodeField::Name("Prefab draft".into()))));
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        key(&gui,&mut app,Key::W,Modifiers{ctrl:true,..Modifiers::NONE});
+        assert!(app.ctx.pending_prefab_close().is_some());
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        let cancel=gui.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("prefab-close-test-cancel"))).unwrap().center();
+        let click=|gui:&egui::Context,app:&mut EditorApp,pos:egui::Pos2|{
+            frame(gui,app,vec![Event::PointerMoved(pos),Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed:true,modifiers:Modifiers::NONE}]);
+            frame(gui,app,vec![Event::PointerMoved(pos),Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed:false,modifiers:Modifiers::NONE}]);
+        };
+        click(&gui,&mut app,cancel);
+        assert!(app.ctx.pending_prefab_close().is_none());
+        assert_eq!(app.ctx.prefab_edit_url(),Some(PREFAB));
+        assert!(app.ctx.history.is_dirty());
+        assert!(app.ctx.request_close_prefab(false));
+        let stale=app.ctx.pending_prefab_close().unwrap();
+        app.ctx.execute(Box::new(SetNodeField::new(root,NodeField::Name("Newer draft".into()))));
+        assert!(!app.ctx.resolve_prefab_close(stale.token,SceneCloseDecision::Discard));
+        assert!(app.ctx.history.is_dirty());
+        // A checked write declines a changed source, leaves original bytes/temporary siblings alone.
+        let repo=FsAssetRepository{paths:ProjectPaths{root:fixture.root().to_owned()},types:AssetTypeTable::default(),max_entries:100};
+        std::fs::write(&path,format!("{contents}\n")).unwrap();
+        assert!(repo.write_text_checked(PREFAB,contents,"replacement").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),format!("{contents}\n"));
+        assert!(!std::fs::read_dir(path.parent().unwrap()).unwrap().filter_map(Result::ok).any(|e|e.file_name().to_string_lossy().ends_with(".tmp")));
+        std::fs::write(&path,contents).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+            let lock=std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&path).unwrap();
+            app.ctx.save_prefab_edit();
+            assert!(app.ctx.history.is_dirty());
+            drop(lock);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(),contents);
+        }
+        assert!(app.ctx.request_quit_scene_documents());
+        let prompt=app.ctx.pending_prefab_close().unwrap();
+        assert!(prompt.quitting);
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        let save=gui.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("prefab-close-test-save"))).unwrap().center();
+        click(&gui,&mut app,save);
+        assert!(app.ctx.prefab_edit_url().is_none());
+        assert_eq!(app.ctx.scene,graph);
+        assert!(app.ctx.history.is_dirty());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Newer draft"));
+        let quit=app.ctx.pending_scene_close().unwrap();
+        assert!(quit.quitting);
+        assert!(app.ctx.resolve_scene_close(quit.token,SceneCloseDecision::Cancel));
+        assert!(!app.ctx.take_scene_quit_approval());
+    }
+
+    #[test]
+    fn additive_scene_stages_are_live_read_only_and_never_in_build_snapshot() {
+        use crate::application::context::AuthoringStageId;
+        use crate::domain::NodeId;
+        const B:&str="db://assets/scenes/reference.scene";
+        let fixture=LayoutSaveFixture::new();
+        std::fs::write(fixture.root().join("assets/scenes/reference.scene"),fixture.bytes()).unwrap();
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        let a=app.ctx.active_scene_document_id();
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Reference draft".into()))));
+        let graph_a=app.ctx.scene.clone();
+        app.ctx.refresh_assets();
+        assert!(app.ctx.open_scene_document(B));
+        let b=app.ctx.active_scene_document_id();
+        let graph_b=app.ctx.scene.clone();
+        app.ctx.post("set-scene-reference",serde_json::json!({"id":a.0,"visible":true}));
+        app.router.pump(&mut app.ctx);
+        assert!(app.ctx.scene_reference_enabled(a));
+        assert_eq!(app.ctx.reference_scene_stages().len(),1);
+        assert_eq!(app.ctx.reference_scene_stages()[0].0,a);
+        assert_eq!(app.ctx.reference_scene_stages()[0].1,&graph_a);
+        assert_eq!(app.ctx.capture_build_snapshot().scene,graph_b);
+        // Draw the real Scene panel with reference overlay; no content is appended.
+        frame(&gui,&mut app,vec![]);
+        assert_eq!(app.ctx.scene,graph_b);
+        assert_eq!(app.ctx.authoring_stage_id(),AuthoringStageId::Scene(b));
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Active B".into()))));
+        assert_eq!(app.ctx.reference_scene_stages()[0].1,&graph_a);
+        app.ctx.undo();
+        assert_eq!(app.ctx.scene,graph_b);
+        assert!(app.ctx.set_scene_reference(b,true));
+        assert!(app.ctx.activate_scene_document(a));
+        assert_eq!(app.ctx.reference_scene_stages()[0].0,b);
+        assert_eq!(app.ctx.scene,graph_a);
+        assert!(app.ctx.close_parked_scene_document(b));
+        assert!(!app.ctx.scene_reference_enabled(b));
+        assert!(app.ctx.reference_scene_stages().is_empty());
+        assert!(!app.ctx.set_scene_reference(b,true));
+        assert_eq!(app.ctx.capture_build_snapshot().scene,graph_a);
+    }
+
     #[test]
     fn scene_documents_route_isolates_colliding_nodes_history_and_camera() {
         use crate::application::camera_bookmarks::CameraView;

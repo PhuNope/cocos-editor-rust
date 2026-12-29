@@ -41,3 +41,12 @@ pub fn request_select_node(ctx: &Context, id: NodeId) {
 pub fn take_select_request(ctx: &Context) -> Option<NodeId> {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Option<NodeId>>(Id::unique(SELECT)).take())
 }
+
+
+/// Drop local-ID requests made by the outgoing graph. Asset pings are project-wide.
+pub(super) fn clear_node_requests(ctx:&Context){
+    ctx.data_mut(|d|{
+        d.remove::<(NodeId,f64)>(Id::unique(PING_NODE));
+        d.remove::<Option<NodeId>>(Id::unique(SELECT));
+    });
+}

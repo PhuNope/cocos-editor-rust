@@ -30,6 +30,10 @@ impl Panel for SceneDocumentsPanel {
                         if ui.selectable_label(row.active, label).on_hover_text(row.url.as_deref().unwrap_or("Untitled")).clicked() && !row.active {
                             env.ctx.post("activate-scene-document",json!({"id":row.id.0}));
                         }
+                        let mut reference=env.ctx.scene_reference_enabled(row.id);
+                        if ui.checkbox(&mut reference,"Ref").on_hover_text("Read-only Scene View reference; activate the tab to edit. Not included in Play/Build.").changed(){
+                            env.ctx.post("set-scene-reference",json!({"id":row.id.0,"visible":reference}));
+                        }
                         if ui.button("Close").on_hover_text("Close scene (confirm if dirty)").clicked() {
                             env.ctx.post("close-scene-document",json!({"id":row.id.0}));
                         }
@@ -53,6 +57,7 @@ impl Panel for SceneDocumentsPanel {
                 }
             });
         });
+        ui.label(egui::RichText::new("Pin Ref on up to four documents for additive read-only outlines. Only the active scene is editable and included in Play/Build.").small().weak());
         ui.label(egui::RichText::new("Dirty scene close offers Save, Discard or Cancel. Reopen loads the last closed named file from disk.").small().weak());
     }
 }

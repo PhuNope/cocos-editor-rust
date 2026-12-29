@@ -198,7 +198,9 @@ impl Panel for ScenePanel {
             self.show_grid = prof.grid_visible;
             self.initialized = true;
             if env.ctx.scene_document_view().is_none_or(|view| self.restore_camera(view, env).is_err()) {
-                self.frame_all(env, ui.available_rect_before_wrap());
+                if env.ctx.prefab_edit_url().is_some(){
+                    self.frame_selection(env,ui.available_rect_before_wrap());
+                }else{self.frame_all(env, ui.available_rect_before_wrap());}
             }
         }
         self.toolbar(ui, env);
@@ -246,8 +248,9 @@ impl Panel for ScenePanel {
             painter.line_segment([pos2(o.x, rect.top()), pos2(o.x, rect.bottom())], Stroke::new(1.0, Color32::from_rgb(80, 170, 70)));
         }
 
-        // Content, in hierarchy order (later nodes draw on top).
-        let order: Vec<NodeId> = env.ctx.scene.descendants(env.ctx.scene.root).into_iter().skip(1).collect();
+        // A prefab root is authored content, unlike the scene document shell.
+        let order: Vec<NodeId> = env.ctx.scene.descendants(env.ctx.scene.root).into_iter()
+            .skip(usize::from(env.ctx.prefab_edit_url().is_none())).collect();
         let to_screen = |p: Vec2| view.to_screen(p);
         let ctx_ref = &*env.ctx;
         let asset_path = |uuid: &str| ctx_ref.asset(uuid).and_then(|a| ctx_ref.assets_repo().absolute_path(&a.url));
@@ -255,7 +258,7 @@ impl Panel for ScenePanel {
             let Some(node) = env.ctx.scene.node(*id) else { continue };
             let active = env.ctx.scene.active_in_hierarchy(*id);
             let selected = env.ctx.selection.is_node_selected(*id);
-            let world = env.ctx.scene.world_affine(*id);
+            let world = Self::stage_world_affine(env,*id);
             for comp in node.components.iter().filter(|c| c.enabled) {
                 for (_, drawer) in env.reg.scene_drawers.get(&comp.type_id).map(Vec::as_slice).unwrap_or(&[]) {
                     if (drawer.only_when_selected() && !selected) || (!active && !drawer.only_when_selected()) {
@@ -280,6 +283,9 @@ impl Panel for ScenePanel {
             }
         }
 
+        // Read-only additive scene composition, above content but below handles.
+        // These outlines never enter active hit testing, selection or builds.
+        self.draw_reference_stages(&painter,rect,&view,env);
         // Scene-only authoring overlay, above content and below handles.
         physics_gizmos::draw(&painter,&env.ctx.scene,&env.ctx.schemas,&order,
             |id|env.ctx.selection.is_node_selected(id),self.physics_gizmos,&to_screen,self.zoom);
@@ -315,7 +321,7 @@ impl Panel for ScenePanel {
         }
 
         // Selection outlines and the transform gizmo.
-        let roots = env.ctx.selected_roots();
+        let roots = Self::transform_roots(env);
         for id in env.ctx.selection.nodes() {
             if let Some(c) = self.node_corners(env, *id, &view) {
                 painter.add(egui::Shape::closed_line(c.to_vec(), Stroke::new(1.5, pal.focus)));
@@ -352,13 +358,36 @@ impl Panel for ScenePanel {
         // Overlay text: zoom and design size.
         let info = format!("{:.0}%   {}×{}", self.zoom * 100.0, env.ctx.profile.project.design_width, env.ctx.profile.project.design_height);
         painter.text(rect.right_bottom() - vec2(8.0, 6.0), Align2::RIGHT_BOTTOM, info, FontId::monospace(11.0), pal.text_weak);
-        if env.ctx.scene.len() <= 1 {
+        if env.ctx.scene.len() <= 1 && env.ctx.prefab_edit_url().is_none() {
             painter.text(rect.center(), Align2::CENTER_CENTER, "Empty scene — right-click in the Hierarchy to create nodes", FontId::proportional(13.0), pal.text_weak);
         }
     }
 }
 
 impl ScenePanel {
+    fn draw_reference_stages(&self,painter:&egui::Painter,rect:Rect,view:&View,env:&PanelEnv){
+        let stages=env.ctx.reference_scene_stages();
+        if stages.is_empty(){return;}
+        let color=Color32::from_rgb(102,181,199);
+        for (index,(owner,scene)) in stages.iter().enumerate(){
+            painter.text(rect.left_top()+vec2(8.,8.+index as f32*15.),Align2::LEFT_TOP,
+                format!("REF {} · {} (read-only)",owner.0,scene.name),FontId::proportional(11.),color);
+            // Keep reference display bounded. No scene drawer or hit callbacks
+            // run on foreign local IDs. Only authored transforms/rectangles.
+            for node in scene.nodes().filter(|n|n.id!=scene.root).take(1024){
+                if !scene.active_in_hierarchy(node.id){continue;}
+                let Some(corners)=Self::world_corners_in(scene,node.id,self.zoom,false) else{continue};
+                let corners=corners.map(|p|view.to_screen(p));
+                if corners.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()){continue;}
+                let bounds=Rect::from_points(&corners);
+                if !rect.intersects(bounds){continue;}
+                painter.add(egui::Shape::closed_line(corners.to_vec(),Stroke::new(1.,color.gamma_multiply(0.65))));
+                let label=format!("{}: {}",owner.0,node.name);
+                painter.text(bounds.min,Align2::LEFT_BOTTOM,label,FontId::proportional(10.),color);
+            }
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
         ui.horizontal_wrapped(|ui| {
             for (t, icon, tip, _) in Tool::ALL {
@@ -547,8 +576,12 @@ impl ScenePanel {
     }
 
     fn world_corners(&self, env: &PanelEnv, id: NodeId) -> Option<[Vec2; 4]> {
-        let node = env.ctx.scene.node(id)?;
-        let world = env.ctx.scene.world_affine(id);
+        Self::world_corners_in(&env.ctx.scene,id,self.zoom,env.ctx.prefab_edit_url().is_some())
+    }
+
+    fn world_corners_in(scene:&crate::domain::Scene,id:NodeId,zoom:f32,prefab:bool)->Option<[Vec2;4]>{
+        let node = scene.node(id)?;
+        let world = Self::authoring_world_affine(scene,id,prefab);
         let ut = node.component("cc.UITransform");
         let (size, anchor) = match ut {
             Some(c) => (
@@ -556,7 +589,7 @@ impl ScenePanel {
                 c.get("anchorPoint").and_then(Value::as_vec2).unwrap_or(Vec2::new(0.5, 0.5)),
             ),
             None => {
-                let s = 16.0 / self.zoom as f64;
+                let s = 16.0 / zoom as f64;
                 (Vec2::new(s, s), Vec2::new(0.5, 0.5))
             }
         };
@@ -566,11 +599,31 @@ impl ScenePanel {
         Some(pts.map(|p| world.apply(p)))
     }
 
+    fn authoring_world_affine(scene:&crate::domain::Scene,id:NodeId,prefab:bool)->Affine2{
+        let world=scene.world_affine(id);
+        if prefab {
+            if let Some(root)=scene.node(scene.root){return root.local_affine().mul(&world);}
+        }
+        world
+    }
+
+    fn stage_world_affine(env:&PanelEnv,id:NodeId)->Affine2{
+        Self::authoring_world_affine(&env.ctx.scene,id,env.ctx.prefab_edit_url().is_some())
+    }
+
+    // The prefab root is transformable but still cannot be deleted/reparented.
+    // Keep the general selected_roots contract for destructive commands.
+    fn transform_roots(env:&PanelEnv)->Vec<NodeId>{
+        if env.ctx.prefab_edit_url().is_some()&&env.ctx.selection.is_node_selected(env.ctx.scene.root){
+            vec![env.ctx.scene.root]
+        }else{env.ctx.selected_roots()}
+    }
+
     /// Bounds include active UITransform descendants; a root without geometry
     /// contributes its transform origin instead.
     fn selection_origin(&self, env: &PanelEnv, roots: &[NodeId]) -> Option<Vec2> {
         let first = *roots.first()?;
-        let pivot = env.ctx.scene.world_affine(first).apply(Vec2::new(0.0, 0.0));
+        let pivot = Self::stage_world_affine(env,first).apply(Vec2::new(0.0, 0.0));
         if self.pivot_mode == PivotMode::Pivot || self.tool == Tool::Rect {
             return Some(pivot);
         }
@@ -586,7 +639,7 @@ impl ScenePanel {
                 }
             }
             if points.len() == before {
-                points.push(env.ctx.scene.world_affine(*root).apply(Vec2::new(0.0, 0.0)));
+                points.push(Self::stage_world_affine(env,*root).apply(Vec2::new(0.0, 0.0)));
             }
         }
         bounds_center(points).or(Some(pivot))
@@ -595,7 +648,7 @@ impl ScenePanel {
     fn selection_axes(&self, env: &PanelEnv, root: NodeId) -> GizmoAxes {
         match self.transform_space {
             TransformSpace::Global => GizmoAxes::GLOBAL,
-            TransformSpace::Local => GizmoAxes::from_world(env.ctx.scene.world_affine(root)),
+            TransformSpace::Local => GizmoAxes::from_world(Self::stage_world_affine(env,root)),
         }
     }
 
@@ -645,7 +698,7 @@ impl ScenePanel {
 
     fn hit_handle(&self, p: Pos2, g: Pos2, env: &PanelEnv, view: &View) -> Option<Handle> {
         let screen_delta = p - g;
-        let root = *env.ctx.selected_roots().first()?;
+        let root = *Self::transform_roots(env).first()?;
         let (x, y) = self.selection_axes(env, root).screen();
         let d = vec2(screen_delta.dot(x), screen_delta.dot(y));
         let len = 70.0;
@@ -674,7 +727,7 @@ impl ScenePanel {
                 }
             }
             Tool::Rect => {
-                let root = *env.ctx.selected_roots().first()?;
+                let root = *Self::transform_roots(env).first()?;
                 let c = self.node_corners(env, root, view)?;
                 let signs = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
                 for (i, q) in c.iter().enumerate() {
@@ -800,7 +853,7 @@ impl ScenePanel {
     }
 
     fn begin_drag(&mut self, env: &PanelEnv, handle: Handle, start_world: Vec2) {
-        let roots = env.ctx.selected_roots();
+        let roots = Self::transform_roots(env);
         let nodes = roots
             .iter()
             .filter_map(|id| env.ctx.scene.node(*id))
@@ -844,8 +897,8 @@ impl ScenePanel {
         let dw = Vec2::new(now.x - d.start_world.x, now.y - d.start_world.y);
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
         for (id, pos, rot, scale, ut) in &d.nodes {
-            let parent = env.ctx.scene.node(*id).and_then(|n| n.parent).unwrap_or(env.ctx.scene.root);
-            let parent_world = env.ctx.scene.world_affine(parent);
+            let parent_world = env.ctx.scene.node(*id).and_then(|n| n.parent)
+                .map(|parent|Self::stage_world_affine(env,parent)).unwrap_or(Affine2::IDENTITY);
             // Singular parent transforms cannot be converted into local coordinates.
             let Some(inv) = parent_world.inverse() else { continue };
             // Direction only: drop the translation part.
@@ -974,7 +1027,7 @@ impl ScenePanel {
         match asset.asset_type.as_str() {
             "texture" => {
                 if let Some(id) = env.ctx.create_from_template("sprite", None) {
-                    let world_parent = env.ctx.scene.node(id).and_then(|n| n.parent).map(|p| env.ctx.scene.world_affine(p)).unwrap_or(Affine2::IDENTITY);
+                    let world_parent = env.ctx.scene.node(id).and_then(|n| n.parent).map(|p| Self::stage_world_affine(env,p)).unwrap_or(Affine2::IDENTITY);
                     let local = world_parent.inverse().unwrap_or(Affine2::IDENTITY).apply(at);
                     let sprite = env.ctx.scene.node(id).and_then(|n| n.component("cc.Sprite")).map(|c| c.id);
                     let mut cmds: Vec<Box<dyn Command>> = vec![
@@ -990,7 +1043,7 @@ impl ScenePanel {
             "scene" => env.ctx.post("open-scene", serde_json::json!({ "url": asset.url })),
             "prefab" => {
                 let parent = env.ctx.insertion_parent();
-                let inv = env.ctx.scene.world_affine(parent).inverse().unwrap_or(Affine2::IDENTITY);
+                let inv = Self::stage_world_affine(env,parent).inverse().unwrap_or(Affine2::IDENTITY);
                 let local = inv.apply(at);
                 env.ctx.instantiate_prefab(&asset.uuid, Some(parent), Some(Vec3::new(local.x, local.y, 0.0)));
             }
@@ -1084,6 +1137,22 @@ fn nearest_vertex_pair(
         }
     }
     best
+}
+
+#[cfg(test)]
+#[test]
+fn prefab_stage_preview_includes_authored_root_transform_without_affecting_scene_shell(){
+    let mut scene=crate::domain::Scene::new("Root");
+    let root=scene.root;
+    let child=scene.create_node(root,"Child",None).unwrap();
+    let root_node=scene.node_mut(root).unwrap();
+    root_node.position=Vec3::new(10.,20.,0.);
+    root_node.scale=Vec3::new(2.,3.,1.);
+    scene.node_mut(child).unwrap().position=Vec3::new(4.,5.,0.);
+    let origin=Vec2::new(0.,0.);
+    assert_eq!(ScenePanel::authoring_world_affine(&scene,root,true).apply(origin),Vec2::new(10.,20.));
+    assert_eq!(ScenePanel::authoring_world_affine(&scene,child,true).apply(origin),Vec2::new(18.,35.));
+    assert_eq!(ScenePanel::authoring_world_affine(&scene,child,false).apply(origin),Vec2::new(4.,5.));
 }
 
 #[cfg(test)]

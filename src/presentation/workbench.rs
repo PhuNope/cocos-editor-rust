@@ -221,6 +221,7 @@ impl Workbench {
                 self.instances.remove(id);
             }
             egui::DragAndDrop::clear_payload(ui.ctx());
+            crate::presentation::ping::clear_node_requests(ui.ctx());
             ui.ctx().memory_mut(|m| {
                 if let Some(id) = m.focused() { m.surrender_focus(id); }
             });

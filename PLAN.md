@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD2d · Isolated prefab stage and additive references
+
+- [~] Prefab stage identity, dirty-owner park/restore, token-bound Save/Discard/Cancel and quit, atomic guarded save/variant delta, root authoring, stale interaction guard; optional live read-only staged scene references across documents without runtime union. Full phase Windows verification pending. GD2c all 3 Windows gates passed. Next GD3a editor visibility/locking/isolate.
+
 ## 2026-12-29 · GD2c · Atomic Save, External Change, Recovery
 
 - [~] Versioned source fingerprints, staged sync/atomic publish, non-overwriting checked Save, conflict badges, compare/confirmed reload or copy, 30-second bounded project-specific recovery with explicit restore/delete; Windows verification after full phase code. No automatic merge or CAS guarantees. Next GD2d prefab stages.

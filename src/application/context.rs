@@ -167,6 +167,8 @@ pub struct EditorContext {
     )>,
     /// Set while a prefab file is the open graph. The previous scene waits here.
     prefab_edit: Option<PrefabEditSession>,
+    prefab_close: Option<PrefabClosePrompt>,
+    next_prefab_close_token: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,9 +195,11 @@ impl EditorVisualPreview {
 
 mod prefab_edit;
 mod scene_documents;
+pub use prefab_edit::{AuthoringStageId, PrefabClosePrompt};
 pub use scene_documents::{SceneCloseDecision, SceneClosePrompt, SceneComparison, SceneDiskState, SceneDocumentId, SceneDocumentInfo, SceneReloadReview};
 
 struct PrefabEditSession {
+    stage: AuthoringStageId,
     source: String,
     base: Option<prefab::PrefabAsset>,
     selection: SelectionService,
@@ -267,6 +271,8 @@ impl EditorContext {
             engine_info: Default::default(),
             engine_job: None,
             prefab_edit: None,
+            prefab_close: None,
+            next_prefab_close_token: 1,
         }
     }
 
@@ -274,7 +280,8 @@ impl EditorContext {
 
     /// Queue a message; the shell routes it to every handler registered for its name.
     pub fn post(&mut self, name: &str, args: Json) {
-        if self.close_confirmation_pending() && name != "resolve-scene-close" {
+        if (self.close_confirmation_pending() && name != "resolve-scene-close")
+            || (self.prefab_close.is_some() && name != "resolve-prefab-close") {
             return;
         }
         self.outbox.push_back(Message {
@@ -1019,6 +1026,7 @@ impl EditorContext {
     /// Unity: Create > Prefab Variant on a prefab. The variant starts with no changes and
     /// follows its base until it overrides something.
     pub fn create_prefab_variant(&mut self, base: &str, folder: Option<&str>) -> Option<String> {
+        if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return None; }
         let Some(b) = self.asset(base).cloned() else {
             self.console.error(format!("prefab {base} not found"));
             return None;
@@ -1128,6 +1136,7 @@ impl EditorContext {
 
     /// Save a node (and its children) as a new prefab in `folder`; the node becomes an instance.
     pub fn create_prefab(&mut self, node: NodeId, folder: &str) -> Option<String> {
+        if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return None; }
         let tree = self.scene.snapshot(node)?;
         let name = self.scene.node(node)?.name.clone();
         let mut prefab = crate::domain::prefab::PrefabAsset::from_subtree(&tree);
@@ -1257,6 +1266,7 @@ impl EditorContext {
 
     /// Write the instance back into its prefab; other instances in the scene are updated.
     pub fn apply_prefab(&mut self, root: NodeId) {
+        if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return; }
         let Some(link) = self.scene.node(root).and_then(|n| n.prefab.clone()) else {
             return;
         };
@@ -1517,6 +1527,7 @@ impl EditorContext {
     /// Write a single overridden field back to the prefab. Other instances change only when
     /// they still have the old value. Does not Apply the rest of the instance.
     pub fn apply_prefab_field(&mut self, node: NodeId, field: crate::domain::prefab::PrefabField) {
+        if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return; }
         use crate::domain::prefab::{field_equals, field_is_override, set_prefab_field};
         let Some(source) = self.scene.node(node).cloned() else {
             return;
@@ -1639,6 +1650,7 @@ impl EditorContext {
     /// Drop one stored override from a variant file. Scene instances of that variant follow
     /// the base again for that field. A variant file stays a diff: this never writes the node list.
     pub fn revert_variant_override(&mut self, url: &str, target: prefab::OverrideTarget) {
+        if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return; }
         let Some(asset) = self.asset(url).cloned() else {
             self.console.error(format!("prefab {url} not found"));
             return;
@@ -1870,7 +1882,7 @@ impl EditorContext {
 
     pub fn delete_asset(&mut self, url: &str) {
         if self.workspace_owns_path(url) {
-            self.console.warn("Close the open scene documents before changing their asset paths");
+            self.console.warn("Close the open scene or prefab stage before changing its asset path");
             return;
         }
         match self.asset_repo.delete(url) {
@@ -1885,7 +1897,7 @@ impl EditorContext {
 
     pub fn rename_asset(&mut self, url: &str, name: &str) {
         if self.workspace_owns_path(url) {
-            self.console.warn("Close the open scene documents before changing their asset paths");
+            self.console.warn("Close the open scene or prefab stage before changing its asset path");
             return;
         }
         match self.asset_repo.rename(url, name) {
@@ -1916,6 +1928,7 @@ impl EditorContext {
     pub fn runtime_reserved(&self) -> bool { self.runtime_reservation.is_some() }
 
     fn allow_runtime_operation(&mut self) -> bool {
+        if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before Play or Build"); return false; }
         let warning = match self.runtime_reservation {
             None => return true,
             Some(RuntimeReservation::Physics) => "Stop the physics debug session and wait for cleanup first",
@@ -2181,9 +2194,10 @@ impl EditorContext {
         let implementations = self.interface_implementations();
         let mut interfaces = self.script_interfaces.clone();
         interfaces.extend(implementations.keys().cloned());
+        let (scene,url)=self.prefab_edit.as_ref().map(|s|(&s.scene,&s.scene_url)).unwrap_or((&self.scene,&self.scene_url));
         super::build::BuildSnapshot {
-            project_name: self.profile.project.name.clone(), scene: self.scene.clone(),
-            scene_url: self.scene_url.clone(),
+            project_name: self.profile.project.name.clone(), scene: scene.clone(),
+            scene_url: url.clone(),
             design: (self.profile.project.design_width, self.profile.project.design_height),
             interfaces, implementations,
         }

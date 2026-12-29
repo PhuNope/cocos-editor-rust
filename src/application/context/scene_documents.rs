@@ -7,9 +7,10 @@ use crate::application::ports::SceneRevision;
 mod disk;
 mod recovery;
 pub use disk::{SceneComparison, SceneDiskState, SceneReloadReview};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 
 const MAX_DOCUMENTS: usize = 16;
+const MAX_REFERENCES: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SceneDocumentId(pub u64);
@@ -56,6 +57,7 @@ pub(super) struct SceneDocuments {
     epoch: u64,
     engaged: bool,
     parked: BTreeMap<SceneDocumentId, ParkedScene>,
+    references: BTreeSet<SceneDocumentId>,
     view: Option<CameraView>,
     file: disk::TrackedSceneFile,
     disk_cursor: usize,
@@ -68,7 +70,7 @@ pub(super) struct SceneDocuments {
 
 impl Default for SceneDocuments {
     fn default() -> Self {
-        Self { active: SceneDocumentId(1), next: 2, epoch: 1, engaged: false, parked: BTreeMap::new(), view: None, file: Default::default(), disk_cursor:0,
+        Self { active: SceneDocumentId(1), next: 2, epoch: 1, engaged: false, parked: BTreeMap::new(), references:BTreeSet::new(), view: None, file: Default::default(), disk_cursor:0,
             recovery: Default::default(), recently_closed: Vec::new(),
             pending: None, next_close_token: 1, quit_approved: false }
     }
@@ -107,6 +109,31 @@ impl EditorContext {
         self.documents.engaged && (self.scene_url.is_none() || self.history.is_dirty())
     }
 
+    /// Optional additive editor-only composition. A pinned document is
+    /// borrowed read-only; activation makes it the sole mutable graph.
+    pub fn scene_reference_enabled(&self,id:SceneDocumentId)->bool{
+        self.documents.references.contains(&id)
+    }
+
+    pub fn set_scene_reference(&mut self,id:SceneDocumentId,visible:bool)->bool{
+        if !self.allow_scene_document_switch(){return false;}
+        if id!=self.documents.active && !self.documents.parked.contains_key(&id){return false;}
+        if visible {
+            if !self.scene_reference_enabled(id) && self.documents.references.len()>=MAX_REFERENCES {
+                self.console.warn("At most four scene references may be pinned");
+                return false;
+            }
+            self.documents.references.insert(id);
+        }else{self.documents.references.remove(&id);}
+        true
+    }
+
+    /// Returns only parked graphs; never a union graph or an editable NodeId.
+    pub fn reference_scene_stages(&self)->Vec<(SceneDocumentId,&Scene)>{
+        if self.prefab_edit.is_some(){return Vec::new();}
+        self.documents.references.iter().filter_map(|id|self.documents.parked.get(id).map(|p|(*id,&p.scene))).collect()
+    }
+
     pub fn scene_document_info(&self) -> Vec<SceneDocumentInfo> {
         let mut rows: Vec<_> = self.documents.parked.iter().map(|(id, p)| SceneDocumentInfo {
             id: *id, url: p.url.clone(), name: p.scene.name.clone(), dirty: p.url.is_none() || p.history.is_dirty(), active: false, version: p.history.version(), disk_state:p.file.state,
@@ -128,7 +155,7 @@ impl EditorContext {
     }
 
     pub fn scene_document_switch_reason(&self) -> Option<&'static str> {
-        if self.documents.pending.is_some() { Some("Finish the close confirmation first") }
+        if self.documents.pending.is_some() || self.prefab_close.is_some() { Some("Finish the close confirmation first") }
         else if self.prefab_edit.is_some() { Some("Save/exit the prefab stage first") }
         else if self.playing || self.runtime_reserved() || self.build_busy() || self.packages_busy() {
             Some("Stop Play/build/package operation first")
@@ -146,17 +173,17 @@ impl EditorContext {
         self.documents.active = self.documents.allocate();
         self.documents.view = None;
         self.documents.file = Default::default();
-        self.documents.bump();
-        self.invalidate_layout_import_preview();
+        self.documents.references.clear();
+        self.stage_boundary();
     }
 
     pub(super) fn enter_prefab_view(&mut self) -> Option<CameraView> {
-        self.documents.bump();
+        self.stage_boundary();
         self.documents.view.take()
     }
     pub(super) fn return_prefab_view(&mut self, view: Option<CameraView>) {
         self.documents.view = view;
-        self.documents.bump();
+        self.stage_boundary();
     }
 
     /// Exact scanned scene URL only. Validate target before parking the old
@@ -210,7 +237,7 @@ impl EditorContext {
     fn open_new_document(&mut self, id: SceneDocumentId, incoming: ParkedScene) {
         let placeholder = self.empty_shell().then_some(self.documents.active);
         self.switch_document(id, incoming);
-        if let Some(old) = placeholder { self.documents.parked.remove(&old); }
+        if let Some(old) = placeholder { self.documents.parked.remove(&old); self.documents.references.remove(&old); }
     }
 
     fn new_empty_document(&mut self) -> (SceneDocumentId, ParkedScene) {
@@ -250,6 +277,12 @@ impl EditorContext {
         self.documents.parked.insert(old_id, previous);
         self.documents.engaged = true;
         self.documents.active = id;
+        self.stage_boundary();
+        self.ui_requests.push(UiRequest::OpenPanel("scene".into()));
+        self.console.info(format!("Active scene document: {}", self.scene.name));
+    }
+
+    fn stage_boundary(&mut self){
         self.documents.bump();
         self.discard_layout_import_preview();
         // Cross-document clipboard reference remapping is a later phase.
@@ -262,8 +295,6 @@ impl EditorContext {
             self.outbox.clear();
             self.console.warn("Discarded queued actions from previous scene document");
         }
-        self.ui_requests.push(UiRequest::OpenPanel("scene".into()));
-        self.console.info(format!("Active scene document: {}", self.scene.name));
     }
 
     pub fn close_parked_scene_document(&mut self, id: SceneDocumentId) -> bool {
@@ -273,7 +304,7 @@ impl EditorContext {
             self.console.warn("Activate and save or undo this scene before closing");
             return false;
         }
-        if let Some(doc) = self.documents.parked.remove(&id) { self.record_closed_url(doc.url); self.remove_own_recovery(id); }
+        if let Some(doc) = self.documents.parked.remove(&id) { self.documents.references.remove(&id); self.record_closed_url(doc.url); self.remove_own_recovery(id); }
         true
     }
 
@@ -286,6 +317,9 @@ impl EditorContext {
     pub(super) fn workspace_owns_path(&self, url: &str) -> bool {
         let path = path_key(url);
         let prefix = format!("{path}/");
+        if self.prefab_edit_url().is_some_and(|url| {
+            let u=path_key(url); u==path || u.starts_with(&prefix)
+        }) {return true;}
         self.scene_document_info().iter().any(|d| d.url.as_ref().is_some_and(|u| {
             let u = path_key(u); u == path || u.starts_with(&prefix)
         }))
@@ -439,6 +473,7 @@ impl EditorContext {
         self.stage_document_close(rows.into_iter().filter(|r|r.id!=keep).map(|r|r.id).collect(), false)
     }
     pub fn request_quit_scene_documents(&mut self) -> bool {
+        if self.prefab_edit.is_some(){ return self.request_close_prefab(true); }
         let ids = self.scene_document_info().iter().map(|r|r.id).collect();
         self.stage_document_close(ids,true)
     }
@@ -495,7 +530,7 @@ impl EditorContext {
             }
         }
         for id in ids {
-            if let Some(doc) = self.documents.parked.remove(id) { self.record_closed_url(doc.url); self.remove_own_recovery(*id); }
+            if let Some(doc) = self.documents.parked.remove(id) { self.documents.references.remove(id); self.record_closed_url(doc.url); self.remove_own_recovery(*id); }
         }
         true
     }

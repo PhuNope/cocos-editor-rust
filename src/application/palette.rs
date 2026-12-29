@@ -51,13 +51,7 @@ pub fn rank<'a>(entries:&'a [PaletteEntry],text:&str,limit:usize)->Vec<&'a Palet
 
 /// Opening a new authored document must never silently drop unsaved edits.
 pub fn scene_switch_reason(ctx:&EditorContext)->Option<String> {
-    if ctx.playing || ctx.runtime_reserved() || ctx.build_busy() || ctx.packages_busy() {
-        Some("Stop Play/build/package operation first".into())
-    } else if ctx.prefab_edit_url().is_some() {
-        Some("Save and exit Prefab Edit first".into())
-    } else if ctx.history.is_dirty() {
-        Some("Save the current scene first".into())
-    } else {None}
+    ctx.scene_document_switch_reason().map(str::to_owned)
 }
 
 fn asset_reason(ctx:&EditorContext,a:&AssetInfo)->Option<String> {

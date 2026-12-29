@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD2d: Prefab is an isolated stage with explicit owner/activation, not a scene document or runtime graph. Route dirty stage Exit/Ctrl+W/Quit through token-bound Save/Discard/Cancel. Stage transition invalidates local IDs and pings. Save only the exact source with checked staged write; preserve variants. Optional reference scenes are borrowed parked graphs, visual-only, never selectable/merged/serialized/runtime-loaded. See docs/GD2D_STAGE_WORKSPACE_PLAN.md.
+
 GD2c: every named document save uses its loaded exact content baseline. Stage, sync, recheck, publish atomically; never fall back to delete/overwrite on conflict. Recovery lives outside assets and restores only fresh untitled documents. Dirty reload requires an archive and matching reviewed graph/disk revision. No automatic merge. See docs/GD2C_SCENE_SAFETY_PLAN.md.
 
 GD2b: Scene document close requires a current token/ID/history/dirty snapshot and explicit Save/Discard/Cancel when dirty. Save All writes addressed docs without activation; new files exclusive. Do not silently discard or resurface unsaved discarded data on Reopen. Owner requests implement whole named phase then test/build together. See docs/GD2B_SCENE_TABS_PLAN.md.

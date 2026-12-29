@@ -63,10 +63,10 @@ impl Panel for HierarchyPanel {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Prefab").strong()).on_hover_text(&url);
                 if ui.button("Save").clicked() {
-                    env.ctx.save_prefab_edit();
+                    env.ctx.post("save-prefab-edit",serde_json::json!({}));
                 }
                 if ui.button("Exit").clicked() {
-                    env.ctx.exit_prefab_edit(false);
+                    env.ctx.post("exit-prefab-edit",serde_json::json!({}));
                 }
             });
             ui.separator();

@@ -72,6 +72,12 @@ pub trait AssetRepository {
     }
     /// Replace a file's contents (data assets).
     fn write_text(&self, url: &str, text: &str) -> Result<(), String>;
+    /// Replace only the exact source inspected by the authoring stage.
+    /// Filesystem implementation compares after staging, immediately before publish.
+    fn write_text_checked(&self,url:&str,expected:&str,text:&str)->Result<(),String>{
+        if self.read_text(url)?!=expected {return Err("Asset changed outside this stage".into());}
+        self.write_text(url,text)
+    }
     /// Root folder on disk, shown in the title bar.
     fn root_label(&self) -> String;
     /// Absolute path of an asset (for previews such as images).
