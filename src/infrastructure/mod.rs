@@ -83,3 +83,6 @@ mod game_windows_readiness_pipe;
 
 #[cfg(test)]
 pub(crate) mod layout_save_fixture;
+
+pub(crate) mod atomic_scene_file;
+pub mod scene_recovery;

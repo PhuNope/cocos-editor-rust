@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD2c · Atomic Save, External Change, Recovery
+
+- [~] Versioned source fingerprints, staged sync/atomic publish, non-overwriting checked Save, conflict badges, compare/confirmed reload or copy, 30-second bounded project-specific recovery with explicit restore/delete; Windows verification after full phase code. No automatic merge or CAS guarantees. Next GD2d prefab stages.
+
 ## 2026-12-29 · GD2b · Native scene tabs, save all, close decisions
 
 - [~] Entire GD2b phase implemented (tabs/New, exact Open, Save All, Save As exclusive creation, Close/Close Others/Reopen, explicit Save/Discard/Cancel and OS close). Verify full phase once after coding. GD2c atomic named saves, external conflict detection/recovery next.

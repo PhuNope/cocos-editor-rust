@@ -3,6 +3,10 @@
 //! the detached graph, history, selection and view as one move-only value.
 use super::{EditorContext, History, Scene, SelectionService, UiRequest};
 use crate::application::camera_bookmarks::CameraView;
+use crate::application::ports::SceneRevision;
+mod disk;
+mod recovery;
+pub use disk::{SceneComparison, SceneDiskState, SceneReloadReview};
 use std::collections::BTreeMap;
 
 const MAX_DOCUMENTS: usize = 16;
@@ -18,6 +22,7 @@ pub struct SceneDocumentInfo {
     pub dirty: bool,
     pub active: bool,
     pub version: u64,
+    pub disk_state: SceneDiskState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +47,7 @@ struct ParkedScene {
     history: History,
     selection: SelectionService,
     view: Option<CameraView>,
+    file: disk::TrackedSceneFile,
 }
 
 pub(super) struct SceneDocuments {
@@ -51,6 +57,9 @@ pub(super) struct SceneDocuments {
     engaged: bool,
     parked: BTreeMap<SceneDocumentId, ParkedScene>,
     view: Option<CameraView>,
+    file: disk::TrackedSceneFile,
+    disk_cursor: usize,
+    recovery: recovery::RecoverySession,
     recently_closed: Vec<String>,
     pending: Option<PendingClose>,
     next_close_token: u64,
@@ -59,7 +68,8 @@ pub(super) struct SceneDocuments {
 
 impl Default for SceneDocuments {
     fn default() -> Self {
-        Self { active: SceneDocumentId(1), next: 2, epoch: 1, engaged: false, parked: BTreeMap::new(), view: None, recently_closed: Vec::new(),
+        Self { active: SceneDocumentId(1), next: 2, epoch: 1, engaged: false, parked: BTreeMap::new(), view: None, file: Default::default(), disk_cursor:0,
+            recovery: Default::default(), recently_closed: Vec::new(),
             pending: None, next_close_token: 1, quit_approved: false }
     }
 }
@@ -99,7 +109,7 @@ impl EditorContext {
 
     pub fn scene_document_info(&self) -> Vec<SceneDocumentInfo> {
         let mut rows: Vec<_> = self.documents.parked.iter().map(|(id, p)| SceneDocumentInfo {
-            id: *id, url: p.url.clone(), name: p.scene.name.clone(), dirty: p.url.is_none() || p.history.is_dirty(), active: false, version: p.history.version(),
+            id: *id, url: p.url.clone(), name: p.scene.name.clone(), dirty: p.url.is_none() || p.history.is_dirty(), active: false, version: p.history.version(), disk_state:p.file.state,
         }).collect();
         // When a prefab stage is open, its owner scene is parked separately.
         let (scene, url, history) = match &self.prefab_edit {
@@ -108,7 +118,7 @@ impl EditorContext {
         };
         rows.push(SceneDocumentInfo { id: self.documents.active, url: url.clone(),
             name: scene.name.clone(), dirty: history.is_dirty() || (self.documents.engaged && url.is_none()),
-            active: true, version: history.version() });
+            active: true, version: history.version(), disk_state:self.documents.file.state });
         rows.sort_by_key(|r| r.id);
         rows
     }
@@ -135,6 +145,7 @@ impl EditorContext {
     pub(super) fn replace_legacy_scene_identity(&mut self) {
         self.documents.active = self.documents.allocate();
         self.documents.view = None;
+        self.documents.file = Default::default();
         self.documents.bump();
         self.invalidate_layout_import_preview();
     }
@@ -166,14 +177,14 @@ impl EditorContext {
             self.console.warn(format!("Scene document not found: {url}"));
             return false;
         }
-        let scene = match self.scenes.load(url) {
-            Ok(scene) => scene,
+        let (scene,revision) = match self.scenes.load_versioned(url) {
+            Ok(loaded) => loaded,
             Err(error) => { self.console.warn(format!("Can't open scene document: {error}")); return false; }
         };
         let id = self.documents.allocate();
         let incoming = ParkedScene { scene, url: Some(url.into()),
             history: History::new(self.profile.history.limit, self.profile.history.merge_window_ms),
-            selection: SelectionService::default(), view: None };
+            selection: SelectionService::default(), view: None, file: disk::TrackedSceneFile::known(url,revision) };
         self.open_new_document(id, incoming);
         self.remember_asset_url(url);
         true
@@ -205,7 +216,7 @@ impl EditorContext {
     fn new_empty_document(&mut self) -> (SceneDocumentId, ParkedScene) {
         (self.documents.allocate(), ParkedScene { scene: Scene::new("New Scene"), url: None,
             history: History::new(self.profile.history.limit, self.profile.history.merge_window_ms),
-            selection: SelectionService::default(), view: None })
+            selection: SelectionService::default(), view: None, file: Default::default() })
     }
 
     pub fn new_scene_document(&mut self) -> bool {
@@ -234,6 +245,7 @@ impl EditorContext {
             history: std::mem::replace(&mut self.history, incoming.history),
             selection: std::mem::replace(&mut self.selection, incoming.selection),
             view: std::mem::replace(&mut self.documents.view, incoming.view),
+            file: std::mem::replace(&mut self.documents.file,incoming.file),
         };
         self.documents.parked.insert(old_id, previous);
         self.documents.engaged = true;
@@ -261,7 +273,7 @@ impl EditorContext {
             self.console.warn("Activate and save or undo this scene before closing");
             return false;
         }
-        if let Some(doc) = self.documents.parked.remove(&id) { self.record_closed_url(doc.url); }
+        if let Some(doc) = self.documents.parked.remove(&id) { self.record_closed_url(doc.url); self.remove_own_recovery(id); }
         true
     }
 
@@ -272,7 +284,6 @@ impl EditorContext {
     /// Prevent losing an open document's backing file when the workspace
     /// contains multiple documents. Includes rename/delete of parent folders.
     pub(super) fn workspace_owns_path(&self, url: &str) -> bool {
-        if !self.documents.engaged { return false; }
         let path = path_key(url);
         let prefix = format!("{path}/");
         self.scene_document_info().iter().any(|d| d.url.as_ref().is_some_and(|u| {
@@ -301,34 +312,59 @@ impl EditorContext {
 
     /// Write directly from the addressed document, without activation or
     /// selection/history transfer. Only mark that document saved on success.
-    fn write_scene_document(&mut self, id: SceneDocumentId, copy: bool) -> Result<(), String> {
-        if self.prefab_edit.is_some() { return Err("Save/exit the prefab stage first".into()); }
-        let active = id == self.documents.active;
-        let (scene, old_url) = if active {
-            (&self.scene, &self.scene_url)
-        } else {
-            let doc = self.documents.parked.get(&id).ok_or("Scene document no longer open")?;
-            (&doc.scene, &doc.url)
+    fn write_scene_document(&mut self, id:SceneDocumentId, copy:bool)->Result<(),String>{
+        if self.prefab_edit.is_some(){return Err("Save/exit the prefab stage first".into());}
+        let (scene,old_url,file)=self.scene_data(id).ok_or("Scene document no longer open")?;
+        let fresh=copy||old_url.is_none();
+        let url=if fresh{self.fresh_scene_url(&scene.name)?}else{old_url.clone().unwrap()};
+        let published=if fresh {self.scenes.save_new_versioned(&url,scene)}
+            else if let Some(expected)=file.expected(&url){self.scenes.save_checked(&url,scene,expected)}
+            else {Err("Scene baseline unavailable; reload or Save As Copy".into())};
+        let revision=match published {
+            Ok(revision)=>revision,
+            Err(error)=>{if !fresh{self.check_scene_file(id,true);}return Err(error)}
         };
-        let fresh = copy || old_url.is_none();
-        let url = if fresh { self.fresh_scene_url(&scene.name)? } else { old_url.clone().unwrap() };
-        if fresh { self.scenes.save_new(&url, scene)?; }
-        else { self.scenes.save(&url, scene)?; }
-        if active {
-            self.scene_url = Some(url.clone());
-            self.history.mark_saved();
-        } else if let Some(doc) = self.documents.parked.get_mut(&id) {
-            doc.url = Some(url.clone());
-            doc.history.mark_saved();
-        }
-        self.console.info(format!("Saved {url}"));
+        self.mark_document_saved(id,url,revision);
         Ok(())
     }
 
-    pub fn save_active_scene_document(&mut self, copy: bool) -> bool {
-        match self.write_scene_document(self.documents.active, copy) {
-            Ok(()) => { self.refresh_assets(); true }
-            Err(error) => { self.console.error(format!("Can't save scene: {error}")); false }
+    fn mark_document_saved(&mut self,id:SceneDocumentId,url:String,revision:SceneRevision){
+        let file=disk::TrackedSceneFile::known(&url,revision);
+        if id==self.documents.active{
+            self.scene_url=Some(url.clone());
+            self.documents.file=file;
+            self.history.mark_saved();
+        }else if let Some(doc)=self.documents.parked.get_mut(&id){
+            doc.url=Some(url.clone());doc.file=file;doc.history.mark_saved();
+        }
+        self.remove_own_recovery(id);
+        self.console.info(format!("Saved {url}"));
+    }
+
+    pub(super) fn save_explicit_scene_path(&mut self,url:&str)->bool{
+        let id=self.documents.active;
+        let same=self.scene_url.as_deref().is_some_and(|old|same_url(old,url));
+        let result=if same{
+            self.documents.file.expected(url).ok_or("Baseline unavailable; use Save As Copy".into())
+                .and_then(|expected|self.scenes.save_checked(url,&self.scene,expected))
+        }else{self.scenes.save_new_versioned(url,&self.scene)};
+        match result{
+            Ok(revision)=>{self.mark_document_saved(id,url.into(),revision);self.refresh_assets();true}
+            Err(error)=>{if same{self.check_scene_file(id,true);}self.console.error(format!("Can't save {url}: {error}"));false}
+        }
+    }
+
+    pub fn save_active_scene_document(&mut self,copy:bool)->bool {
+        match self.write_scene_document(self.documents.active,copy){
+            Ok(())=>{self.refresh_assets();true}
+            Err(error)=>{self.console.error(format!("Can't save scene: {error}"));false}
+        }
+    }
+    pub fn save_scene_document_copy(&mut self,id:SceneDocumentId)->bool{
+        if !self.allow_scene_document_switch(){return false;}
+        match self.write_scene_document(id,true){
+            Ok(())=>{self.refresh_assets();true}
+            Err(error)=>{self.console.error(format!("Can't save scene copy: {error}"));false}
         }
     }
 
@@ -431,11 +467,12 @@ impl EditorContext {
             // Successful saves remain clean. Re-stage with fresh stamps.
             self.stage_document_close(ids, pending.quitting);
             if let Some(retry)=self.documents.pending.as_mut() {
-                retry.error=Some("Some scenes could not be saved. All documents remain open. Cancel to inspect the Console, or retry.".into());
+                retry.error=Some("Some scenes could not be saved. All documents remain open. Cancel to inspect Scene Safety or Console, or retry.".into());
             }
             return false;
         }
         if pending.quitting {
+            for id in &ids {self.remove_own_recovery(*id);}
             self.documents.quit_approved = true;
             return true;
         }
@@ -458,7 +495,7 @@ impl EditorContext {
             }
         }
         for id in ids {
-            if let Some(doc) = self.documents.parked.remove(id) { self.record_closed_url(doc.url); }
+            if let Some(doc) = self.documents.parked.remove(id) { self.record_closed_url(doc.url); self.remove_own_recovery(*id); }
         }
         true
     }

@@ -4,9 +4,45 @@
 use crate::domain::{ComponentSchema, Scene};
 use crate::domain::asset::AssetInfo;
 
+/// Exact content revision of a scene file. Filesystem repositories hash raw
+/// bytes (including formatting), not timestamps. Memory ports hash serialization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SceneRevision(pub [u8;32]);
+impl SceneRevision {
+    pub fn of_bytes(bytes:&[u8])->Self {
+        use sha2::{Digest,Sha256};
+        Self(Sha256::digest(bytes).into())
+    }
+    pub fn of_scene(scene:&Scene)->Result<Self,String> {
+        serde_json::to_vec_pretty(scene).map(|b|Self::of_bytes(&b)).map_err(|e|e.to_string())
+    }
+    pub fn short(&self)->String { self.0[..6].iter().map(|b|format!("{b:02x}")).collect::<Vec<_>>().join("") }
+}
+
 pub trait SceneRepository {
     fn load(&self, url: &str) -> Result<Scene, String>;
     fn save(&self, url: &str, scene: &Scene) -> Result<(), String>;
+    fn load_versioned(&self,url:&str)->Result<(Scene,SceneRevision),String> {
+        let scene=self.load(url)?;
+        let revision=SceneRevision::of_scene(&scene)?;
+        Ok((scene,revision))
+    }
+    fn revision(&self,url:&str)->Result<Option<SceneRevision>,String> {
+        self.load_versioned(url).map(|(_,revision)|Some(revision))
+    }
+    /// Compare with the loaded revision; production FS overrides this with a
+    /// post-stage recheck and returns the exact published bytes' digest.
+    fn save_checked(&self,url:&str,scene:&Scene,expected:SceneRevision)->Result<SceneRevision,String> {
+        if self.revision(url)?!=Some(expected) {return Err("Scene changed on disk; review in Scene Safety".into());}
+        let revision=SceneRevision::of_scene(scene)?;
+        self.save(url,scene)?;
+        Ok(revision)
+    }
+    fn save_new_versioned(&self,url:&str,scene:&Scene)->Result<SceneRevision,String> {
+        let revision=SceneRevision::of_scene(scene)?;
+        self.save_new(url,scene)?;
+        Ok(revision)
+    }
     /// Publish a new scene only if destination does not exist. No overwrite.
     fn save_new(&self, _url: &str, _scene: &Scene) -> Result<(), String> {
         Err("Scene repository does not support exclusive creation".into())

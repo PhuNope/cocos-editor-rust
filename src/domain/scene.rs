@@ -143,6 +143,32 @@ impl Scene {
         })
     }
 
+    /// Guard deserialized scene graphs before reload/recovery enters editor UI.
+    pub fn validate_loaded_graph(&self)->Result<(),String>{
+        use std::collections::BTreeSet;
+        let root=self.nodes.get(&self.root).ok_or("Scene root missing")?;
+        if root.parent.is_some(){return Err("Scene root has a parent".into());}
+        let mut visited=BTreeSet::new();
+        let mut all_ids=BTreeSet::new();
+        let mut todo=vec![self.root];
+        while let Some(id)=todo.pop(){
+            if !visited.insert(id){return Err("Scene has repeated/cyclic child".into());}
+            let n=self.nodes.get(&id).ok_or("Scene child missing")?;
+            if n.id!=id||!all_ids.insert(id.0){return Err("Invalid scene node identity".into());}
+            for c in &n.components{
+                if !all_ids.insert(c.id.0){return Err("Duplicate component identity".into());}
+            }
+            for child in &n.children{
+                let sub=self.nodes.get(child).ok_or("Scene child missing")?;
+                if sub.parent!=Some(id){return Err("Scene parent/child mismatch".into());}
+                todo.push(*child);
+            }
+        }
+        if visited.len()!=self.nodes.len(){return Err("Scene contains unreachable nodes".into());}
+        if all_ids.last().is_some_and(|last|self.next_id<=*last)||self.next_id==u64::MAX{return Err("Scene allocator is invalid".into());}
+        Ok(())
+    }
+
     /// Root id and nodes, in id order, to write back as a prefab file.
     pub fn prefab_parts(&self) -> (NodeId, Vec<Node>) {
         let mut nodes: Vec<Node> = self.nodes.values().cloned().collect();

@@ -1,5 +1,7 @@
 # Architecture
 
+GD2c: SceneRepository versioned read/revision/checked-save returns exact content hashes. FsSceneRepository and FsSceneRecoveryStore share atomic_scene_file (unique same-directory staging, sync + rename/hardlink). SceneDocuments retains per-doc TrackedSceneFile and RecoverySession; disk.rs owns compare/reload preflight, recovery.rs owns dirty snapshot lifetimes. Scene Safety is presentation only, routed edits. Recovery data outside assets and restore new untitled, not original.
+
 GD2b: SceneDocuments owns pending close token and document stamp; application performs direct targeted writes, no document swaps on Save All. SceneRepository::save_new exclusive port, FsSceneRepository publishes complete temp file via hardlink (refuses existing target). presentation/scene_tabs.rs is only projection and modal; EditorApp pauses workbench/shortcuts during decision, quit joins existing lifecycle. Open routes preserve previous graph. Recently closed stores URLs only. GD2c retains named conflict detection/recovery scope.
 
 GD2a.1: application/context/scene_documents.rs owns parked graphs and histories using session IDs, active graph remains EditorContext façade. Activate moves both scene/history and selection as one transaction, no file writes; CameraView persisted in memory per document. Workbench clears scene-dependent transient panel instances on activation epoch; prefab stage keeps prior view; palette stamps include epoch. Cross-document clipboard remap deferred; guard dirty shutdown.

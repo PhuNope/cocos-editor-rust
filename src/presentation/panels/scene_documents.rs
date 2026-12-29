@@ -26,7 +26,7 @@ impl Panel for SceneDocumentsPanel {
                 for row in &rows {
                     ui.horizontal(|ui| {
                         let title=row.url.as_deref().map(|u|u.trim_start_matches("db://assets/")).unwrap_or(&row.name);
-                        let label=format!("{}{}", title, if row.dirty {" *"} else {""});
+                        let label=format!("{}{}{}", title, if row.dirty {" *"} else {""},if row.disk_state.conflict() {" !"} else {""});
                         if ui.selectable_label(row.active, label).on_hover_text(row.url.as_deref().unwrap_or("Untitled")).clicked() && !row.active {
                             env.ctx.post("activate-scene-document",json!({"id":row.id.0}));
                         }

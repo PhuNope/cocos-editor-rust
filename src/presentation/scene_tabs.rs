@@ -15,7 +15,7 @@ pub(super) fn show(ui:&mut Ui, ctx:&mut EditorContext) {
                         ui.push_id(("scene-document",row.id.0),|ui|{
                             let label=row.url.as_deref().and_then(|u|u.rsplit('/').next())
                                 .map(str::to_owned).unwrap_or_else(||format!("Untitled {}",row.id.0));
-                            let label=format!("{}{}",label,if row.dirty {" *"}else{""});
+                            let label=format!("{}{}{}",label,if row.dirty {" *"}else{""},if row.disk_state.conflict(){" !"}else{""});
                             let tab=ui.selectable_label(row.active,label)
                                 .on_hover_text(row.url.as_deref().unwrap_or("Unsaved scene document"));
                             #[cfg(test)]

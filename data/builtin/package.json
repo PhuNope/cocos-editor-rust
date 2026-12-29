@@ -2524,6 +2524,13 @@
       },
       {
         "path": "File",
+        "label": "Scene Safety...",
+        "message": "open-panel",
+        "args": { "panel": "scene-safety" },
+        "order": 10
+      },
+      {
+        "path": "File",
         "label": "Scene Documents...",
         "message": "open-panel",
         "args": { "panel": "scene-documents" },

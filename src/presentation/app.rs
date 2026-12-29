@@ -41,6 +41,7 @@ pub struct EditorApp {
     engine_checked: std::time::Instant,
     /// When the project folder was last checked for outside edits (hot reload).
     project_checked: std::time::Instant,
+    recovery_checked: std::time::Instant,
     project_root: PathBuf,
     /// Script editors version last registered.
     script_editors_applied: u64,
@@ -71,7 +72,11 @@ impl EditorApp {
         let scenes = FsSceneRepository { paths: paths.clone() };
         let assets = FsAssetRepository { paths: paths.clone(), types, max_entries: 20_000 };
         let mut ctx = EditorContext::new(profile, Box::new(scenes), Box::new(assets));
-        ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
+        let settings=FsSettingsStore::new(paths.clone());
+        if screenshot.is_none(){
+            ctx.set_scene_recovery_store(Box::new(crate::infrastructure::scene_recovery::FsSceneRecoveryStore::for_project(&settings.user_dir,&paths.root)));
+        }
+        ctx.set_settings_store(Box::new(settings));
         ctx.physics_backend=crate::infrastructure::build::configured_physics_backend(&paths.root);
         ctx.set_collision_matrix_store(Box::new(crate::infrastructure::build::FsCollisionMatrixStore { root: paths.root.clone() }));
         let editor_dir = loader::locate("extensions").and_then(|p| p.parent().map(|x| x.to_path_buf())).unwrap_or_else(|| paths.root.clone());
@@ -134,6 +139,13 @@ impl EditorApp {
         if let Some(p) = panel {
             ctx.ui_requests.push(crate::application::UiRequest::OpenPanel(p));
         }
+        if screenshot.is_none(){
+            match ctx.list_scene_recovery(){
+                Ok(list) if !list.records.is_empty()||!list.warnings.is_empty()=>ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-safety".into())),
+                Err(error)=>ctx.console.warn(format!("Recovery inventory unavailable: {error}")),
+                _=>{},
+            }
+        }
         let mut workbench = Workbench::new(loader::load_layout());
         if screenshot.is_none()
             && let Some(saved) = ctx.load_layout_setting()
@@ -146,7 +158,7 @@ impl EditorApp {
             crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild::from_host_environment()
         };
         let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
-        Self { ctx, reg, router, workbench, palette: Default::default(), screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, game: ManagedGameWorkerOwner::default(), physics_debugger, physics_preview_tools,
+        Self { ctx, reg, router, workbench, palette: Default::default(), screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), recovery_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, game: ManagedGameWorkerOwner::default(), physics_debugger, physics_preview_tools,
             physics_preview_mode: AuthoredPreviewMode::Finite }
     }
 
@@ -157,6 +169,11 @@ impl EditorApp {
             let scene = self.ctx.scene_url.clone().unwrap_or_else(|| "unsaved scene".into());
             let dirty = if self.ctx.history.is_dirty() { " ●" } else { "" };
             ui.label(RichText::new(format!("{}{dirty}", scene.trim_start_matches("db://assets/"))).color(pal.text));
+            if self.ctx.scene_document_info().iter().any(|row|row.disk_state.conflict()){
+                if ui.button("! Scene Safety").on_hover_text("Scene files changed outside Editor").clicked(){
+                    self.ctx.post("open-panel",serde_json::json!({"panel":"scene-safety"}));
+                }
+            }
             ui.separator();
             if ui.add_enabled(self.ctx.history.can_undo(), egui::Button::new("⟲ Undo")).on_hover_text("Undo (Ctrl+Z)").clicked() {
                 self.ctx.post("undo", serde_json::Value::Null);
@@ -586,8 +603,15 @@ impl EditorApp {
         if self.screenshot.is_none() && self.project_checked.elapsed() > std::time::Duration::from_secs(2) && !ectx.input(|i| i.pointer.any_down()) {
             self.project_checked = std::time::Instant::now();
             self.ctx.poll_project_changes();
+            self.ctx.poll_one_scene_file();
             self.ctx.physics_backend=crate::infrastructure::build::configured_physics_backend(&self.project_root);
             ectx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
+        if self.screenshot.is_none() && self.recovery_checked.elapsed()>=std::time::Duration::from_secs(30)
+            && !ectx.input(|i|i.pointer.any_down()){
+            self.recovery_checked=std::time::Instant::now();
+            self.ctx.capture_scene_recovery();
+            ectx.request_repaint_after(std::time::Duration::from_secs(30));
         }
         if self.ctx.script_editors_version != self.script_editors_applied {
             self.script_editors_applied = self.ctx.script_editors_version;
@@ -1869,6 +1893,128 @@ mod palette_ui_tests {
         assert!(app.ctx.take_scene_quit_approval());
         assert!(!app.ctx.workspace_has_dirty_documents());
         assert!(app.ctx.scene_url.is_some());
+    }
+
+    #[test]
+    fn scene_safety_detects_external_bytes_blocks_overwrite_and_recovers_across_sessions() {
+        use crate::application::{context::SceneDiskState,ports::SceneRepository};
+        use crate::infrastructure::{fs_repos::{FsSceneRepository,ProjectPaths},scene_recovery::FsSceneRecoveryStore};
+        const B:&str="db://assets/scenes/second.scene";
+        let fixture=LayoutSaveFixture::new();
+        let path_a=fixture.root().join(crate::infrastructure::layout_save_fixture::SCENE_REL);
+        let path_b=fixture.root().join("assets/scenes/second.scene");
+        std::fs::write(&path_b,fixture.bytes()).unwrap();
+        let settings=fixture.root().join("user-recovery");
+        let store=||FsSceneRecoveryStore::for_project(&settings,fixture.root());
+        let repo=FsSceneRepository{paths:ProjectPaths{root:fixture.root().to_owned()}};
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        app.ctx.set_scene_recovery_store(Box::new(store()));
+        let route=|app:&mut EditorApp,message:&str,args:serde_json::Value|{app.ctx.post(message,args);app.router.pump(&mut app.ctx);};
+        app.ctx.refresh_assets();
+        let a=app.ctx.active_scene_document_id();
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Local A".into()))));
+        assert!(app.ctx.open_scene_document(B));
+        let b=app.ctx.active_scene_document_id();
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Local B".into()))));
+        // Same-size whitespace change is detected by exact raw bytes, not mtime/asset size.
+        let before=std::fs::read(&path_a).unwrap();
+        let mut changed=before.clone();
+        let index=changed.iter().position(|v|*v==b' ').unwrap();
+        changed[index]=b'\t';
+        assert_eq!(changed.len(),before.len());
+        std::fs::write(&path_a,&changed).unwrap();
+        route(&mut app,"check-scene-files",serde_json::json!({}));
+        assert_eq!(app.ctx.scene_document_info().iter().find(|d|d.id==a).unwrap().disk_state,SceneDiskState::Changed);
+        assert!(!app.ctx.save_all_scene_documents()); // parked A conflicts, B saves
+        assert_eq!(std::fs::read(&path_a).unwrap(),changed);
+        assert_eq!(app.ctx.active_scene_document_id(),b);
+        assert!(!app.ctx.history.is_dirty());
+        assert_eq!(repo.load(B).unwrap().node(NodeId(4)).unwrap().name,"Local B");
+        // Exercise actual timed editor autosave with an injected elapsed clock.
+        let screenshot=app.screenshot.take();
+        app.recovery_checked=std::time::Instant::now()-std::time::Duration::from_secs(31);
+        frame(&gui,&mut app,vec![]);
+        app.screenshot=screenshot;
+        assert_eq!(app.ctx.list_scene_recovery().unwrap().records.len(),1);
+        // Stale disk review cannot reload a later file revision.
+        let first=app.ctx.compare_scene_document(a).unwrap();
+        assert!(first.changed>0);
+        let mut external=repo.load(SCENE_URL).unwrap();
+        external.node_mut(NodeId(4)).unwrap().name="External A".into();
+        repo.save(SCENE_URL,&external).unwrap();
+        let external_bytes=std::fs::read(&path_a).unwrap();
+        assert!(!app.ctx.reload_scene_document(first.review));
+        // Save As Copy on an inactive tab preserves active B and disk A.
+        assert!(app.ctx.save_scene_document_copy(a));
+        assert_eq!(app.ctx.active_scene_document_id(),b);
+        let copy_url=app.ctx.scene_document_info().iter().find(|x|x.id==a).unwrap().url.clone().unwrap();
+        assert_ne!(copy_url,SCENE_URL);
+        assert_eq!(std::fs::read(&path_a).unwrap(),external_bytes);
+        assert_eq!(repo.load(&copy_url).unwrap().node(NodeId(4)).unwrap().name,"Local A");
+        assert!(app.ctx.list_scene_recovery().unwrap().records.is_empty());
+        // Missing named scene may not be recreated by normal Save.
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("B after delete".into()))));
+        std::fs::remove_file(&path_b).unwrap();
+        route(&mut app,"check-scene-files",serde_json::json!({}));
+        assert_eq!(app.ctx.scene_document_info().iter().find(|r|r.id==b).unwrap().disk_state,SceneDiskState::Missing);
+        app.ctx.save_scene();
+        assert!(!path_b.exists());
+        assert!(app.ctx.history.is_dirty());
+        assert!(app.ctx.save_scene_document_copy(b));
+        assert!(!path_b.exists());
+        // New open of original A follows real external file. Make local dirty,
+        // review, reject stale local edit, then explicitly reload with archive.
+        app.ctx.refresh_assets();
+        assert!(app.ctx.open_scene_document(SCENE_URL));
+        let original_id=app.ctx.active_scene_document_id();
+        assert_ne!(a,original_id);
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Recover me".into()))));
+        let review=app.ctx.compare_scene_document(original_id).unwrap();
+        app.ctx.execute(Box::new(SetNodeField::new(NodeId(4),NodeField::Name("Recover newest".into()))));
+        assert!(!app.ctx.reload_scene_document(review.review));
+        let review=app.ctx.compare_scene_document(original_id).unwrap();
+        route(&mut app,"reload-scene-document",serde_json::to_value(review.review).unwrap());
+        assert_eq!(app.ctx.scene.node(NodeId(4)).unwrap().name,"External A");
+        assert!(!app.ctx.history.is_dirty());
+        assert_eq!(std::fs::read(&path_a).unwrap(),external_bytes);
+        let archive=app.ctx.list_scene_recovery().unwrap().records;
+        assert_eq!(archive.len(),1);
+        let archived_key=archive[0].key.clone();
+        // Recovery persists in same project, not another. Restore does not
+        // overwrite source and yields a new untitled identity with no history.
+        let other=FsSceneRecoveryStore::for_project(&settings,&fixture.root().join("different-project"));
+        use crate::application::scene_recovery::SceneRecoveryStore;
+        assert!(other.list().unwrap().records.is_empty());
+        let mut reopened=EditorApp::new(&egui::Context::default(),Some(fixture.root().join("unused2.png")),None,None,
+            LaunchOptions {project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        reopened.ctx.set_scene_recovery_store(Box::new(store()));
+        assert_eq!(reopened.ctx.list_scene_recovery().unwrap().records[0].key,archived_key);
+        route(&mut reopened,"restore-scene-recovery",serde_json::json!({"key":archived_key}));
+        assert!(reopened.ctx.scene_url.is_none());
+        assert_eq!(reopened.ctx.scene.node(NodeId(4)).unwrap().name,"Recover newest");
+        assert!(reopened.ctx.workspace_has_dirty_documents());
+        assert_eq!(std::fs::read(&path_a).unwrap(),external_bytes);
+        assert!(reopened.ctx.capture_scene_recovery());
+        assert!(reopened.ctx.capture_scene_recovery()); // no duplicate for same revision
+        assert_eq!(reopened.ctx.list_scene_recovery().unwrap().records.len(),2);
+        // Invalid checksum/snapshot is never loaded as a graph.
+        let disk_store=store();
+        std::fs::write(disk_store.directory.join("broken.json"),br#"{"schema":1}"#).unwrap();
+        assert!(!reopened.ctx.restore_scene_recovery("broken"));
+        let mut corrupt=disk_store.load(&archived_key).unwrap();
+        corrupt.key="corrupt-checksum".into();
+        corrupt.revision=crate::application::ports::SceneRevision([0;32]);
+        std::fs::write(disk_store.directory.join("corrupt-checksum.json"),serde_json::to_vec(&corrupt).unwrap()).unwrap();
+        assert!(!reopened.ctx.restore_scene_recovery("corrupt-checksum"));
+        assert_eq!(reopened.ctx.list_scene_recovery().unwrap().warnings.len(),2);
+        route(&mut reopened,"delete-scene-recovery",serde_json::json!({"key":archived_key}));
+        assert_eq!(reopened.ctx.list_scene_recovery().unwrap().records.len(),1);
+        // User entry point registered and available.
+        app.ctx.post("open-panel",serde_json::json!({"panel":"scene-safety"}));
+        frame(&gui,&mut app,vec![]);frame(&gui,&mut app,vec![]);
+        assert!(app.workbench.is_open("scene-safety"));
     }
 
     #[test]

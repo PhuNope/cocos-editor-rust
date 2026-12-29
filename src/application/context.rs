@@ -193,7 +193,7 @@ impl EditorVisualPreview {
 
 mod prefab_edit;
 mod scene_documents;
-pub use scene_documents::{SceneCloseDecision, SceneClosePrompt, SceneDocumentId, SceneDocumentInfo};
+pub use scene_documents::{SceneCloseDecision, SceneClosePrompt, SceneComparison, SceneDiskState, SceneDocumentId, SceneDocumentInfo, SceneReloadReview};
 
 struct PrefabEditSession {
     source: String,
@@ -713,11 +713,12 @@ impl EditorContext {
                 .error("Exit prefab edit mode before opening a scene");
             return false;
         }
-        match self.scenes.load(url) {
-            Ok(s) => {
+        match self.scenes.load_versioned(url) {
+            Ok((s,revision)) => {
                 self.scene = s;
                 self.scene_url = Some(url.to_owned());
                 self.replace_legacy_scene_identity();
+                self.set_active_scene_revision(url,revision);
                 self.history.clear();
                 self.selection = SelectionService::default();
                 self.console.info(format!("Opened {url}"));
@@ -745,15 +746,7 @@ impl EditorContext {
             self.console.warn("Cannot Save As over another open scene document");
             return;
         }
-        match self.scenes.save(url, &self.scene) {
-            Ok(()) => {
-                self.scene_url = Some(url.to_owned());
-                self.history.mark_saved();
-                self.console.info(format!("Saved {url}"));
-                self.refresh_assets();
-            }
-            Err(e) => self.console.error(format!("Can't save {url}: {e}")),
-        }
+        self.save_explicit_scene_path(url);
     }
 
     pub fn free_scene_url(&self, name: &str) -> String {

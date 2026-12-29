@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD2c: every named document save uses its loaded exact content baseline. Stage, sync, recheck, publish atomically; never fall back to delete/overwrite on conflict. Recovery lives outside assets and restores only fresh untitled documents. Dirty reload requires an archive and matching reviewed graph/disk revision. No automatic merge. See docs/GD2C_SCENE_SAFETY_PLAN.md.
+
 GD2b: Scene document close requires a current token/ID/history/dirty snapshot and explicit Save/Discard/Cancel when dirty. Save All writes addressed docs without activation; new files exclusive. Do not silently discard or resurface unsaved discarded data on Reopen. Owner requests implement whole named phase then test/build together. See docs/GD2B_SCENE_TABS_PLAN.md.
 
 GD2a.1: Scene Documents shares active EditorContext façade; never apply a local NodeId/gesture from one activation to another. SceneDocuments moves graph/History/Selection/CameraView together. Do not bypass workspace dirty close or overwrite guards. See docs/GD2A_DOCUMENT_PLAN.md.

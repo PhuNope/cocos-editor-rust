@@ -147,6 +147,20 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("quick-open-asset", O, |c, a| {
         if let Err(reason)=super::palette::open_asset(c,a) {c.console.warn(format!("Quick Open: {reason}"));}
     });
+    r.on("check-scene-files",O,|c,_|c.check_all_scene_files());
+    r.on("save-scene-document-copy",O,|c,a|{
+        if let Some(id)=a.get("id").and_then(Json::as_u64){c.save_scene_document_copy(super::context::SceneDocumentId(id));}
+    });
+    r.on("reload-scene-document",O,|c,a|{
+        if let Ok(review)=serde_json::from_value::<super::context::SceneReloadReview>(a.clone()){c.reload_scene_document(review);}
+    });
+    r.on("capture-scene-recovery",O,|c,_|{c.capture_scene_recovery();});
+    r.on("restore-scene-recovery",O,|c,a|{
+        if let Some(key)=str_arg(a,"key"){c.restore_scene_recovery(key);}
+    });
+    r.on("delete-scene-recovery",O,|c,a|{
+        if let Some(key)=str_arg(a,"key"){c.delete_scene_recovery(key);}
+    });
     r.on("open-scene-document", O, |c, a| {
         if let Some(url) = str_arg(a, "url") { c.open_scene_document(url); }
     });

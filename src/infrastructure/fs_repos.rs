@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::application::ports::{AssetRepository, SceneRepository};
+use crate::application::ports::{AssetRepository, SceneRepository, SceneRevision};
 use crate::domain::Scene;
 use crate::domain::asset::{AssetInfo, AssetTypeTable, uuid_for_url};
 
@@ -42,42 +42,52 @@ pub struct FsSceneRepository {
 }
 
 impl SceneRepository for FsSceneRepository {
-    fn load(&self, url: &str) -> Result<Scene, String> {
-        let text = fs::read_to_string(self.paths.to_path(url)?).map_err(|e| e.to_string())?;
-        serde_json::from_str(&text).map_err(|e| format!("not a scene file ({e})"))
+    fn load(&self,url:&str)->Result<Scene,String>{self.load_versioned(url).map(|(scene,_)|scene)}
+
+    fn load_versioned(&self,url:&str)->Result<(Scene,SceneRevision),String>{
+        use super::atomic_scene_file::{read_bounded,MAX_SCENE_BYTES};
+        let bytes=read_bounded(&self.paths.to_path(url)?,MAX_SCENE_BYTES)?.ok_or("Scene file is missing")?;
+        let scene:Scene=serde_json::from_slice(&bytes).map_err(|e|format!("not a scene file ({e})"))?;
+        scene.validate_loaded_graph()?;
+        Ok((scene,SceneRevision::of_bytes(&bytes)))
     }
 
-    fn save(&self, url: &str, scene: &Scene) -> Result<(), String> {
-        let path = self.paths.to_path(url)?;
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let text = serde_json::to_string_pretty(scene).map_err(|e| e.to_string())?;
-        // Write to a temporary file first so a crash never leaves half a scene.
-        let tmp = path.with_extension("scene.tmp");
-        fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    fn revision(&self,url:&str)->Result<Option<SceneRevision>,String>{
+        super::atomic_scene_file::revision(&self.paths.to_path(url)?)
     }
 
-    fn save_new(&self, url: &str, scene: &Scene) -> Result<(), String> {
-        use std::io::Write;
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = self.paths.to_path(url)?;
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let text = serde_json::to_vec_pretty(scene).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension(format!("scene.{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
-        let written = file.write_all(&text).and_then(|_| file.sync_all());
-        drop(file);
-        // Hard link publishes a complete file atomically and refuses an
-        // existing destination. Never fall back to overwrite on Windows.
-        let result = written.and_then(|_| fs::hard_link(&tmp, &path));
-        let _ = fs::remove_file(&tmp);
-        result.map_err(|e| e.to_string())
+    fn save(&self,url:&str,scene:&Scene)->Result<(),String>{
+        let bytes=scene_bytes(scene)?;
+        super::atomic_scene_file::publish(&self.paths.to_path(url)?,&bytes,false,||Ok(()))
     }
+
+    fn save_checked(&self,url:&str,scene:&Scene,expected:SceneRevision)->Result<SceneRevision,String>{
+        let path=self.paths.to_path(url)?;
+        let bytes=scene_bytes(scene)?;
+        super::atomic_scene_file::publish(&path,&bytes,false,||{
+            if super::atomic_scene_file::revision(&path)?!=Some(expected) {
+                return Err("Scene changed or disappeared on disk; review in Scene Safety".into());
+            }
+            Ok(())
+        })?;
+        Ok(SceneRevision::of_bytes(&bytes))
+    }
+
+    fn save_new(&self,url:&str,scene:&Scene)->Result<(),String>{
+        self.save_new_versioned(url,scene).map(|_|())
+    }
+
+    fn save_new_versioned(&self,url:&str,scene:&Scene)->Result<SceneRevision,String>{
+        let bytes=scene_bytes(scene)?;
+        super::atomic_scene_file::publish(&self.paths.to_path(url)?,&bytes,true,||Ok(()))?;
+        Ok(SceneRevision::of_bytes(&bytes))
+    }
+}
+
+fn scene_bytes(scene:&Scene)->Result<Vec<u8>,String>{
+    let bytes=serde_json::to_vec_pretty(scene).map_err(|e|e.to_string())?;
+    if bytes.len()>super::atomic_scene_file::MAX_SCENE_BYTES{return Err("Scene exceeds size limit".into());}
+    Ok(bytes)
 }
 
 pub struct FsAssetRepository {
