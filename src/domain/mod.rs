@@ -25,3 +25,5 @@ pub mod signals;
 pub mod asset_identity;
 
 pub mod shape_edit;
+
+pub mod tile_authoring;

@@ -1887,6 +1887,13 @@ impl EditorContext {
         }
     }
 
+    pub(crate) fn save_tile_authoring_asset(&mut self,url:&str,before:&str,after:String)->bool{
+        if self.asset_identity_busy(){return false}
+        self.execute_gesture(Box::new(super::commands::EditAssetText{
+            repo:self.asset_repo.clone(),url:url.into(),before:before.into(),after
+        }),None)
+    }
+
     pub(crate) fn save_renderer_asset(&mut self, url: &str, before: &str, after: String) -> bool {
         self.execute_gesture(Box::new(super::commands::EditAssetText {
             repo: self.asset_repo.clone(), url: url.into(), before: before.into(), after,

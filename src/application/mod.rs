@@ -75,3 +75,5 @@ pub mod complex_properties;
 pub mod schema_migration;
 
 pub mod scene_guides;
+
+pub mod tile_authoring;

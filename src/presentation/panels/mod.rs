@@ -38,3 +38,5 @@ pub mod asset_import;
 pub mod asset_bundles;
 
 mod shape_edit;
+
+pub mod tile_authoring;

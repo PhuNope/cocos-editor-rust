@@ -61,6 +61,8 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
         Rc::new(||Box::new(crate::presentation::panels::reusable_content::ReusableContentPanel::default())));
     h.register_panel("hierarchy-batch","Batch Hierarchy Edit",DockHint::Float,
         Rc::new(||Box::new(crate::presentation::panels::hierarchy_batch::HierarchyBatchPanel::default())));
+    h.register_panel("tile-authoring","TileSet / TileMap",DockHint::Float,
+        Rc::new(||Box::new(crate::presentation::panels::tile_authoring::TilePanel::default())));
     h.register_panel("scene-documents", "Scene Documents", DockHint::Float,
         Rc::new(|| Box::new(crate::presentation::panels::scene_documents::SceneDocumentsPanel::default())));
     h.register_panel("scene", "Scene", DockHint::Center, Rc::new(move || Box::new(ScenePanel::with_runtime_debugger(runtime_debugger.clone()))));

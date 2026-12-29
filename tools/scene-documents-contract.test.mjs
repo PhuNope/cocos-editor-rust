@@ -108,3 +108,12 @@ test('GD4a Asset Identity registration and stable build identity are routed',()=
  assert.match(build,/identities\.resolve\(&url\)/);
  assert.match(fs,/index\.remap_prefix\(url,&dest\)/);
 });
+
+test("GD6c TileSet and TileMap use editor asset types and a registered authoring panel", () => {
+ const {contributions:c}=JSON.parse(readFileSync(new URL("../data/builtin/package.json",import.meta.url),"utf8"));
+ for(const id of ["tileset","tilemap"]){
+  assert.ok(c.asset_types.some(t=>t.id===id&&t.extensions.includes(id)));
+ }
+ assert.ok(c.menu.some(m=>m.message==="open-panel"&&m.args?.panel==="tile-authoring"));
+ assert.match(readFileSync(new URL("../src/presentation/core_extension.rs",import.meta.url),"utf8"),/register_panel\("tile-authoring"/);
+});

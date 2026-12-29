@@ -7,6 +7,14 @@
   "contributions": {
     "asset_types": [
       {
+        "id": "tileset", "label": "TileSet (Editor only)", "extensions": ["tileset"],
+        "icon": "▦", "color": [100, 210, 180]
+      },
+      {
+        "id": "tilemap", "label": "TileMap (Editor only)", "extensions": ["tilemap"],
+        "icon": "▦", "color": [110, 180, 230]
+      },
+      {
         "id": "scene",
         "label": "Scene",
         "extensions": [
@@ -2754,6 +2762,10 @@
         "label": "Frame Selected",
         "message": "align-view-with-node",
         "order": 1
+      },
+      {
+        "path": "Panel", "label": "TileSet / TileMap...", "message": "open-panel",
+        "args": {"panel": "tile-authoring"}, "order": 21
       },
       {
         "path": "Panel",
