@@ -178,6 +178,13 @@
         ]
       },
       {
+        "id": "animation",
+        "label": "Animation Clip",
+        "extensions": ["anim"],
+        "icon": "▶",
+        "color": [130, 210, 170]
+      },
+      {
         "id": "scriptable",
         "label": "ScriptableObject",
         "extensions": [

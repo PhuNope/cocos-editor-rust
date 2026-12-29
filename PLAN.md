@@ -1,8 +1,12 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD4d · Multi-format source/subasset preview
+
+Import Queue v2 catalogs deterministic local subasset slots from stable source UUID: PNG/JPEG dimensions + texture/SpriteFrame descriptors, PCM16 WAV waveform/duration, TTF/OTF SFNT metrics, native indexed mesh XY wireframe, material pass color swatches with native Effect and texture dependency fingerprints, glTF/GLB structural catalog and safe project-relative URI dependencies, native AnimationClip header/track metadata without external native refs. Inspect each imported source and derived slot UUID. Atomic validated cache, source unchanged; preview descriptors are not runtime resources, no remote/data URI, MP3/Ogg/FBX/FNT, glTF mesh conversion or animation playback. Windows ZIP/G0 and paired runtime pending. [GD4d plan](docs/GD4D_ASSET_PREVIEW_PLAN.md). Next GD4e dependency/bundle reports.
+
 ## 2026-12-29 · GD4c · Versioned import worker and artifact cache
 
-Assets > Import Queue imports selected/all supported PNG/JPEG and .renderer via a bounded off-UI worker. Small/Standard/Large thumbnail presets, Import Changed, force Reimport, cooperative Cancel, per-source status and actual thumbnail. Cache v1 under temp, one atomic digest-verified record keyed by stable UUID and source/settings/sorted direct dependency content fingerprints. Rechecks current sources before publication; error/cancel leaves previous record; never modifies source or runtime input. Other formats, transitive dependency import policy and runtime subassets are GD4d/e. Windows ZIP/G0 and paired gates pending. [GD4c plan](docs/GD4C_IMPORT_QUEUE_PLAN.md).
+Assets > Import Queue imports selected/all supported PNG/JPEG and .renderer via a bounded off-UI worker. Small/Standard/Large thumbnail presets, Import Changed, force Reimport, cooperative Cancel, per-source status and actual thumbnail. Cache v1 under temp, one atomic digest-verified record keyed by stable UUID and source/settings/sorted direct dependency content fingerprints. Rechecks current sources before publication; error/cancel leaves previous record; never modifies source or runtime input. Other formats, transitive dependency import policy and runtime subassets are GD4d/e. Windows ZIP, 478 Rust tests, G0 and all actual paired runtime gates passed (52476968886/52476968919; Engine 52477047634). [GD4c plan](docs/GD4C_IMPORT_QUEUE_PLAN.md).
 
 ## 2026-12-29 · GD4b · FileSystem navigation and owners
 

@@ -1,5 +1,5 @@
 //! Project import queue, explicit batch and actual thumbnail preview.
-use crate::{application::{Selection,asset_import::{ImportJob,ImportPreset,ImportOutcome,supported}},
+use crate::{application::{Selection,asset_import::{ImportJob,ImportPreset,ImportOutcome,ImportCatalog,supported}},
     extension::api::{Panel,PanelEnv},infrastructure::asset_import::{ImportQueue,ImportService}};
 use egui::{Ui,ColorImage,TextureHandle,TextureOptions};
 use std::collections::BTreeMap;
@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct AssetImportPanel{
     preset:ImportPreset,queue:Option<ImportQueue>,rows:BTreeMap<String,(String,String)>,
-    preview:Option<(String,TextureHandle)>,message:String,remaining:usize,total:usize
+    preview:Option<(String,TextureHandle)>,catalogs:BTreeMap<String,(String,ImportCatalog,Option<TextureHandle>)>,inspect:Option<String>,message:String,remaining:usize,total:usize
 }
 impl Panel for AssetImportPanel{
     fn ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
@@ -19,10 +19,13 @@ impl Panel for AssetImportPanel{
                     Ok(result)=>{
                         let status=match result.outcome{ImportOutcome::CacheHit=>"Cache hit",ImportOutcome::Imported=>"Imported"};
                         self.rows.insert(r.job.uuid.clone(),(result.url.clone(),format!("{status} · {} deps · {}",result.dependencies,&result.fingerprint[..12])));
-                        if let Some(thumb)=result.thumbnail{
+                        let handle=result.thumbnail.map(|thumb|{
                             let pixels=ColorImage::from_rgba_unmultiplied([thumb.width as usize,thumb.height as usize],&thumb.rgba);
-                            self.preview=Some((result.url,ui.ctx().load_texture(format!("import:{}",r.job.uuid),pixels,TextureOptions::LINEAR)));
-                        }
+                            ui.ctx().load_texture(format!("import:{}",r.job.uuid),pixels,TextureOptions::LINEAR)
+                        });
+                        self.preview=handle.as_ref().map(|h|(result.url.clone(),h.clone()));
+                        self.catalogs.insert(r.job.uuid.clone(),(result.url,result.catalog,handle));
+                        self.inspect=Some(r.job.uuid);
                     }
                     Err(e)=>{self.rows.insert(r.job.uuid,(r.job.url,format!("Not imported: {e}")));}
                 }
@@ -34,8 +37,8 @@ impl Panel for AssetImportPanel{
             else{ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));}
         }
         let busy=self.queue.is_some();
-        ui.heading("Import Queue · GD4c");
-        ui.label("PNG/JPEG thumbnails and renderer documents. Cache only; authored assets and runtime build inputs remain unchanged.");
+        ui.heading("Import Queue · GD4d");
+        ui.label("PNG/JPEG, PCM16 WAV, TTF/OTF, native mesh/material/renderer glTF/GLB and AnimationClip catalogs. Preview cache only; no runtime conversion.");
         ui.horizontal(|ui|{
             ui.label("Thumbnail preset");
             ui.add_enabled_ui(!busy,|ui|{
@@ -69,7 +72,7 @@ impl Panel for AssetImportPanel{
             })();
             match start{
                 Ok((queue,jobs))=>{
-                    self.rows.clear();self.preview=None;self.total=jobs.len();self.remaining=jobs.len();
+                    self.rows.clear();self.preview=None;self.catalogs.clear();self.inspect=None;self.total=jobs.len();self.remaining=jobs.len();
                     for j in jobs{self.rows.insert(j.uuid,(j.url,"Queued / running".into()));}
                     self.queue=Some(queue);self.message="Import worker running…".into();ui.ctx().request_repaint();
                 },
@@ -79,9 +82,22 @@ impl Panel for AssetImportPanel{
         if !self.message.is_empty(){ui.label(&self.message);}
         if self.total>0{ui.add(egui::ProgressBar::new((self.total-self.remaining) as f32/self.total as f32).show_percentage());}
         egui::ScrollArea::vertical().max_height(250.0).show(ui,|ui|{
-            for (url,status) in self.rows.values(){ui.label(url);ui.weak(status);ui.separator();}
+            for (id,(url,status)) in &self.rows{
+                ui.horizontal_wrapped(|ui|{
+                    if ui.add_enabled(self.catalogs.contains_key(id),egui::Button::new("Inspect")).clicked(){self.inspect=Some(id.clone());}
+                    ui.label(url);ui.weak(status);
+                });ui.separator();
+            }
         });
-        if let Some((url,handle))=&self.preview{ui.strong("Last imported texture thumbnail");ui.weak(url);ui.image((handle.id(),handle.size_vec2()));}
+        if let Some((url,catalog,preview))=self.inspect.as_ref().and_then(|id|self.catalogs.get(id)){
+            ui.strong(format!("Source preview · {}",catalog.kind));ui.weak(url);
+            for detail in &catalog.details{ui.label(detail);}
+            if let Some(handle)=preview{ui.image((handle.id(),handle.size_vec2()));}
+            ui.strong(format!("Derived subasset descriptors ({})",catalog.subassets.len()));
+            egui::ScrollArea::vertical().id_salt("import-subassets").max_height(220.).show(ui,|ui|{
+                for sub in &catalog.subassets{ui.label(format!("{} · {}",sub.kind,sub.name));ui.weak(&sub.id);}
+            });
+        }
     }
 }
 
