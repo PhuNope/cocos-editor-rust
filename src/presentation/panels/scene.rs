@@ -238,6 +238,8 @@ impl Panel for ScenePanel {
         }
         self.toolbar(ui, env);
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        // Snapshot current canvas geometry for integration tests and viewport consumers.
+        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("cocos.scene.canvas.rect"),rect.intersect(ui.clip_rect())));
         #[cfg(test)] {self.viewport_rect=Some(rect);}
         let painter = ui.painter_at(rect);
         let pal = theme::palette(ui);

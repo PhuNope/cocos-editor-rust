@@ -58,6 +58,15 @@ impl Harness {
         self.frame(vec![Event::PointerMoved(p)]);
     }
 
+    /// Discover the actual rendered canvas, not a fixed desktop coordinate:
+    /// authoring controls can wrap and move the canvas at different widths.
+    fn scene_drop_target(&mut self)->Pos2{
+        self.frame(vec![]);
+        let rect=self.ctx.data(|d|d.get_temp::<Rect>(egui::Id::new("cocos.scene.canvas.rect"))).expect("active Scene canvas");
+        assert!([rect.min.x,rect.min.y,rect.max.x,rect.max.y].iter().all(|p|p.is_finite())&&rect.width()>80.&&rect.height()>80.,"Scene canvas unusable: {rect:?}");
+        rect.center()
+    }
+
     /// Drop an asset at `p` as if it had been dragged there from the Assets panel.
     fn drop_asset(&mut self, uuid: &str, p: Pos2) {
         // Pressed somewhere inert (the status bar) so no widget starts its own drag.
@@ -79,7 +88,7 @@ fn prefab_dropped_on_scene_view_is_instantiated() {
     let mut h = Harness::new("scene");
     let prefab = h.app.context().assets.iter().find(|a| a.asset_type == "prefab").map(|a| a.uuid.clone()).expect("the sample project has a prefab");
     let before = h.app.context().scene.len();
-    h.drop_asset(&prefab, pos2(720.0, 330.0));
+    let target=h.scene_drop_target(); h.drop_asset(&prefab,target);
     let after = h.app.context().scene.len();
     let log: Vec<String> = h.app.context().console.entries().iter().map(|e| e.text.clone()).collect();
     assert!(after > before, "the prefab should be placed in the scene (nodes {before} -> {after}); console: {log:#?}");
@@ -100,15 +109,16 @@ fn prefab_dropped_on_hierarchy_is_instantiated() {
 fn prefab_really_dragged_from_assets_onto_scene() {
     let mut h = Harness::new("real");
     let before = h.app.context().scene.len();
+    let target=h.scene_drop_target();
     let start = h.label_pos("Coin.prefab");
     h.move_to(start);
     h.frame(vec![Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
     for i in 1..=12 {
         let t = i as f32 / 12.0;
-        h.move_to(start + (pos2(720.0, 330.0) - start) * t);
+        h.move_to(start + (target - start) * t);
     }
     let dragging = egui::DragAndDrop::has_payload_of_type::<AssetDrag>(&h.ctx);
-    h.frame(vec![Event::PointerButton { pos: pos2(720.0, 330.0), button: PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+    h.frame(vec![Event::PointerButton { pos: target, button: PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
     h.frame(vec![]);
     let log: Vec<String> = h.app.context().console.entries().iter().map(|e| e.text.clone()).collect();
     assert!(dragging, "dragging the row should carry the asset; console: {log:#?}");
@@ -132,7 +142,7 @@ fn sample_prefabs_and_variant_drop_into_the_scene() {
     ] {
         let uuid = h.app.context().asset(url).unwrap().uuid.clone();
         let before = h.app.context().scene.len();
-        h.drop_asset(&uuid, pos2(720.0, 330.0));
+        let target=h.scene_drop_target(); h.drop_asset(&uuid,target);
         assert!(h.app.context().scene.len() > before, "{name} placed");
     }
 }
