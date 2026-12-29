@@ -60,6 +60,9 @@ impl AssignRendererAsset {
 }
 
 impl Command for AssignRendererAsset {
+    fn check_editor_lock(&self,_scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        super::commands::ensure_unlocked(self.owner,locked)
+    }
     fn label(&self) -> String { "Assign Renderer Asset".into() }
     fn apply(&mut self, scene: &mut Scene) -> CmdResult {
         let camera = self.camera(scene)?;

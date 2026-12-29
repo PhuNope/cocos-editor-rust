@@ -110,7 +110,7 @@ fn edit_reason(ctx:&EditorContext)->Option<String> {
         .then(||"Stop Play/build/package operation first".into())
 }
 fn stamp(ctx:&EditorContext)->Json {
-    json!({"scene":ctx.scene_url,"prefab":ctx.prefab_edit_url(),"version":ctx.history.version(),"activation":ctx.scene_document_epoch()})
+    json!({"scene":ctx.scene_url,"prefab":ctx.prefab_edit_url(),"version":ctx.history.version(),"activation":ctx.scene_document_epoch(),"editorState":ctx.editor_node_state_revision()})
 }
 fn confirm_stamp(ctx:&EditorContext,args:&Json)->Result<(),String> {
     if let Some(reason)=edit_reason(ctx){return Err(reason);}
@@ -147,6 +147,7 @@ fn component_reason(ctx:&EditorContext,type_id:&str)->Option<String> {
     let unique=nodes.iter().collect::<std::collections::BTreeSet<_>>();
     if unique.len()!=nodes.len(){return Some("Invalid duplicate selection".into());}
     for &id in nodes {
+        if !ctx.editor_can_select(id){return Some("Selection is protected or filtered".into());}
         let Some(node)=ctx.scene.node(id).filter(|_|id!=ctx.scene.root || ctx.prefab_edit_url().is_some()) else {
             return Some("Select editable scene nodes, not the scene root".into());
         };

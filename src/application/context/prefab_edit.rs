@@ -76,6 +76,7 @@ impl EditorContext {
         let stage=AuthoringStageId::Prefab{owner:self.active_scene_document_id(),activation:self.scene_document_epoch()};
         self.prefab_edit = Some(PrefabEditSession {
             stage, view, source, base, url: url.clone(),
+            editor_nodes:std::mem::take(&mut self.editor_nodes),
             scene: std::mem::replace(&mut self.scene, scene),
             scene_url: self.scene_url.take(),
             history: std::mem::replace(&mut self.history, history),
@@ -194,6 +195,7 @@ impl EditorContext {
         let Some(session) = self.prefab_edit.take() else { return };
         self.history.end_gesture();
         self.scene = session.scene;
+        self.editor_nodes=session.editor_nodes;
         self.scene_url = session.scene_url;
         self.history = session.history;
         self.selection = session.selection;

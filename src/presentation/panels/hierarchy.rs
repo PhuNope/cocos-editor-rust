@@ -37,6 +37,7 @@ impl Panel for HierarchyPanel {
         for r in std::mem::take(&mut env.ctx.ui_requests) {
             match r {
                 UiRequest::RenameNode(n) => {
+                    if !env.ctx.editor_can_select(n){continue;}
                     let name = env
                         .ctx
                         .scene
@@ -58,6 +59,7 @@ impl Panel for HierarchyPanel {
                     .desired_width(f32::INFINITY),
             );
         });
+        ui.horizontal_wrapped(|ui|super::node_authoring::toolbar(ui,env.ctx,true));
         ui.separator();
         if let Some(url) = env.ctx.prefab_edit_url().map(str::to_owned) {
             ui.horizontal(|ui| {
@@ -93,11 +95,16 @@ impl Panel for HierarchyPanel {
                     env.ctx.scene.name.clone()
                 };
                 let dirty = if env.ctx.history.is_dirty() { " *" } else { "" };
-                let resp = ui.add(
-                    egui::Label::new(RichText::new(format!("🎬 {scene_name}{dirty}")).strong())
-                        .sense(Sense::click()),
-                );
-                if editing && resp.clicked() {
+                let resp = ui.horizontal(|ui|{
+                    let response=ui.add(egui::Label::new(RichText::new(format!("🎬 {scene_name}{dirty}")).strong()).sense(Sense::click()));
+                    if editing {
+                        let flags=env.ctx.editor_node_flags(root);
+                        if ui.small_button(if flags.hidden_local{"Show"}else{"Hide"}).clicked(){post_flag(env.ctx,root,false,!flags.hidden_local);}
+                        if ui.small_button(if flags.locked_local{"Unlock"}else{"Lock"}).clicked(){post_flag(env.ctx,root,true,!flags.locked_local);}
+                    }
+                    response
+                }).inner;
+                if editing && resp.clicked() && env.ctx.editor_can_select(root) {
                     env.ctx.selection.select_node(root);
                 }
                 resp.context_menu(|ui| menus::create_node_menu(ui, env.ctx));
@@ -189,11 +196,11 @@ impl HierarchyPanel {
         let has_kids = !node.children.is_empty();
         let open = !self.collapsed.contains(&id) || !filter.is_empty();
         let active = env.ctx.scene.active_in_hierarchy(id);
-
-        let (rect, resp) = ui.allocate_exact_size(
-            vec2(ui.available_width().max(160.0), ROW_H),
-            Sense::click_and_drag(),
-        );
+        let flags=env.ctx.editor_node_flags(id);
+        let selectable=env.ctx.editor_can_select(id);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().max(210.0), ROW_H),Sense::hover());
+        let content=egui::Rect::from_min_max(rect.min,egui::pos2(rect.right()-80.,rect.bottom()));
+        let resp=ui.interact(content,Id::unique(("hier-row",id.0)),Sense::click_and_drag());
         let pal = theme::palette(ui);
         if selected {
             ui.painter().rect_filled(rect, 0.0, pal.selection);
@@ -232,7 +239,7 @@ impl HierarchyPanel {
         let icon = node_icon(&node);
         // Prefab instances are blue, like Unity and the original.
         let prefab_blue = egui::Color32::from_rgb(110, 170, 255);
-        let color = match (active, node.prefab.is_some()) {
+        let color = match (active && selectable, node.prefab.is_some()) {
             (true, true) => prefab_blue,
             (false, true) => prefab_blue.gamma_multiply(0.55),
             (true, false) => pal.text,
@@ -246,11 +253,12 @@ impl HierarchyPanel {
             pal.icon,
         );
 
+        if !selectable && self.renaming.as_ref().is_some_and(|(n,_,_)|*n==id){self.renaming=None;}
         let renaming_this = matches!(&self.renaming, Some((n, _, _)) if *n == id);
         if renaming_this {
             let edit_rect = egui::Rect::from_min_max(
                 egui::pos2(x0 + 18.0, rect.top() + 1.0),
-                egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0),
+                egui::pos2(content.right().max(x0+22.0) - 4.0, rect.bottom() - 1.0),
             );
             let (_, text, first) = self.renaming.as_mut().expect("checked");
             let te = ui.put(edit_rect, egui::TextEdit::singleline(text));
@@ -273,7 +281,7 @@ impl HierarchyPanel {
                 }
             }
         } else {
-            ui.painter().text(
+            ui.painter().with_clip_rect(content.intersect(ui.clip_rect())).text(
                 egui::pos2(x0 + 18.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 &node.name,
@@ -282,8 +290,23 @@ impl HierarchyPanel {
             );
         }
 
+        // Separate row buttons from the node hit area: toggling a flag never
+        // selects the row, and hidden/locked rows always remain reachable.
+        let icon=|i:f32|egui::Rect::from_min_size(egui::pos2(rect.right()-80.+i,rect.top()+1.),vec2(38.,ROW_H-2.));
+        let eye=ui.put(icon(0.),egui::Button::new(if flags.hidden_local{"Show"}else if flags.hidden{"H↑"}else{"Hide"}).small())
+            .on_hover_text(if flags.hidden&&!flags.hidden_local{"Hidden by ancestor; click ancestor Show to restore"}else{"Toggle editor-only visibility"});
+        let lock=ui.put(icon(40.),egui::Button::new(if flags.locked_local{"Unlock"}else if flags.locked{"L↑"}else{"Lock"}).small())
+            .on_hover_text(if flags.locked&&!flags.locked_local{"Locked by ancestor; unlock ancestor to edit"}else{"Toggle editor-only lock"});
+        #[cfg(test)]
+        ui.ctx().data_mut(|d|{
+            d.insert_temp(Id::new(("editor-node-hide",id.0)),eye.rect);
+            d.insert_temp(Id::new(("editor-node-lock",id.0)),lock.rect);
+        });
+        if eye.clicked(){post_flag(env.ctx,id,false,!flags.hidden_local);}
+        if lock.clicked(){post_flag(env.ctx,id,true,!flags.locked_local);}
+
         // Interaction.
-        if resp.clicked() {
+        if selectable && resp.clicked() {
             let m = ui.input(|i| i.modifiers);
             if m.command || m.ctrl {
                 env.ctx.selection.toggle_node(id);
@@ -293,11 +316,12 @@ impl HierarchyPanel {
                 env.ctx.selection.select_node(id);
             }
         }
-        if resp.double_clicked() {
+        if selectable && resp.double_clicked() {
             self.renaming = Some((id, node.name.clone(), true));
         }
-        resp.dnd_set_drag_payload(NodeDrag(id));
+        if selectable{resp.dnd_set_drag_payload(NodeDrag(id));}
         resp.context_menu(|ui| {
+            if !selectable {ui.label("Node is hidden, locked, isolated out or filtered. Use its row controls.");return;}
             if !env.ctx.selection.is_node_selected(id) {
                 env.ctx.selection.select_node(id);
             }
@@ -331,10 +355,10 @@ impl HierarchyPanel {
             }
         });
         // Scripts dropped on a node add their component; prefabs go inside it.
-        if let Some(a) = crate::presentation::dnd::released::<AssetDrag>(&resp) {
+        if selectable && let Some(a) = crate::presentation::dnd::released::<AssetDrag>(&resp) {
             drop_asset(env, &a.0, Some(id));
         }
-        if resp
+        if selectable && resp
             .dnd_hover_payload::<AssetDrag>()
             .is_some_and(|a| droppable(env, &a.0))
         {
@@ -343,7 +367,7 @@ impl HierarchyPanel {
         }
 
         // Drop indicator.
-        if let Some(p) = resp.dnd_hover_payload::<NodeDrag>()
+        if selectable && let Some(p) = resp.dnd_hover_payload::<NodeDrag>()
             && p.0 != id
             && let Some(pos) = ui.ctx().pointer_hover_pos()
         {
@@ -360,7 +384,7 @@ impl HierarchyPanel {
                     .rect_stroke(rect, 2.0, (1.5, pal.focus), egui::StrokeKind::Inside);
             }
         }
-        if let Some(p) = crate::presentation::dnd::released::<NodeDrag>(&resp)
+        if selectable && let Some(p) = crate::presentation::dnd::released::<NodeDrag>(&resp)
             && let Some(pos) = ui.ctx().pointer_interact_pos()
         {
             let t = (pos.y - rect.top()) / rect.height();
@@ -384,13 +408,18 @@ impl HierarchyPanel {
     /// Shift-click: select every visible node between the last selected and this one.
     fn select_range(&self, env: &mut PanelEnv, to: NodeId) {
         let from = env.ctx.selection.nodes().last().copied();
-        let order: Vec<NodeId> = env
-            .ctx
-            .scene
-            .descendants(env.ctx.scene.root)
-            .into_iter()
-            .skip(1)
-            .collect();
+        fn append(panel:&HierarchyPanel,env:&PanelEnv,id:NodeId,filter:&str,order:&mut Vec<NodeId>){
+            if !panel.matches(env,id,filter){return;}
+            if env.ctx.editor_can_select(id){order.push(id);}
+            if (!panel.collapsed.contains(&id)||!filter.is_empty())&&let Some(node)=env.ctx.scene.node(id){
+                for child in &node.children{append(panel,env,*child,filter,order);}
+            }
+        }
+        let mut order=Vec::new();
+        let filter=self.filter.to_lowercase();
+        if let Some(root)=env.ctx.scene.node(env.ctx.scene.root){
+            for child in &root.children{append(self,env,*child,&filter,&mut order);}
+        }
         let (Some(a), Some(b)) = (
             from.and_then(|f| order.iter().position(|x| *x == f)),
             order.iter().position(|x| *x == to),
@@ -405,6 +434,7 @@ impl HierarchyPanel {
     }
 
     fn apply_drop(&mut self, env: &mut PanelEnv, dragged: NodeId, target: Drop) {
+        if !env.ctx.editor_can_select(dragged){return;}
         let scene = &env.ctx.scene;
         // Dragging one of several selected nodes moves all of them.
         let moving: Vec<NodeId> = if env.ctx.selection.is_node_selected(dragged) {
@@ -423,6 +453,9 @@ impl HierarchyPanel {
                 scene.index_in_parent(t).unwrap_or(0) + 1,
             ),
         };
+        if env.ctx.editor_node_locked(parent)||moving.iter().any(|id|env.ctx.editor_subtree_locked(*id)){
+            env.ctx.console.warn("Unlock protected branches before moving nodes");return;
+        }
         if moving
             .iter()
             .any(|m| *m == parent || scene.is_ancestor(*m, parent))
@@ -445,6 +478,11 @@ impl HierarchyPanel {
                 cmds,
             )));
     }
+}
+
+fn post_flag(ctx:&mut crate::application::EditorContext,id:NodeId,lock:bool,value:bool){
+    ctx.post(if lock{"set-editor-node-locked"}else{"set-editor-node-hidden"},
+        serde_json::json!({"epoch":ctx.scene_document_epoch(),"id":id.0,"value":value}));
 }
 
 /// Prefab instance actions (Hierarchy menu and Inspector bar share them).
@@ -535,4 +573,47 @@ pub fn node_icon(n: &Node) -> &'static str {
         } else {
             "●"
         })
+}
+
+#[cfg(test)]
+#[test]
+fn hierarchy_row_buttons_route_editor_visibility_and_lock_without_selecting_row(){
+    use crate::{application::messages::{MessageRouter,register_builtin},
+        extension::registry::Registries,
+        infrastructure::layout_save_fixture::LayoutSaveFixture};
+    use egui::{Event,PointerButton,RawInput,Rect,Pos2,Modifiers};
+    let fixture=LayoutSaveFixture::new();
+    let mut ctx=fixture.open();let original=ctx.scene.clone();
+    let mut panel=HierarchyPanel::default();let reg=Registries::default();
+    let mut router=MessageRouter::default();register_builtin(&mut router);
+    let gui=egui::Context::default();
+    let frame=|ctx:&mut crate::application::EditorContext,panel:&mut HierarchyPanel,events:Vec<Event>|{
+        let mut out=gui.run_ui(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(500.,650.))),focused:true,events,..Default::default()},
+            |ui|panel.ui(ui,&mut PanelEnv{ctx,reg:&reg,focused:true}));
+        out.textures_delta.clear();
+        router.pump(ctx);
+    };
+    let click=|ctx:&mut crate::application::EditorContext,panel:&mut HierarchyPanel,key:&str,node:NodeId|{
+        frame(ctx,panel,vec![]);frame(ctx,panel,vec![]);
+        let pos=gui.data(|d|d.get_temp::<Rect>(Id::new((key,node.0)))).unwrap().center();
+        frame(ctx,panel,vec![Event::PointerMoved(pos)]);
+        for pressed in [true,false]{
+            frame(ctx,panel,vec![Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE}]);
+        }
+        frame(ctx,panel,vec![]);
+    };
+    let left=NodeId(4);let center=NodeId(6);
+    ctx.selection.select_node(center);
+    click(&mut ctx,&mut panel,"editor-node-hide",left);
+    assert!(ctx.editor_node_hidden(left));
+    assert_eq!(ctx.selection.nodes(),&[center]);
+    click(&mut ctx,&mut panel,"editor-node-hide",left);
+    assert!(!ctx.editor_node_hidden(left));
+    click(&mut ctx,&mut panel,"editor-node-lock",center);
+    assert!(ctx.editor_node_locked(center));
+    assert!(ctx.selection.nodes().is_empty());
+    click(&mut ctx,&mut panel,"editor-node-lock",center);
+    assert!(!ctx.editor_node_locked(center));
+    assert_eq!(ctx.scene,original);
+    assert!(!ctx.history.is_dirty());
 }

@@ -43,6 +43,7 @@ pub struct SceneClosePrompt {
 }
 
 struct ParkedScene {
+    editor_nodes:super::editor_node_state::EditorNodeState,
     scene: Scene,
     url: Option<String>,
     history: History,
@@ -174,6 +175,7 @@ impl EditorContext {
         self.documents.view = None;
         self.documents.file = Default::default();
         self.documents.references.clear();
+        self.editor_nodes=Default::default();
         self.stage_boundary();
     }
 
@@ -209,7 +211,7 @@ impl EditorContext {
             Err(error) => { self.console.warn(format!("Can't open scene document: {error}")); return false; }
         };
         let id = self.documents.allocate();
-        let incoming = ParkedScene { scene, url: Some(url.into()),
+        let incoming = ParkedScene { editor_nodes:Default::default(), scene, url: Some(url.into()),
             history: History::new(self.profile.history.limit, self.profile.history.merge_window_ms),
             selection: SelectionService::default(), view: None, file: disk::TrackedSceneFile::known(url,revision) };
         self.open_new_document(id, incoming);
@@ -241,7 +243,7 @@ impl EditorContext {
     }
 
     fn new_empty_document(&mut self) -> (SceneDocumentId, ParkedScene) {
-        (self.documents.allocate(), ParkedScene { scene: Scene::new("New Scene"), url: None,
+        (self.documents.allocate(), ParkedScene { editor_nodes:Default::default(), scene: Scene::new("New Scene"), url: None,
             history: History::new(self.profile.history.limit, self.profile.history.merge_window_ms),
             selection: SelectionService::default(), view: None, file: Default::default() })
     }
@@ -267,6 +269,7 @@ impl EditorContext {
         let old_id = self.documents.active;
         self.history.end_gesture();
         let previous = ParkedScene {
+            editor_nodes:std::mem::replace(&mut self.editor_nodes,incoming.editor_nodes),
             scene: std::mem::replace(&mut self.scene, incoming.scene),
             url: std::mem::replace(&mut self.scene_url, incoming.url),
             history: std::mem::replace(&mut self.history, incoming.history),

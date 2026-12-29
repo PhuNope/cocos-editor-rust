@@ -733,6 +733,22 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
         }
     };
     assert_reopened(&app.ctx);
+    if edit==SavedLayoutEdit::Imported{
+        // Editor-only authoring controls must not suppress the actual
+        // authored geometry in the built Game View. Existing exact palette
+        // assertions below require both hidden/locked owners to render.
+        assert!(app.ctx.set_editor_node_hidden(NodeId(4),true));
+        assert!(app.ctx.set_editor_node_locked(NodeId(6),true));
+        app.ctx.selection.select_node(NodeId(8));
+        assert!(app.ctx.isolate_editor_selection());
+        app.ctx.selection.clear();
+        assert!(!app.ctx.editor_node_visible(NodeId(4)));
+        assert!(!app.ctx.editor_node_visible(NodeId(6)));
+        assert!(app.ctx.editor_node_locked(NodeId(6)));
+        assert_eq!(app.ctx.capture_build_snapshot().scene,expected);
+        assert_eq!(fixture.bytes(),saved);
+        println!("GD3a editor-only hide/lock/isolate active before actual Camera Play");
+    }
     app.screenshot = None;
     click_camera(&gui, &mut app, "camera-play");
     let id = app.game.session().expect("Play Camera V2 must reserve a real session");
@@ -892,6 +908,10 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
     fixture.assert_unchanged(&saved);
     println!("Explicit input/blur and Stop/Join passed independently of pixel observations");
     assert!(pixel_failures.is_empty(),"Pixel verification failed on Director packets {pixel_failures:?}; explicit Stop/Join passed");
+    if edit==SavedLayoutEdit::Imported {
+        assert!(app.ctx.editor_node_hidden(NodeId(4))&&app.ctx.editor_node_locked(NodeId(6))&&app.ctx.editor_isolated());
+        println!("GD3a actual Game View renders editor-hidden, locked and isolated-out authored meshes; Stop preserved editor flags");
+    }
     if edit == SavedLayoutEdit::AlignY { println!("Native selection Align Y saved/reopened, equal rendered pivots and clean Stop verified"); }
     if edit == SavedLayoutEdit::GapY { println!("Native selection Gap Y 1.5 End saved/reopened, rendered spacing and clean Stop verified"); }
     if edit == SavedLayoutEdit::BoundsY { println!("Native mesh Bounds Y Start saved/reopened, equal silhouette edges and clean Stop verified"); }

@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD3a: node hide, lock, isolate and selection filter live in the owning editor stage only. Never change Node.active/layer, serialization or runtime packet to hide an editor node. Route actions with activation epoch; preflight a complete Command/Batch against locks before apply. Undo/Redo explicitly replays authored history, independent of editor flags. Verify actual hidden/locked meshes still render in the saved-layout Camera case. See docs/GD3A_EDITOR_NODE_STATE_PLAN.md.
+
 GD2d: Prefab is an isolated stage with explicit owner/activation, not a scene document or runtime graph. Route dirty stage Exit/Ctrl+W/Quit through token-bound Save/Discard/Cancel. Stage transition invalidates local IDs and pings. Save only the exact source with checked staged write; preserve variants. Optional reference scenes are borrowed parked graphs, visual-only, never selectable/merged/serialized/runtime-loaded. See docs/GD2D_STAGE_WORKSPACE_PLAN.md.
 
 GD2c: every named document save uses its loaded exact content baseline. Stage, sync, recheck, publish atomically; never fall back to delete/overwrite on conflict. Recovery lives outside assets and restores only fresh untitled documents. Dirty reload requires an archive and matching reviewed graph/disk revision. No automatic merge. See docs/GD2C_SCENE_SAFETY_PLAN.md.

@@ -11,6 +11,7 @@ pub mod inspector;
 pub mod layout_import;
 pub mod layout_export;
 mod selection_layout;
+mod node_authoring;
 mod layout_ghost;
 pub mod scene;
 pub mod scene_documents;

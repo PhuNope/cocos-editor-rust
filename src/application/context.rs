@@ -101,6 +101,7 @@ pub struct EditorContext {
     pub scene_url: Option<String>,
     pub history: History,
     documents: scene_documents::SceneDocuments,
+    editor_nodes: editor_node_state::EditorNodeState,
     layout_import_preview: Option<super::layout_import::LayoutImportPlan>,
     pub selection: SelectionService,
     pub console: Console,
@@ -193,6 +194,8 @@ impl EditorVisualPreview {
     pub fn generation(&self) -> u64 { self.generation }
 }
 
+mod editor_node_state;
+pub use editor_node_state::{EditorNodeFlags,EditorSelectionFilter};
 mod prefab_edit;
 mod scene_documents;
 pub use prefab_edit::{AuthoringStageId, PrefabClosePrompt};
@@ -200,6 +203,7 @@ pub use scene_documents::{SceneCloseDecision, SceneClosePrompt, SceneComparison,
 
 struct PrefabEditSession {
     stage: AuthoringStageId,
+    editor_nodes: editor_node_state::EditorNodeState,
     source: String,
     base: Option<prefab::PrefabAsset>,
     selection: SelectionService,
@@ -223,6 +227,7 @@ impl EditorContext {
             scene_url: None,
             history,
             documents: Default::default(),
+            editor_nodes: Default::default(),
             layout_import_preview: None,
             selection: SelectionService::default(),
             console,
@@ -339,8 +344,15 @@ impl EditorContext {
 
     /// Execute; edits sharing `gesture` in quick succession merge into one undo step.
     pub fn execute_gesture(&mut self, cmd: Box<dyn Command>, gesture: Option<u64>) -> bool {
+        if self.editor_has_locks(){
+            let locked=|id|self.editor_node_locked(id);
+            if let Err(error)=cmd.check_editor_lock(&self.scene,&locked){
+                self.console.warn(error);
+                return false;
+            }
+        }
         match self.history.execute(&mut self.scene, cmd, gesture) {
-            Ok(()) => true,
+            Ok(()) => {self.prune_editor_node_state();true},
             Err(e) => {
                 self.console.warn(e);
                 false
@@ -375,8 +387,7 @@ impl EditorContext {
     }
 
     fn after_structure_change(&mut self) {
-        let scene = &self.scene;
-        self.selection.retain_nodes(|n| scene.contains(n));
+        self.prune_editor_node_state();
     }
 
     // ---- node use cases -------------------------------------------------------------------
@@ -402,10 +413,11 @@ impl EditorContext {
             return None;
         };
         let mut parent = parent.unwrap_or_else(|| self.insertion_parent());
+        if self.refuse_editor_locked(parent,false){return None;}
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
         if t.needs_canvas && self.find_canvas_ancestor(parent).is_none() {
             match self.find_any_canvas() {
-                Some(c) => parent = c,
+                Some(c) => {if self.refuse_editor_locked(c,false){return None;} parent=c;},
                 None => {
                     if let Some(ct) = self.templates.get("canvas").cloned() {
                         let factory = NodeFactory {
@@ -477,7 +489,7 @@ impl EditorContext {
             .into_iter()
             .map(|n| Box::new(RemoveNode::new(n)) as Box<dyn Command>)
             .collect();
-        self.execute(Box::new(Batch::new("Delete nodes", cmds)));
+        if !self.execute(Box::new(Batch::new("Delete nodes", cmds))){return;}
         self.selection.clear();
         self.after_structure_change();
     }
@@ -493,6 +505,7 @@ impl EditorContext {
     }
 
     pub fn cut_selected(&mut self) {
+        if self.selected_roots().iter().any(|id|self.editor_subtree_locked(*id)){self.console.warn("Unlock selected branches before Cut");return;}
         self.copy_selected();
         self.delete_selected();
     }
@@ -543,6 +556,7 @@ impl EditorContext {
     }
 
     fn insert_copies(&mut self, trees: &[Subtree], parent: NodeId, index: usize, label: &str) {
+        if self.refuse_editor_locked(parent,false){return;}
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
         let mut roots = Vec::new();
         let base = index.min(
@@ -572,6 +586,7 @@ impl EditorContext {
 
     /// Add a component (and the components it requires) to a node.
     pub fn add_component(&mut self, node: NodeId, type_id: &str) {
+        if self.refuse_editor_locked(node,false){return;}
         let Some(n) = self.scene.node(node).cloned() else {
             return;
         };
@@ -623,6 +638,7 @@ impl EditorContext {
         }
         match on {
             Some(node) => {
+                if self.refuse_editor_locked(node,false){return None;}
                 for t in &types {
                     self.add_component(node, t);
                 }
@@ -1063,6 +1079,7 @@ impl EditorContext {
     /// Save a prefab instance's changes as a new variant of its prefab; the instance becomes an
     /// instance of the variant (Unity's "Prefab Variant" choice when dragging into Assets).
     pub fn create_variant_from_instance(&mut self, root: NodeId, folder: &str) -> Option<String> {
+        if self.refuse_editor_locked(root,true){return None;}
         use crate::domain::prefab::{PrefabAsset, PrefabLink, PrefabVariant, diff_prefabs};
         let link = self.scene.node(root)?.prefab.clone().filter(|l| l.root)?;
         let tree = self.scene.snapshot(root)?;
@@ -1136,6 +1153,7 @@ impl EditorContext {
 
     /// Save a node (and its children) as a new prefab in `folder`; the node becomes an instance.
     pub fn create_prefab(&mut self, node: NodeId, folder: &str) -> Option<String> {
+        if self.refuse_editor_locked(node,true){return None;}
         if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return None; }
         let tree = self.scene.snapshot(node)?;
         let name = self.scene.node(node)?.name.clone();
@@ -1212,6 +1230,7 @@ impl EditorContext {
         let mut parent = parent
             .filter(|p| self.scene.contains(*p))
             .unwrap_or_else(|| self.insertion_parent());
+        if self.refuse_editor_locked(parent,false){return None;}
         // A prefab can't contain itself: placing it inside one of its own instances goes to the root.
         let mut up = Some(parent);
         while let Some(p) = up {
@@ -1266,6 +1285,7 @@ impl EditorContext {
 
     /// Write the instance back into its prefab; other instances in the scene are updated.
     pub fn apply_prefab(&mut self, root: NodeId) {
+        if self.editor_has_locks(){self.console.warn("Unlock scene nodes before propagating prefab asset changes");return;}
         if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return; }
         let Some(link) = self.scene.node(root).and_then(|n| n.prefab.clone()) else {
             return;
@@ -1508,6 +1528,7 @@ impl EditorContext {
 
     /// Throw away the instance's changes: rebuild it from the prefab.
     pub fn revert_prefab(&mut self, root: NodeId) {
+        if self.refuse_editor_locked(root,true){return;}
         let Some(link) = self.scene.node(root).and_then(|n| n.prefab.clone()) else {
             return;
         };
@@ -1519,14 +1540,14 @@ impl EditorContext {
             }
         };
         if let Some(cmds) = self.revert_commands(root, &prefab, &asset) {
-            self.execute(Box::new(Batch::new("Revert prefab", cmds)));
-            self.selection.select_node(root);
+            if self.execute(Box::new(Batch::new("Revert prefab", cmds))){self.selection.select_node(root);}
         }
     }
 
     /// Write a single overridden field back to the prefab. Other instances change only when
     /// they still have the old value. Does not Apply the rest of the instance.
     pub fn apply_prefab_field(&mut self, node: NodeId, field: crate::domain::prefab::PrefabField) {
+        if self.editor_has_locks(){self.console.warn("Unlock scene nodes before propagating prefab asset changes");return;}
         if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return; }
         use crate::domain::prefab::{field_equals, field_is_override, set_prefab_field};
         let Some(source) = self.scene.node(node).cloned() else {
@@ -1650,6 +1671,7 @@ impl EditorContext {
     /// Drop one stored override from a variant file. Scene instances of that variant follow
     /// the base again for that field. A variant file stays a diff: this never writes the node list.
     pub fn revert_variant_override(&mut self, url: &str, target: prefab::OverrideTarget) {
+        if self.editor_has_locks(){self.console.warn("Unlock scene nodes before propagating prefab asset changes");return;}
         if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return; }
         let Some(asset) = self.asset(url).cloned() else {
             self.console.error(format!("prefab {url} not found"));

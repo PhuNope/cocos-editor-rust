@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD3a · Editor visibility, lock, isolate, selection filters
+
+- [~] Stage-scoped nonserialized flags, inherited visibility/locking, isolated view and filter controls; draw, select, transform and command preflight gates; real pointer and stage tests. Actual saved-layout Game View must still render hidden/locked/isolated-out meshes. Windows verification pending. GD2d 3/3 passed. Next GD3b batch hierarchy operations.
+
 ## 2026-12-29 · GD2d · Isolated prefab stage and additive references
 
 - [~] Prefab stage identity, dirty-owner park/restore, token-bound Save/Discard/Cancel and quit, atomic guarded save/variant delta, root authoring, stale interaction guard; optional live read-only staged scene references across documents without runtime union. Full phase Windows verification pending. GD2c all 3 Windows gates passed. Next GD3a editor visibility/locking/isolate.

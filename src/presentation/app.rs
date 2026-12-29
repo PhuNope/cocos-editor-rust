@@ -570,6 +570,7 @@ impl EditorApp {
             ectx.request_repaint();
             return;
         }
+        self.ctx.normalize_editor_selection();
         self.palette.capture_keys(&ectx);
         self.drive_screenshot(&ectx);
         let gaming = self.poll_managed_game();
@@ -631,12 +632,13 @@ impl EditorApp {
             crate::extension::data_driven::apply_script_editors(&mut self.reg, &mut self.router, &mut self.ctx);
         }
         if let Some(n) = crate::presentation::ping::take_select_request(&ectx)
-            && self.ctx.scene.contains(n)
+            && self.ctx.editor_can_select(n)
         {
             self.ctx.selection.select_node(n);
         }
         self.palette.show(&ectx,&mut self.ctx,&self.reg,&self.router);
         self.router.pump(&mut self.ctx);
+        self.ctx.normalize_editor_selection();
         self.palette.receive_requests(&mut self.ctx,&ectx);
         // Engine jobs report into the console; notice engine edits every few seconds.
         if self.ctx.poll_build() {
@@ -1695,6 +1697,89 @@ mod palette_ui_tests {
         assert_eq!(app.ctx.scene,before);
         assert!(app.ctx.history.is_dirty());
     }
+    #[test]
+    fn editor_only_node_state_is_stage_local_and_never_changes_build_or_saved_scene(){
+        use crate::application::context::EditorSelectionFilter;
+        use crate::application::commands::Batch;
+        use crate::domain::Vec3;
+        const B:&str="db://assets/scenes/second.scene";
+        const P:&str="db://assets/Slime.prefab";
+        let fixture=LayoutSaveFixture::new();
+        std::fs::write(fixture.root().join("assets/scenes/second.scene"),fixture.bytes()).unwrap();
+        std::fs::write(fixture.root().join("assets/Slime.prefab"),include_str!("../../sample-project/assets/prefabs/Slime.prefab")).unwrap();
+        let gui=egui::Context::default();
+        let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+            LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+        let a=app.ctx.active_scene_document_id();
+        let epoch=app.ctx.scene_document_epoch();
+        let graph=app.ctx.scene.clone();
+        let before_bytes=fixture.bytes();
+        let version=app.ctx.history.version();
+        let left=NodeId(4);let center=NodeId(6);
+        app.ctx.selection.select_node(left);
+        app.ctx.post("set-editor-node-hidden",serde_json::json!({"epoch":epoch,"id":left.0,"value":true}));
+        app.router.pump(&mut app.ctx);
+        assert!(app.ctx.editor_node_hidden(left));
+        assert!(app.ctx.selection.nodes().is_empty());
+        assert!(!app.ctx.editor_can_select(left));
+        assert!(app.ctx.scene.node(left).unwrap().active);
+        app.ctx.post("set-editor-node-locked",serde_json::json!({"epoch":epoch,"id":center.0,"value":true}));
+        app.router.pump(&mut app.ctx);
+        assert!(app.ctx.editor_node_locked(center));
+        assert!(!app.ctx.editor_can_select(center));
+        assert!(!app.ctx.execute(Box::new(Batch::new("Mixed",vec![
+            Box::new(SetNodeField::new(left,NodeField::Position(Vec3::new(10.,0.,0.)))),
+            Box::new(SetNodeField::new(center,NodeField::Name("Forbidden".into())))
+        ]))));
+        assert_eq!(app.ctx.scene,graph);
+        assert_eq!(app.ctx.history.version(),version);
+        assert!(!app.ctx.history.is_dirty());
+        app.ctx.set_editor_selection_filter(EditorSelectionFilter::Mesh3D);
+        app.ctx.post("select-all-nodes",serde_json::json!({}));
+        app.router.pump(&mut app.ctx);
+        assert_eq!(app.ctx.selection.nodes(),&[NodeId(8)]);
+        assert!(app.ctx.isolate_editor_selection());
+        assert!(app.ctx.editor_node_visible(NodeId(8)));
+        assert!(!app.ctx.editor_node_visible(center));
+        frame(&gui,&mut app,vec![]);
+        assert_eq!(app.ctx.capture_build_snapshot().scene,graph);
+        assert_eq!(app.ctx.scene,graph);
+        assert_eq!(fixture.bytes(),before_bytes);
+        app.ctx.refresh_assets();
+        assert!(app.ctx.open_scene_document(B));
+        let b=app.ctx.active_scene_document_id();
+        assert_ne!(a,b);
+        assert!(!app.ctx.editor_node_hidden(left));
+        assert!(!app.ctx.editor_node_locked(center));
+        assert_eq!(app.ctx.editor_selection_filter(),EditorSelectionFilter::All);
+        // A delayed UI event from A may not touch B even when both use NodeId(4).
+        app.ctx.post("set-editor-node-hidden",serde_json::json!({"epoch":epoch,"id":left.0,"value":true}));
+        app.router.pump(&mut app.ctx);
+        assert!(!app.ctx.editor_node_hidden(left));
+        assert!(app.ctx.activate_scene_document(a));
+        assert!(app.ctx.editor_node_hidden(left));
+        assert!(app.ctx.editor_node_locked(center));
+        assert!(app.ctx.editor_isolated());
+        assert!(app.ctx.enter_prefab_edit(P));
+        assert!(!app.ctx.editor_isolated());
+        assert_eq!(app.ctx.editor_selection_filter(),EditorSelectionFilter::All);
+        assert!(app.ctx.set_editor_node_locked(app.ctx.scene.root,true));
+        assert!(app.ctx.editor_node_locked(app.ctx.scene.root));
+        app.ctx.exit_prefab_edit(false);
+        assert!(app.ctx.editor_node_hidden(left));
+        assert!(app.ctx.editor_node_locked(center));
+        assert!(app.ctx.editor_isolated());
+        assert!(!app.ctx.editor_node_locked(app.ctx.scene.root));
+        app.ctx.clear_editor_isolate();
+        app.ctx.show_all_editor_nodes();
+        app.ctx.unlock_all_editor_nodes();
+        app.ctx.set_editor_selection_filter(EditorSelectionFilter::All);
+        assert!(app.ctx.editor_can_select(center));
+        assert!(app.ctx.editor_can_select(left));
+        assert_eq!(app.ctx.scene,graph);
+        assert_eq!(app.ctx.history.version(),version);
+    }
+
     #[test]
     fn prefab_stage_ui_close_cancel_save_quit_and_atomic_conflict(){
         use crate::application::{context::SceneCloseDecision,ports::AssetRepository};

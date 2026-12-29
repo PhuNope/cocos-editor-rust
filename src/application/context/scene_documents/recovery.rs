@@ -77,7 +77,7 @@ impl EditorContext{
         // written and source recovery record remains until explicitly deleted.
         record.scene.name=format!("Recovered {}",record.scene.name);
         let id=self.documents.allocate();
-        let incoming=ParkedScene{scene:record.scene,url:None,
+        let incoming=ParkedScene{editor_nodes:Default::default(),scene:record.scene,url:None,
             history:History::new(self.profile.history.limit,self.profile.history.merge_window_ms),
             selection:SelectionService::default(),view:None,file:TrackedSceneFile::default()};
         self.open_new_document(id,incoming);

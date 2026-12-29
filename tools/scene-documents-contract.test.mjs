@@ -41,3 +41,14 @@ test('Prefab stage close and reference composition use explicit message routes',
  assert.match(graph,/write_text_checked/);
  for(const text of ['Save & Exit','Discard & Exit','Cancel','Pin as Scene Reference'])assert.ok(shell.includes(text),text);
 });
+test('GD3a node editor flags are routed with stage epoch and kept outside scene serialization',()=>{
+ const routes=readFileSync(new URL('../src/application/messages.rs',import.meta.url),'utf8');
+ const state=readFileSync(new URL('../src/application/context/editor_node_state.rs',import.meta.url),'utf8');
+ const panels=readFileSync(new URL('../src/presentation/panels/node_authoring.rs',import.meta.url),'utf8');
+ for(const m of ['set-editor-node-hidden','set-editor-node-locked','set-editor-selection-filter','hide-editor-selection','lock-editor-selection','isolate-editor-selection','clear-editor-isolate','show-all-editor-nodes','unlock-all-editor-nodes']){
+  assert.ok(routes.includes('"'+m+'"'),m);
+ }
+ assert.match(routes,/Some\(c\.scene_document_epoch\(\)\)/);
+ assert.match(panels,/ctx\.scene_document_epoch\(\)/);
+ assert.doesNotMatch(state,/serde::Serialize|serde::Deserialize/);
+});

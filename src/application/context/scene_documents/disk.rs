@@ -137,13 +137,13 @@ impl EditorContext{
         }
         let file=TrackedSceneFile::known(&review.url,revision);
         if id==self.documents.active{
-            self.scene=scene;self.history.clear();self.selection=SelectionService::default();
+            self.scene=scene;self.history.clear();self.selection=SelectionService::default();self.editor_nodes=Default::default();
             self.documents.file=file;self.documents.bump();
             self.discard_layout_import_preview();self.clipboard.clear();self.outbox.clear();
             self.ui_requests.retain(|r|!matches!(r,UiRequest::RenameNode(_)|UiRequest::FrameSelection|UiRequest::FrameLayoutImportPreview|UiRequest::OpenPalette(_)));
             self.ui_requests.push(UiRequest::OpenPanel("scene".into()));
         }else if let Some(doc)=self.documents.parked.get_mut(&id){
-            doc.scene=scene;doc.history.clear();doc.selection=SelectionService::default();doc.file=file;
+            doc.scene=scene;doc.history.clear();doc.selection=SelectionService::default();doc.editor_nodes=Default::default();doc.file=file;
         }
         self.remove_own_recovery(id);
         self.console.info(format!("Reloaded {}",review.url));

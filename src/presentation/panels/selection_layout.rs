@@ -37,6 +37,10 @@ fn parse_target(text: &str) -> Result<f64, &'static str> {
 }
 
 impl SelectionLayoutTools {
+    pub(super) fn invalidate_editor_state(&mut self){
+        if self.plan.take().is_some(){self.status="Editor visibility/lock/filter changed; preview again.".into();}
+        self.frame_requested=false;
+    }
     pub(super) fn toggle(&mut self, ui: &mut Ui) {
         if ui.selectable_label(self.open, "Layout").on_hover_text("Align, space or center selected mesh bounds").clicked() {
             self.open = !self.open;

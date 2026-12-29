@@ -219,18 +219,50 @@ pub fn register_builtin(r: &mut MessageRouter) {
     r.on("cut-node", O, |c, _| c.cut_selected());
     r.on("paste-node", O, |c, _| c.paste(false));
     r.on("paste-as-child", O, |c, _| c.paste(true));
+    r.on("set-editor-node-hidden",O,|c,a|{
+        if a.get("epoch").and_then(Json::as_u64)!=Some(c.scene_document_epoch()){return;}
+        if let (Some(id),Some(value))=(a.get("id").and_then(Json::as_u64),a.get("value").and_then(Json::as_bool)){
+            c.set_editor_node_hidden(NodeId(id),value);
+        }
+    });
+    r.on("set-editor-node-locked",O,|c,a|{
+        if a.get("epoch").and_then(Json::as_u64)!=Some(c.scene_document_epoch()){return;}
+        if let (Some(id),Some(value))=(a.get("id").and_then(Json::as_u64),a.get("value").and_then(Json::as_bool)){
+            c.set_editor_node_locked(NodeId(id),value);
+        }
+    });
+    r.on("set-editor-selection-filter",O,|c,a|{
+        if a.get("epoch").and_then(Json::as_u64)!=Some(c.scene_document_epoch()){return;}
+        if let Some(filter)=a.get("filter").and_then(Json::as_str).and_then(super::context::EditorSelectionFilter::from_key){
+            c.set_editor_selection_filter(filter);
+        }
+    });
+    for (message,action) in [
+        ("hide-editor-selection",EditorContext::hide_editor_selection as fn(&mut EditorContext)),
+        ("lock-editor-selection",EditorContext::lock_editor_selection),
+        ("clear-editor-isolate",EditorContext::clear_editor_isolate),
+        ("show-all-editor-nodes",EditorContext::show_all_editor_nodes),
+        ("unlock-all-editor-nodes",EditorContext::unlock_all_editor_nodes),
+    ]{
+        r.on(message,O,move|c,a|{
+            if a.get("epoch").and_then(Json::as_u64)==Some(c.scene_document_epoch()){action(c);}
+        });
+    }
+    r.on("isolate-editor-selection",O,|c,a|{
+        if a.get("epoch").and_then(Json::as_u64)==Some(c.scene_document_epoch()){c.isolate_editor_selection();}
+    });
     r.on("select-all-nodes", O, |c, _| {
         let all: Vec<NodeId> = c
             .scene
             .nodes()
             .map(|n| n.id)
-            .filter(|n| *n != c.scene.root)
+            .filter(|n| (*n != c.scene.root||c.prefab_edit_url().is_some())&&c.editor_can_select(*n))
             .collect();
         c.selection.set(super::selection::Selection::Nodes(all));
     });
     r.on("select-clear", O, |c, _| c.selection.clear());
     r.on("rename-node", O, |c, _| {
-        if let Some(n) = c.selection.nodes().first().copied() {
+        if let Some(n) = c.selection.nodes().first().copied().filter(|n|c.editor_can_select(*n)) {
             c.ui_requests.push(UiRequest::RenameNode(n));
         }
     });

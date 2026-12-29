@@ -62,6 +62,7 @@ impl Panel for InspectorPanel {
                 .clicked()
             {
                 env.ctx.selection.go_back();
+                env.ctx.normalize_editor_selection();
             }
             if ui
                 .add_enabled(env.ctx.selection.can_go_forward(), egui::Button::new("▶"))
@@ -69,6 +70,7 @@ impl Panel for InspectorPanel {
                 .clicked()
             {
                 env.ctx.selection.go_forward();
+                env.ctx.normalize_editor_selection();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let pinned = self.pinned.is_some();
@@ -108,7 +110,9 @@ impl Panel for InspectorPanel {
                         .filter(|n| env.ctx.scene.contains(*n))
                         .collect();
                     if !nodes.is_empty() {
-                        self.node_ui(ui, env, &nodes);
+                        if nodes.iter().any(|id|!env.ctx.editor_can_select(*id)){
+                            ui.label("Inspector read-only: selection is hidden, locked, isolated out or filtered. Restore its editor state to edit.");
+                        }else{self.node_ui(ui, env, &nodes);}
                     }
                 }
                 Selection::Asset(url) => self.asset_ui(ui, env, &url),

@@ -205,6 +205,7 @@ impl LayoutImportPlan {
                 changes.push(LayoutChange { node: id, name: node.name.clone(), before: node.position, after });
             }
         }
+        if changes.iter().any(|change|ctx.editor_subtree_locked(change.node)){return Err("Unlock layout owners before importing".into());}
         changes.sort_by_key(|change| change.node);
         Ok(Self {
             scene_url: namespace.to_owned(), snapshot: scene.clone(),
@@ -218,6 +219,7 @@ impl LayoutImportPlan {
     pub fn is_current(&self, ctx: &EditorContext) -> bool {
         !self.invalidated && editor_ready(ctx) && ctx.scene_url.as_deref() == Some(self.scene_url.as_str())
             && ctx.history.version() == self.history_version && ctx.scene == self.snapshot
+            && self.changes.iter().all(|change|!ctx.editor_subtree_locked(change.node))
     }
 
     /// Apply exactly one existing native Batch command. Invalid/stale/no-op
@@ -364,6 +366,7 @@ impl SelectionLayoutPlan {
             return Err("Group center must be a finite Float32-range world coordinate".into());
         }
         let selected = ctx.selection.nodes().to_vec();
+        if selected.iter().any(|id|!ctx.editor_can_select(*id)||ctx.editor_subtree_locked(*id)){return Err("Selection contains protected or filtered nodes".into());}
         let ids: BTreeSet<_> = selected.iter().copied().collect();
         if selected.len() < operation.minimum() || selected.len() > MAX_OWNERS || ids.len() != selected.len() {
             return Err(format!("Select at least {} distinct mesh owners (maximum {MAX_OWNERS})", operation.minimum()));

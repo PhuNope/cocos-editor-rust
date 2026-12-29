@@ -647,6 +647,47 @@ fn missing_or_changed_base_never_inserts_or_overwrites_a_variant() {
 }
 
 #[test]
+fn editor_lock_inherits_and_guards_ancestor_structural_and_transform_edits(){
+    use cocos_editor_rs::application::commands::{NodeField,SetNodeField,RemoveNode,Reparent,AddComponent};
+    use cocos_editor_rs::domain::{Vec3,Component,ComponentId};
+    let (mut ctx,_,_)=editor(MemScenes::default());
+    let parent=ctx.scene.create_node(ctx.scene.root,"Parent",None).unwrap();
+    let child=ctx.scene.create_node(parent,"Child",None).unwrap();
+    let leaf=ctx.scene.create_node(child,"Leaf",None).unwrap();
+    let other=ctx.scene.create_node(ctx.scene.root,"Other",None).unwrap();
+    ctx.history.clear();
+    let original=ctx.scene.clone();
+    assert!(ctx.set_editor_node_hidden(parent,true));
+    assert!(!ctx.editor_node_visible(child));
+    assert!(!ctx.editor_node_visible(leaf));
+    assert!(ctx.editor_node_visible(other));
+    assert!(ctx.set_editor_node_hidden(parent,false));
+    assert!(ctx.set_editor_node_locked(child,true));
+    assert!(ctx.editor_node_locked(leaf));
+    assert!(!ctx.editor_can_select(leaf));
+    assert!(!ctx.execute(Box::new(SetNodeField::new(parent,NodeField::Position(Vec3::new(2.,0.,0.))))));
+    assert!(!ctx.execute(Box::new(RemoveNode::new(parent))));
+    assert!(!ctx.execute(Box::new(Reparent::new(parent,other,0))));
+    assert!(!ctx.execute(Box::new(Reparent::new(other,leaf,0))));
+    assert!(!ctx.execute(Box::new(AddComponent{node:leaf,component:Component{id:ComponentId(1000),type_id:"cc.Camera".into(),enabled:true,props:Default::default()}})));
+    assert_eq!(ctx.scene,original);
+    assert!(!ctx.history.is_dirty());
+    assert!(ctx.execute(Box::new(SetNodeField::new(other,NodeField::Name("Edited".into())))));
+    assert!(ctx.set_editor_node_locked(other,true));
+    ctx.undo(); // Explicit authored history playback bypasses session-only lock.
+    assert_eq!(ctx.scene,original);
+    assert!(ctx.editor_node_locked(other));
+    assert!(!ctx.history.is_dirty());
+    ctx.unlock_all_editor_nodes();
+    assert!(ctx.set_editor_node_hidden(child,true));
+    assert!(ctx.execute(Box::new(RemoveNode::new(parent))));
+    ctx.undo();
+    assert_eq!(ctx.scene,original);
+    assert!(!ctx.editor_node_locked(child));
+    assert!(!ctx.editor_node_hidden(child)); // removed IDs do not reacquire flags on undo
+}
+
+#[test]
 fn prefab_stage_close_is_token_guarded_and_restores_owner() {
     use cocos_editor_rs::application::{commands::{NodeField, SetNodeField}, context::{AuthoringStageId, SceneCloseDecision}, camera_bookmarks::CameraView};
     use cocos_editor_rs::domain::Vec2;

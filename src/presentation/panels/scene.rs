@@ -137,6 +137,7 @@ pub struct ScenePanel {
     drag: Option<DragState>,
     box_select: Option<Pos2>,
     initialized: bool,
+    editor_state_revision: Option<u64>,
     gesture_counter: u64,
     show_grid: bool,
     bookmarks_open: bool,
@@ -159,7 +160,7 @@ pub struct ScenePanel {
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, gesture_counter: 1, show_grid: true, bookmarks_open: false, selection_layout: Default::default(), bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false,
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, editor_state_revision:None, gesture_counter: 1, show_grid: true, bookmarks_open: false, selection_layout: Default::default(), bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false,
             #[cfg(test)] runtime_drawn: 0,
             #[cfg(test)] runtime_menu_rect: None,
             #[cfg(test)] runtime_toggle_rect: None,
@@ -192,6 +193,14 @@ impl View {
 
 impl Panel for ScenePanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        env.ctx.normalize_editor_selection();
+        let revision=env.ctx.editor_node_state_revision();
+        if self.editor_state_revision.replace(revision).is_some_and(|old|old!=revision){
+            self.drag=None;self.box_select=None;
+            self.physics_edit.cancel_authoring_gesture();
+            self.selection_layout.invalidate_editor_state();
+            egui::DragAndDrop::clear_payload(ui.ctx());
+        }
         env.ctx.refresh_layout_import_preview();
         let prof = env.ctx.profile.scene.clone();
         if !self.initialized {
@@ -250,7 +259,8 @@ impl Panel for ScenePanel {
 
         // A prefab root is authored content, unlike the scene document shell.
         let order: Vec<NodeId> = env.ctx.scene.descendants(env.ctx.scene.root).into_iter()
-            .skip(usize::from(env.ctx.prefab_edit_url().is_none())).collect();
+            .skip(usize::from(env.ctx.prefab_edit_url().is_none()))
+            .filter(|id|env.ctx.editor_node_visible(*id)).collect();
         let to_screen = |p: Vec2| view.to_screen(p);
         let ctx_ref = &*env.ctx;
         let asset_path = |uuid: &str| ctx_ref.asset(uuid).and_then(|a| ctx_ref.assets_repo().absolute_path(&a.url));
@@ -285,7 +295,7 @@ impl Panel for ScenePanel {
 
         // Read-only additive scene composition, above content but below handles.
         // These outlines never enter active hit testing, selection or builds.
-        self.draw_reference_stages(&painter,rect,&view,env);
+        if !env.ctx.editor_isolated(){self.draw_reference_stages(&painter,rect,&view,env);}
         // Scene-only authoring overlay, above content and below handles.
         physics_gizmos::draw(&painter,&env.ctx.scene,&env.ctx.schemas,&order,
             |id|env.ctx.selection.is_node_selected(id),self.physics_gizmos,&to_screen,self.zoom);
@@ -322,7 +332,7 @@ impl Panel for ScenePanel {
 
         // Selection outlines and the transform gizmo.
         let roots = Self::transform_roots(env);
-        for id in env.ctx.selection.nodes() {
+        for id in env.ctx.selection.nodes().iter().filter(|id|env.ctx.editor_can_select(**id)) {
             if let Some(c) = self.node_corners(env, *id, &view) {
                 painter.add(egui::Shape::closed_line(c.to_vec(), Stroke::new(1.5, pal.focus)));
             }
@@ -459,6 +469,7 @@ impl ScenePanel {
                 self.zoom = 1.0;
             }
             self.selection_layout.toggle(ui);
+            super::node_authoring::toolbar(ui,env.ctx,false);
             if ui.selectable_label(self.bookmarks_open, "Bookmarks").on_hover_text("Save or restore named project camera views").clicked() {
                 self.bookmarks_open = !self.bookmarks_open;
                 self.bookmark_error = None;
@@ -614,9 +625,11 @@ impl ScenePanel {
     // The prefab root is transformable but still cannot be deleted/reparented.
     // Keep the general selected_roots contract for destructive commands.
     fn transform_roots(env:&PanelEnv)->Vec<NodeId>{
-        if env.ctx.prefab_edit_url().is_some()&&env.ctx.selection.is_node_selected(env.ctx.scene.root){
+        let ids=if env.ctx.prefab_edit_url().is_some()&&env.ctx.selection.is_node_selected(env.ctx.scene.root){
             vec![env.ctx.scene.root]
-        }else{env.ctx.selected_roots()}
+        }else{env.ctx.selected_roots()};
+        if ids.iter().any(|id|!env.ctx.editor_can_select(*id)||env.ctx.editor_subtree_locked(*id)){return Vec::new();}
+        ids
     }
 
     /// Bounds include active UITransform descendants; a root without geometry
@@ -631,7 +644,7 @@ impl ScenePanel {
         for root in roots {
             let before = points.len();
             for id in env.ctx.scene.descendants(*root) {
-                if env.ctx.scene.active_in_hierarchy(id)
+                if env.ctx.editor_node_visible(id)&&env.ctx.scene.active_in_hierarchy(id)
                     && env.ctx.scene.node(id).is_some_and(|n| n.component("cc.UITransform").is_some())
                     && let Some(corners) = self.world_corners(env, id)
                 {
@@ -744,7 +757,7 @@ impl ScenePanel {
     fn pick(&self, env: &PanelEnv, order: &[NodeId], p: Pos2, view: &View) -> Option<NodeId> {
         order.iter().rev().copied().find(|id| {
             let has_visual = env.ctx.scene.node(*id).is_some_and(|n| n.components.iter().any(|c| env.reg.scene_drawers.contains_key(&c.type_id)));
-            if !has_visual || !env.ctx.scene.active_in_hierarchy(*id) {
+            if !has_visual || !env.ctx.editor_can_select(*id) || !env.ctx.scene.active_in_hierarchy(*id) {
                 return false;
             }
             self.node_corners(env, *id, view).is_some_and(|c| point_in_quad(p, &c))
@@ -828,6 +841,7 @@ impl ScenePanel {
                 let hits: Vec<NodeId> = order
                     .iter()
                     .copied()
+                    .filter(|id|env.ctx.editor_can_select(*id))
                     .filter(|id| self.node_corners(env, *id, view).is_some_and(|c| c.iter().all(|p| r.contains(*p))))
                     .filter(|id| env.ctx.scene.node(*id).is_some_and(|n| !n.components.is_empty()))
                     .collect();
@@ -872,7 +886,7 @@ impl ScenePanel {
             .flat_map(|id| std::iter::once(*id).chain(env.ctx.scene.descendants(*id)))
             .collect();
         let mut vertices: Vec<Vec2> = moving_nodes.iter().copied()
-            .filter(|id| env.ctx.scene.active_in_hierarchy(*id))
+            .filter(|id| env.ctx.editor_node_visible(*id)&&env.ctx.scene.active_in_hierarchy(*id))
             .filter(|id| env.ctx.scene.node(*id).is_some_and(|n| n.component("cc.UITransform").is_some()))
             .filter_map(|id| self.world_corners(env, id))
             .flatten()
@@ -886,7 +900,7 @@ impl ScenePanel {
     fn nearest_vertex(&self, env: &PanelEnv, drag: &DragState, view: &View, order: &[NodeId], delta: Vec2) -> Option<VertexHit> {
         let targets = order.iter().copied()
             .filter(|id| !drag.moving_nodes.contains(id))
-            .filter(|id| env.ctx.scene.active_in_hierarchy(*id))
+            .filter(|id| env.ctx.editor_node_visible(*id)&&env.ctx.scene.active_in_hierarchy(*id))
             .filter(|id| env.ctx.scene.node(*id).is_some_and(|n| n.component("cc.UITransform").is_some()))
             .filter_map(|id| self.world_corners(env, id))
             .flatten();
@@ -896,6 +910,7 @@ impl ScenePanel {
     fn drag_command(&self, env: &PanelEnv, d: &DragState, now: Vec2, snap: bool, snap_step: f64) -> Option<Box<dyn Command>> {
         let dw = Vec2::new(now.x - d.start_world.x, now.y - d.start_world.y);
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
+        if d.nodes.iter().any(|(id,..)|!env.ctx.editor_can_select(*id)||env.ctx.editor_subtree_locked(*id)){return None;}
         for (id, pos, rot, scale, ut) in &d.nodes {
             let parent_world = env.ctx.scene.node(*id).and_then(|n| n.parent)
                 .map(|parent|Self::stage_world_affine(env,parent)).unwrap_or(Affine2::IDENTITY);
@@ -1002,6 +1017,7 @@ impl ScenePanel {
             .selection
             .nodes()
             .iter()
+            .filter(|id|env.ctx.editor_can_select(**id))
             .filter_map(|id| self.node_corners(env, *id, &view))
             .flatten()
             .map(|p| view.to_world(p))
@@ -1461,6 +1477,57 @@ mod selection_layout_ui_tests {
             frame(gui, panel, env, vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }]);
         }
         frame(gui, panel, env, vec![]);
+    }
+
+    #[test]
+    fn editor_visibility_filters_real_scene_draw_and_picking_independently_of_lock(){
+        use crate::application::context::EditorSelectionFilter;
+        use crate::extension::api::SceneDrawer;
+        use std::{rc::Rc,cell::RefCell};
+        struct Record(Rc<RefCell<Vec<NodeId>>>);
+        impl SceneDrawer for Record{
+            fn draw(&self,_:&egui::Painter,d:&SceneDraw){self.0.borrow_mut().push(d.node.id);}
+        }
+        let fixture=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();
+        let mut ctx=fixture.open();
+        let original=ctx.scene.clone();
+        let mut reg=Registries::default();
+        let recorded=Rc::new(RefCell::new(Vec::new()));
+        reg.scene_drawers.insert("cc.MeshRenderer".into(),vec![("test".into(),Rc::new(Record(recorded.clone())))]);
+        let gui=Context::default();let mut panel=ScenePanel::default();
+        let mut env=PanelEnv{ctx:&mut ctx,reg:&reg,focused:true};
+        frame(&gui,&mut panel,&mut env,vec![]);
+        assert_eq!(recorded.borrow().as_slice(),&[NodeId(4),NodeId(6),NodeId(8)]);
+        recorded.borrow_mut().clear();
+        env.ctx.set_editor_node_hidden(NodeId(4),true);
+        env.ctx.set_editor_node_locked(NodeId(6),true);
+        frame(&gui,&mut panel,&mut env,vec![]);
+        assert_eq!(recorded.borrow().as_slice(),&[NodeId(6),NodeId(8)]);
+        let view=View{center:pos2(200.,200.),pan:vec2(0.,0.),zoom:10.};
+        let order=vec![NodeId(4),NodeId(6),NodeId(8)];
+        for id in [NodeId(4),NodeId(6)]{
+            let position=env.ctx.scene.node(id).unwrap().position;
+            let pointer=view.to_screen(Vec2::new(position.x,position.y));
+            assert_eq!(panel.pick(&env,&order,pointer,&view),None);
+        }
+        env.ctx.unlock_all_editor_nodes();
+        env.ctx.show_all_editor_nodes();
+        env.ctx.set_editor_selection_filter(EditorSelectionFilter::CameraLight);
+        recorded.borrow_mut().clear();
+        frame(&gui,&mut panel,&mut env,vec![]);
+        assert_eq!(recorded.borrow().as_slice(),&[NodeId(4),NodeId(6),NodeId(8)]);
+        let position=env.ctx.scene.node(NodeId(4)).unwrap().position;
+        let pointer=view.to_screen(Vec2::new(position.x,position.y));
+        assert_eq!(panel.pick(&env,&order,pointer,&view),None);
+        env.ctx.set_editor_selection_filter(EditorSelectionFilter::Mesh3D);
+        assert_eq!(panel.pick(&env,&order,pointer,&view),Some(NodeId(4)));
+        env.ctx.selection.select_node(NodeId(4));
+        assert!(env.ctx.isolate_editor_selection());
+        recorded.borrow_mut().clear();
+        frame(&gui,&mut panel,&mut env,vec![]);
+        assert_eq!(recorded.borrow().as_slice(),&[NodeId(4)]);
+        assert_eq!(env.ctx.scene,original);
+        assert!(!env.ctx.history.is_dirty());
     }
 
     #[test]

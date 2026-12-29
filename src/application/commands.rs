@@ -23,7 +23,21 @@ pub trait Command: Any {
     }
     /// Fold `next` into this command; only called after `can_merge` returned true.
     fn merge(&mut self, _next: &dyn Command) {}
+    /// Admission is evaluated for the entire command before History executes
+    /// any part of it. Unknown extension commands fail closed when locks exist.
+    fn check_editor_lock(&self,_scene:&Scene,_locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        Err("Unlock scene nodes before executing an extension command without lock metadata".into())
+    }
     fn as_any(&self) -> &dyn Any;
+}
+
+pub(crate) fn ensure_unlocked(id:NodeId,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+    if locked(id){Err(format!("Node #{} is editor-locked",id.0))}else{Ok(())}
+}
+fn ensure_subtree_unlocked(scene:&Scene,id:NodeId,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+    ensure_unlocked(id,locked)?;
+    for node in scene.descendants(id){ensure_unlocked(node,locked)?;}
+    Ok(())
 }
 
 macro_rules! any_impl {
@@ -101,6 +115,11 @@ impl SetNodeField {
 }
 
 impl Command for SetNodeField {
+    fn check_editor_lock(&self,scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        if matches!(&self.value,NodeField::Position(_)|NodeField::Rotation(_)|NodeField::Scale(_)|NodeField::Active(_)){
+            ensure_subtree_unlocked(scene,self.node,locked)
+        }else{ensure_unlocked(self.node,locked)}
+    }
     fn label(&self) -> String {
         format!("Set node {}", self.value.name())
     }
@@ -144,6 +163,9 @@ impl SetProperty {
 }
 
 impl Command for SetProperty {
+    fn check_editor_lock(&self,_scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        ensure_unlocked(self.node,locked)
+    }
     fn label(&self) -> String {
         format!("Set {}", self.property)
     }
@@ -189,6 +211,9 @@ pub struct SetComponentEnabled {
 }
 
 impl Command for SetComponentEnabled {
+    fn check_editor_lock(&self,_scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        ensure_unlocked(self.node,locked)
+    }
     fn label(&self) -> String {
         if self.enabled { "Enable component" } else { "Disable component" }.into()
     }
@@ -219,6 +244,13 @@ impl InsertSubtree {
 }
 
 impl Command for InsertSubtree {
+    fn check_editor_lock(&self,_scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        if let Some(tree)=&self.tree{
+            if let Some(parent)=tree.parent{ensure_unlocked(parent,locked)?;}
+            for node in &tree.nodes{ensure_unlocked(node.id,locked)?;}
+        }
+        Ok(())
+    }
     fn label(&self) -> String {
         self.label.clone()
     }
@@ -244,6 +276,9 @@ impl RemoveNode {
 }
 
 impl Command for RemoveNode {
+    fn check_editor_lock(&self,scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        ensure_subtree_unlocked(scene,self.node,locked)
+    }
     fn label(&self) -> String {
         "Delete node".into()
     }
@@ -273,6 +308,10 @@ impl Reparent {
 }
 
 impl Command for Reparent {
+    fn check_editor_lock(&self,scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        ensure_subtree_unlocked(scene,self.node,locked)?;
+        ensure_unlocked(self.parent,locked)
+    }
     fn label(&self) -> String {
         "Move node".into()
     }
@@ -298,6 +337,9 @@ pub struct AddComponent {
 }
 
 impl Command for AddComponent {
+    fn check_editor_lock(&self,_scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        ensure_unlocked(self.node,locked)
+    }
     fn label(&self) -> String {
         format!("Add {}", self.component.type_id)
     }
@@ -336,6 +378,9 @@ impl RemoveComponent {
 }
 
 impl Command for RemoveComponent {
+    fn check_editor_lock(&self,_scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        ensure_unlocked(self.node,locked)
+    }
     fn label(&self) -> String {
         "Remove component".into()
     }
@@ -367,6 +412,9 @@ impl MoveComponent {
 }
 
 impl Command for MoveComponent {
+    fn check_editor_lock(&self,_scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        ensure_unlocked(self.node,locked)
+    }
     fn label(&self) -> String {
         if self.offset < 0 { "Move component up" } else { "Move component down" }.into()
     }
@@ -407,6 +455,10 @@ impl Batch {
 }
 
 impl Command for Batch {
+    fn check_editor_lock(&self,scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        for command in &self.items{command.check_editor_lock(scene,locked)?;}
+        Ok(())
+    }
     fn label(&self) -> String {
         self.label.clone()
     }
@@ -466,6 +518,9 @@ impl EditDataAsset {
 }
 
 impl Command for EditDataAsset {
+    fn check_editor_lock(&self,_scene:&Scene,_locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        Ok(())
+    }
     fn label(&self) -> String {
         format!("Edit {}", self.url.rsplit('/').next().unwrap_or(&self.url))
     }
@@ -500,6 +555,10 @@ impl SetPrefabLinks {
 }
 
 impl Command for SetPrefabLinks {
+    fn check_editor_lock(&self,_scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        for (id,_) in &self.changes{ensure_unlocked(*id,locked)?;}
+        Ok(())
+    }
     fn label(&self) -> String {
         self.label.clone()
     }
@@ -536,6 +595,9 @@ impl WriteAssetText {
 }
 
 impl Command for WriteAssetText {
+    fn check_editor_lock(&self,_scene:&Scene,_locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        Ok(())
+    }
     fn label(&self) -> String {
         format!("Write {}", self.url.rsplit('/').next().unwrap_or(&self.url))
     }
@@ -559,6 +621,9 @@ pub(super) struct EditAssetText {
 }
 
 impl Command for EditAssetText {
+    fn check_editor_lock(&self,_scene:&Scene,_locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        Ok(())
+    }
     fn label(&self) -> String { format!("Edit {}", self.url.rsplit('/').next().unwrap_or(&self.url)) }
 
     fn apply(&mut self, _: &mut Scene) -> CmdResult {

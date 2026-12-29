@@ -21,9 +21,10 @@ struct Drag{
     draft:Option<Value>,
 }
 impl PhysicsEdit{
+    pub(super) fn cancel_authoring_gesture(&mut self){self.drag=None;}
     fn current(&self,ctx:&EditorContext)->Option<((NodeId,ComponentId),EditHandle)>{
         let target=self.target?;
-        if ctx.selection.nodes()!=[target.0]{return None;}
+        if ctx.selection.nodes()!=[target.0]||!ctx.editor_can_select(target.0){return None;}
         let c=ctx.scene.node(target.0)?.component_by_id(target.1)?;
         let handle=editing::handle(&ctx.scene,target.0,c,ctx.schemas.get(&c.type_id),self.kind?)?;
         Some((target,handle))
@@ -36,7 +37,7 @@ impl PhysicsEdit{
         });
         if !self.enabled{self.drag=None;return;}
         let candidates=match ctx.selection.nodes(){
-            [id]=>ctx.scene.node(*id).map(|n|n.components.iter().filter(|c|!editing::kinds(&c.type_id).is_empty())
+            [id] if ctx.editor_can_select(*id)=>ctx.scene.node(*id).map(|n|n.components.iter().filter(|c|!editing::kinds(&c.type_id).is_empty())
                 .map(|c|((*id,c.id),c.type_id.as_str())).collect::<Vec<_>>()).unwrap_or_default(),
             _=>vec![],
         };
