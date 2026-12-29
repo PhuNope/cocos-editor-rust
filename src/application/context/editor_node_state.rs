@@ -47,6 +47,7 @@ pub(super) struct EditorNodeState {
     isolate:BTreeSet<NodeId>,
     filter:EditorSelectionFilter,
     revision:u64,
+    guides: crate::application::scene_guides::SceneGuides,
 }
 
 impl EditorNodeState{
@@ -82,6 +83,8 @@ impl EditorNodeState{
 }
 
 impl EditorContext{
+    pub fn scene_guides(&self)->&crate::application::scene_guides::SceneGuides{&self.editor_nodes.guides}
+    pub fn scene_guides_mut(&mut self)->&mut crate::application::scene_guides::SceneGuides{&mut self.editor_nodes.guides}
     pub fn editor_node_flags(&self,id:NodeId)->EditorNodeFlags{self.editor_nodes.flags(&self.scene,id)}
     pub fn editor_node_hidden(&self,id:NodeId)->bool{self.editor_nodes.flags(&self.scene,id).hidden}
     pub fn editor_node_locked(&self,id:NodeId)->bool{

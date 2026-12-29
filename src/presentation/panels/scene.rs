@@ -13,6 +13,8 @@ use crate::presentation::panels::assets::AssetDrag;
 use crate::presentation::theme::{self, c32};
 use super::physics_gizmos::{self,PhysicsGizmoMode};
 use super::physics_edit::PhysicsEdit;
+use super::scene_snap;
+use crate::application::scene_guides::{Guide,GuideAxis,SceneGuides};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
@@ -125,8 +127,22 @@ struct DragState {
     /// World-space source vertices captured before any gesture command changes the scene.
     vertices: Vec<Vec2>,
     moving_nodes: std::collections::BTreeSet<NodeId>,
-    gesture: u64,
+    baseline: crate::domain::Scene,
+    preview: Option<crate::domain::Scene>,
+    epoch:u64,
+    history:u64,
+    selection:Selection,
+    editor_revision:u64,
 }
+impl DragState{
+    fn current(&self,ctx:&crate::application::EditorContext)->bool{
+        !ctx.asset_identity_busy()&&ctx.scene_document_epoch()==self.epoch&&ctx.history.version()==self.history
+            &&ctx.selection.current()==&self.selection&&ctx.editor_node_state_revision()==self.editor_revision
+    }
+}
+#[derive(Clone,Copy)]
+struct GuideDrag{axis:GuideAxis,id:Option<u64>,value:f64}
+
 
 pub struct ScenePanel {
     pan: egui::Vec2,
@@ -136,9 +152,9 @@ pub struct ScenePanel {
     transform_space: TransformSpace,
     drag: Option<DragState>,
     box_select: Option<Pos2>,
+    guide_drag: Option<GuideDrag>,
     initialized: bool,
     editor_state_revision: Option<u64>,
-    gesture_counter: u64,
     show_grid: bool,
     bookmarks_open: bool,
     selection_layout: super::selection_layout::SelectionLayoutTools,
@@ -151,6 +167,8 @@ pub struct ScenePanel {
     runtime_debugger: Option<crate::presentation::physics_debug_session_owner::SharedPhysicsDebugger>,
     runtime_overlay: bool,
     #[cfg(test)]
+    viewport_rect: Option<Rect>,
+    #[cfg(test)]
     runtime_drawn: usize,
     #[cfg(test)]
     runtime_menu_rect: Option<Rect>,
@@ -160,7 +178,8 @@ pub struct ScenePanel {
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, initialized: false, editor_state_revision:None, gesture_counter: 1, show_grid: true, bookmarks_open: false, selection_layout: Default::default(), bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false,
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, guide_drag:None, initialized: false, editor_state_revision:None, show_grid: true, bookmarks_open: false, selection_layout: Default::default(), bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false,
+            #[cfg(test)] viewport_rect:None,
             #[cfg(test)] runtime_drawn: 0,
             #[cfg(test)] runtime_menu_rect: None,
             #[cfg(test)] runtime_toggle_rect: None,
@@ -196,11 +215,12 @@ impl Panel for ScenePanel {
         env.ctx.normalize_editor_selection();
         let revision=env.ctx.editor_node_state_revision();
         if self.editor_state_revision.replace(revision).is_some_and(|old|old!=revision){
-            self.drag=None;self.box_select=None;
+            self.drag=None;self.box_select=None;self.guide_drag=None;
             self.physics_edit.cancel_authoring_gesture();
             self.selection_layout.invalidate_editor_state();
             egui::DragAndDrop::clear_payload(ui.ctx());
         }
+        if self.drag.as_ref().is_some_and(|d|!d.current(env.ctx)||d.baseline!=env.ctx.scene) {self.drag=None;}
         env.ctx.refresh_layout_import_preview();
         let prof = env.ctx.profile.scene.clone();
         if !self.initialized {
@@ -214,9 +234,10 @@ impl Panel for ScenePanel {
         }
         self.toolbar(ui, env);
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        #[cfg(test)] {self.viewport_rect=Some(rect);}
         let painter = ui.painter_at(rect);
         let pal = theme::palette(ui);
-        if !self.physics_edit.dragging() && let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameSelection) {
+        if self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging() && let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameSelection) {
             env.ctx.ui_requests.remove(i);
             self.frame_selection(env, rect);
         }
@@ -231,7 +252,7 @@ impl Panel for ScenePanel {
                 self.pan = pan;
             }
         }
-        if self.selection_layout.take_frame_request()
+        if self.drag.is_none()&&self.guide_drag.is_none()&&self.selection_layout.take_frame_request()
             && let Some(plan) = self.selection_layout.current(env.ctx)
         {
             let framed = if plan.bounds().is_empty() {
@@ -263,12 +284,13 @@ impl Panel for ScenePanel {
             .filter(|id|env.ctx.editor_node_visible(*id)).collect();
         let to_screen = |p: Vec2| view.to_screen(p);
         let ctx_ref = &*env.ctx;
+        let display_scene=self.drag.as_ref().and_then(|d|d.preview.as_ref()).unwrap_or(&ctx_ref.scene);
         let asset_path = |uuid: &str| ctx_ref.asset(uuid).and_then(|a| ctx_ref.assets_repo().absolute_path(&a.url));
         for id in &order {
-            let Some(node) = env.ctx.scene.node(*id) else { continue };
-            let active = env.ctx.scene.active_in_hierarchy(*id);
+            let Some(node) = display_scene.node(*id) else { continue };
+            let active = display_scene.active_in_hierarchy(*id);
             let selected = env.ctx.selection.is_node_selected(*id);
-            let world = Self::stage_world_affine(env,*id);
+            let world = Self::authoring_world_affine(display_scene,*id,env.ctx.prefab_edit_url().is_some());
             for comp in node.components.iter().filter(|c| c.enabled) {
                 for (_, drawer) in env.reg.scene_drawers.get(&comp.type_id).map(Vec::as_slice).unwrap_or(&[]) {
                     if (drawer.only_when_selected() && !selected) || (!active && !drawer.only_when_selected()) {
@@ -297,7 +319,7 @@ impl Panel for ScenePanel {
         // These outlines never enter active hit testing, selection or builds.
         if !env.ctx.editor_isolated(){self.draw_reference_stages(&painter,rect,&view,env);}
         // Scene-only authoring overlay, above content and below handles.
-        physics_gizmos::draw(&painter,&env.ctx.scene,&env.ctx.schemas,&order,
+        physics_gizmos::draw(&painter,display_scene,&env.ctx.schemas,&order,
             |id|env.ctx.selection.is_node_selected(id),self.physics_gizmos,&to_screen,self.zoom);
         #[cfg(test)]
         { self.runtime_drawn = 0; }
@@ -333,27 +355,37 @@ impl Panel for ScenePanel {
         // Selection outlines and the transform gizmo.
         let roots = Self::transform_roots(env);
         for id in env.ctx.selection.nodes().iter().filter(|id|env.ctx.editor_can_select(**id)) {
-            if let Some(c) = self.node_corners(env, *id, &view) {
-                painter.add(egui::Shape::closed_line(c.to_vec(), Stroke::new(1.5, pal.focus)));
+            if let Some(c)=Self::world_corners_in(display_scene,*id,self.zoom,env.ctx.prefab_edit_url().is_some()){
+                painter.add(egui::Shape::closed_line(c.map(|p|view.to_screen(p)).to_vec(),Stroke::new(1.5,pal.focus)));
             }
         }
+        self.draw_selection_overlay(&painter,env,display_scene,&roots,&view);
         // Hold the gesture origin during rotation/scale instead of recomputing
         // it from changing axis-aligned bounds.
-        let origin = self.drag.as_ref()
-            .filter(|d| matches!(d.handle, Handle::Rotate | Handle::ScaleX | Handle::ScaleY | Handle::ScaleXY))
-            .map(|d| d.pivot_world)
-            .or_else(|| self.selection_origin(env, &roots));
+        let origin=self.drag.as_ref().map(|d|{
+            if matches!(d.handle,Handle::Free|Handle::AxisX|Handle::AxisY){
+                if let Some((id,..))=d.nodes.first(){
+                    let before=Self::stage_world_affine(env,*id).apply(Vec2::default());
+                    let after=Self::authoring_world_affine(display_scene,*id,env.ctx.prefab_edit_url().is_some()).apply(Vec2::default());
+                    return Vec2::new(d.pivot_world.x+after.x-before.x,d.pivot_world.y+after.y-before.y);
+                }
+            }
+            d.pivot_world
+        }).or_else(||self.selection_origin(env,&roots));
         let gizmo_at = origin.filter(|_| !roots.is_empty()).map(|p| view.to_screen(p));
         if !self.physics_edit.enabled {
             if let Some(g) = gizmo_at { self.draw_gizmo(&painter, g, env, roots[0], &view); }
         }
         self.physics_edit.paint(&painter,&env.ctx,&to_screen);
+        self.draw_guides(&painter,rect,&view,env.ctx.scene_guides());
 
         self.handle_input(ui, &resp, rect, &view, env, gizmo_at, &order);
 
         // Asset drops: an image becomes a Sprite node at the drop point; scripts attach.
         if let Some(p) = crate::presentation::dnd::released::<AssetDrag>(&resp)
             && let Some(pos) = ui.ctx().pointer_interact_pos()
+            && !Self::in_ruler(rect,pos,env.ctx.scene_guides())
+            && self.guide_drag.is_none()&&self.drag.is_none()
         {
             if env.ctx.asset(&p.0).is_some_and(|a| a.asset_type == "script") {
                 // A script on a node adds its component; on empty space it makes a new node.
@@ -420,6 +452,9 @@ impl ScenePanel {
                     .on_hover_text("Use the first selected root's orientation");
             });
             ui.checkbox(&mut self.show_grid, "Grid");
+            ui.add_enabled_ui(self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging(),|ui|{
+                ui.menu_button("Snap / Guides",|ui|Self::guide_menu(ui,env.ctx.scene_guides_mut()));
+            });
             self.physics_edit.toolbar(ui,&env.ctx,self.drag.is_some()||self.box_select.is_some());
             if self.tool == Tool::Move {
                 ui.label(egui::RichText::new("V: vertex snap").small().weak())
@@ -462,10 +497,10 @@ impl ScenePanel {
             #[cfg(test)]
             { self.runtime_menu_rect = Some(_gizmos.response.rect); }
             ui.separator();
-            if ui.add_enabled(!self.physics_edit.dragging(),egui::Button::new("Frame")).on_hover_text("Frame selected (Alt+Shift+F)").clicked() {
+            if ui.add_enabled(self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging(),egui::Button::new("Frame")).on_hover_text("Frame selected (Alt+Shift+F)").clicked() {
                 env.ctx.ui_requests.push(UiRequest::FrameSelection);
             }
-            if ui.add_enabled(!self.physics_edit.dragging(),egui::Button::new("1:1")).on_hover_text("Reset zoom").clicked() {
+            if ui.add_enabled(self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging(),egui::Button::new("1:1")).on_hover_text("Reset zoom").clicked() {
                 self.zoom = 1.0;
             }
             self.selection_layout.toggle(ui);
@@ -551,8 +586,220 @@ impl ScenePanel {
         ui.separator();
     }
 
+    fn guide_menu(ui:&mut Ui,guides:&mut SceneGuides){
+        ui.checkbox(&mut guides.rulers,"Show rulers");
+        ui.checkbox(&mut guides.visible,"Show guides");
+        ui.separator();
+        ui.checkbox(&mut guides.grid_snap,"Grid snap (Ctrl temporary)");
+        ui.checkbox(&mut guides.vertex_snap,"Vertex snap (V temporary)");
+        ui.checkbox(&mut guides.edge_snap,"Edge snap");
+        ui.checkbox(&mut guides.guide_snap,"Guide snap");
+        ui.checkbox(&mut guides.smart_snap,"Smart bounds / center");
+        ui.horizontal(|ui|{ui.label("Snap radius");ui.add(egui::DragValue::new(&mut guides.radius).range(2.0..=40.0).suffix(" pt"));});
+        ui.weak("Pull from a ruler; Alt+drag a guide. Drop outside to remove.");
+        ui.horizontal(|ui|{
+            if ui.small_button("+ Vertical").clicked(){guides.add(GuideAxis::X,0.);}
+            if ui.small_button("+ Horizontal").clicked(){guides.add(GuideAxis::Y,0.);}
+            if ui.small_button("Clear guides").clicked(){guides.clear();}
+        });
+        let lines=guides.lines().to_vec();
+        egui::ScrollArea::vertical().max_height(170.).show(ui,|ui|{
+            for guide in lines{
+                ui.push_id(guide.id,|ui|ui.horizontal(|ui|{
+                    ui.label(guide.axis.label());
+                    let mut value=guide.value;
+                    if ui.add(egui::DragValue::new(&mut value).range(-1.0e9..=1.0e9).speed(0.5)).changed(){guides.move_to(guide.id,value);}
+                    if ui.small_button("Delete").clicked(){guides.remove(guide.id);}
+                }));
+            }
+        });
+    }
+
+    const RULER:f32=25.;
+    fn in_ruler(rect:Rect,pos:Pos2,guides:&SceneGuides)->bool{
+        guides.rulers&&rect.contains(pos)&&(pos.x<rect.left()+Self::RULER||pos.y<rect.top()+Self::RULER)
+    }
+    fn guide_coordinate(axis:GuideAxis,pos:Pos2,view:&View)->f64{
+        let world=view.to_world(pos);match axis{GuideAxis::X=>world.x,GuideAxis::Y=>world.y}
+    }
+    fn guide_at(guides:&SceneGuides,pos:Pos2,view:&View)->Option<Guide>{
+        if !guides.visible{return None}
+        guides.lines().iter().copied().filter_map(|g|{
+            let distance=((Self::guide_coordinate(g.axis,pos,view)-g.value)*f64::from(view.zoom)).abs();
+            (distance<=6.0).then_some((g,distance))
+        }).min_by(|a,b|a.1.total_cmp(&b.1)).map(|p|p.0)
+    }
+    fn guide_input(&mut self,ui:&Ui,resp:&egui::Response,rect:Rect,view:&View,env:&mut PanelEnv)->bool{
+        let Some(mp)=ui.ctx().pointer_interact_pos().or_else(||ui.input(|i|i.pointer.latest_pos()))else{
+            if self.guide_drag.is_some(){self.guide_drag=None;return true;}return false;
+        };
+        if resp.drag_started_by(egui::PointerButton::Primary)&&!env.ctx.asset_identity_busy(){
+            let start=ui.input(|i|i.pointer.press_origin()).unwrap_or(mp);
+            let guides=env.ctx.scene_guides();
+            let alt=ui.input(|i|i.modifiers.alt);
+            let existing=if alt{Self::guide_at(guides,start,view)}else{None};
+            if let Some(g)=existing{
+                self.guide_drag=Some(GuideDrag{axis:g.axis,id:Some(g.id),value:g.value});
+            }else if Self::in_ruler(rect,start,guides){
+                // Top ruler pulls a horizontal line; left pulls a vertical line.
+                if start.y<rect.top()+Self::RULER&&start.x>=rect.left()+Self::RULER{
+                    self.guide_drag=Some(GuideDrag{axis:GuideAxis::Y,id:None,value:Self::guide_coordinate(GuideAxis::Y,mp,view)});
+                }else if start.x<rect.left()+Self::RULER&&start.y>=rect.top()+Self::RULER{
+                    self.guide_drag=Some(GuideDrag{axis:GuideAxis::X,id:None,value:Self::guide_coordinate(GuideAxis::X,mp,view)});
+                }
+            }
+        }
+        if let Some(mut d)=self.guide_drag.take(){
+            d.value=Self::guide_coordinate(d.axis,mp,view);
+            if resp.drag_stopped_by(egui::PointerButton::Primary){
+                let inside=rect.contains(mp)&&!Self::in_ruler(rect,mp,env.ctx.scene_guides());
+                if !env.ctx.asset_identity_busy(){
+                    let g=env.ctx.scene_guides_mut();
+                    match (d.id,inside){(Some(id),true)=>{g.move_to(id,d.value);},(Some(id),false)=>{g.remove(id);},(None,true)=>{g.add(d.axis,d.value);},(None,false)=>{}}
+                }
+            }else if ui.input(|i|i.pointer.primary_down()){self.guide_drag=Some(d);ui.ctx().request_repaint();}
+            return true;
+        }
+        let press=ui.input(|i|i.pointer.press_origin()).unwrap_or(mp);
+        // No selection or asset placement through a ruler strip.
+        Self::in_ruler(rect,press,env.ctx.scene_guides())&&(resp.clicked()||resp.dragged_by(egui::PointerButton::Primary)||ui.input(|i|i.pointer.primary_down()))
+    }
+
+    fn draw_guides(&self,painter:&egui::Painter,rect:Rect,view:&View,guides:&SceneGuides){
+        let line_color=Color32::from_rgb(90,200,218);
+        let draw_line=|axis:GuideAxis,value:f64,active:bool|{
+            let stroke=Stroke::new(if active{2.}else{1.},line_color.gamma_multiply(if active{1.}else{0.68}));
+            let p=view.to_screen(match axis{GuideAxis::X=>Vec2::new(value,0.),GuideAxis::Y=>Vec2::new(0.,value)});
+            match axis{
+                GuideAxis::X if p.x.is_finite()&&p.x>=rect.left()&&p.x<=rect.right()=>{
+                    painter.line_segment([pos2(p.x,rect.top()),pos2(p.x,rect.bottom())],stroke);
+                    painter.text(pos2(p.x+3.,rect.top()+Self::RULER+3.),Align2::LEFT_TOP,format!("X {value:.2}"),FontId::monospace(10.),line_color);
+                }
+                GuideAxis::Y if p.y.is_finite()&&p.y>=rect.top()&&p.y<=rect.bottom()=>{
+                    painter.line_segment([pos2(rect.left(),p.y),pos2(rect.right(),p.y)],stroke);
+                    painter.text(pos2(rect.left()+Self::RULER+3.,p.y-2.),Align2::LEFT_BOTTOM,format!("Y {value:.2}"),FontId::monospace(10.),line_color);
+                }
+                _=>{}
+            }
+        };
+        if guides.visible{
+            for g in guides.lines(){if self.guide_drag.is_none_or(|d|d.id!=Some(g.id)){draw_line(g.axis,g.value,false);}}
+        }
+        if let Some(d)=self.guide_drag{draw_line(d.axis,d.value,true);}
+        if !guides.rulers||rect.width()<Self::RULER*2.||rect.height()<Self::RULER*2.{return}
+        let top=Rect::from_min_max(rect.min,pos2(rect.right(),rect.top()+Self::RULER));
+        let left=Rect::from_min_max(rect.min,pos2(rect.left()+Self::RULER,rect.bottom()));
+        painter.rect_filled(top,0.,Color32::from_rgb(32,42,56));painter.rect_filled(left,0.,Color32::from_rgb(32,42,56));
+        let Some(step)=ruler_step(view.zoom)else{return};
+        let tl=view.to_world(rect.left_top());let br=view.to_world(rect.right_bottom());
+        let color=Color32::from_rgb(162,181,202);
+        for (axis,lo,hi) in [(GuideAxis::X,tl.x,br.x),(GuideAxis::Y,br.y,tl.y)]{
+            let mut tick=(lo/step).ceil()*step;
+            for _ in 0..1024{
+                if !tick.is_finite()||tick>hi{break}
+                let p=view.to_screen(match axis{GuideAxis::X=>Vec2::new(tick,0.),GuideAxis::Y=>Vec2::new(0.,tick)});
+                match axis{
+                    GuideAxis::X if p.x>left.right()+3.=>{
+                        painter.line_segment([pos2(p.x,top.bottom()-7.),pos2(p.x,top.bottom())],Stroke::new(1.,color));
+                        painter.text(pos2(p.x+2.,top.top()+2.),Align2::LEFT_TOP,format_tick(tick),FontId::monospace(10.),color);
+                    }
+                    GuideAxis::Y if p.y>top.bottom()+3.=>{
+                        painter.line_segment([pos2(left.right()-6.,p.y),pos2(left.right(),p.y)],Stroke::new(1.,color));
+                        painter.with_clip_rect(left).text(pos2(left.right()-7.,p.y),Align2::RIGHT_CENTER,format_tick(tick),FontId::monospace(9.),color);
+                    }
+                    _=>{}
+                }
+                tick+=step;
+            }
+        }
+        painter.text(rect.left_top()+vec2(4.,4.),Align2::LEFT_TOP,"XY",FontId::monospace(11.),color);
+    }
+
+    fn draw_selection_overlay(&self,painter:&egui::Painter,env:&PanelEnv,scene:&crate::domain::Scene,roots:&[NodeId],view:&View){
+        if roots.is_empty(){return}
+        let prefab=env.ctx.prefab_edit_url().is_some();
+        let mut points=vec![];
+        for root in roots{
+            let before=points.len();
+            for id in scene.descendants(*root){
+                if env.ctx.editor_node_visible(id)&&scene.active_in_hierarchy(id)&&scene.node(id).is_some_and(|n|n.component("cc.UITransform").is_some()){
+                    if let Some(c)=Self::world_corners_in(scene,id,self.zoom,prefab){points.extend(c);}
+                }
+            }
+            if points.len()==before{points.push(Self::authoring_world_affine(scene,*root,prefab).apply(Vec2::default()));}
+        }
+        let Some((lo,hi))=scene_snap::bounds(&points)else{return};
+        let color=Color32::from_rgb(105,196,252);
+        let bounds=Rect::from_two_pos(view.to_screen(lo),view.to_screen(hi));
+        if bounds.min.x.is_finite()&&bounds.min.y.is_finite()&&bounds.max.x.is_finite()&&bounds.max.y.is_finite(){
+            painter.rect_stroke(bounds,0.,Stroke::new(1.,color.gamma_multiply(0.65)),egui::StrokeKind::Inside);
+            painter.text(bounds.center_bottom()+vec2(0.,5.),Align2::CENTER_TOP,format!("{:.2} × {:.2}",hi.x-lo.x,hi.y-lo.y),FontId::monospace(11.),color);
+        }
+        let pivot=Self::authoring_world_affine(scene,roots[0],prefab).apply(Vec2::default());
+        let p=view.to_screen(pivot);
+        if p.x.is_finite()&&p.y.is_finite(){painter.circle_stroke(p,4.,Stroke::new(1.,color));}
+    }
+
+    fn snap_pointer(&self,ui:&Ui,rect:Rect,view:&View,env:&PanelEnv,order:&[NodeId],d:&DragState,mp:Pos2)->(Vec2,bool){
+        let settings=env.ctx.scene_guides();
+        let ctrl=ui.input(|i|i.modifiers.ctrl);
+        let mut now=view.to_world(mp);
+        let move_handle=matches!(d.handle,Handle::Free|Handle::AxisX|Handle::AxisY);
+        if !move_handle{return (now,ctrl||settings.grid_snap)}
+        let v=ui.input(|i|i.key_down(egui::Key::V));
+        let delta=d.axes.constrain(d.handle,Vec2::new(now.x-d.start_world.x,now.y-d.start_world.y));
+        let direction=match d.handle{Handle::AxisX=>Some(d.axes.x),Handle::AxisY=>Some(d.axes.y),_=>None};
+        let radius=f64::from(if settings.radius.is_finite(){settings.radius.clamp(2.,40.)}else{12.})/f64::from(view.zoom);
+        let color=theme::palette(ui).focus;let painter=ui.painter().with_clip_rect(rect);
+        if v||settings.vertex_snap{
+            if let Some(hit)=self.nearest_vertex(env,d,view,order,delta){
+                now=Vec2::new(now.x+hit.correction.x,now.y+hit.correction.y);
+                painter.circle_stroke(view.to_screen(hit.target),7.,Stroke::new(2.,color));
+                painter.circle_filled(view.to_screen(hit.snapped),3.,color);
+                return (now,false);
+            }
+            if v{return (now,false);}
+        }
+        if d.vertices.len()>4096{return (now,ctrl||settings.grid_snap);}
+        let mut targets:Vec<[Vec2;4]>=if settings.smart_snap||settings.edge_snap{
+            order.iter().copied().filter(|id|!d.moving_nodes.contains(id)&&env.ctx.editor_node_visible(*id)&&env.ctx.scene.active_in_hierarchy(*id))
+                .filter(|id|env.ctx.scene.node(*id).is_some_and(|n|n.component("cc.UITransform").is_some()))
+                .filter_map(|id|self.world_corners(env,id)).take(1025).collect()
+        }else{vec![]};
+        if targets.len()>1024{targets.clear();}
+
+        let Some((source_lo,source_hi))=scene_snap::bounds(&d.vertices)else{return (now,ctrl||settings.grid_snap)};
+        let source_bounds=[source_lo,source_hi];
+        let mut candidates=vec![];
+        if settings.visible&&settings.guide_snap{
+            for guide in settings.lines(){scene_snap::add_guide_candidates(&mut candidates,&source_bounds,guide.axis,guide.value,delta,direction,radius);}
+        }
+        if settings.smart_snap{
+            for target in &targets{scene_snap::add_bounds_candidates(&mut candidates,&source_bounds,target,delta,direction,radius);}
+        }
+        let aligned=scene_snap::choose_alignment(&candidates,direction,radius);
+        let edge=if settings.edge_snap&&d.vertices.len()<=1024{scene_snap::nearest_edge(&d.vertices,&targets,delta,direction,radius)}else{None};
+        if let Some(hit)=edge.filter(|hit|aligned.as_ref().is_none_or(|a|scene_snap::length(hit.correction)<scene_snap::length(a.correction))){
+            painter.line_segment([view.to_screen(hit.a),view.to_screen(hit.b)],Stroke::new(2.,color));
+            painter.circle_filled(view.to_screen(hit.snapped),3.,color);
+            return (Vec2::new(now.x+hit.correction.x,now.y+hit.correction.y),false);
+        }
+        if let Some(hit)=aligned{
+            for line in hit.lines{
+                let p=view.to_screen(match line.axis{GuideAxis::X=>Vec2::new(line.value,0.),GuideAxis::Y=>Vec2::new(0.,line.value)});
+                match line.axis{
+                    GuideAxis::X=>{painter.line_segment([pos2(p.x,rect.top()),pos2(p.x,rect.bottom())],Stroke::new(2.,color));}
+                    GuideAxis::Y=>{painter.line_segment([pos2(rect.left(),p.y),pos2(rect.right(),p.y)],Stroke::new(2.,color));}
+                }
+            }
+            return (Vec2::new(now.x+hit.correction.x,now.y+hit.correction.y),false);
+        }
+        (now,ctrl||settings.grid_snap)
+    }
+
     fn draw_grid(&self, painter: &egui::Painter, rect: Rect, view: &View, color: Color32, base: f32) {
         // Keep lines 8..80 px apart by switching between 1-5-10 multiples.
+        if !base.is_finite()||base<=0.||!self.zoom.is_finite()||self.zoom<=0.{return;}
         let mut step = base;
         while step * self.zoom < 8.0 {
             step *= 5.0;
@@ -566,14 +813,16 @@ impl ScenePanel {
         let major = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 55);
         let s = step as f64;
         let mut x = (tl.x / s).floor() * s;
-        while x <= br.x {
+        for _ in 0..2048 {
+            if x>br.x||!x.is_finite(){break;}
             let sx = view.to_screen(Vec2::new(x, 0.0)).x;
             let c = if ((x / s).round() as i64) % 5 == 0 { major } else { minor };
             painter.line_segment([pos2(sx, rect.top()), pos2(sx, rect.bottom())], Stroke::new(1.0, c));
             x += s;
         }
         let mut y = (br.y / s).floor() * s;
-        while y <= tl.y {
+        for _ in 0..2048 {
+            if y>tl.y||!y.is_finite(){break;}
             let sy = view.to_screen(Vec2::new(0.0, y)).y;
             let c = if ((y / s).round() as i64) % 5 == 0 { major } else { minor };
             painter.line_segment([pos2(rect.left(), sy), pos2(rect.right(), sy)], Stroke::new(1.0, c));
@@ -698,7 +947,8 @@ impl ScenePanel {
                 painter.rect_filled(Rect::from_center_size(g, vec2(11.0, 11.0)), 0.0, Color32::LIGHT_GRAY);
             }
             Tool::Rect => {
-                if let Some(c) = self.node_corners(env, root, view) {
+                let scene=self.drag.as_ref().and_then(|d|d.preview.as_ref()).unwrap_or(&env.ctx.scene);
+                if let Some(c)=Self::world_corners_in(scene,root,self.zoom,env.ctx.prefab_edit_url().is_some()).map(|q|q.map(|p|view.to_screen(p))){
                     for p in c {
                         painter.circle_filled(p, 4.5, blue);
                         painter.circle_stroke(p, 4.5, Stroke::new(1.0, Color32::WHITE));
@@ -740,7 +990,10 @@ impl ScenePanel {
                 }
             }
             Tool::Rect => {
-                let root = *Self::transform_roots(env).first()?;
+                let roots=Self::transform_roots(env);
+                if roots.len()!=1{return None;}
+                let root=roots[0];
+                env.ctx.scene.node(root)?.component("cc.UITransform")?;
                 let c = self.node_corners(env, root, view)?;
                 let signs = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
                 for (i, q) in c.iter().enumerate() {
@@ -748,7 +1001,7 @@ impl ScenePanel {
                         return Some(Handle::Corner(signs[i].0, signs[i].1));
                     }
                 }
-                let inside = egui::Shape::convex_polygon(c.to_vec(), Color32::TRANSPARENT, Stroke::NONE).visual_bounding_rect().contains(p);
+                let inside = point_in_quad(p,&c);
                 inside.then_some(Handle::Free)
             }
         }
@@ -767,86 +1020,67 @@ impl ScenePanel {
     #[allow(clippy::too_many_arguments)]
     fn handle_input(&mut self, ui: &mut Ui, resp: &egui::Response, rect: Rect, view: &View, env: &mut PanelEnv, gizmo_at: Option<Pos2>, order: &[NodeId]) {
         let prof = env.ctx.profile.scene.clone();
-        // Zoom with the wheel around the cursor (wheel speed from the profile).
-        if resp.hovered() && !self.physics_edit.dragging() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0.0
-                && let Some(mp) = ui.ctx().pointer_hover_pos()
-            {
-                let before = view.to_world(mp);
-                let factor = (1.0 + prof.wheel_speed).powf(scroll / 4.0);
-                self.zoom = (self.zoom * factor).clamp(prof.min_zoom, prof.max_zoom);
-                let after = View { zoom: self.zoom, ..*view }.to_screen(before);
-                self.pan += mp - after;
-            }
+        if ui.input(|i|!i.focused||i.key_pressed(egui::Key::Escape)){
+            self.drag=None;self.box_select=None;self.guide_drag=None;self.physics_edit.cancel_authoring_gesture();return;
         }
-        // Pan with the right or middle button.
-        if !self.physics_edit.dragging() && (resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle)) {
-            self.pan += resp.drag_delta();
-        }
-        if self.physics_edit.input(ui,resp,env.ctx,&|p|view.to_screen(p),&|p|view.to_world(p)){return;}
-        let Some(mp) = ui.ctx().pointer_interact_pos() else { return };
-
-        if resp.drag_started_by(egui::PointerButton::Primary) {
-            let start = resp.interact_pointer_pos().unwrap_or(mp);
-            let handle = gizmo_at.and_then(|g| self.hit_handle(start, g, env, view));
-            let handle = handle.or_else(|| {
-                // Dragging an unselected node selects and moves it at once.
-                let hit = self.pick(env, order, start, view)?;
-                if !env.ctx.selection.is_node_selected(hit) {
-                    env.ctx.selection.select_node(hit);
+        if self.drag.is_none()&&self.box_select.is_none()&&!self.physics_edit.dragging()
+            &&self.guide_input(ui,resp,rect,view,env){return;}
+        // Camera navigation cannot change the mapping midway through a transform.
+        if self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging(){
+            if resp.hovered(){
+                let scroll=ui.input(|i|i.smooth_scroll_delta.y);
+                if scroll!=0.0&&let Some(mp)=ui.ctx().pointer_hover_pos(){
+                    let before=view.to_world(mp);let factor=(1.0+prof.wheel_speed).powf(scroll/4.0);
+                    self.zoom=(self.zoom*factor).clamp(prof.min_zoom,prof.max_zoom);
+                    let after=View{zoom:self.zoom,..*view}.to_screen(before);self.pan+=mp-after;
                 }
+            }
+            if resp.dragged_by(egui::PointerButton::Secondary)||resp.dragged_by(egui::PointerButton::Middle){self.pan+=resp.drag_delta();}
+        }
+        if self.drag.is_none()&&self.physics_edit.input(ui,resp,env.ctx,&|p|view.to_screen(p),&|p|view.to_world(p)){return;}
+        let Some(mp)=ui.ctx().pointer_interact_pos().or_else(||ui.input(|i|i.pointer.latest_pos()))else{return};
+        if resp.drag_started_by(egui::PointerButton::Primary){
+            let start=ui.input(|i|i.pointer.press_origin()).unwrap_or(mp);
+            let handle=gizmo_at.and_then(|g|self.hit_handle(start,g,env,view));
+            let handle=handle.or_else(||{
+                let hit=self.pick(env,order,start,view)?;
+                if !env.ctx.selection.is_node_selected(hit){env.ctx.selection.select_node(hit);}
                 Some(Handle::Free)
             });
-            match handle {
-                Some(h) => self.begin_drag(env, h, view.to_world(start)),
-                None => self.box_select = Some(start),
-            }
+            match handle{Some(h)=>self.begin_drag(env,h,view.to_world(start)),None=>self.box_select=Some(start)}
         }
-        if resp.dragged_by(egui::PointerButton::Primary) {
-            if let Some(d) = &self.drag {
-                let vertex_snap = self.tool == Tool::Move
-                    && matches!(d.handle, Handle::Free | Handle::AxisX | Handle::AxisY)
-                    && ui.input(|i| i.key_down(egui::Key::V));
-                let snap = !vertex_snap && ui.input(|i| i.modifiers.ctrl);
-                let mut now = view.to_world(mp);
-                if vertex_snap {
-                    let delta = d.axes.constrain(d.handle, Vec2::new(
-                        now.x - d.start_world.x, now.y - d.start_world.y,
-                    ));
-                    if let Some(hit) = self.nearest_vertex(env, d, view, order, delta) {
-                        now = Vec2::new(now.x + hit.correction.x, now.y + hit.correction.y);
-                        let target = view.to_screen(hit.target);
-                        let snapped = view.to_screen(hit.snapped);
-                        let color = theme::palette(ui).focus;
-                        let painter = ui.painter().with_clip_rect(rect);
-                        painter.circle_stroke(target, 7.0, Stroke::new(2.0, color));
-                        painter.circle_filled(snapped, 3.0, color);
+        let released=resp.drag_stopped_by(egui::PointerButton::Primary);
+        if !released&&!ui.input(|i|i.pointer.primary_down())&&(self.drag.is_some()||self.box_select.is_some()){
+            self.drag=None;self.box_select=None;return;
+        }
+        if resp.dragged_by(egui::PointerButton::Primary)||released{
+            if let Some(mut d)=self.drag.take(){
+                if d.current(env.ctx)&&env.ctx.scene==d.baseline{
+                    let (now,snap)=self.snap_pointer(ui,rect,view,env,order,&d,mp);
+                    if let Some(mut command)=self.drag_command(env,&d,now,snap,prof.snap_step as f64){
+                        let mut preview=d.baseline.clone();
+                        if command.apply(&mut preview).is_ok()&&preview!=d.baseline&&finite_transform_preview(&preview,&d.nodes){
+                            if released{env.ctx.execute(command);}
+                            else{d.preview=Some(preview);}
+                        }else{d.preview=None;}
                     }
+                    if !released{self.drag=Some(d);ui.ctx().request_repaint();}
                 }
-                let cmd = self.drag_command(env, d, now, snap, prof.snap_step as f64);
-                let g = d.gesture;
-                if let Some(c) = cmd {
-                    env.ctx.execute_gesture(c, Some(g));
-                }
-            } else if let Some(s) = self.box_select {
-                let r = Rect::from_two_pos(s, mp);
-                ui.painter().rect(r, 0.0, theme::palette(ui).selection.gamma_multiply(0.4), Stroke::new(1.0, theme::palette(ui).focus), egui::StrokeKind::Inside);
+            }else if let Some(s)=self.box_select{
+                let r=Rect::from_two_pos(s,mp);
+                ui.painter().rect(r,0.0,theme::palette(ui).selection.gamma_multiply(0.4),Stroke::new(1.0,theme::palette(ui).focus),egui::StrokeKind::Inside);
             }
         }
-        if resp.drag_stopped() {
-            self.drag = None;
-            if let Some(s) = self.box_select.take() {
-                let r = Rect::from_two_pos(s, mp);
-                let hits: Vec<NodeId> = order
-                    .iter()
-                    .copied()
-                    .filter(|id|env.ctx.editor_can_select(*id))
-                    .filter(|id| self.node_corners(env, *id, view).is_some_and(|c| c.iter().all(|p| r.contains(*p))))
-                    .filter(|id| env.ctx.scene.node(*id).is_some_and(|n| !n.components.is_empty()))
-                    .collect();
-                env.ctx.selection.set(if hits.is_empty() { Selection::None } else { Selection::Nodes(hits) });
+        if released{
+            self.drag=None;
+            if let Some(s)=self.box_select.take(){
+                let r=Rect::from_two_pos(s,mp);
+                let hits:Vec<NodeId>=order.iter().copied().filter(|id|env.ctx.editor_can_select(*id))
+                    .filter(|id|self.node_corners(env,*id,view).is_some_and(|c|c.iter().all(|p|r.contains(*p))))
+                    .filter(|id|env.ctx.scene.node(*id).is_some_and(|n|!n.components.is_empty())).collect();
+                env.ctx.selection.set(if hits.is_empty(){Selection::None}else{Selection::Nodes(hits)});
             }
+            return;
         }
         if resp.clicked() {
             let hit = self.pick(env, order, mp, view);
@@ -867,6 +1101,7 @@ impl ScenePanel {
     }
 
     fn begin_drag(&mut self, env: &PanelEnv, handle: Handle, start_world: Vec2) {
+        if env.ctx.asset_identity_busy(){return;}
         let roots = Self::transform_roots(env);
         let nodes = roots
             .iter()
@@ -876,12 +1111,11 @@ impl ScenePanel {
                 (n.id, n.position, n.rotation, n.scale, ut)
             })
             .collect::<Vec<_>>();
-        if nodes.is_empty() {
+        if nodes.is_empty() || matches!(handle,Handle::Corner(..))&&nodes.len()!=1 {
             return;
         }
         let Some(pivot_world) = self.selection_origin(env, &roots) else { return };
         let axes = self.selection_axes(env, nodes[0].0);
-        self.gesture_counter += 1;
         let moving_nodes: std::collections::BTreeSet<NodeId> = roots.iter()
             .flat_map(|id| std::iter::once(*id).chain(env.ctx.scene.descendants(*id)))
             .collect();
@@ -894,7 +1128,9 @@ impl ScenePanel {
         if vertices.is_empty() {
             vertices.push(pivot_world);
         }
-        self.drag = Some(DragState { handle, start_world, nodes, pivot_world, axes, vertices, moving_nodes, gesture: self.gesture_counter });
+        self.drag = Some(DragState{handle,start_world,nodes,pivot_world,axes,vertices,moving_nodes,
+            baseline:env.ctx.scene.clone(),preview:None,epoch:env.ctx.scene_document_epoch(),history:env.ctx.history.version(),
+            selection:env.ctx.selection.current().clone(),editor_revision:env.ctx.editor_node_state_revision()});
     }
 
     fn nearest_vertex(&self, env: &PanelEnv, drag: &DragState, view: &View, order: &[NodeId], delta: Vec2) -> Option<VertexHit> {
@@ -903,8 +1139,9 @@ impl ScenePanel {
             .filter(|id| env.ctx.editor_node_visible(*id)&&env.ctx.scene.active_in_hierarchy(*id))
             .filter(|id| env.ctx.scene.node(*id).is_some_and(|n| n.component("cc.UITransform").is_some()))
             .filter_map(|id| self.world_corners(env, id))
-            .flatten();
-        nearest_vertex_pair(&drag.vertices, targets, delta, drag.handle, drag.axes, VERTEX_SNAP_RADIUS as f64 / view.zoom as f64)
+            .take(1024).flatten();
+        if drag.vertices.len()>4096{return None;}
+        nearest_vertex_pair(&drag.vertices, targets, delta, drag.handle, drag.axes, if env.ctx.scene_guides().vertex_snap{f64::from(env.ctx.scene_guides().radius.clamp(2.,40.))/f64::from(view.zoom)}else{VERTEX_SNAP_RADIUS as f64 / view.zoom as f64})
     }
 
     fn drag_command(&self, env: &PanelEnv, d: &DragState, now: Vec2, snap: bool, snap_step: f64) -> Option<Box<dyn Command>> {
@@ -915,10 +1152,10 @@ impl ScenePanel {
             let parent_world = env.ctx.scene.node(*id).and_then(|n| n.parent)
                 .map(|parent|Self::stage_world_affine(env,parent)).unwrap_or(Affine2::IDENTITY);
             // Singular parent transforms cannot be converted into local coordinates.
-            let Some(inv) = parent_world.inverse() else { continue };
+            let inv=parent_world.inverse()?;
             // Direction only: drop the translation part.
             let local = |v: Vec2| Vec2::new(inv.a * v.x + inv.c * v.y, inv.b * v.x + inv.d * v.y);
-            let snapf = |v: f64| if snap { (v / snap_step).round() * snap_step } else { v };
+            let snapf=|v:f64|if snap&&snap_step.is_finite()&&snap_step>0.{(v/snap_step).round()*snap_step}else{v};
             match d.handle {
                 Handle::Free | Handle::AxisX | Handle::AxisY => {
                     // Snap the shared displacement in gizmo coordinates, not each
@@ -955,7 +1192,7 @@ impl ScenePanel {
                     let drag = d.axes.coordinates(dw);
                     let fx = 1.0 + drag.x * k;
                     let fy = 1.0 + drag.y * k;
-                    let factors = match d.handle {
+                    let mut factors = match d.handle {
                         Handle::ScaleX => Vec2::new(fx, 1.0),
                         Handle::ScaleY => Vec2::new(1.0, fy),
                         _ => {
@@ -963,6 +1200,10 @@ impl ScenePanel {
                             Vec2::new(factor, factor)
                         }
                     };
+                    if snap{
+                        let round=|v:f64|(v*10.).round()/10.;
+                        match d.handle{Handle::ScaleX=>factors.x=round(factors.x),Handle::ScaleY=>factors.y=round(factors.y),_=>{factors.x=round(factors.x);factors.y=round(factors.y);}}
+                    }
                     let start = parent_world.apply(Vec2::new(pos.x, pos.y));
                     let next = inv.apply(scale_in_frame(start, d.pivot_world, d.axes, factors));
                     // Transform local basis vectors through the world scale, then
@@ -974,25 +1215,14 @@ impl ScenePanel {
                     cmds.push(Box::new(SetNodeField::new(*id, NodeField::Position(Vec3::new(next.x, next.y, pos.z)))));
                     cmds.push(Box::new(SetNodeField::new(*id, NodeField::Scale(s))));
                 }
-                Handle::Corner(sx, sy) => {
-                    let Some((cid, size)) = ut else { continue };
-                    let l = local(dw);
-                    let sc = (scale.x.abs().max(1e-6), scale.y.abs().max(1e-6));
-                    let w = (size.x + sx * l.x / sc.0).max(1.0);
-                    let h = (size.y + sy * l.y / sc.1).max(1.0);
-                    cmds.push(Box::new(SetProperty::new(*id, *cid, "contentSize", Value::Vec2(Vec2::new(snapf(w), snapf(h))))));
-                    // Keep the opposite corner still (anchor 0.5 assumed: shift by half the change).
-                    let anchor = env
-                        .ctx
-                        .scene
-                        .node(*id)
-                        .and_then(|n| n.component("cc.UITransform"))
-                        .and_then(|c| c.get("anchorPoint"))
-                        .and_then(Value::as_vec2)
-                        .unwrap_or(Vec2::new(0.5, 0.5));
-                    let ox = (w - size.x) * sc.0 * if sx > 0.0 { anchor.x } else { -(1.0 - anchor.x) };
-                    let oy = (h - size.y) * sc.1 * if sy > 0.0 { anchor.y } else { -(1.0 - anchor.y) };
-                    cmds.push(Box::new(SetNodeField::new(*id, NodeField::Position(Vec3::new(pos.x + ox, pos.y + oy, pos.z)))));
+                Handle::Corner(sx,sy)=>{
+                    let (cid,size)=ut.as_ref()?;
+                    let anchor=env.ctx.scene.node(*id)?.component("cc.UITransform")?.get("anchorPoint")
+                        .and_then(Value::as_vec2).unwrap_or(Vec2::new(0.5,0.5));
+                    let world=Self::stage_world_affine(env,*id);
+                    let (next_size,shift)=resize_opposite_corner(world,parent_world,*size,anchor,Vec2::new(sx,sy),dw,snapf)?;
+                    cmds.push(Box::new(SetProperty::new(*id,*cid,"contentSize",Value::Vec2(next_size))));
+                    cmds.push(Box::new(SetNodeField::new(*id,NodeField::Position(Vec3::new(pos.x+shift.x,pos.y+shift.y,pos.z)))));
                 }
             }
         }
@@ -1068,8 +1298,38 @@ impl ScenePanel {
     }
 }
 
+fn ruler_step(zoom:f32)->Option<f64>{
+    if !zoom.is_finite()||zoom<=0.{return None}
+    let desired=65./f64::from(zoom);
+    let power=10_f64.powf(desired.log10().floor());
+    let scaled=desired/power;
+    Some(power*if scaled<=1.{1.}else if scaled<=2.{2.}else if scaled<=5.{5.}else{10.})
+}
+fn format_tick(t:f64)->String{
+    if t.abs()<1e-10{"0".into()}else if t.abs()>=10000.{format!("{:.1}k",t/1000.)}else if t.fract().abs()<1e-8{format!("{t:.0}")}else{format!("{t:.2}")}
+}
+fn resize_opposite_corner(world:Affine2,parent:Affine2,size:Vec2,anchor:Vec2,signs:Vec2,delta:Vec2,snap:impl Fn(f64)->f64)->Option<(Vec2,Vec2)>{
+    let inv=world.inverse()?;let parent_inv=parent.inverse()?;
+    if [size.x,size.y,anchor.x,anchor.y,delta.x,delta.y].iter().any(|v|!v.is_finite()){return None;}
+    let local=direction(inv,delta);
+    let next=Vec2::new(snap((size.x+signs.x*local.x).max(1.)).max(1.),snap((size.y+signs.y*local.y).max(1.)).max(1.));
+    let offset=Vec2::new((next.x-size.x)*if signs.x>0.{anchor.x}else{anchor.x-1.},
+        (next.y-size.y)*if signs.y>0.{anchor.y}else{anchor.y-1.});
+    let shift=direction(parent_inv,direction(world,offset));
+    [next.x,next.y,shift.x,shift.y].iter().all(|v|v.is_finite()).then_some((next,shift))
+}
+fn finite_transform_preview(scene:&crate::domain::Scene,nodes:&[(NodeId,Vec3,Vec3,Vec3,Option<(crate::domain::ComponentId,Vec2)>)])->bool{
+    nodes.iter().all(|(id,..)|scene.node(*id).is_some_and(|n|{
+        [n.position,n.rotation,n.scale].iter().all(|v|v.x.is_finite()&&v.y.is_finite()&&v.z.is_finite())
+            &&n.component("cc.UITransform").and_then(|c|c.get("contentSize")).and_then(Value::as_vec2).is_none_or(|v|v.x.is_finite()&&v.y.is_finite())
+    }))
+}
+
 fn point_in_quad(p: Pos2, q: &[Pos2; 4]) -> bool {
     let mut sign = 0.0f32;
+    if !q.iter().all(|p|p.x.is_finite()&&p.y.is_finite()){return false;}
+    let area=(q[1]-q[0]).x*(q[3]-q[0]).y-(q[1]-q[0]).y*(q[3]-q[0]).x;
+    if !area.is_finite()||area.abs()<1e-6{return false;}
     for i in 0..4 {
         let a = q[i];
         let b = q[(i + 1) % 4];
@@ -1630,5 +1890,102 @@ mod selection_layout_ui_tests {
         click(&gui, &mut panel, &mut env, "Apply Layout");
         assert_eq!(env.ctx.history.len(),1);
         env.ctx.undo();assert_eq!(env.ctx.scene,before);
+    }
+}
+
+#[cfg(test)]
+mod gd6a_tests{
+    use super::*;
+    use crate::{application::{EditorContext,profile::EditorProfile},extension::registry::Registries,domain::asset::AssetTypeTable,infrastructure::fs_repos::{ProjectPaths,FsAssetRepository,FsSceneRepository}};
+    use egui::{Event,Modifiers,PointerButton,RawInput};
+    fn context(tag:&str)->(EditorContext,std::path::PathBuf){
+        let root=std::env::temp_dir().join(format!("gd6a-{}-{tag}",std::process::id()));
+        let _=std::fs::remove_dir_all(&root);std::fs::create_dir_all(root.join("assets")).unwrap();
+        let paths=ProjectPaths{root:root.clone()};
+        (EditorContext::new(EditorProfile::default(),Box::new(FsSceneRepository{paths:paths.clone()}),Box::new(FsAssetRepository{paths,types:AssetTypeTable::default(),max_entries:100})),root)
+    }
+    fn close(a:Vec2,b:Vec2){assert!((a.x-b.x).abs()<1e-7&&(a.y-b.y).abs()<1e-7,"{a:?} != {b:?}");}
+    #[test]
+    fn rect_resize_keeps_opposite_corner_for_rotated_reflected_parent_and_snapped_size(){
+        let parent=Affine2::from_trs(Vec2::new(34.,-5.),23.,Vec2::new(2.,0.7));
+        let local=Affine2::from_trs(Vec2::new(11.,8.),40.,Vec2::new(-1.4,0.6));
+        let world=parent.mul(&local);
+        let anchor=Vec2::new(0.2,0.8);let size=Vec2::new(80.,40.);
+        for signs in [Vec2::new(1.,1.),Vec2::new(-1.,1.),Vec2::new(1.,-1.),Vec2::new(-1.,-1.)]{
+            let delta=direction(world,Vec2::new(signs.x*18.,signs.y*13.));
+            let (next,shift)=resize_opposite_corner(world,parent,size,anchor,signs,delta,|x|(x/5.).round()*5.).unwrap();
+            let opposite=|sz:Vec2|Vec2::new(sz.x*(if signs.x>0.{-anchor.x}else{1.-anchor.x}),sz.y*(if signs.y>0.{-anchor.y}else{1.-anchor.y}));
+            let old=world.apply(opposite(size));let mut new_world=world;
+            let world_shift=direction(parent,shift);new_world.tx+=world_shift.x;new_world.ty+=world_shift.y;
+            close(new_world.apply(opposite(next)),old);assert_eq!(next,Vec2::new(100.,55.));
+        }
+        assert!(resize_opposite_corner(Affine2::from_trs(Vec2::default(),0.,Vec2::default()),parent,size,anchor,Vec2::new(1.,1.),Vec2::new(7.,5.),|x|x).is_none());
+    }
+    #[test]
+    fn rulers_are_zoom_adaptive_and_degenerate_quads_never_capture_clicks(){
+        for zoom in [0.05,0.5,1.,2.,20.]{let step=ruler_step(zoom).unwrap();assert!(step*f64::from(zoom)>=64.9&&step*f64::from(zoom)<=165.);}
+        assert!(ruler_step(f32::NAN).is_none());
+        assert!(!point_in_quad(pos2(2.,2.),&[pos2(0.,0.);4]));
+        let diamond=[pos2(10.,0.),pos2(20.,10.),pos2(10.,20.),pos2(0.,10.)];
+        assert!(point_in_quad(pos2(10.,10.),&diamond));assert!(!point_in_quad(pos2(2.,2.),&diamond));
+    }
+    #[test]
+    fn stage_local_guides_are_parked_and_never_dirty_scene(){
+        let (mut ctx,root)=context("guides");
+        ctx.scene.create_node(ctx.scene.root,"N",None).unwrap();
+        let scene=ctx.scene.clone();let id=ctx.active_scene_document_id();
+        ctx.scene_guides_mut().add(GuideAxis::X,12.).unwrap();
+        assert_eq!(ctx.scene,scene);assert!(ctx.history.is_empty());
+        assert!(ctx.new_scene_document());assert!(ctx.scene_guides().lines().is_empty());
+        ctx.scene_guides_mut().add(GuideAxis::Y,44.).unwrap();
+        assert!(ctx.activate_scene_document(id));assert_eq!(ctx.scene_guides().lines()[0].value,12.);
+        assert_eq!(ctx.scene,scene);assert!(ctx.history.is_empty());
+        let _=std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn actual_pointer_preview_release_undo_cancel_and_guide_drag(){
+        let (mut ctx,root)=context("pointer");
+        let n=ctx.scene.create_node(ctx.scene.root,"Mover",None).unwrap();ctx.selection.select_node(n);
+        ctx.scene_guides_mut().rulers=false;
+        let reg=Registries::default();let gui=egui::Context::default();
+        let mut panel=ScenePanel{initialized:true,zoom:1.,..Default::default()};
+        let frame=|ctx:&mut EditorContext,panel:&mut ScenePanel,events:Vec<Event>|{
+            let mut out=gui.run_ui(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(1000.,800.))),focused:true,events,..Default::default()},|ui|panel.ui(ui,&mut PanelEnv{ctx,reg:&reg,focused:true}));out.textures_delta.clear();
+        };
+        let button=|pos,pressed|Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE};
+        for _ in 0..20{frame(&mut ctx,&mut panel,vec![]);}
+        let start=panel.viewport_rect.unwrap().center();
+        let before=ctx.scene.clone();
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(start),button(start,true)]);
+        let end=start+vec2(40.,-15.);
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(end)]);
+        assert_eq!(ctx.scene,before);assert!(ctx.history.is_empty());
+        assert!(panel.drag.as_ref().and_then(|d|d.preview.as_ref()).is_some_and(|s|s.node(n).unwrap().position==Vec3::new(40.,15.,0.)));
+        frame(&mut ctx,&mut panel,vec![button(end,false)]);assert_eq!(ctx.history.len(),1);
+        assert_eq!(ctx.scene.node(n).unwrap().position,Vec3::new(40.,15.,0.));ctx.undo();assert_eq!(ctx.scene,before);
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(start),button(start,true)]);
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(end)]);
+        frame(&mut ctx,&mut panel,vec![Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers::NONE}]);
+        frame(&mut ctx,&mut panel,vec![button(end,false)]);
+        assert!(panel.drag.is_none());assert_eq!(ctx.scene,before);assert!(ctx.history.is_empty());
+        // A separate graph edit while preview is open invalidates the capture.
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(start),button(start,true)]);
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(end)]);
+        assert!(panel.drag.is_some());
+        assert!(ctx.execute(Box::new(SetNodeField::new(n,NodeField::Name("External edit".into())))));
+        frame(&mut ctx,&mut panel,vec![button(end,false)]);
+        assert!(panel.drag.is_none());assert_eq!(ctx.scene.node(n).unwrap().position,Vec3::ZERO);assert_eq!(ctx.history.len(),1);
+        assert_eq!(ctx.scene.node(n).unwrap().name,"External edit");ctx.undo();assert_eq!(ctx.scene,before);
+        ctx.scene_guides_mut().rulers=true;
+        frame(&mut ctx,&mut panel,vec![]);
+        let rect=panel.viewport_rect.unwrap();let begin=pos2(rect.center().x,rect.top()+10.);
+        let end=rect.center()+vec2(0.,30.);
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(begin),button(begin,true)]);
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(end)]);
+        assert!(panel.guide_drag.is_some());assert!(ctx.scene_guides().lines().is_empty());
+        frame(&mut ctx,&mut panel,vec![button(end,false)]);
+        assert_eq!(ctx.scene_guides().lines().len(),1);assert_eq!(ctx.scene_guides().lines()[0].axis,GuideAxis::Y);assert!((ctx.scene_guides().lines()[0].value+30.).abs()<1e-6);
+        assert_eq!(ctx.scene,before);assert!(ctx.history.is_empty());
+        let _=std::fs::remove_dir_all(root);
     }
 }

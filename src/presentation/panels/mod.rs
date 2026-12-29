@@ -16,6 +16,7 @@ mod selection_layout;
 mod node_authoring;
 mod layout_ghost;
 pub mod scene;
+mod scene_snap;
 pub mod scene_documents;
 pub mod scene_safety;
 pub mod settings;

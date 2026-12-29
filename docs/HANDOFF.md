@@ -1,5 +1,10 @@
 # Handoff
 
+## 2026-12-29 · GD6a · 2D authoring rulers, guides, snapping and detached transform
+
+Scene View session-local rulers and stable vertical/horizontal guides parked with document/prefab editor state, ruler pull / Alt-drag / explicit remove. Configurable grid, vertex, segment edge, guide and smart min/center/max bounds snapping with fixed source world geometry, axis-constrained segment intersections, zoom-correct logical point radius and drawn snap indicators; Ctrl/V shortcuts retained. Aggregate selection bounds/dimensions/pivot. Actual rotated quad hit test; rectangular resize holds opposite corner with arbitrary anchor, rotated/reflected transforms and same snapped size/position. Transform previews render the detached graph through existing drawers, no scene write until release; one history Batch, cancel/stale/locked/singular/no-op rejected. Windows-only Editor. No Engine wire change. GD5d Windows ZIP 52493031875 passed 507 workspace Rust tests, G0/paired pending at start. GD6a Windows qualification pending. [GD6a plan](GD6A_SCENE_VIEW_PLAN.md). Next GD6b polygon/line/path and collision handles.
+
+
 ## 2026-12-29 · GD5d · Authored schema diagnostics and safe migration
 
 On-demand Inspector report for single/common selected components and ScriptableObject. Missing schema/fields, unknown fields, exact typed mismatch and nested record/array diagnostics, reference and curve/gradient validity. Explicit checked row repairs only: lossless numeric conversions, known enum ids and strictly validated explicit scalar defaults for absent fields. Preserve explicit Null, unknown and protected fields, unsupported values and raw asset envelope; no guessed rename/clamp/delete. Preview/Cancel inert, recapture exact stage/selection/history/schema/targets and raw asset before one Batch or checked text history. Ordinary ScriptableObject Inspector edits reject external changes and retain unrelated raw fields. Windows ZIP/G0 and paired runtime pending; no runtime wire change. [GD5d plan](GD5D_SCHEMA_MIGRATION_PLAN.md). Next GD6a 2D selection overlay, rulers/guides and snapping.

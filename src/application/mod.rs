@@ -73,3 +73,5 @@ pub mod resource_picker;
 pub mod complex_properties;
 
 pub mod schema_migration;
+
+pub mod scene_guides;
