@@ -57,6 +57,9 @@ impl Panel for AssetsPanel {
             if ui.small_button("Import").on_hover_text("Open Import Queue").clicked(){
                 env.ctx.post("open-panel",serde_json::json!({"panel":"asset-import"}));
             }
+            if ui.small_button("Bundles").on_hover_text("Bundle definitions and dependency report").clicked(){
+                env.ctx.post("open-panel",serde_json::json!({"panel":"asset-bundles"}));
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text("Name / path / UUID / t:type")

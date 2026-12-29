@@ -72,6 +72,7 @@ pub trait AssetRepository {
         if text.len() as u64>limit{return Err("Dependency source exceeds byte limit".into())}
         Ok(text)
     }
+    fn model_dependency_uris(&self,_url:&str,_limit:u64)->Result<Vec<(String,u64)>,String>{Err("Model dependency catalog unavailable".into())}
     fn native_effect_id(&self,_url:&str)->Result<String,String>{Err("Native Effect metadata unavailable".into())}
     /// Bounded raw indexed mesh data for authoring; filesystem implementations
     /// enforce the same plain-file contract as managed game staging.

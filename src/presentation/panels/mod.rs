@@ -33,3 +33,5 @@ pub mod signals;
 pub mod asset_identity;
 
 pub mod asset_import;
+
+pub mod asset_bundles;

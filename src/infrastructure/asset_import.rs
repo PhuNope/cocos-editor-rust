@@ -9,6 +9,9 @@ use crate::{application::{asset_import::*,ports::AssetRepository},
 use super::{asset_identity,atomic_scene_file,fs_repos::{FsAssetRepository,ProjectPaths},web_compilation::read_plain};
 
 mod formats;
+pub(super) fn model_dependency_uris(bytes:&[u8],uuid:&str,glb:bool)->Result<Vec<(String,u64)>,String>{
+    Ok(formats::gltf(bytes,uuid,glb)?.uris.into_iter().collect())
+}
 const VERSION:u32=2;
 const MAX_SOURCE:u64=16*1024*1024;
 const MAX_DEP_TOTAL:u64=32*1024*1024;

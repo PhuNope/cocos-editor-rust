@@ -51,6 +51,8 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
         Rc::new(|| Box::new(crate::presentation::panels::scene_safety::SceneSafetyPanel::default())));
     h.register_panel("asset-identity","Asset Identity",DockHint::Float,
         Rc::new(||Box::new(crate::presentation::panels::asset_identity::AssetIdentityPanel::default())));
+    h.register_panel("asset-bundles","Asset Bundles",DockHint::Float,
+        Rc::new(||Box::new(crate::presentation::panels::asset_bundles::BundlePanel::default())));
     h.register_panel("asset-import","Import Queue",DockHint::Float,
         Rc::new(||Box::new(crate::presentation::panels::asset_import::AssetImportPanel::default())));
     h.register_panel("signals","Signals",DockHint::Float,

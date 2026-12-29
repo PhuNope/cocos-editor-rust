@@ -9,14 +9,16 @@ use windows_sys::Win32::UI::{
 
 /// The chooser runs only in response to a user click on the UI thread.
 /// A cancel is distinct from a dialog failure and leaves the current preview unchanged.
-pub fn choose_layout_file() -> Result<Option<PathBuf>, String> { choose(false) }
+pub fn choose_layout_file() -> Result<Option<PathBuf>, String> { choose(false,"Layout JSON (*.json)\0*.json\0\0","Open viewer layout\0") }
 
 /// Select a destination only; the subsequent explicit Export button writes.
-pub fn choose_layout_export_file() -> Result<Option<PathBuf>, String> { choose(true) }
+pub fn choose_layout_export_file() -> Result<Option<PathBuf>, String> { choose(true,"Layout JSON (*.json)\0*.json\0\0","Choose new layout JSON destination\0") }
 
-fn choose(save: bool) -> Result<Option<PathBuf>, String> {
-    let filter: Vec<u16> = "Layout JSON (*.json)\0*.json\0\0".encode_utf16().collect();
-    let title: Vec<u16> = (if save { "Choose new layout JSON destination\0" } else { "Open viewer layout\0" }).encode_utf16().collect();
+pub fn choose_bundle_report_file()->Result<Option<PathBuf>,String>{choose(true,"Dependency report JSON (*.json)\0*.json\0\0","Export dependency report (new JSON file)\0")}
+
+fn choose(save: bool,filter:&str,title:&str) -> Result<Option<PathBuf>, String> {
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let title: Vec<u16> = title.encode_utf16().collect();
     let extension: Vec<u16> = "json\0".encode_utf16().collect();
     let mut file = vec![0u16; 32768];
     let mut dialog = OPENFILENAMEW {

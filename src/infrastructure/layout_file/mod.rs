@@ -61,7 +61,7 @@ pub fn write_layout_file(path: &Path, json: &str) -> Result<(), String> {
 #[cfg(windows)]
 mod windows_dialog;
 #[cfg(windows)]
-pub use windows_dialog::{choose_layout_file, choose_layout_export_file};
+pub use windows_dialog::{choose_layout_file, choose_layout_export_file, choose_bundle_report_file};
 
 #[cfg(test)]
 mod tests;

@@ -47,38 +47,50 @@ pub struct DependencyOwner{pub asset:RecentAsset,pub references:usize}
 #[derive(Clone,Debug)]
 pub struct DependencyReport{pub target:RecentAsset,pub owners:Vec<DependencyOwner>,pub scanned:usize,pub skipped:Vec<String>}
 
-fn count_value(value:&Value,id:&str)->usize{
+#[derive(Clone,Debug,PartialEq,Eq,PartialOrd,Ord)]
+pub(crate) enum SourceRef{Asset(String),NativeEffect(String)}
+fn collect_value(value:&Value,out:&mut Vec<SourceRef>){
     match value{
-        Value::Asset(Some(uuid))=>usize::from(uuid==id),
-        Value::Array(a)=>a.iter().map(|v|count_value(v,id)).sum(),
-        Value::Object{fields,..}=>fields.values().map(|v|count_value(v,id)).sum(),
-        _=>0
+        Value::Asset(Some(uuid))=>out.push(SourceRef::Asset(uuid.clone())),
+        Value::Array(a)=>for v in a{collect_value(v,out)},
+        Value::Object{fields,..}=>for v in fields.values(){collect_value(v,out)},
+        _=>{}
     }
 }
-fn count_component(c:&Component,id:&str)->usize{c.props.values().map(|v|count_value(v,id)).sum()}
-fn count_node(n:&Node,id:&str)->usize{
-    usize::from(n.prefab.as_ref().is_some_and(|l|l.asset==id))+
-        n.components.iter().map(|c|count_component(c,id)).sum::<usize>()
+fn collect_component(c:&Component,out:&mut Vec<SourceRef>){for v in c.props.values(){collect_value(v,out)}}
+fn collect_node(n:&Node,out:&mut Vec<SourceRef>){
+    if let Some(link)=&n.prefab{out.push(SourceRef::Asset(link.asset.clone()));}
+    for c in &n.components{collect_component(c,out);}
 }
-fn count_source(kind:&str,text:&str,id:&str,effect_id:Option<&str>)->Result<usize,String>{
+/// The single typed saved-document traversal used by owner and bundle reports.
+pub(crate) fn source_references(kind:&str,text:&str)->Result<Vec<SourceRef>,String>{
+    let mut out=Vec::new();
     match kind{
-        "scene"=>{let s:Scene=serde_json::from_str(text).map_err(|e|e.to_string())?;Ok(s.nodes().map(|n|count_node(n,id)).sum())}
+        "scene"=>{let s:Scene=serde_json::from_str(text).map_err(|e|e.to_string())?;for n in s.nodes(){collect_node(n,&mut out);}}
         "prefab"=>match PrefabFile::from_json(text)?{
-            PrefabFile::Prefab(p)=>{if p.kind!="prefab"{return Err("Expected prefab".into())}Ok(p.nodes.iter().map(|n|count_node(n,id)).sum())}
+            PrefabFile::Prefab(p)=>{if p.kind!="prefab"{return Err("Expected prefab".into())}for n in &p.nodes{collect_node(n,&mut out);}}
             PrefabFile::Variant(v)=>{
+                out.push(SourceRef::Asset(v.base));
                 let o=&v.overrides;
-                Ok(usize::from(v.base==id)+o.nodes.values().map(|n|
-                    n.components.iter().flat_map(|c|c.props.values()).map(|v|count_value(v,id)).sum::<usize>()
-                    +n.added_components.iter().map(|c|count_component(c,id)).sum::<usize>()
-                ).sum::<usize>()+o.added.iter().flat_map(|a|a.nodes.iter()).map(|n|count_node(n,id)).sum::<usize>())
+                for n in o.nodes.values(){
+                    for value in n.components.iter().flat_map(|c|c.props.values()){collect_value(value,&mut out)}
+                    for c in &n.added_components{collect_component(c,&mut out)}
+                }
+                for n in o.added.iter().flat_map(|a|a.nodes.iter()){collect_node(n,&mut out)}
             }
         },
-        "scriptable"=>{let s=ScriptableAsset::from_json(text)?;Ok(s.props.values().map(|v|count_value(v,id)).sum())},
-        "renderer"=>{let s=RendererAsset::parse(text.as_bytes())?;Ok(s.features.iter().flat_map(|f|f.props.values()).map(|v|count_value(v,id)).sum())},
-        "material"=>{let m=Material::parse(text)?;
-            Ok(usize::from(effect_id==Some(m.effect.as_str()))+m.passes.iter().flatten().map(|f|count_value(&f.value,id)).sum::<usize>())},
-        _=>Err("Unsupported document type".into())
-    }
+        "scriptable"=>{let s=ScriptableAsset::from_json(text)?;for v in s.props.values(){collect_value(v,&mut out)}},
+        "renderer"=>{let s=RendererAsset::parse(text.as_bytes())?;for v in s.features.iter().flat_map(|f|f.props.values()){collect_value(v,&mut out)}},
+        "material"=>{let m=Material::parse(text)?;out.push(SourceRef::NativeEffect(m.effect));for f in m.passes.iter().flatten(){collect_value(&f.value,&mut out)}},
+        _=>return Err("Unsupported document type".into())
+    };
+    Ok(out)
+}
+fn count_source(kind:&str,text:&str,id:&str,effect_id:Option<&str>)->Result<usize,String>{
+    Ok(source_references(kind,text)?.iter().filter(|r|match r{
+        SourceRef::Asset(uuid)=>uuid==id,
+        SourceRef::NativeEffect(uuid)=>effect_id==Some(uuid.as_str())
+    }).count())
 }
 
 /// Direct stored references only; no transitive edges or unsaved edits. Failed

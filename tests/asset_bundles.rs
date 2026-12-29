@@ -1,0 +1,81 @@
+use cocos_editor_rs::{application::{asset_bundles::{BundleConfig,BundleDefinition,build_report},recent_assets::RecentAsset,ports::AssetRepository},
+ domain::{asset::{AssetTypeTable,uuid_for_url},Scene,Component,ComponentId,Value},
+ infrastructure::{asset_bundles::BundleStore,fs_repos::{FsAssetRepository,ProjectPaths}}};
+use std::{fs,path::PathBuf};
+struct F(PathBuf);
+impl F{
+ fn new(tag:&str)->Self{let p=std::env::temp_dir().join(format!("gd4e-{}-{tag}",std::process::id()));let _=fs::remove_dir_all(&p);
+ for folder in ["assets/Levels","assets/Art","assets/Shared","assets/Levels/Nested","assets/editor"]{fs::create_dir_all(p.join(folder)).unwrap();}Self(p)}
+ fn types()->AssetTypeTable{serde_json::from_value(serde_json::json!({"types":[{"id":"scene","label":"Scene","extensions":["scene"]},{"id":"prefab","label":"Prefab","extensions":["prefab"]},{"id":"texture","label":"Texture","extensions":["png"]},{"id":"model","label":"Model","extensions":["gltf","glb"]},{"id":"material","label":"Material","extensions":["mtl"]},{"id":"effect","label":"Effect","extensions":["effect"]}]})).unwrap()}
+ fn repo(&self)->FsAssetRepository{FsAssetRepository{paths:ProjectPaths{root:self.0.clone()},types:Self::types(),max_entries:200}}
+ fn write(&self,path:&str,bytes:impl AsRef<[u8]>){fs::write(self.0.join("assets").join(path),bytes).unwrap()}
+ fn bundle(&self,id:&str,folder:&str,deps:&[&str])->BundleDefinition{let url=format!("db://assets/{folder}");BundleDefinition{id:id.into(),root:RecentAsset{uuid:self.repo().identity_for_url(&url).unwrap(),url},dependencies:deps.iter().map(|s|s.to_string()).collect()}}
+ fn scene(&self,path:&str,ids:&[String]){let mut s=Scene::new("Level");let root=s.root;s.node_mut(root).unwrap().components.push(Component{id:ComponentId(3),type_id:"test.C".into(),enabled:true,props:std::collections::BTreeMap::from([("nested".into(),Value::Array(ids.iter().map(|id|Value::Asset(Some(id.clone()))).collect())),("text".into(),Value::String("fake asset".into()))])});self.write(path,serde_json::to_vec(&s).unwrap());}
+}
+impl Drop for F{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+#[test]
+fn bundle_config_explicit_atomic_save_move_and_conflict(){
+ let f=F::new("config");f.write("Art/A.png",b"asset");let repo=f.repo();repo.migrate_identities().unwrap();let store=BundleStore::new(f.0.clone());
+ let original=store.load().unwrap();assert!(!f.0.join("settings/asset-bundles.json").exists());
+ let mut config=BundleConfig::default();config.bundles.push(f.bundle("art","Art",&[]));
+ let saved=store.save(&original,&config,&repo).unwrap();
+ assert!(store.save(&original,&config,&repo).is_err());
+ let moved=repo.rename("db://assets/Art","NewArt").unwrap();assert_eq!(moved,"db://assets/NewArt");
+ let loaded=store.load().unwrap();assert_eq!(loaded.config,saved.config);
+ let r=build_report(&repo,&loaded.config).unwrap();assert!(r.assets.iter().any(|a|a.url.ends_with("NewArt/A.png")&&a.bundle=="art"));
+ repo.create_folder("db://assets","Art").unwrap();
+ let r=build_report(&repo,&loaded.config).unwrap();assert!(r.bundles.iter().any(|b|b.id=="art"&&b.root=="db://assets/NewArt"));
+}
+#[test]
+fn bundle_config_rejects_overlapping_and_cyclic_definitions(){
+ let f=F::new("invalid");let repo=f.repo();let store=BundleStore::new(f.0.clone());let d=store.load().unwrap();
+ let mut cfg=BundleConfig::default();cfg.bundles=vec![f.bundle("levels","Levels",&[]),f.bundle("nested","Levels/Nested",&[])];
+ assert!(store.save(&d,&cfg,&repo).is_err());assert!(!f.0.join("settings/asset-bundles.json").exists());
+ cfg.bundles=vec![f.bundle("levels","Levels",&["art"]),f.bundle("art","Art",&["levels"])];
+ assert!(store.save(&d,&cfg,&repo).is_err());
+}
+#[test]
+fn dependency_graph_reports_missing_undeclared_editor_only_cycles_and_closure(){
+ let f=F::new("graph");f.write("Shared/C.png",b"c");f.write("editor/Hidden.png",b"h");
+ let a=uuid_for_url("db://assets/Levels/A.scene");let b=uuid_for_url("db://assets/Art/B.scene");let c=uuid_for_url("db://assets/Shared/C.png");let editor=uuid_for_url("db://assets/editor/Hidden.png");
+ let missing="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa".to_owned();
+ f.scene("Levels/A.scene",&[b.clone(),c.clone(),missing,editor,b.clone()]);
+ f.scene("Art/B.scene",&[a.clone(),c.clone()]);f.write("Art/Bad.scene",b"invalid");
+ let mut cfg=BundleConfig::default();cfg.bundles=vec![f.bundle("levels","Levels",&["art"]),f.bundle("art","Art",&["shared"]),f.bundle("shared","Shared",&[])];
+ let r=build_report(&f.repo(),&cfg).unwrap();
+ assert!(r.issues.iter().any(|i|i.kind=="missing-reference"));assert!(r.issues.iter().any(|i|i.kind=="runtime-to-editor"));
+ assert!(r.issues.iter().any(|i|i.kind=="undeclared-bundle-dependency"&&i.owner.ends_with("B.scene")));
+ assert!(!r.issues.iter().any(|i|i.kind=="undeclared-bundle-dependency"&&i.owner.ends_with("A.scene")));
+ assert!(r.issues.iter().any(|i|i.kind=="observed-bundle-cycle"));assert!(r.issues.iter().any(|i|i.kind=="skipped-source"));
+ assert!(r.edges.iter().any(|e|e.from==a&&e.to==b&&e.references==2));
+ let reachable=r.reachable(&a);assert!(reachable.contains(&b)&&reachable.contains(&c)&&!reachable.contains(&a));
+ assert_eq!(serde_json::to_string(&r).unwrap(),serde_json::to_string(&build_report(&f.repo(),&cfg).unwrap()).unwrap());
+}
+#[test]
+fn report_resolves_native_effect_and_gltf_uri_without_guessing_strings(){
+ let f=F::new("native-uri");
+ let native="12345678-1234-1234-1234-123456789abc";
+ f.write("Shared/F.effect",b"effect");f.write("Shared/F.effect.meta",serde_json::to_vec(&serde_json::json!({"importer":"effect","uuid":native})).unwrap());
+ f.write("Art/M.mtl",serde_json::to_vec(&serde_json::json!({"__type__":"cc.Material","_effectAsset":{"__uuid__":native},"_techIdx":0,"_props":[{"mainColor":{"__type__":"cc.Color","r":12,"g":34,"b":56,"a":255}}]})).unwrap());
+ f.write("Levels/data.bin",[0u8;4]);f.write("Levels/C.gltf",serde_json::to_vec(&serde_json::json!({"asset":{"version":"2.0"},"buffers":[{"uri":"data.bin","byteLength":4}]})).unwrap());
+ let repo=f.repo();repo.migrate_identities().unwrap();let cfg=BundleConfig::default();
+ let r=build_report(&repo,&cfg).unwrap();
+ assert!(r.edges.iter().any(|e|e.from==uuid_for_url("db://assets/Art/M.mtl")&&e.to==uuid_for_url("db://assets/Shared/F.effect")));
+ assert!(r.edges.iter().any(|e|e.from==uuid_for_url("db://assets/Levels/C.gltf")&&e.to==uuid_for_url("db://assets/Levels/data.bin")));
+ f.write("Levels/data.bin",[0]);assert!(build_report(&repo,&cfg).unwrap().issues.iter().any(|i|i.kind=="truncated-reference"));
+}
+#[test]
+fn malformed_settings_never_overwritten_on_open(){
+ let f=F::new("malformed-config");fs::create_dir_all(f.0.join("settings")).unwrap();let file=f.0.join("settings/asset-bundles.json");fs::write(&file,b"invalid").unwrap();
+ assert!(BundleStore::new(f.0.clone()).load().is_err());assert_eq!(fs::read(file).unwrap(),b"invalid");
+}
+
+#[test]
+fn report_export_exclusive_and_never_adds_unregistered_asset(){
+ let f=F::new("export");let report=build_report(&f.repo(),&BundleConfig::default()).unwrap();
+ let dest=f.0.join("report.json");cocos_editor_rs::infrastructure::asset_bundles::export_report(&f.0,&dest,&report).unwrap();
+ let original=fs::read(&dest).unwrap();
+ assert!(cocos_editor_rs::infrastructure::asset_bundles::export_report(&f.0,&dest,&report).is_err());
+ assert_eq!(fs::read(dest).unwrap(),original);
+ let rejected=f.0.join("assets/report.json");assert!(cocos_editor_rs::infrastructure::asset_bundles::export_report(&f.0,&rejected,&report).is_err());assert!(!rejected.exists());
+}

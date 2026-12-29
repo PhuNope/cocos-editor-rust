@@ -63,3 +63,5 @@ pub mod scene_recovery;
 pub mod signal_edit;
 
 pub mod asset_import;
+
+pub mod asset_bundles;

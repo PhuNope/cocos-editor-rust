@@ -1,8 +1,12 @@
 # Handoff
 
+## 2026-12-29 · GD4e · Asset bundle definitions and dependency reports
+
+Assets > Bundles: explicit versioned bundle metadata under settings, stable folder UUID, implicit main, no overlapping roots or declared cycles, editable dependency declarations and checked atomic Save. Saved-file typed graph reuses GD4b traversal, native material Effect and glTF local URI, animation external native refs marked unresolved. Source-byte sizes, direct asset and bundle edges, transitive declared access/asset closure, missing/ambiguous/truncated refs, editor-only leakage, observed cycles and skipped-file visibility. Audit Draft, Locate, Copy JSON and exclusive Windows export outside assets. This is authoring/planning metadata: no runtime bundle packing, script analysis, unsaved edits, or safe-delete claim (GD15b shipping). Windows ZIP/G0 and paired gates pending. [GD4e plan](GD4E_BUNDLE_REPORT_PLAN.md). Next GD5 per roadmap.
+
 ## 2026-12-29 · GD4d · Multi-format source/subasset preview
 
-Import Queue v2 catalogs deterministic local subasset slots from stable source UUID: PNG/JPEG dimensions + texture/SpriteFrame descriptors, PCM16 WAV waveform/duration, TTF/OTF SFNT metrics, native indexed mesh XY wireframe, material pass color swatches with native Effect and texture dependency fingerprints, glTF/GLB structural catalog and safe project-relative URI dependencies, native AnimationClip header/track metadata without external native refs. Inspect each imported source and derived slot UUID. Atomic validated cache, source unchanged; preview descriptors are not runtime resources, no remote/data URI, MP3/Ogg/FBX/FNT, glTF mesh conversion or animation playback. Windows ZIP/G0 and paired runtime pending. [GD4d plan](GD4D_ASSET_PREVIEW_PLAN.md). Next GD4e dependency/bundle reports.
+Import Queue v2 catalogs deterministic local subasset slots from stable source UUID: PNG/JPEG dimensions + texture/SpriteFrame descriptors, PCM16 WAV waveform/duration, TTF/OTF SFNT metrics, native indexed mesh XY wireframe, material pass color swatches with native Effect and texture dependency fingerprints, glTF/GLB structural catalog and safe project-relative URI dependencies, native AnimationClip header/track metadata without external native refs. Inspect each imported source and derived slot UUID. Atomic validated cache, source unchanged; preview descriptors are not runtime resources, no remote/data URI, MP3/Ogg/FBX/FNT, glTF mesh conversion or animation playback. Windows ZIP (483 Rust tests) and G0 passed (52480689182/52480689125); paired gate separately verified. [GD4d plan](GD4D_ASSET_PREVIEW_PLAN.md). Next GD4e dependency/bundle reports.
 
 ## 2026-12-29 · GD4c · Versioned import worker and artifact cache
 

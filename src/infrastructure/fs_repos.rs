@@ -292,6 +292,13 @@ impl AssetRepository for FsAssetRepository {
         let bytes=super::web_compilation::read_plain(&path,limit.min(512*1024))?;
         String::from_utf8(bytes).map_err(|e|e.to_string())
     }
+    fn model_dependency_uris(&self,url:&str,limit:u64)->Result<Vec<(String,u64)>,String>{
+        let path=asset_identity::plain_path(&self.paths,url)?;
+        let glb=url.to_ascii_lowercase().ends_with(".glb");
+        if !glb&&!url.to_ascii_lowercase().ends_with(".gltf"){return Err("Unsupported model dependency format".into())}
+        let bytes=super::web_compilation::read_plain(&path,limit.min(16*1024*1024))?;
+        super::asset_import::model_dependency_uris(&bytes,&self.identity_for_url(url)?,glb)
+    }
     fn native_effect_id(&self,url:&str)->Result<String,String>{
         if !url.to_ascii_lowercase().ends_with(".effect"){return Err("Expected Effect asset".into())}
         let path=asset_identity::plain_path(&self.paths,url)?;

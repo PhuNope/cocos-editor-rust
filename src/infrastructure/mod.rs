@@ -90,3 +90,5 @@ pub mod scene_recovery;
 pub(crate) mod asset_identity;
 
 pub mod asset_import;
+
+pub mod asset_bundles;
