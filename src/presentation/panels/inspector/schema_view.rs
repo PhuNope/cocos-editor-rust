@@ -91,7 +91,11 @@ impl InspectorPanel{
                         if p.readonly||!simple_kind(p){
                             let mut read=p.clone();read.readonly=false;
                             if let Ok(snapshot)=component_snapshot(env.ctx,nodes,&schema,nth,&read){
-                                mixed_label(ui,snapshot.mixed);ui.weak(format!("{} · read-only in schema search / multi-edit",p.label()));
+                                mixed_label(ui,snapshot.mixed);
+                                ui.label(format!("{} · {}",p.label(),if p.readonly{"read-only"}else{"complex draft"}));
+                                if !p.readonly&&!simple_kind(p)&&ui.small_button("Edit Draft…").clicked(){
+                                    super::complex_dialog::request(ui,crate::application::complex_properties::ComplexRequest::Component{nodes:nodes.to_vec(),type_id:schema.id.clone(),nth,property:p.name.clone()});
+                                }
                             }
                             return;
                         }

@@ -59,7 +59,7 @@ pub fn combine_axes(seed:&Value,next:&Value,current:&Value,mode:EditMode)->Value
     }
 }
 pub fn apply_component(ctx:&mut EditorContext,snap:&PropertySnapshot,prop:&PropertySchema,next:Value,mode:EditMode,gesture:Option<u64>)->Result<bool,String>{
-    if ctx.asset_identity_busy()||ctx.scene_document_epoch()!=snap.epoch||ctx.history.version()!=snap.version||prop.name!=snap.name||!simple_kind(prop)||prop.hidden||prop.readonly{return Err("Inspector property snapshot is stale or read-only".into())}
+    if ctx.asset_identity_busy()||ctx.scene_document_epoch()!=snap.epoch||ctx.history.version()!=snap.version||prop.name!=snap.name||prop.hidden||prop.readonly{return Err("Inspector property snapshot is stale or read-only".into())}
     let schema=ctx.schemas.get(&snap.type_id).ok_or("Component schema missing")?;
     // Re-project physics group choices in the UI, but schema visibility and
     // kind remain authoritative for the current component declaration.
@@ -68,7 +68,9 @@ pub fn apply_component(ctx:&mut EditorContext,snap:&PropertySnapshot,prop:&Prope
     if fresh.targets.iter().zip(&snap.targets).any(|(a,b)|a.component!=b.component||a.stored!=b.stored||a.effective!=b.effective){return Err("Property changed before apply".into())}
     let mut cmds:Vec<Box<dyn Command>>=vec![];let mut changed=false;
     for target in &snap.targets{
-        let v=combine_axes(&snap.first,&next,&target.effective,mode);validate_value(ctx,current,&v)?;validate_value(ctx,prop,&v)?;
+        let v=combine_axes(&snap.first,&next,&target.effective,mode);
+        if simple_kind(prop){validate_value(ctx,current,&v)?;validate_value(ctx,prop,&v)?;}
+        else{super::complex_properties::validate_edit(ctx,current,&target.effective,&v)?;super::complex_properties::validate_edit(ctx,prop,&target.effective,&v)?;}
         changed|=v!=target.effective;
         // Retain missing authored properties if the effective default is unchanged.
         let stored=if v==target.effective&&target.stored.is_none(){None}else{Some(v)};

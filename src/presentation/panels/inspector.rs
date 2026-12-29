@@ -6,6 +6,7 @@ mod render_features;
 mod renderer_asset;
 mod schema_view;
 pub(crate) mod resource_dialog;
+pub(crate) mod complex_dialog;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
@@ -31,6 +32,7 @@ pub struct InspectorPanel {
     property_filter: String,
     fold_command: Option<bool>,
     resource_dialog: resource_dialog::ResourceDialog,
+    complex_dialog: complex_dialog::ComplexDialog,
     /// The Add Component search box takes focus on the frame the popup opens.
     add_focus: bool,
     component_clipboard: Option<(String, BTreeMap<String, Value>)>,
@@ -129,6 +131,8 @@ impl Panel for InspectorPanel {
             });
         if let Some(request)=resource_dialog::take(ui){self.resource_dialog.open(env.ctx,request);}
         self.resource_dialog.ui(ui,env.ctx);
+        if let Some(request)=complex_dialog::take(ui){self.complex_dialog.open(env.ctx,request);}
+        self.complex_dialog.ui(ui,env.ctx,env.reg);
         self.fold_command=None;
         if ui.input(|i|i.pointer.any_released()||i.key_pressed(egui::Key::Enter)||i.key_pressed(egui::Key::Escape)||i.key_pressed(egui::Key::Tab)){env.ctx.history.end_gesture();}
     }
@@ -633,6 +637,11 @@ impl InspectorPanel {
             };
             // Apply after drawing: one command per property, across the whole selection.
             for (prop, value) in edits {
+                if matches!(value,Value::Array(_)|Value::Object{..})&&let Some(schema)=env.ctx.schemas.get(&comp.type_id)
+                    &&let Some(p)=schema.property(&prop){
+                    let old=env.ctx.scene.node(*node_id).and_then(|n|n.component_by_id(comp.id)).and_then(|c|c.props.get(&prop)).cloned().unwrap_or_else(||p.default_value());
+                    if let Err(e)=crate::application::complex_properties::validate_edit(env.ctx,p,&old,&value){env.ctx.console.warn(e);continue;}
+                }
                 if let Value::Asset(Some(id))=&value{
                     let wanted=env.ctx.schemas.get(&comp.type_id).and_then(|s|s.property(&prop)).and_then(|p|p.asset_type.as_deref());
                     if let Err(e)=crate::application::resource_picker::check_asset_assignment(env.ctx,id,wanted){env.ctx.console.warn(e);continue}
@@ -1120,6 +1129,9 @@ impl InspectorPanel {
                     env.reg.draw_property(ui, p, &mut v, &env_draw)
                 })
                 .inner;
+            if !p.readonly&&matches!(p.kind,ValueKind::Array|ValueKind::Object)&&ui.small_button("Edit Draft…").clicked(){
+                complex_dialog::request(ui,crate::application::complex_properties::ComplexRequest::Scriptable{url:url.into(),property:p.name.clone()});
+            }
             if p.kind==ValueKind::Asset&&!p.readonly&&ui.small_button("Resource…").clicked(){
                 resource_dialog::request(ui,crate::application::resource_picker::ResourceRequest::Scriptable{url:url.into(),property:p.name.clone()});
             }
@@ -1128,6 +1140,10 @@ impl InspectorPanel {
                 &&crate::application::inspector_properties::validate_value(env.ctx,p,&default).is_ok()&&ui.small_button("Reset Default").clicked();
             if reset{v=default;}
             if c||reset {
+                if matches!(p.kind,ValueKind::Array|ValueKind::Object){
+                    let old=asset.get(Some(&schema),&p.name).unwrap_or_else(||p.default_value());
+                    if let Err(e)=crate::application::complex_properties::validate_edit(env.ctx,p,&old,&v){ui.colored_label(egui::Color32::YELLOW,e);continue;}
+                }
                 if let Value::Asset(Some(id))=&v{
                     if let Err(e)=crate::application::resource_picker::check_asset_assignment(env.ctx,id,p.asset_type.as_deref()){
                         // The DrawEnv borrows ctx fields, so report with UI rather than mutating its console.

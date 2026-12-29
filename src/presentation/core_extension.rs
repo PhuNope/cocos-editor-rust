@@ -98,6 +98,8 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
         h.register_drawer("slider", Rc::new(SliderDrawer));
         h.register_drawer("angle", Rc::new(AngleDrawer));
         h.register_drawer("layer-mask", Rc::new(BitmaskDrawer));
+        h.register_drawer("curve", Rc::new(crate::presentation::drawers::curves::CurveDrawer));
+        h.register_drawer("gradient", Rc::new(crate::presentation::drawers::curves::GradientDrawer));
         h.register_drawer(crate::application::physics_inspection::COLLISION_GROUP_DRAWER, Rc::new(CollisionGroupDrawer));
 
         h.register_scene_drawer("cc.Canvas", Rc::new(CanvasFrame));

@@ -35,7 +35,7 @@ impl ResourceDialog{
             if let Some(id)=&slot.first{
                 match ctx.assets.iter().find(|a|a.uuid==*id&&a.matches(slot.wanted.as_deref())&&!a.editor_only){
                     Some(a)=>{ui.label(format!("Current: {}",a.url));ui.weak(id);},
-                    None=>{ui.colored_label(egui::Color32::YELLOW,format!("Missing/incompatible UUID: {id}"));ui.weak("Select an explicit replacement. No name-based automatic repair.")}
+                    None=>{ui.colored_label(egui::Color32::YELLOW,format!("Missing/incompatible UUID: {id}"));ui.weak("Select an explicit replacement. No name-based automatic repair.");}
                 }
             }else{ui.weak("Current: None");}
             ui.horizontal(|ui|{

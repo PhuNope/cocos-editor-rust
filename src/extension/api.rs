@@ -154,6 +154,10 @@ impl ComponentView<'_> {
                 );
             }
         }
+        if matches!(prop.kind,crate::domain::ValueKind::Array|crate::domain::ValueKind::Object)&&!prop.readonly&&ui.small_button("Edit Draft…").clicked(){
+            crate::presentation::panels::inspector::complex_dialog::request(ui,
+                crate::application::complex_properties::ComplexRequest::Component{nodes:vec![self.node.id],type_id:self.component.type_id.clone(),nth:self.component_nth,property:prop.name.clone()});
+        }
         if prop.kind==crate::domain::ValueKind::Asset&&!prop.readonly&&ui.small_button("Resource…").clicked(){
             crate::presentation::panels::inspector::resource_dialog::request(ui,
                 crate::application::resource_picker::ResourceRequest::Component{nodes:vec![self.node.id],type_id:self.component.type_id.clone(),nth:self.component_nth,property:prop.name.clone()});
