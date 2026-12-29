@@ -229,9 +229,10 @@ mod tests{
             h.frame(vec![],Modifiers::default());h
         }
         fn line()->Self{Self::new("cc.Line",ValueKind::Vec3,vec![Vec3::new(20.,0.,7.),Vec3::new(80.,0.,11.)],false)}
-        fn frame(&mut self,events:Vec<Event>,modifiers:Modifiers){
+        fn frame(&mut self,mut events:Vec<Event>,modifiers:Modifiers){
+            events.insert(0,Event::ModifiersChanged(modifiers));
             let origin=self.origin;let ctx=&mut self.ctx;let edit=&mut self.edit;
-            let input=RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(500.,500.))),events,focused:true,modifiers,..Default::default()};
+            let input=RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(500.,500.))),events,focused:true,..Default::default()};
             let mut output=self.egui.run_ui(input,|ui|{
                 let (_,resp)=ui.allocate_exact_size(vec2(450.,450.),Sense::click_and_drag());
                 edit.input(ui,&resp,ctx,&|p|origin+vec2(p.x as f32,-p.y as f32),&|p|Vec2::new(f64::from(p.x-origin.x),f64::from(origin.y-p.y)));
