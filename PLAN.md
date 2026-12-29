@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD3d · Signals-style typed Button Click
+
+Node > Signals / Inspector opens a detached exact Button draft with ordered stable listener IDs, enabled state, same-stage class-qualified unique targets, five explicit built-in methods and typed constant arguments. Apply is one Undo, stale/locked/runtime edits rejected. Native export emits direct component refs and Engine Button dispatches explicit adapters (not reflection or legacy ClickEvent). Disabled unresolved refs remain inert. No custom/static/dynamic tuple methods, arbitrary script discovery, or legacy removal; separate EV0–EV9 roadmap retained. Windows ZIP/G0 and actual Chromium prefab dispatch gate pending; GD3c corrected ZIP 452 tests and G0 passed. [GD3d plan](docs/GD3D_SIGNALS_PLAN.md).
+
 ## 2026-12-29 · GD3c · Group, reusable scenes/prefabs, inheritance
 
 - [~] Group/Ungroup identity wrapper with one Undo, reusable browser and scene copy, canonical bounded dependency graph/cycle admission, file/instance typed refs, inherited variant draft override rows/revert, nested links and identity validation. Full phase Windows CI pending. No runtime additive loading or groups schema. GD3d Signals-style serialized events next.

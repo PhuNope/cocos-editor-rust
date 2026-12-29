@@ -218,7 +218,7 @@ impl Workbench {
         if self.document_epoch.replace(epoch).is_some_and(|old| old != epoch) {
             // Local NodeIds can repeat across documents. Recreate panels
             // that own drag/rename/inspector/preview state, not their docks.
-            for id in ["scene", "hierarchy", "inspector", "layout-import", "layout-export", "hierarchy-batch", "reusable-content"] {
+            for id in ["scene", "hierarchy", "inspector", "layout-import", "layout-export", "hierarchy-batch", "reusable-content", "signals"] {
                 self.instances.remove(id);
             }
             egui::DragAndDrop::clear_payload(ui.ctx());

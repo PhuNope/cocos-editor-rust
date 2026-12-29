@@ -2594,6 +2594,13 @@
       },
       {
         "path": "Node",
+        "label": "Signals...",
+        "message": "open-panel",
+        "args": {"panel":"signals"},
+        "order": 24
+      },
+      {
+        "path": "Node",
         "label": "Reusable Content...",
         "message": "open-panel",
         "args": {"panel":"reusable-content"},

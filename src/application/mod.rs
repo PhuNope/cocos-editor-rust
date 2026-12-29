@@ -58,3 +58,5 @@ pub mod managed_game_lifecycle;
 pub(crate) mod camera_input;
 
 pub mod scene_recovery;
+
+pub mod signal_edit;

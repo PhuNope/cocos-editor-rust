@@ -79,3 +79,20 @@ test('GD3c reusable content, Group and Ungroup use registered routes',()=>{
  assert.match(graph,/Prefab dependency cycle/);
  assert.match(graph,/MAX_VISITED/);
 });
+
+test('GD3d Signals panel is registered and routes typed Button native export',()=>{
+ const core=readFileSync(new URL('../src/presentation/core_extension.rs',import.meta.url),'utf8');
+ const inspector=readFileSync(new URL('../src/presentation/panels/inspector.rs',import.meta.url),'utf8');
+ const mapping=JSON.parse(readFileSync(new URL('../data/export/cocos38-mapping.json',import.meta.url),'utf8'));
+ assert.ok(manifest.contributions.menu.some(m=>m.label==='Signals...'&&m.args?.panel==='signals'));
+ assert.match(core,/register_panel\("signals"/);
+ assert.match(inspector,/"panel":"signals"/);
+ assert.equal(mapping.components['cc.Button'].serializedClickSignals.kind,'button-signal-list');
+});
+test('GD3d native signal method identifiers match shared runtime contract',()=>{
+ const domain=readFileSync(new URL('../src/domain/signals.rs',import.meta.url),'utf8');
+ const ts=readFileSync(new URL('../cocos-shared/engine-features/SerializedSignals.ts',import.meta.url),'utf8');
+ const rustIds=[...domain.matchAll(/"(cc\.[A-Za-z]+\.Set[A-Za-z]+\.v1)"/g)].map(m=>m[1]).sort();
+ const tsIds=[...new Set([...ts.matchAll(/'(cc\.[A-Za-z]+\.Set[A-Za-z]+\.v1)'/g)].map(m=>m[1]))].sort();
+ assert.equal(rustIds.length,5);assert.deepEqual(rustIds,tsIds);
+});

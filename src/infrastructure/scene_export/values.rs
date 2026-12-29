@@ -69,6 +69,29 @@ impl Encoder<'_> {
                 let uuid=self.resolver.asset(id,class).ok_or_else(||error(path,format!("unresolved runtime {class} asset {id}")))?;
                 json!({"__uuid__":uuid,"__expectedType__":class})
             },
+            ("button-signal-list",Value::Array(_))=>{
+                use crate::domain::signals::{self,Action};
+                let list=signals::decode(Some(value)).map_err(|e|error(path,e))?;
+                signals::validate(self.scene,&list).map_err(|e|error(path,e))?;
+                let mut records=Vec::with_capacity(list.len());
+                for binding in list{
+                    let target=match signals::resolve(self.scene,&binding){
+                        Ok(id)=>reference(*self.graph.components.get(&id).ok_or_else(||error(path,"Unallocated signal component"))?),
+                        Err(_) if !binding.enabled=>Json::Null,
+                        Err(e)=>return Err(error(path,e)),
+                    };
+                    let mut row=json!({"__type__":"cc.SerializedSignalBinding","id":binding.id,"enabled":binding.enabled,
+                        "action":binding.action.id(),"target":target});
+                    match (binding.action,binding.arg){
+                        (Action::LabelText,Value::String(v))=>{row["textValue"]=json!(v);},
+                        (Action::LabelFontSize,Value::Float(v))=>{row["numberValue"]=json!(finite(v,path)?);},
+                        (_,Value::Bool(v))=>{row["boolValue"]=json!(v);},
+                        _=>return Err(error(path,"Invalid typed signal argument")),
+                    }
+                    records.push(row);
+                }
+                Json::Array(records)
+            },
             ("array",Value::Array(items))=>{
                 let element=rule.element.as_deref().ok_or_else(||error(path,"missing array element rule"))?;
                 Json::Array(items.iter().enumerate().map(|(i,v)|self.value(v,element,&format!("{path}[{i}]"))).collect::<Result<_,_>>()?)

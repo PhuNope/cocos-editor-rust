@@ -59,7 +59,17 @@ fn main()->Result<(),Box<dyn Error>> {
     let child=base.create_node(base.root,"Caption",None).map_err(|e|e.to_string())?;
     let root=base.root;
     label(&mut base,child,"Base label");
-    component(&mut base,root,"cc.Button",[("target",Value::Node(Some(child))),("interactable",Value::Bool(false))]);
+    use cocos_editor_rs::domain::signals::{Action,Binding,PROPERTY,encode};
+    let bindings=vec![
+        Binding{id:"click-1".into(),enabled:true,target:Some(child),action:Action::LabelText,arg:Value::String("Signal first".into())},
+        Binding{id:"click-2".into(),enabled:true,target:Some(child),action:Action::LabelText,arg:Value::String("Signal last".into())},
+        Binding{id:"size".into(),enabled:true,target:Some(child),action:Action::LabelFontSize,arg:Value::Float(32.0)},
+        Binding{id:"disabled".into(),enabled:false,target:Some(child),action:Action::LabelText,arg:Value::String("DO NOT RUN".into())},
+        Binding{id:"missing".into(),enabled:false,target:None,action:Action::LabelText,arg:Value::String("DO NOT RUN".into())},
+        Binding{id:"disable-button".into(),enabled:true,target:Some(root),action:Action::ButtonInteractable,arg:Value::Bool(false)},
+    ];
+    component(&mut base,root,"cc.UITransform",[("contentSize",Value::Vec2(Vec2::new(120.,40.)))]);
+    component(&mut base,root,"cc.Button",[("target",Value::Node(Some(child))),("interactable",Value::Bool(false)),(PROPERTY,encode(&bindings))]);
     let (root,nodes)=base.prefab_parts();
     let asset=PrefabAsset{kind:"prefab".into(),root,nodes};
     let mut overrides=VariantOverrides::default();

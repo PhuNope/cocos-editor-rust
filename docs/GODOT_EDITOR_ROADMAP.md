@@ -1,5 +1,9 @@
 # Godot-inspired Editor roadmap — Windows first
 
+## 2026-12-29 · GD3d · Signals-style typed Button Click
+
+Node > Signals / Inspector opens a detached exact Button draft with ordered stable listener IDs, enabled state, same-stage class-qualified unique targets, five explicit built-in methods and typed constant arguments. Apply is one Undo, stale/locked/runtime edits rejected. Native export emits direct component refs and Engine Button dispatches explicit adapters (not reflection or legacy ClickEvent). Disabled unresolved refs remain inert. No custom/static/dynamic tuple methods, arbitrary script discovery, or legacy removal; separate EV0–EV9 roadmap retained. Windows ZIP/G0 and actual Chromium prefab dispatch gate pending; GD3c corrected ZIP 452 tests and G0 passed. [GD3d plan](GD3D_SIGNALS_PLAN.md).
+
 Date: 2026-12-28. **Planning only**: no feature below is accepted merely by adding this document. The product remains Cocos Rust (Rust/egui editor, TypeScript/Cocos V2 runtime); retain existing Unity-style authoring/URP-like Renderer Features, prefabs, ScriptableObject, custom editors, and separate Dashboard. This is a workflow/feature benchmark, not a Godot port, a Godot project importer, a new scripting language, or a claim of Godot parity.
 
 ## 1. Research snapshot and decisions

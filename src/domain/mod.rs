@@ -19,3 +19,5 @@ pub use schema::{ComponentSchema, PropertySchema, SchemaRegistry};
 pub use value::{Value, ValueKind};
 
 pub mod semantic;
+
+pub mod signals;

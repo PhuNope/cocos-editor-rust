@@ -49,6 +49,8 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
         h.register_panel("assets", "Assets", DockHint::Left, Rc::new(|| Box::new(AssetsPanel::default())));
         h.register_panel("scene-safety", "Scene Safety", DockHint::Float,
         Rc::new(|| Box::new(crate::presentation::panels::scene_safety::SceneSafetyPanel::default())));
+    h.register_panel("signals","Signals",DockHint::Float,
+        Rc::new(||Box::new(crate::presentation::panels::signals::SignalsPanel::default())));
     h.register_panel("reusable-content","Reusable Content",DockHint::Float,
         Rc::new(||Box::new(crate::presentation::panels::reusable_content::ReusableContentPanel::default())));
     h.register_panel("hierarchy-batch","Batch Hierarchy Edit",DockHint::Float,

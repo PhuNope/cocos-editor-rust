@@ -27,3 +27,5 @@ pub mod physics_matrix;
 pub mod physics_group_names;
 
 pub mod physics_debugger;
+
+pub mod signals;
