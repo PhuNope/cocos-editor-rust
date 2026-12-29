@@ -327,3 +327,22 @@ fn all_joint_schema_defaults_roundtrip_to_native_fields_and_component_refs() {
     }
     assert!(record(&out.table,"cc.MouseJoint2D").get("_target").is_none());
 }
+
+#[test]
+fn gd6b_shape_arrays_roundtrip_and_unqualified_builtin_export_is_rejected(){
+    let mut scene=Scene::new("Shape Authoring");
+    let node=scene.create_node(scene.root,"Spline",None).unwrap();
+    let points=Value::Array(vec![Value::Vec3(Vec3::new(1.,2.,3.)),Value::Vec3(Vec3::new(4.,5.,6.))]);
+    add(&mut scene,node,"game.Path", [("points",points.clone())]);
+    let reopened:Scene=serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+    assert_eq!(reopened,scene);
+    let registry:ProjectRegistry=serde_json::from_value(json!({"classes":{"game.Path":{"classId":"path-runtime","fields":{
+        "points":{"target":"points","kind":"array","element":{"target":"item","kind":"vec3"}}
+    }}}})).unwrap();
+    let table=export_scene(&reopened,"db://assets/path.scene",&registry).unwrap().table;
+    assert_eq!(record(&table,"path-runtime")["points"],json!([{"__type__":"cc.Vec3","x":1.,"y":2.,"z":3.},{"__type__":"cc.Vec3","x":4.,"y":5.,"z":6.}]));
+    for class in ["cc.Line","cc.PolygonCollider2D"]{
+        let mut unsupported=scene.clone();add(&mut unsupported,node,class,[]);
+        assert!(export_scene(&unsupported,"db://assets/path.scene",&registry).unwrap_err().message.contains("unsupported built-in"));
+    }
+}

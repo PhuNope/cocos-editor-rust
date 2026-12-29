@@ -2,7 +2,7 @@
 //! one SetProperty is committed on primary release, never per frame.
 use egui::{Align2,Color32,FontId,Painter,Pos2,Response,Stroke,Ui,PointerButton,vec2};
 use crate::application::{EditorContext,commands::SetProperty};
-use crate::domain::{ComponentId,NodeId,Vec2,Value};
+use crate::domain::{ComponentId,NodeId,Vec2,Value,Scene};
 use crate::domain::physics::gizmos::{self,Gizmo,Outline,JointTarget,editing::{self,EditHandle,EditKind}};
 
 #[derive(Default)]
@@ -17,6 +17,9 @@ struct Drag{
     handle:EditHandle,
     press:Vec2,
     version:u64,
+    epoch:u64,
+    revision:u64,
+    scene:Scene,
     viewport:[Pos2;2],
     draft:Option<Value>,
 }
@@ -25,7 +28,12 @@ impl PhysicsEdit{
     fn current(&self,ctx:&EditorContext)->Option<((NodeId,ComponentId),EditHandle)>{
         let target=self.target?;
         if ctx.selection.nodes()!=[target.0]||!ctx.editor_can_select(target.0){return None;}
+        if ctx.asset_identity_busy(){return None;}
         let c=ctx.scene.node(target.0)?.component_by_id(target.1)?;
+        let kind=self.kind?;
+        if let Some(p)=ctx.schemas.get(&c.type_id).and_then(|s|s.property(kind.property())){
+            if p.readonly||p.hidden{return None;}
+        }
         let handle=editing::handle(&ctx.scene,target.0,c,ctx.schemas.get(&c.type_id),self.kind?)?;
         Some((target,handle))
     }
@@ -65,7 +73,7 @@ impl PhysicsEdit{
         let screen=|p:Vec2|{let p=to_screen(p);(p.x.is_finite()&&p.y.is_finite()).then_some(p)};
         let mut point=handle.position;
         if let Some(d)=&self.drag{
-            if d.target==target&&d.version==ctx.history.version()&&d.handle==handle {
+            if d.target==target&&d.version==ctx.history.version()&&d.handle==handle&&d.epoch==ctx.scene_document_epoch()&&d.revision==ctx.editor_node_state_revision()&&d.scene==ctx.scene {
                 if let Some(value)=&d.draft{
                     if let Some(c)=ctx.scene.node(target.0).and_then(|n|n.component_by_id(target.1)){
                         let mut draft=c.clone();
@@ -111,6 +119,7 @@ impl PhysicsEdit{
         let current=self.current(ctx);
         let viewport=[to_screen(Vec2::default()),to_screen(Vec2::new(1.,1.))];
         if self.drag.as_ref().is_some_and(|d|d.version!=ctx.history.version()
+            ||d.epoch!=ctx.scene_document_epoch()||d.revision!=ctx.editor_node_state_revision()||d.scene!=ctx.scene
             ||current!=Some((d.target,d.handle))||d.viewport!=viewport){
             self.drag=None;
         }
@@ -121,7 +130,7 @@ impl PhysicsEdit{
             if let (Some((target,handle)),Some(press))=(current,ui.input(|i|i.pointer.press_origin())){
                 let p=to_screen(handle.position);
                 if p.x.is_finite()&&p.y.is_finite()&&p.distance(press)<=10.0{
-                    self.drag=Some(Drag{target,handle,press:to_world(press),version:ctx.history.version(),viewport,draft:None});
+                    self.drag=Some(Drag{target,handle,press:to_world(press),version:ctx.history.version(),epoch:ctx.scene_document_epoch(),revision:ctx.editor_node_state_revision(),scene:ctx.scene.clone(),viewport,draft:None});
                 }
             }
         }

@@ -23,3 +23,5 @@ pub mod semantic;
 pub mod signals;
 
 pub mod asset_identity;
+
+pub mod shape_edit;

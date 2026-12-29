@@ -13,6 +13,7 @@ use crate::presentation::panels::assets::AssetDrag;
 use crate::presentation::theme::{self, c32};
 use super::physics_gizmos::{self,PhysicsGizmoMode};
 use super::physics_edit::PhysicsEdit;
+use super::shape_edit::ShapeEdit;
 use super::scene_snap;
 use crate::application::scene_guides::{Guide,GuideAxis,SceneGuides};
 
@@ -164,6 +165,7 @@ pub struct ScenePanel {
     hidden_gizmos: std::collections::BTreeSet<String>,
     physics_gizmos: PhysicsGizmoMode,
     physics_edit: PhysicsEdit,
+    shape_edit: ShapeEdit,
     runtime_debugger: Option<crate::presentation::physics_debug_session_owner::SharedPhysicsDebugger>,
     runtime_overlay: bool,
     #[cfg(test)]
@@ -178,7 +180,7 @@ pub struct ScenePanel {
 
 impl Default for ScenePanel {
     fn default() -> Self {
-        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, guide_drag:None, initialized: false, editor_state_revision:None, show_grid: true, bookmarks_open: false, selection_layout: Default::default(), bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), runtime_debugger: None, runtime_overlay: false,
+        Self { pan: egui::Vec2::ZERO, zoom: 0.5, tool: Tool::Move, pivot_mode: PivotMode::default(), transform_space: TransformSpace::default(), drag: None, box_select: None, guide_drag:None, initialized: false, editor_state_revision:None, show_grid: true, bookmarks_open: false, selection_layout: Default::default(), bookmark_name: String::new(), bookmark_error: None, hidden_gizmos: Default::default(), physics_gizmos: PhysicsGizmoMode::default(), physics_edit: PhysicsEdit::default(), shape_edit: ShapeEdit::default(), runtime_debugger: None, runtime_overlay: false,
             #[cfg(test)] viewport_rect:None,
             #[cfg(test)] runtime_drawn: 0,
             #[cfg(test)] runtime_menu_rect: None,
@@ -216,7 +218,7 @@ impl Panel for ScenePanel {
         let revision=env.ctx.editor_node_state_revision();
         if self.editor_state_revision.replace(revision).is_some_and(|old|old!=revision){
             self.drag=None;self.box_select=None;self.guide_drag=None;
-            self.physics_edit.cancel_authoring_gesture();
+            self.physics_edit.cancel_authoring_gesture();self.shape_edit.cancel();
             self.selection_layout.invalidate_editor_state();
             egui::DragAndDrop::clear_payload(ui.ctx());
         }
@@ -237,11 +239,11 @@ impl Panel for ScenePanel {
         #[cfg(test)] {self.viewport_rect=Some(rect);}
         let painter = ui.painter_at(rect);
         let pal = theme::palette(ui);
-        if self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging() && let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameSelection) {
+        if self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging()&&!self.shape_edit.dragging() && let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameSelection) {
             env.ctx.ui_requests.remove(i);
             self.frame_selection(env, rect);
         }
-        if self.drag.is_none() && !self.physics_edit.dragging()
+        if self.drag.is_none() && !self.physics_edit.dragging()&&!self.shape_edit.dragging()
             && let Some(i) = env.ctx.ui_requests.iter().position(|r| *r == UiRequest::FrameLayoutImportPreview)
         {
             env.ctx.ui_requests.remove(i);
@@ -252,7 +254,7 @@ impl Panel for ScenePanel {
                 self.pan = pan;
             }
         }
-        if self.drag.is_none()&&self.guide_drag.is_none()&&self.selection_layout.take_frame_request()
+        if self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging()&&!self.shape_edit.dragging()&&self.selection_layout.take_frame_request()
             && let Some(plan) = self.selection_layout.current(env.ctx)
         {
             let framed = if plan.bounds().is_empty() {
@@ -373,16 +375,17 @@ impl Panel for ScenePanel {
             d.pivot_world
         }).or_else(||self.selection_origin(env,&roots));
         let gizmo_at = origin.filter(|_| !roots.is_empty()).map(|p| view.to_screen(p));
-        if !self.physics_edit.enabled {
+        if !self.physics_edit.enabled && !self.shape_edit.enabled {
             if let Some(g) = gizmo_at { self.draw_gizmo(&painter, g, env, roots[0], &view); }
         }
         self.physics_edit.paint(&painter,&env.ctx,&to_screen);
+        self.shape_edit.paint(&painter,&env.ctx,&to_screen);
         self.draw_guides(&painter,rect,&view,env.ctx.scene_guides());
 
         self.handle_input(ui, &resp, rect, &view, env, gizmo_at, &order);
 
         // Asset drops: an image becomes a Sprite node at the drop point; scripts attach.
-        if let Some(p) = crate::presentation::dnd::released::<AssetDrag>(&resp)
+        if !self.shape_edit.enabled && let Some(p) = crate::presentation::dnd::released::<AssetDrag>(&resp)
             && let Some(pos) = ui.ctx().pointer_interact_pos()
             && !Self::in_ruler(rect,pos,env.ctx.scene_guides())
             && self.guide_drag.is_none()&&self.drag.is_none()
@@ -452,10 +455,15 @@ impl ScenePanel {
                     .on_hover_text("Use the first selected root's orientation");
             });
             ui.checkbox(&mut self.show_grid, "Grid");
-            ui.add_enabled_ui(self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging(),|ui|{
+            ui.add_enabled_ui(self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging()&&!self.shape_edit.dragging(),|ui|{
                 ui.menu_button("Snap / Guides",|ui|Self::guide_menu(ui,env.ctx.scene_guides_mut()));
             });
-            self.physics_edit.toolbar(ui,&env.ctx,self.drag.is_some()||self.box_select.is_some());
+            let was_physics=self.physics_edit.enabled;
+            self.physics_edit.toolbar(ui,&env.ctx,self.drag.is_some()||self.box_select.is_some()||self.shape_edit.dragging());
+            if !was_physics&&self.physics_edit.enabled{self.shape_edit.enabled=false;self.shape_edit.cancel();}
+            let was_shape=self.shape_edit.enabled;
+            self.shape_edit.toolbar(ui,env.ctx,self.drag.is_some()||self.box_select.is_some()||self.guide_drag.is_some()||self.physics_edit.dragging());
+            if !was_shape&&self.shape_edit.enabled{self.physics_edit.enabled=false;self.physics_edit.cancel_authoring_gesture();}
             if self.tool == Tool::Move {
                 ui.label(egui::RichText::new("V: vertex snap").small().weak())
                     .on_hover_text("Hold V while moving to snap a vertex to another node");
@@ -497,10 +505,10 @@ impl ScenePanel {
             #[cfg(test)]
             { self.runtime_menu_rect = Some(_gizmos.response.rect); }
             ui.separator();
-            if ui.add_enabled(self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging(),egui::Button::new("Frame")).on_hover_text("Frame selected (Alt+Shift+F)").clicked() {
+            if ui.add_enabled(self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging()&&!self.shape_edit.dragging(),egui::Button::new("Frame")).on_hover_text("Frame selected (Alt+Shift+F)").clicked() {
                 env.ctx.ui_requests.push(UiRequest::FrameSelection);
             }
-            if ui.add_enabled(self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging(),egui::Button::new("1:1")).on_hover_text("Reset zoom").clicked() {
+            if ui.add_enabled(self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging()&&!self.shape_edit.dragging(),egui::Button::new("1:1")).on_hover_text("Reset zoom").clicked() {
                 self.zoom = 1.0;
             }
             self.selection_layout.toggle(ui);
@@ -511,12 +519,12 @@ impl ScenePanel {
             }
         });
         if self.bookmarks_open {
-            ui.add_enabled_ui(self.drag.is_none() && self.box_select.is_none() && !self.physics_edit.dragging(), |ui| {
+            ui.add_enabled_ui(self.drag.is_none() && self.box_select.is_none() && !self.physics_edit.dragging()&&!self.shape_edit.dragging(), |ui| {
                 self.bookmark_panel(ui, env);
             });
         }
         self.selection_layout.ui(ui, env.ctx,
-            self.drag.is_some() || self.box_select.is_some() || self.physics_edit.dragging(), env.focused);
+            self.drag.is_some() || self.box_select.is_some() || self.physics_edit.dragging() || self.shape_edit.dragging(), env.focused);
         if self.drag.is_none() && env.focused && !ui.ctx().egui_wants_keyboard_input() {
             for (t, _, _, key) in Tool::ALL {
                 if ui.input(|i| i.key_pressed(key) && i.modifiers.is_none()) {
@@ -1021,12 +1029,12 @@ impl ScenePanel {
     fn handle_input(&mut self, ui: &mut Ui, resp: &egui::Response, rect: Rect, view: &View, env: &mut PanelEnv, gizmo_at: Option<Pos2>, order: &[NodeId]) {
         let prof = env.ctx.profile.scene.clone();
         if ui.input(|i|!i.focused||i.key_pressed(egui::Key::Escape)){
-            self.drag=None;self.box_select=None;self.guide_drag=None;self.physics_edit.cancel_authoring_gesture();return;
+            self.drag=None;self.box_select=None;self.guide_drag=None;self.physics_edit.cancel_authoring_gesture();self.shape_edit.cancel();return;
         }
-        if self.drag.is_none()&&self.box_select.is_none()&&!self.physics_edit.dragging()
+        if self.drag.is_none()&&self.box_select.is_none()&&!self.physics_edit.dragging()&&!self.shape_edit.dragging()
             &&self.guide_input(ui,resp,rect,view,env){return;}
         // Camera navigation cannot change the mapping midway through a transform.
-        if self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging(){
+        if self.drag.is_none()&&self.guide_drag.is_none()&&!self.physics_edit.dragging()&&!self.shape_edit.dragging(){
             if resp.hovered(){
                 let scroll=ui.input(|i|i.smooth_scroll_delta.y);
                 if scroll!=0.0&&let Some(mp)=ui.ctx().pointer_hover_pos(){
@@ -1037,6 +1045,7 @@ impl ScenePanel {
             }
             if resp.dragged_by(egui::PointerButton::Secondary)||resp.dragged_by(egui::PointerButton::Middle){self.pan+=resp.drag_delta();}
         }
+        if self.drag.is_none()&&self.shape_edit.input(ui,resp,env.ctx,&|p|view.to_screen(p),&|p|view.to_world(p)){return;}
         if self.drag.is_none()&&self.physics_edit.input(ui,resp,env.ctx,&|p|view.to_screen(p),&|p|view.to_world(p)){return;}
         let Some(mp)=ui.ctx().pointer_interact_pos().or_else(||ui.input(|i|i.pointer.latest_pos()))else{return};
         if resp.drag_started_by(egui::PointerButton::Primary){

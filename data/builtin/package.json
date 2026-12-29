@@ -912,6 +912,102 @@
         ]
       },
       {
+        "id": "cc.PolygonCollider2D",
+        "display_name": "PolygonCollider2D (Authoring only)",
+        "category": "Physics2D/Colliders",
+        "disallow_multiple": false,
+        "requires": [],
+        "properties": [
+          {
+            "name": "tag",
+            "kind": "int",
+            "default": 0
+          },
+          {
+            "name": "group",
+            "kind": "int",
+            "default": 1
+          },
+          {
+            "name": "density",
+            "kind": "float",
+            "default": 1,
+            "min": 0
+          },
+          {
+            "name": "sensor",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "friction",
+            "kind": "float",
+            "default": 0.2,
+            "min": 0
+          },
+          {
+            "name": "restitution",
+            "kind": "float",
+            "default": 0,
+            "min": 0,
+            "max": 1
+          },
+          {
+            "name": "offset",
+            "kind": "vec2",
+            "default": [
+              0,
+              0
+            ]
+          },
+          {
+            "name": "points",
+            "kind": "array",
+            "element_kind": "vec2",
+            "default": [
+              [
+                -1,
+                -1
+              ],
+              [
+                1,
+                -1
+              ],
+              [
+                1,
+                1
+              ],
+              [
+                -1,
+                1
+              ]
+            ],
+            "tooltip": "Scene View authoring only; current Box2D V2 runtime export is unsupported."
+          }
+        ]
+      },
+      {
+        "id": "cc.Line",
+        "display_name": "Line (Authoring only)",
+        "category": "Effects",
+        "disallow_multiple": false,
+        "requires": [],
+        "properties": [
+          {
+            "name": "worldSpace",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "positions",
+            "kind": "array",
+            "element_kind": "vec3",
+            "default": [],
+            "tooltip": "Scene View authoring only; V2 runtime export is unsupported."
+          }
+        ]
+      },
+      {
         "id": "cc.SpringJoint2D",
         "category": "Physics2D/Joints",
         "disallow_multiple": false,
