@@ -71,3 +71,5 @@ pub mod inspector_properties;
 pub mod resource_picker;
 
 pub mod complex_properties;
+
+pub mod schema_migration;

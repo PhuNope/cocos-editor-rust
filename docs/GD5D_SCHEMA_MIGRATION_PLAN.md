@@ -1,0 +1,8 @@
+# GD5d — Schema diagnostics and explicit migration
+
+Windows Inspector, existing Value wire format. No runtime serializer changes.
+
+1. Provide an on-demand diagnostic report for one or common selected components, including missing schemas, absent fields, obsolete fields, type mismatches, invalid constraints, unresolved references, nested arrays/records and curve/gradient invariants. Inspect the authored values, not the effective defaults. Bound nested traversal.
+2. Offer per-property opt-in fixes only for exact lossless Int/Float conversion, explicit Int-to-known Enum mapping, and validated explicit scalar schema defaults for absent properties. Preserve explicit Null, unknown fields (including nested and asset envelope), hidden/read-only/conditional data, references and unsupported values. Never guess renames, truncate/clamp, or replace invalid records. Complex fields may contain lossless nested repairs only if the resulting typed structure passes checks; no automatic deletion.
+3. Detached report with old/new typed values and explicit checkboxes; Cancel/close inert. Recapture at Apply; reject changed selection, document epoch, history, schema, owner/property, asset identity/raw source, or validation result. One Batch for scene/prefab editing; checked raw JSON edit for ScriptableObject with byte-exact Undo and unrelated fields retained. Scene writes still require Save.
+4. Verify numeric boundary, mixed multi-target, nested unknown preservation, missing vs Null, stale changed schema/asset/selection, protected and malformed values, undo/redo and actual egui dialog; run full Windows workspace/ZIP/G0 and pinned paired runtime regression. Do not claim Windows results before CI.

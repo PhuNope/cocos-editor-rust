@@ -72,7 +72,14 @@ impl InspectorPanel{
             let nth=first[..index].iter().filter(|c|c.type_id==component.type_id).count();
             let targets:Vec<_>=nodes.iter().filter_map(|id|env.ctx.scene.node(*id).and_then(|n|n.components.iter().filter(|c|c.type_id==component.type_id).nth(nth)).map(|c|(*id,c.id,c.enabled))).collect();
             if targets.len()!=nodes.len(){continue}
-            let Some(mut schema)=env.ctx.schemas.get(&component.type_id).cloned()else{if query.matches_text(&component.type_id){ui.weak(format!("{} · missing schema, read-only",component.type_id));}continue};
+            let Some(mut schema)=env.ctx.schemas.get(&component.type_id).cloned()else{
+                if query.matches_text(&component.type_id){
+                    ui.weak(format!("{} · missing schema, read-only",component.type_id));
+                    if ui.small_button("Schema Diagnostics…").clicked(){
+                        self.migration_dialog.open(env.ctx,crate::application::schema_migration::MigrationRequest::Component{nodes:nodes.to_vec(),type_id:component.type_id.clone(),nth});
+                    }
+                }continue
+            };
             let matrix=env.ctx.physics_backend.as_ref().ok().and_then(Option::as_ref).and_then(|b|b.collision_matrix.as_ref());
             crate::application::physics_inspection::project_group_choices(&mut schema,&env.ctx.profile.project.physics_group_names,matrix);
             let title=format!("{} · {}",schema.label(),schema.id);
@@ -85,8 +92,15 @@ impl InspectorPanel{
                     let edits:Vec<Box<dyn Command>>=targets.iter().filter(|t|t.2!=enabled).map(|t|Box::new(SetComponentEnabled{node:t.0,component:t.1,enabled}) as Box<dyn Command>).collect();
                     if !edits.is_empty(){env.ctx.execute(Box::new(Batch::new("Set component enabled",edits)));}
                 }
+                if ui.small_button("Schema Diagnostics…").clicked(){
+                    self.migration_dialog.open(env.ctx,crate::application::schema_migration::MigrationRequest::Component{nodes:nodes.to_vec(),type_id:schema.id.clone(),nth});
+                }
                 for p in schema.ordered_properties(){
                     if !query.matches(&title,p){continue}
+                    if targets.iter().any(|(node,cid,_)|env.ctx.scene.node(*node).and_then(|n|n.component_by_id(*cid)).and_then(|c|c.props.get(&p.name)).is_some_and(|v|!crate::application::schema_migration::kind_matches(p,v))){
+                        ui.colored_label(egui::Color32::YELLOW,format!("{}: stored type differs from schema. Open Schema Diagnostics.",p.label()));
+                        continue;
+                    }
                     ui.push_id(&p.name,|ui|{
                         if p.readonly||!simple_kind(p){
                             let mut read=p.clone();read.readonly=false;

@@ -1,5 +1,12 @@
 # Godot-inspired Editor roadmap — Windows first
 
+## 2026-12-29 · GD5d · Authored schema diagnostics and safe migration
+
+On-demand Inspector report for single/common selected components and ScriptableObject. Missing schema/fields, unknown fields, exact typed mismatch and nested record/array diagnostics, reference and curve/gradient validity. Explicit checked row repairs only: lossless numeric conversions, known enum ids and strictly validated explicit scalar defaults for absent fields. Preserve explicit Null, unknown and protected fields, unsupported values and raw asset envelope; no guessed rename/clamp/delete. Preview/Cancel inert, recapture exact stage/selection/history/schema/targets and raw asset before one Batch or checked text history. Ordinary ScriptableObject Inspector edits reject external changes and retain unrelated raw fields. Windows ZIP/G0 and paired runtime pending; no runtime wire change. [GD5d plan](GD5D_SCHEMA_MIGRATION_PLAN.md). Next GD6a 2D selection overlay, rulers/guides and snapping.
+
+GD5c exact corrected Windows ZIP 52489982015 passed 503 workspace Rust tests; all paired runtime steps passed 52490071288.
+
+
 ## 2026-12-29 · GD5c · Complex Inspector drafts and curve/gradient drawers
 
 Detached array/record draft for single/multi Component and ScriptableObject, explicit Apply/Cancel with stale stage/selection/history/raw-source validation, mixed replacement consent, recursive typed changed-value checks and opaque record preservation. Typed Add/Duplicate/Remove/Reorder and nested drawer dispatch, record visibility/readonly, exact RGBA8 and editable HEX. Named curve/gradient drawers reuse existing Vec2 array and typed stop record Value wire format with normalized strictly ordered positions and linear preview. No new runtime curve serializer/evaluation. Fixed GD5b compile error in missing UUID branch. Windows ZIP/G0 and paired runtime pending. [GD5c plan](GD5C_COMPLEX_INSPECTOR_PLAN.md). Next GD5d schema errors and migrations.

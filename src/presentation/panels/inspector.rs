@@ -5,6 +5,7 @@ mod material;
 mod render_features;
 mod renderer_asset;
 mod schema_view;
+mod migration_dialog;
 pub(crate) mod resource_dialog;
 pub(crate) mod complex_dialog;
 use std::collections::{BTreeMap, HashMap};
@@ -33,6 +34,7 @@ pub struct InspectorPanel {
     fold_command: Option<bool>,
     resource_dialog: resource_dialog::ResourceDialog,
     complex_dialog: complex_dialog::ComplexDialog,
+    migration_dialog: migration_dialog::MigrationDialog,
     /// The Add Component search box takes focus on the frame the popup opens.
     add_focus: bool,
     component_clipboard: Option<(String, BTreeMap<String, Value>)>,
@@ -133,6 +135,7 @@ impl Panel for InspectorPanel {
         self.resource_dialog.ui(ui,env.ctx);
         if let Some(request)=complex_dialog::take(ui){self.complex_dialog.open(env.ctx,request);}
         self.complex_dialog.ui(ui,env.ctx,env.reg);
+        self.migration_dialog.ui(ui,env.ctx);
         self.fold_command=None;
         if ui.input(|i|i.pointer.any_released()||i.key_pressed(egui::Key::Enter)||i.key_pressed(egui::Key::Escape)||i.key_pressed(egui::Key::Tab)){env.ctx.history.end_gesture();}
     }
@@ -557,6 +560,9 @@ impl InspectorPanel {
             }
         }
         state.show_body_unindented(ui, |ui| {
+            if ui.small_button("Schema Diagnostics…").clicked(){
+                self.migration_dialog.open(env.ctx,crate::application::schema_migration::MigrationRequest::Component{nodes:nodes.to_vec(),type_id:comp.type_id.clone(),nth});
+            }
             if comp.type_id == crate::domain::render_objects::TYPE && nodes.len() == 1 {
                 render_features::toolbar(ui, env.ctx, *node_id, comp);
             }
@@ -606,6 +612,11 @@ impl InspectorPanel {
                                             ui.label(RichText::new(g).small().color(pal.text_weak));
                                         }
                                         current_group = p.group.clone();
+                                    }
+                                    if !p.hidden&&p.visible_if.as_ref().is_none_or(|c|c.holds(view.value(&c.property).as_ref()))
+                                        &&comp.props.get(&p.name).is_some_and(|v|!crate::application::schema_migration::kind_matches(p,v)){
+                                        ui.colored_label(pal.warn,format!("{}: stored type differs from schema. Open Schema Diagnostics.",p.label()));
+                                        continue;
                                     }
                                     view.property(ui, &p.name);
                                     if !p.hidden&&!p.readonly&&crate::application::inspector_properties::simple_kind(p)
@@ -1072,7 +1083,11 @@ impl InspectorPanel {
                 }
             }
         }
-        let mut asset = self.scriptables[url].clone();
+        let original_asset = self.scriptables[url].clone();
+        let mut asset = original_asset.clone();
+        if ui.small_button("Schema Diagnostics…").clicked(){
+            self.migration_dialog.open(env.ctx,crate::application::schema_migration::MigrationRequest::Scriptable{url:url.into()});
+        }
         let Some(schema) = env.ctx.schemas.get(&asset.type_id).cloned() else {
             ui.colored_label(
                 theme::palette(ui).warn,
@@ -1121,6 +1136,10 @@ impl InspectorPanel {
                 }
                 current_group = p.group.clone();
             }
+            if asset.props.get(&p.name).is_some_and(|v|!crate::application::schema_migration::kind_matches(p,v)){
+                ui.colored_label(egui::Color32::YELLOW,format!("{}: stored type differs from schema. Open Schema Diagnostics.",p.label()));
+                continue;
+            }
             let mut v = asset
                 .get(Some(&schema), &p.name)
                 .unwrap_or_else(|| p.default_value());
@@ -1155,14 +1174,22 @@ impl InspectorPanel {
                 field = p.name.clone();
             }
         }
-        if ui.button("Reset to defaults").clicked() {
-            asset.props = schema.default_props();
-            changed = true;
+        if ui.button("Reset editable scalar fields to defaults").on_hover_text("Preserves unknown, protected, complex and incompatible fields").clicked() {
+            let original=asset.clone();
+            for p in &schema.properties{
+                if p.hidden||p.readonly||p.visible_if.is_some()||!crate::application::inspector_properties::simple_kind(p){continue;}
+                let Some(old)=original.props.get(&p.name)else{continue};
+                let default=p.default_value();
+                if !matches!(old,Value::Null)&&crate::application::schema_migration::kind_matches(p,old)
+                    &&crate::application::inspector_properties::validate_value(env.ctx,p,&default).is_ok()&&old!=&default{
+                    asset.props.insert(p.name.clone(),default);changed=true;
+                }
+            }
         }
         if changed
             && env
                 .ctx
-                .save_scriptable(url, &asset, Some(gesture(("so", url, &field))))
+                .save_scriptable_inspector(url, &original_asset, &asset, Some(gesture(("so", url, &field))))
         {
             self.scriptables.insert(url.to_owned(), asset);
             self.scriptables_version = env.ctx.history.version();

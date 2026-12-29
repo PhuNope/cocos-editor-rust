@@ -1855,6 +1855,38 @@ impl EditorContext {
         self.execute_gesture(Box::new(cmd), gesture)
     }
 
+    /// Inspector performs an optimistic checked edit against its cached typed
+    /// source. Keep unrelated raw fields and the asset envelope, and preserve
+    /// the original exact bytes for Undo.
+    pub(crate) fn save_scriptable_inspector(&mut self,url:&str,expected:&crate::domain::scriptable::ScriptableAsset,asset:&crate::domain::scriptable::ScriptableAsset,gesture:Option<u64>)->bool{
+        let result=(||->Result<(String,String),String>{
+            if self.asset_identity_busy(){return Err("Data asset edit unavailable while busy".into());}
+            let before=self.asset_repo.read_text(url)?;
+            let current=crate::domain::scriptable::ScriptableAsset::from_json(&before)?;
+            if &current!=expected||asset.type_id!=current.type_id{return Err("Data asset changed on disk; reload before editing".into());}
+            let mut value:serde_json::Value=serde_json::from_str(&before).map_err(|e|e.to_string())?;
+            let props=value.as_object_mut().ok_or("Invalid asset envelope")?.entry("props")
+                .or_insert_with(||serde_json::json!({})).as_object_mut().ok_or("Invalid data properties")?;
+            // Ordinary Inspector edits never delete a property from its map.
+            for (key,next) in &asset.props{
+                if current.props.get(key)==Some(next){continue;}
+                let encoded=serde_json::to_value(next).map_err(|e|e.to_string())?;
+                if let Some(old)=props.get_mut(key).and_then(serde_json::Value::as_object_mut){
+                    let new=encoded.as_object().ok_or("Invalid tagged property")?;
+                    for member in ["t","v"]{
+                        if let Some(v)=new.get(member){old.insert(member.into(),v.clone());}else{old.remove(member);}
+                    }
+                }else{props.insert(key.clone(),encoded);}
+            }
+            let after=serde_json::to_string_pretty(&value).map_err(|e|e.to_string())?;
+            Ok((before,after))
+        })();
+        match result{
+            Ok((before,after))=>self.execute_gesture(Box::new(super::commands::EditAssetText{repo:self.asset_repo.clone(),url:url.into(),before,after}),gesture),
+            Err(e)=>{self.console.warn(e);false}
+        }
+    }
+
     pub(crate) fn save_renderer_asset(&mut self, url: &str, before: &str, after: String) -> bool {
         self.execute_gesture(Box::new(super::commands::EditAssetText {
             repo: self.asset_repo.clone(), url: url.into(), before: before.into(), after,
