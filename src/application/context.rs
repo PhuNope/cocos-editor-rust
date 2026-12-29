@@ -348,6 +348,14 @@ impl EditorContext {
 
     /// Execute; edits sharing `gesture` in quick succession merge into one undo step.
     pub fn execute_gesture(&mut self, cmd: Box<dyn Command>, gesture: Option<u64>) -> bool {
+        self.execute_gesture_impl(cmd,gesture,false)
+    }
+
+    pub(crate) fn execute_inspector_gesture(&mut self,cmd:Box<dyn Command>,gesture:Option<u64>)->bool{
+        self.execute_gesture_impl(cmd,gesture,true)
+    }
+
+    fn execute_gesture_impl(&mut self,cmd:Box<dyn Command>,gesture:Option<u64>,continuous:bool)->bool{
         if self.editor_has_locks(){
             let locked=|id|self.editor_node_locked(id);
             if let Err(error)=cmd.check_editor_lock(&self.scene,&locked){
@@ -355,7 +363,8 @@ impl EditorContext {
                 return false;
             }
         }
-        match self.history.execute(&mut self.scene, cmd, gesture) {
+        let result=if continuous{self.history.execute_continuous(&mut self.scene,cmd,gesture)}else{self.history.execute(&mut self.scene,cmd,gesture)};
+        match result {
             Ok(()) => {self.prune_editor_node_state();true},
             Err(e) => {
                 self.console.warn(e);

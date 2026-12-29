@@ -53,13 +53,23 @@ impl History {
 
     /// Apply a command and record it. Commands carrying the same `gesture` key in quick
     /// succession (a drag on one field) fold into a single undo step.
-    pub fn execute(&mut self, scene: &mut Scene, mut cmd: Box<dyn Command>, gesture: Option<u64>) -> CmdResult {
+    pub fn execute(&mut self, scene: &mut Scene, cmd: Box<dyn Command>, gesture: Option<u64>) -> CmdResult {
+        self.execute_with_merge(scene,cmd,gesture,false)
+    }
+
+    /// Explicit Inspector gesture. The panel calls end_gesture on pointer
+    /// release; a slow or paused drag does not split the undo transaction.
+    pub fn execute_continuous(&mut self,scene:&mut Scene,cmd:Box<dyn Command>,gesture:Option<u64>)->CmdResult{
+        self.execute_with_merge(scene,cmd,gesture,true)
+    }
+
+    fn execute_with_merge(&mut self,scene:&mut Scene,mut cmd:Box<dyn Command>,gesture:Option<u64>,continuous:bool)->CmdResult{
         cmd.apply(scene)?;
         self.redo.clear();
         let now = Instant::now();
         if let (Some(g), Some(top)) = (gesture, self.undo.last_mut())
             && top.gesture == Some(g)
-            && now.duration_since(top.at) <= self.merge_window
+            && (continuous || now.duration_since(top.at) <= self.merge_window)
             && top.cmd.can_merge(cmd.as_ref())
         {
             top.cmd.merge(cmd.as_ref());
@@ -146,6 +156,7 @@ impl History {
 
     pub fn mark_saved(&mut self) {
         self.saved_state = self.current_state();
+        self.end_gesture();
     }
 
     /// Changes on every execute/undo/redo; views that cache data reload when it moves.

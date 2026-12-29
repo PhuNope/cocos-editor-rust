@@ -1,8 +1,12 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD5a · Inspector search, fold, reset, mixed selection
+
+Inspector property filter matches name/label/component/group/header/tooltip; Expand/Collapse All; filtered single and multi common type+occurrence schema view with explicit Mixed/Use First, per-property Reset Default separate from prefab revert, visibility intersection, typed validation, partial vector axes, stale/locked/busy guard and one atomic Batch. Explicit continuous Inspector gesture merges until release/save; preserve authored absence vs explicit Null on Undo. Normal single custom inspectors retained; nested arrays/objects read-only in schema view until GD5c. ScriptableObject search and scalar reset. Windows ZIP/G0 and paired gates pending. [GD5a plan](docs/GD5A_INSPECTOR_PLAN.md). Next GD5b typed resource picker.
+
 ## 2026-12-29 · GD4e · Asset bundle definitions and dependency reports
 
-Assets > Bundles: explicit versioned bundle metadata under settings, stable folder UUID, implicit main, no overlapping roots or declared cycles, editable dependency declarations and checked atomic Save. Saved-file typed graph reuses GD4b traversal, native material Effect and glTF local URI, animation external native refs marked unresolved. Source-byte sizes, direct asset and bundle edges, transitive declared access/asset closure, missing/ambiguous/truncated refs, editor-only leakage, observed cycles and skipped-file visibility. Audit Draft, Locate, Copy JSON and exclusive Windows export outside assets. This is authoring/planning metadata: no runtime bundle packing, script analysis, unsaved edits, or safe-delete claim (GD15b shipping). Windows ZIP/G0 and paired gates pending. [GD4e plan](docs/GD4E_BUNDLE_REPORT_PLAN.md). Next GD5 per roadmap.
+Assets > Bundles: explicit versioned bundle metadata under settings, stable folder UUID, implicit main, no overlapping roots or declared cycles, editable dependency declarations and checked atomic Save. Saved-file typed graph reuses GD4b traversal, native material Effect and glTF local URI, animation external native refs marked unresolved. Source-byte sizes, direct asset and bundle edges, transitive declared access/asset closure, missing/ambiguous/truncated refs, editor-only leakage, observed cycles and skipped-file visibility. Audit Draft, Locate, Copy JSON and exclusive Windows export outside assets. This is authoring/planning metadata: no runtime bundle packing, script analysis, unsaved edits, or safe-delete claim (GD15b shipping). Windows ZIP and 490 Rust tests passed (52482416665); G0/paired status verified separately. [GD4e plan](docs/GD4E_BUNDLE_REPORT_PLAN.md). Next GD5 per roadmap.
 
 ## 2026-12-29 · GD4d · Multi-format source/subasset preview
 

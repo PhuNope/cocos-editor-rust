@@ -155,7 +155,7 @@ pub struct SetProperty {
     pub component: ComponentId,
     pub property: String,
     pub value: Value,
-    old: Option<Value>,
+    old: Option<Option<Value>>,
 }
 
 impl SetProperty {
@@ -178,17 +178,17 @@ impl Command for SetProperty {
             .ok_or("component not found")?;
         let prev = c.props.insert(self.property.clone(), self.value.clone());
         if self.old.is_none() {
-            self.old = Some(prev.unwrap_or(Value::Null));
+            self.old = Some(prev);
         }
         Ok(())
     }
     fn revert(&mut self, scene: &mut Scene) {
         if let Some(c) = scene.node_mut(self.node).and_then(|n| n.component_by_id_mut(self.component)) {
             match &self.old {
-                Some(Value::Null) | None => {
+                Some(None) | None => {
                     c.props.remove(&self.property);
                 }
-                Some(v) => {
+                Some(Some(v)) => {
                     c.props.insert(self.property.clone(), v.clone());
                 }
             }
@@ -203,6 +203,32 @@ impl Command for SetProperty {
             self.value = o.value.clone();
         }
     }
+    any_impl!();
+}
+
+/// Inspector transaction that preserves authored absence independently of an
+/// explicit Null. Include no-op targets to keep a drag's merge identity stable.
+pub struct SetOptionalProperty{
+    node:NodeId,component:ComponentId,property:String,value:Option<Value>,old:Option<Option<Value>>
+}
+impl SetOptionalProperty{
+    pub fn new(node:NodeId,component:ComponentId,property:&str,value:Option<Value>)->Self{Self{node,component,property:property.into(),value,old:None}}
+}
+impl Command for SetOptionalProperty{
+    fn check_editor_lock(&self,_scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{ensure_unlocked(self.node,locked)}
+    fn label(&self)->String{format!("Set {}",self.property)}
+    fn apply(&mut self,scene:&mut Scene)->CmdResult{
+        let c=scene.node_mut(self.node).and_then(|n|n.component_by_id_mut(self.component)).ok_or("component not found")?;
+        let prev=match &self.value{Some(v)=>c.props.insert(self.property.clone(),v.clone()),None=>c.props.remove(&self.property)};
+        if self.old.is_none(){self.old=Some(prev);}Ok(())
+    }
+    fn revert(&mut self,scene:&mut Scene){
+        if let Some(c)=scene.node_mut(self.node).and_then(|n|n.component_by_id_mut(self.component)){
+            match &self.old{Some(Some(v))=>{c.props.insert(self.property.clone(),v.clone());},Some(None)=>{c.props.remove(&self.property);},None=>{}}
+        }
+    }
+    fn can_merge(&self,next:&dyn Command)->bool{next.as_any().downcast_ref::<Self>().is_some_and(|o|o.node==self.node&&o.component==self.component&&o.property==self.property)}
+    fn merge(&mut self,next:&dyn Command){if let Some(o)=next.as_any().downcast_ref::<Self>(){self.value=o.value.clone();}}
     any_impl!();
 }
 

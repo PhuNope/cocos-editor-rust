@@ -65,3 +65,5 @@ pub mod signal_edit;
 pub mod asset_import;
 
 pub mod asset_bundles;
+
+pub mod inspector_properties;

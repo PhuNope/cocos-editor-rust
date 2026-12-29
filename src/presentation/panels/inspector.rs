@@ -4,6 +4,7 @@
 mod material;
 mod render_features;
 mod renderer_asset;
+mod schema_view;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
@@ -26,6 +27,8 @@ pub struct InspectorPanel {
     material: material::MaterialEditor,
     renderer_asset: renderer_asset::AssetEditor,
     add_filter: String,
+    property_filter: String,
+    fold_command: Option<bool>,
     /// The Add Component search box takes focus on the frame the popup opens.
     add_focus: bool,
     component_clipboard: Option<(String, BTreeMap<String, Value>)>,
@@ -94,6 +97,12 @@ impl Panel for InspectorPanel {
                     .on_hover_text("Show raw data, ids and prefab links");
             });
         });
+        ui.horizontal_wrapped(|ui|{
+            if ui.add(egui::TextEdit::singleline(&mut self.property_filter).hint_text("Search properties").desired_width(145.0)).changed(){self.fold_command=Some(true);}
+            if ui.small_button("Clear").clicked(){self.property_filter.clear();}
+            if ui.small_button("Expand All").clicked(){self.fold_command=Some(true);}
+            if ui.small_button("Collapse All").clicked(){self.fold_command=Some(false);}
+        });
         ui.separator();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -105,18 +114,19 @@ impl Panel for InspectorPanel {
                     });
                 }
                 Selection::Nodes(nodes) => {
-                    let nodes: Vec<NodeId> = nodes
-                        .into_iter()
-                        .filter(|n| env.ctx.scene.contains(*n))
-                        .collect();
+                    if nodes.iter().any(|n|!env.ctx.scene.contains(*n)){
+                        ui.weak("Inspector selection is stale; select the nodes again.");return;
+                    }
                     if !nodes.is_empty() {
                         if nodes.iter().any(|id|!env.ctx.editor_can_select(*id)){
                             ui.label("Inspector read-only: selection is hidden, locked, isolated out or filtered. Restore its editor state to edit.");
-                        }else{self.node_ui(ui, env, &nodes);}
+                        }else if nodes.len()>1||!self.property_filter.trim().is_empty(){self.schema_node_ui(ui,env,&nodes);}else{self.node_ui(ui, env, &nodes);}
                     }
                 }
                 Selection::Asset(url) => self.asset_ui(ui, env, &url),
             });
+        self.fold_command=None;
+        if ui.input(|i|i.pointer.any_released()||i.key_pressed(egui::Key::Enter)||i.key_pressed(egui::Key::Escape)||i.key_pressed(egui::Key::Tab)){env.ctx.history.end_gesture();}
     }
 }
 
@@ -234,7 +244,7 @@ impl InspectorPanel {
                 emphasis: false,
             };
             egui::CollapsingHeader::new(RichText::new("Node").strong())
-                .default_open(true)
+                .default_open(true).open(self.fold_command)
                 .show(ui, |ui| {
                     let vec_prop = |name: &str| PropertySchema {
                         step: Some(1.0),
@@ -479,6 +489,7 @@ impl InspectorPanel {
         let id = ui.make_persistent_id(("comp", comp.id.0));
         let mut state =
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        if let Some(open)=self.fold_command{state.set_open(open);}
         let header = ui.horizontal(|ui| {
             state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
             let mut enabled = comp.enabled;
@@ -589,6 +600,15 @@ impl InspectorPanel {
                                         current_group = p.group.clone();
                                     }
                                     view.property(ui, &p.name);
+                                    if !p.hidden&&!p.readonly&&crate::application::inspector_properties::simple_kind(p)
+                                        &&p.visible_if.as_ref().is_none_or(|c|c.holds(view.value(&c.property).as_ref())){
+                                        let default=p.default_value();
+                                        if view.value(&p.name).as_ref()!=Some(&default)
+                                            &&crate::application::inspector_properties::validate_value(ctx_ref,p,&default).is_ok()
+                                            &&ui.small_button("Reset Default").on_hover_text("Schema default; distinct from Revert prefab override").clicked(){
+                                            view.set(&p.name,default);
+                                        }
+                                    }
                                 }
                                 if s.properties.is_empty() {
                                     ui.label(RichText::new("No editable properties").weak());
@@ -1067,8 +1087,9 @@ impl InspectorPanel {
         let mut changed = false;
         let mut field = String::new();
         let mut current_group: Option<String> = None;
+        let query=crate::application::inspector_properties::PropertyQuery::new(&self.property_filter);
         for p in schema.ordered_properties() {
-            if p.hidden {
+            if !query.matches(&schema.label(),p)||p.hidden {
                 continue;
             }
             crate::extension::api::draw_attributes(ui, p);
@@ -1091,7 +1112,11 @@ impl InspectorPanel {
                     env.reg.draw_property(ui, p, &mut v, &env_draw)
                 })
                 .inner;
-            if c {
+            let default=p.default_value();
+            let reset=!p.readonly&&crate::application::inspector_properties::simple_kind(p)&&v!=default
+                &&crate::application::inspector_properties::validate_value(env.ctx,p,&default).is_ok()&&ui.small_button("Reset Default").clicked();
+            if reset{v=default;}
+            if c||reset {
                 asset.props.insert(p.name.clone(), v);
                 changed = true;
                 field = p.name.clone();
@@ -1521,5 +1546,24 @@ mod collision_group_input_tests {
         assert_eq!(h.ctx.history.len(), 0);
         assert!(!h.ctx.history.is_dirty());
         h.assert_registered_schema_unchanged("cc.BoxCollider2D");
+    }
+
+    #[test]
+    fn mixed_search_filter_reset_and_fold_are_read_only_until_explicit_apply(){
+        let mut h=Harness::new("cc.RigidBody2D",&[2,4]);
+        h.panel.property_filter="not-a-field".into();
+        h.frame(vec![]);h.frame(vec![]);
+        assert!(collision_group_hits::get("combo").is_none());
+        assert_eq!(h.groups(),vec![Value::Int(2),Value::Int(4)]);
+        h.panel.property_filter="group".into();h.panel.fold_command=Some(false);
+        h.frame(vec![]);h.frame(vec![]);
+        assert!(collision_group_hits::get("combo").is_none());
+        h.panel.fold_command=Some(true);h.frame(vec![]);h.frame(vec![]);
+        let pos=h.gui.data(|d|d.get_temp::<Rect>(egui::Id::new("schema-reset-group"))).unwrap().center();
+        h.frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true,false]{h.frame(vec![Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Default::default()}]);}
+        assert_eq!(h.groups(),vec![Value::Int(1),Value::Int(1)]);
+        assert_eq!(h.ctx.history.len(),1);
+        h.ctx.undo();assert_eq!(h.groups(),vec![Value::Int(2),Value::Int(4)]);
     }
 }
