@@ -67,3 +67,5 @@ pub mod asset_import;
 pub mod asset_bundles;
 
 pub mod inspector_properties;
+
+pub mod resource_picker;

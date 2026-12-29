@@ -13,7 +13,12 @@ pub(super) fn camera(ui: &mut Ui, env: &mut PanelEnv, node: &Node) {
     let mut value = camera.get(renderer_asset::PROPERTY).cloned().unwrap_or(Value::Asset(None));
     if env.reg.draw_property(ui, &property, &mut value, &draw)
         && let Value::Asset(selected) = value {
-        ctx.execute(Box::new(AssignRendererAsset::new(node.id, camera.id, selected)));
+        let valid=selected.as_deref().map(|id|crate::application::resource_picker::check_asset_assignment(ctx,id,Some("renderer"))).unwrap_or(Ok(()));
+        match valid{Ok(())=>{ctx.execute(Box::new(AssignRendererAsset::new(node.id,camera.id,selected)));},Err(e)=>ctx.console.warn(e)}
+
+    }
+    if ui.small_button("Renderer Resource…").clicked(){
+        super::resource_dialog::request(ui,crate::application::resource_picker::ResourceRequest::CameraRenderer{owner:node.id,camera:camera.id});
     }
     if let Some(Value::Asset(Some(id))) = camera.get(renderer_asset::PROPERTY) {
         if let Some(asset) = ctx.asset(id).filter(|a| a.asset_type == renderer_asset::KIND && !a.editor_only) {

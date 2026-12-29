@@ -5,6 +5,7 @@ mod material;
 mod render_features;
 mod renderer_asset;
 mod schema_view;
+pub(crate) mod resource_dialog;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
@@ -29,6 +30,7 @@ pub struct InspectorPanel {
     add_filter: String,
     property_filter: String,
     fold_command: Option<bool>,
+    resource_dialog: resource_dialog::ResourceDialog,
     /// The Add Component search box takes focus on the frame the popup opens.
     add_focus: bool,
     component_clipboard: Option<(String, BTreeMap<String, Value>)>,
@@ -125,6 +127,8 @@ impl Panel for InspectorPanel {
                 }
                 Selection::Asset(url) => self.asset_ui(ui, env, &url),
             });
+        if let Some(request)=resource_dialog::take(ui){self.resource_dialog.open(env.ctx,request);}
+        self.resource_dialog.ui(ui,env.ctx);
         self.fold_command=None;
         if ui.input(|i|i.pointer.any_released()||i.key_pressed(egui::Key::Enter)||i.key_pressed(egui::Key::Escape)||i.key_pressed(egui::Key::Tab)){env.ctx.history.end_gesture();}
     }
@@ -629,6 +633,10 @@ impl InspectorPanel {
             };
             // Apply after drawing: one command per property, across the whole selection.
             for (prop, value) in edits {
+                if let Value::Asset(Some(id))=&value{
+                    let wanted=env.ctx.schemas.get(&comp.type_id).and_then(|s|s.property(&prop)).and_then(|p|p.asset_type.as_deref());
+                    if let Err(e)=crate::application::resource_picker::check_asset_assignment(env.ctx,id,wanted){env.ctx.console.warn(e);continue}
+                }
                 let mut cmds: Vec<Box<dyn Command>> = Vec::new();
                 for n in nodes {
                     let target = if n == node_id {
@@ -1112,11 +1120,20 @@ impl InspectorPanel {
                     env.reg.draw_property(ui, p, &mut v, &env_draw)
                 })
                 .inner;
+            if p.kind==ValueKind::Asset&&!p.readonly&&ui.small_button("Resource…").clicked(){
+                resource_dialog::request(ui,crate::application::resource_picker::ResourceRequest::Scriptable{url:url.into(),property:p.name.clone()});
+            }
             let default=p.default_value();
             let reset=!p.readonly&&crate::application::inspector_properties::simple_kind(p)&&v!=default
                 &&crate::application::inspector_properties::validate_value(env.ctx,p,&default).is_ok()&&ui.small_button("Reset Default").clicked();
             if reset{v=default;}
             if c||reset {
+                if let Value::Asset(Some(id))=&v{
+                    if let Err(e)=crate::application::resource_picker::check_asset_assignment(env.ctx,id,p.asset_type.as_deref()){
+                        // The DrawEnv borrows ctx fields, so report with UI rather than mutating its console.
+                        ui.colored_label(egui::Color32::YELLOW,e);continue;
+                    }
+                }
                 asset.props.insert(p.name.clone(), v);
                 changed = true;
                 field = p.name.clone();
@@ -1556,9 +1573,11 @@ mod collision_group_input_tests {
         assert!(collision_group_hits::get("combo").is_none());
         assert_eq!(h.groups(),vec![Value::Int(2),Value::Int(4)]);
         h.panel.property_filter="group".into();h.panel.fold_command=Some(false);
-        h.frame(vec![]);h.frame(vec![]);
+        // Egui continues drawing the body while a collapse animation shrinks it.
+        // Advance enough frames to assert the settled closed state.
+        for _ in 0..40{h.frame(vec![]);}
         assert!(collision_group_hits::get("combo").is_none());
-        h.panel.fold_command=Some(true);h.frame(vec![]);h.frame(vec![]);
+        h.panel.fold_command=Some(true);for _ in 0..40{h.frame(vec![]);}
         let pos=h.gui.data(|d|d.get_temp::<Rect>(egui::Id::new("schema-reset-group"))).unwrap().center();
         h.frame(vec![Event::PointerMoved(pos)]);
         for pressed in [true,false]{h.frame(vec![Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Default::default()}]);}

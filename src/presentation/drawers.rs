@@ -395,9 +395,12 @@ impl PropertyDrawer for AssetDrawer {
         };
         let wanted = p.asset_type.as_deref();
         let type_label = asset_type_label(env, wanted);
-        let asset = cur
-            .as_deref()
-            .and_then(|u| env.assets.iter().find(|a| a.uuid == u));
+        let exact=|id:&str|{
+            let mut rows=env.assets.iter().filter(|a|a.uuid==id);
+            let a=rows.next()?;
+            if rows.next().is_some()||a.is_dir||a.editor_only||!a.matches(wanted){None}else{Some(a)}
+        };
+        let asset = cur.as_deref().and_then(|id|exact(id));
         let (icon, tint) = asset
             .map(|a| asset_icon(env, a))
             .unwrap_or(("", Color32::GRAY));
@@ -422,21 +425,16 @@ impl PropertyDrawer for AssetDrawer {
             .enabled(!p.readonly);
             let r = field.show::<AssetDrag, String>(
                 ui,
-                |d| match env.assets.iter().find(|a| a.uuid == d.0) {
-                    Some(a) if !a.is_dir && a.matches(wanted) => Ok(a.uuid.clone()),
-                    Some(a) => Err(format!("{} is not a {type_label}", a.name)),
-                    None => Err("Unknown asset".into()),
-                },
+                |d| match exact(&d.0) {Some(a)=>Ok(a.uuid.clone()),None=>Err(format!("Missing, ambiguous, editor-only, or not a {type_label}"))},
                 || {
-                    env.assets
+                    crate::application::resource_picker::candidates(env.assets,wanted,"")
                         .iter()
-                        .filter(|a| !a.is_dir && a.matches(wanted))
                         .map(|a| {
                             let (icon, tint) = asset_icon(env, a);
                             PickItem {
                                 key: a.uuid.clone(),
                                 label: a.name.clone(),
-                                detail: a.url.trim_start_matches("db://").to_owned(),
+                                detail: format!("{} · {}",a.url.trim_start_matches("db://"),a.uuid),
                                 icon: icon.to_owned(),
                                 tint,
                             }
@@ -453,6 +451,8 @@ impl PropertyDrawer for AssetDrawer {
                 ping::ping_asset(ui.ctx(), &a.url);
             }
             r.response.context_menu(|ui| {
+                if let Some(id)=&cur{ui.weak(format!("UUID: {id}"));}
+                if cur.is_some()&&asset.is_none(){ui.colored_label(Color32::YELLOW,"Missing or incompatible: select a typed replacement.");}
                 if ui
                     .add_enabled(asset.is_some(), egui::Button::new("Locate in Assets"))
                     .clicked()

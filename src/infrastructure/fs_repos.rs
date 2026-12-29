@@ -307,6 +307,10 @@ impl AssetRepository for FsAssetRepository {
         if !m.is_file()||!asset_identity::plain_asset(&m){return Err("Effect metadata must be a plain file".into())}
         super::shader_catalog::effect_uuid(&path)
     }
+    fn read_resource_bytes(&self,url:&str,limit:u64)->Result<Vec<u8>,String>{
+        let path=asset_identity::plain_path(&self.paths,url)?;
+        super::web_compilation::read_plain(&path,limit.min(16*1024*1024))
+    }
     fn read_mesh_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
         let relative = url.strip_prefix("db://assets/").ok_or("Invalid mesh asset URL")?;
         if !relative.to_ascii_lowercase().ends_with(".mesh") { return Err("Expected .mesh asset".into()); }

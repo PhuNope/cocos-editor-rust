@@ -103,6 +103,9 @@ impl InspectorPanel{
                         let mut apply=changed;let mut mode=EditMode::ChangedAxes;let mut explicit=false;
                         ui.horizontal(|ui|{
                             if snap.mixed&&ui.small_button("Use first on all").clicked(){next=snap.first.clone();mode=EditMode::Replace;apply=true;explicit=true;}
+                            if p.kind==ValueKind::Asset&&ui.small_button("Resource…").clicked(){
+                                super::resource_dialog::request(ui,crate::application::resource_picker::ResourceRequest::Component{nodes:nodes.to_vec(),type_id:schema.id.clone(),nth,property:p.name.clone()});
+                            }
                             let default=p.default_value();
                             if (snap.mixed||snap.first!=default)&&validate_value(env.ctx,p,&default).is_ok(){
                                 let reset=ui.small_button("Reset Default");

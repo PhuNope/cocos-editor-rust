@@ -778,7 +778,7 @@ impl Command for EditAssetText {
         if self.repo.read_text(&self.url)? != self.before {
             return Err(format!("{} changed on disk. Reload before editing.", self.url));
         }
-        self.repo.write_text(&self.url, &self.after)
+        self.repo.write_text_checked(&self.url, &self.before, &self.after)
     }
 
     fn revert(&mut self, scene: &mut Scene) {
@@ -794,7 +794,7 @@ impl Command for EditAssetText {
         if self.repo.read_text(&self.url)? != self.after {
             return Err(format!("Cannot undo: {} changed on disk", self.url));
         }
-        self.repo.write_text(&self.url, &self.before)
+        self.repo.write_text_checked(&self.url, &self.after, &self.before)
     }
 
     fn can_merge(&self, next: &dyn Command) -> bool {

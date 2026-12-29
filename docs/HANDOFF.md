@@ -1,8 +1,12 @@
 # Handoff
 
+## 2026-12-29 · GD5b · Typed resource reference management
+
+Inspector Resource… window for Component fields (single/multi), ScriptableObject and Camera Renderer. Type/name/path/UUID picker, explicit repair/clear, unique current identity re-scan, stale selection/stage/history/source checks. Create Data, Material from a unique project native Effect, Renderer from inline Camera stack; Duplicate supported self-contained authored resources and Make Unique for one target, exclusive new stable ID, Undo rebinds but retains explicit new files. Ordinary drawer also rejects invalid/ambiguous/editor-only/stale assignments. No deep dependency copy or prefab/glTF clone. GD5a first Windows ZIP failed on a folding animation timing assertion; deterministic settled-state test retained in GD5b. Windows ZIP/G0 and paired gates pending. [GD5b plan](GD5B_RESOURCE_PICKER_PLAN.md). Next GD5c nested arrays/records and drawers.
+
 ## 2026-12-29 · GD5a · Inspector search, fold, reset, mixed selection
 
-Inspector property filter matches name/label/component/group/header/tooltip; Expand/Collapse All; filtered single and multi common type+occurrence schema view with explicit Mixed/Use First, per-property Reset Default separate from prefab revert, visibility intersection, typed validation, partial vector axes, stale/locked/busy guard and one atomic Batch. Explicit continuous Inspector gesture merges until release/save; preserve authored absence vs explicit Null on Undo. Normal single custom inspectors retained; nested arrays/objects read-only in schema view until GD5c. ScriptableObject search and scalar reset. Windows ZIP/G0 and paired gates pending. [GD5a plan](GD5A_INSPECTOR_PLAN.md). Next GD5b typed resource picker.
+Inspector property filter matches name/label/component/group/header/tooltip; Expand/Collapse All; filtered single and multi common type+occurrence schema view with explicit Mixed/Use First, per-property Reset Default separate from prefab revert, visibility intersection, typed validation, partial vector axes, stale/locked/busy guard and one atomic Batch. Explicit continuous Inspector gesture merges until release/save; preserve authored absence vs explicit Null on Undo. Normal single custom inspectors retained; nested arrays/objects read-only in schema view until GD5c. ScriptableObject search and scalar reset. Initial Windows ZIP 52483874189 failed one egui fold assertion during collapse animation; corrected test settles animation in GD5b. [GD5a plan](GD5A_INSPECTOR_PLAN.md). Next GD5b typed resource picker.
 
 ## 2026-12-29 · GD4e · Asset bundle definitions and dependency reports
 

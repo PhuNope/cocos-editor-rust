@@ -15,9 +15,9 @@ impl PropertyQuery{
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum EditMode{ChangedAxes,Replace}
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,PartialEq)]
 struct Target{node:NodeId,component:ComponentId,stored:Option<Value>,effective:Value}
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,PartialEq)]
 pub struct PropertySnapshot{pub mixed:bool,pub first:Value,targets:Vec<Target>,epoch:u64,version:u64,type_id:String,nth:usize,name:String}
 fn value(c:&Component,s:&ComponentSchema,name:&str)->Option<Value>{c.props.get(name).cloned().or_else(||s.property(name).map(|p|p.default_value()))}
 pub fn component_snapshot(ctx:&EditorContext,nodes:&[NodeId],schema:&ComponentSchema,nth:usize,prop:&PropertySchema)->Result<PropertySnapshot,String>{
@@ -44,7 +44,7 @@ pub fn validate_value(ctx:&EditorContext,p:&PropertySchema,v:&Value)->Result<(),
         (ValueKind::Vec2,Value::Vec2(v))=>numeric(v.x)&&numeric(v.y),
         (ValueKind::Vec3,Value::Vec3(v))=>numeric(v.x)&&numeric(v.y)&&numeric(v.z),
         (ValueKind::Asset,Value::Asset(None))|(ValueKind::Node,Value::Node(None))=>true,
-        (ValueKind::Asset,Value::Asset(Some(id)))=>ctx.assets.iter().filter(|a|a.uuid==*id&&!a.is_dir&&a.matches(p.asset_type.as_deref())).count()==1,
+        (ValueKind::Asset,Value::Asset(Some(id)))=>super::resource_picker::check_asset_assignment(ctx,id,p.asset_type.as_deref()).is_ok(),
         (ValueKind::Node,Value::Node(Some(id)))=>ctx.scene.node(*id).is_some_and(|n|p.component_type.as_ref().is_none_or(|t|n.component(t).is_some())),
         _=>false
     };

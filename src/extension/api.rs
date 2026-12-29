@@ -154,6 +154,10 @@ impl ComponentView<'_> {
                 );
             }
         }
+        if prop.kind==crate::domain::ValueKind::Asset&&!prop.readonly&&ui.small_button("Resource…").clicked(){
+            crate::presentation::panels::inspector::resource_dialog::request(ui,
+                crate::application::resource_picker::ResourceRequest::Component{nodes:vec![self.node.id],type_id:self.component.type_id.clone(),nth:self.component_nth,property:prop.name.clone()});
+        }
         if response.inner {
             self.set(name, v);
         }
