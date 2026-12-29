@@ -571,6 +571,7 @@ impl EditorApp {
             return;
         }
         self.ctx.normalize_editor_selection();
+        self.process_scene3d_requests(&ectx);
         self.palette.capture_keys(&ectx);
         self.drive_screenshot(&ectx);
         let gaming = self.poll_managed_game();
@@ -603,6 +604,9 @@ impl EditorApp {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.border)).show(ui, |ui| {
             self.workbench.show(ui, &mut self.ctx, &self.reg);
         });
+        if !self.workbench.is_open("scene-3d")&&let Some(id)=self.ctx.scene3d.as_ref().map(|s|s.session){
+            let _=self.stop_managed_game(id);
+        }
 
         if self.ctx.camera_captured && !self.ctx.camera_visible {
             if let (Some(frame), Some(input)) = (&self.ctx.camera_frame, &self.ctx.camera_input) {

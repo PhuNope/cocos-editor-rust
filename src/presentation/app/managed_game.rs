@@ -26,7 +26,7 @@ impl EditorApp {
         if let Some(id) = self.game.session() {
             let stopping = self.game.phase() == Some(GameRuntimePhase::Stopping);
             let stop = ui.add_enabled(!stopping, egui::Button::new(
-                if stopping { "Stopping Camera…" } else { "Stop Camera" }));
+                if self.ctx.scene3d.is_some(){if stopping{"Stopping Scene 3D…"}else{"Stop Scene 3D"}}else if stopping { "Stopping Camera…" } else { "Stop Camera" }));
             #[cfg(test)]
             ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-stop"), stop.rect));
             if stop.clicked() {
@@ -72,6 +72,51 @@ impl EditorApp {
         Ok(())
     }
 
+    /// Local Scene 3D panel request; use the existing owned host but never
+    /// expose the snapshot camera through Game View or its input channel.
+    #[cfg(any(windows,target_os="linux"))]
+    fn play_scene3d(&mut self,gui:egui::Context,projection:crate::application::scene3d::Projection,stamp:crate::application::scene3d::Stamp)->Result<GameSessionId,String>{
+        use crate::{application::scene3d::{self,ViewSession},infrastructure::game_runtime_stage::TrustedGameStage};
+        self.check_runtime_admission().map_err(|e|format!("Scene 3D unavailable: {e:?}"))?;
+        if !stamp.is_current(&self.ctx){return Err("Scene 3D request belongs to an old document or edit".into())}
+        let (snapshot,capture)=scene3d::prepare(&self.ctx,projection)?;
+        let assets=self.ctx.assets_repo().scan()?;
+        let stage=TrustedGameStage::editor_tools(&snapshot,&self.project_root,&assets)?;
+        if !capture.current(&self.ctx){return Err("Scene changed before preview admission".into())}
+        let id=self.start_with_snapshot(snapshot,move |snapshot,mut worker|{
+            worker.on_frame(move ||gui.request_repaint());
+            stage.run_scene_camera(snapshot,worker)
+        }).map_err(|e|format!("Scene 3D start failed: {e:?}"))?;
+        self.ctx.scene3d=Some(ViewSession{session:id,capture,phase:crate::application::managed_game_lifecycle::GameRuntimePhase::Building,frame:None,stale:false});
+        self.ctx.scene3d_status=None;self.sync_camera_view();
+        self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-3d".into()));
+        Ok(id)
+    }
+
+    pub(super) fn process_scene3d_requests(&mut self,gui:&egui::Context){
+        use crate::application::UiRequest;
+        let mut keep=vec![];
+        for r in std::mem::take(&mut self.ctx.ui_requests){
+            match r{
+                UiRequest::StartScene3d(projection,stamp)=>{
+                    #[cfg(any(windows,target_os="linux"))]
+                    let result=self.play_scene3d(gui.clone(),projection,stamp).map(|_|());
+                    #[cfg(not(any(windows,target_os="linux")))]
+                    let result:Result<(),String>=Err("Scene 3D preview is not supported on this editor host".into());
+                    if let Err(e)=result{self.ctx.scene3d_status=Some(e.clone());self.ctx.console.warn(e);}
+                }
+                UiRequest::StopScene3d(id)=>{
+                    if self.ctx.scene3d.as_ref().is_some_and(|s|s.session==id){
+                        if let Err(e)=self.stop_managed_game(id){self.ctx.console.warn(format!("Scene 3D Stop: {e:?}"));}
+                    }
+                }
+                other=>keep.push(other),
+            }
+        }
+        // New requests made by the launch (OpenPanel) must survive this pump.
+        keep.append(&mut self.ctx.ui_requests);self.ctx.ui_requests=keep;
+    }
+
     #[cfg(test)]
     pub(super) fn start_managed_game(
         &mut self,
@@ -103,9 +148,16 @@ impl EditorApp {
     }
 
     fn sync_camera_view(&mut self) {
-        self.ctx.game_phase = self.game.phase();
-        self.ctx.camera_frame = self.game.ready_frame();
-        self.ctx.camera_input = self.game.ready_input();
+        let scene_current=self.ctx.scene3d.as_ref().is_some_and(|s|s.capture.current(&self.ctx));
+        if let Some(s)=&mut self.ctx.scene3d{
+            s.phase=self.game.phase().unwrap_or(crate::application::managed_game_lifecycle::GameRuntimePhase::Stopping);
+            s.frame=if scene_current&&!s.stale&&self.game.session()==Some(s.session){self.game.ready_frame()}else{None};
+            self.ctx.game_phase=None;self.ctx.camera_frame=None;self.ctx.camera_input=None;
+        }else{
+            self.ctx.game_phase = self.game.phase();
+            self.ctx.camera_frame = self.game.ready_frame();
+            self.ctx.camera_input = self.game.ready_input();
+        }
         if self.ctx.camera_frame.is_none() {
             self.ctx.camera_captured = false;
             self.ctx.camera_pilot = false;
@@ -121,7 +173,18 @@ impl EditorApp {
     /// Return whether another frame is needed, independently of the
     /// admission lock. An uncertain cleanup has no worker left to poll.
     pub(super) fn poll_managed_game(&mut self) -> bool {
+        // Bind frame admission to exact source activation, history and
+        // editor visibility. A stale snapshot is never painted into a new doc.
+        let stale=self.ctx.scene3d.as_ref().filter(|s|!s.stale&&!s.capture.current(&self.ctx)).map(|s|s.session);
+        if let Some(id)=stale{
+            if let Some(s)=&mut self.ctx.scene3d{s.stale=true;s.frame=None;}
+            self.ctx.scene3d_status=Some("Scene changed; preview stopped. Start again to refresh.".into());
+            let _=self.stop_managed_game(id);
+        }
         if let Some(terminal) = self.game.poll() {
+            if let Some(s)=self.ctx.scene3d.take(){
+                if !s.stale{self.ctx.scene3d_status=Some(format!("Scene 3D: {terminal:?}"));}
+            }
             let quarantine = self.game.quarantine();
             self.ctx.set_runtime_reservation(quarantine.map(|_| RuntimeReservation::GameQuarantined));
             if quarantine.is_some() || matches!(&terminal, GameTerminal::Failed(_)) {

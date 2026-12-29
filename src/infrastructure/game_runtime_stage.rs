@@ -351,12 +351,22 @@ impl TrustedGameStage {
     }
 
     #[cfg(any(target_os = "linux", windows))]
-    pub(crate) fn run_editor_camera(mut self, mut snapshot: BuildSnapshot,
-        worker: super::managed_game_worker::GameWorkerContext)
+    pub(crate) fn run_editor_camera(self, snapshot: BuildSnapshot,worker:super::managed_game_worker::GameWorkerContext)
+        ->Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,crate::application::managed_game_lifecycle::GameFailure>{
+        self.run_editor_camera_mode(snapshot,worker,super::game_live_qualification::CameraQualification::EditorCamera)
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn run_scene_camera(self, snapshot: BuildSnapshot,worker:super::managed_game_worker::GameWorkerContext)
+        ->Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,crate::application::managed_game_lifecycle::GameFailure>{
+        self.run_editor_camera_mode(snapshot,worker,super::game_live_qualification::CameraQualification::SceneCamera)
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    fn run_editor_camera_mode(mut self, mut snapshot: BuildSnapshot,
+        worker: super::managed_game_worker::GameWorkerContext,mode:super::game_live_qualification::CameraQualification)
         -> Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,
             crate::application::managed_game_lifecycle::GameFailure>
     {
-        use super::game_live_qualification::{CameraQualification, LeasePolicy};
+        use super::game_live_qualification::LeasePolicy;
         use crate::application::managed_game_lifecycle::{GameFailure, GameShutdownOutcome};
         if worker.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
         if let Some((root, assets)) = self.renderer_project.take() {
@@ -381,7 +391,6 @@ impl TrustedGameStage {
         self.check_contract("managed-game-camera-pilot-v1.md",
             include_str!("../../docs/contracts/managed-game-camera-pilot-v1.md"))
             .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
-        let mode = CameraQualification::EditorCamera;
         self.run_camera_qualification(snapshot, worker, |_| {}, mode, LeasePolicy::Maintain)
     }
 

@@ -83,6 +83,8 @@ pub enum UiRequest {
     RenameNode(NodeId),
     FrameSelection,
     FrameLayoutImportPreview,
+    StartScene3d(super::scene3d::Projection, super::scene3d::Stamp),
+    StopScene3d(super::managed_game_lifecycle::GameSessionId),
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +158,8 @@ pub struct EditorContext {
     pub(crate) camera_captured: bool,
     pub(crate) camera_visible: bool,
     pub(crate) camera_frame: Option<std::sync::Arc<super::managed_game_lifecycle::CameraFrame>>,
+    pub(crate) scene3d: Option<super::scene3d::ViewSession>,
+    pub(crate) scene3d_status: Option<String>,
     engine_tools: Option<Box<dyn super::engine::EngineTools>>,
     package_manager: Option<Box<dyn super::packages::PackageManager>>,
     pub package_status: Option<Result<super::packages::PackageStatus,String>>,
@@ -273,6 +277,8 @@ impl EditorContext {
             camera_captured: false,
             camera_visible: false,
             camera_frame: None,
+            scene3d: None,
+            scene3d_status: None,
             engine_tools: None,
             package_manager: None,
             package_status: None,

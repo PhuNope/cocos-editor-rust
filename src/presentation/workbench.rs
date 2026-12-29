@@ -211,6 +211,7 @@ impl Workbench {
         self.apply_ops();
         if !self.is_open("layout-import") { ctx.discard_layout_import_preview(); }
         if !self.is_open("hierarchy-batch"){self.instances.remove("hierarchy-batch");}
+        if !self.is_open("scene-3d"){self.instances.remove("scene-3d");}
     }
 
     pub fn show(&mut self, ui: &mut Ui, ctx: &mut EditorContext, reg: &Registries) {

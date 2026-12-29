@@ -2768,6 +2768,10 @@
         "args": {"panel": "tile-authoring"}, "order": 21
       },
       {
+        "path": "Panel", "label": "Scene 3D", "message": "open-panel",
+        "args": {"panel":"scene-3d"}, "order": 22
+      },
+      {
         "path": "Panel",
         "label": "Scene",
         "message": "open-panel",

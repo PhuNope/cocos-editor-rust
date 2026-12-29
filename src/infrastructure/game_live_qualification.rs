@@ -1,4 +1,4 @@
-//! Camera host ownership. The editor selects only EditorCamera with a maintained
+//! Camera host ownership. The editor selects only contained EditorCamera or SceneCamera with a maintained
 //! lease. Fault injection and uncontained modes have no UI or project route.
 use std::{
     fs, io::{Read, Write}, path::{Path, PathBuf},
@@ -297,6 +297,7 @@ impl Drop for Host {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CameraQualification {
     EditorCamera,
+    SceneCamera,
     Fixture,
     Authored,
     CancellableAuthored,
@@ -310,16 +311,17 @@ pub(super) enum CameraQualification {
 }
 
 impl CameraQualification {
+    fn editor_stream(self)->bool{matches!(self,Self::EditorCamera|Self::SceneCamera)}
     fn persistent(self) -> bool { self == Self::PersistentAuthored || self.crash_probe() || self.outer_scope() || self.windows_job() }
-    fn outer_scope(self) -> bool { (self == Self::EditorCamera && cfg!(target_os = "linux")) || matches!(self, Self::OuterScopePersistent | Self::OuterScopeHostDeath) }
-    fn windows_job(self) -> bool { (self == Self::EditorCamera && cfg!(windows)) || matches!(self, Self::WindowsJobPersistent | Self::WindowsJobHostDeath) }
+    fn outer_scope(self) -> bool { (self.editor_stream() && cfg!(target_os = "linux")) || matches!(self, Self::OuterScopePersistent | Self::OuterScopeHostDeath) }
+    fn windows_job(self) -> bool { (self.editor_stream() && cfg!(windows)) || matches!(self, Self::WindowsJobPersistent | Self::WindowsJobHostDeath) }
     fn host_death_probe(self) -> bool { matches!(self, Self::OuterScopeHostDeath | Self::WindowsJobHostDeath) }
     fn crash_probe(self) -> bool { matches!(self, Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored) }
 
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::EditorCamera | Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopePersistent | Self::OuterScopeHostDeath | Self::WindowsJobPersistent | Self::WindowsJobHostDeath => {
+            Self::EditorCamera | Self::SceneCamera | Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopePersistent | Self::OuterScopeHostDeath | Self::WindowsJobPersistent | Self::WindowsJobHostDeath => {
                 check_contract(engine, "managed-game-generic-camera-v1.md",
                     include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
                 if self == Self::CancellableAuthored || self.persistent() {
@@ -366,8 +368,10 @@ impl CameraQualification {
         if self != Self::Fixture { command.arg("--generic-camera"); }
         if self == Self::CancellableAuthored || self.persistent() { command.arg("--cancellable"); }
         if self.persistent() { command.arg("--persistent"); }
-        if self == Self::EditorCamera {
-            command.arg(if cfg!(test) { "--editor-input-ci" } else { "--editor-camera" });
+        if self.editor_stream() {
+            command.arg(if cfg!(test) {
+                if self==Self::EditorCamera{"--editor-input-ci"}else{"--editor-camera-ci"}
+            } else { "--editor-camera" });
         }
         if self.crash_probe() { command.arg("--crash-probe"); }
         if self == Self::ScopedCrashProbeAuthored { command.arg("--linux-scope"); }
@@ -407,7 +411,7 @@ impl QualificationHost {
     fn launch(node: &Path, engine: &Path, artifacts: &VerifiedGameArtifacts,
         mode: CameraQualification, cancelled: impl Fn() -> bool) -> Result<Option<Self>, LaunchError>
     {
-        if !cfg!(test) && mode != CameraQualification::EditorCamera {
+        if !cfg!(test) && !mode.editor_stream() {
             return Err("Only the contained editor Camera is available".into());
         }
         if !node.is_absolute() || !node.is_file() || !engine.is_absolute() || !engine.is_dir() {
@@ -665,7 +669,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
     if !(mode == CameraQualification::CancellableAuthored || mode.persistent())
         || mode.crash_probe() != matches!(&lease_policy, LeasePolicy::CrashOnRequest(_))
         || mode.host_death_probe() != matches!(&lease_policy, LeasePolicy::HostDeathOnRequest(_))
-        || (matches!(mode, CameraQualification::EditorCamera | CameraQualification::WindowsJobPersistent | CameraQualification::OuterScopePersistent)
+        || (matches!(mode, CameraQualification::EditorCamera | CameraQualification::SceneCamera | CameraQualification::WindowsJobPersistent | CameraQualification::OuterScopePersistent)
             && !matches!(&lease_policy, LeasePolicy::Maintain))
     {
         return Err(GameFailure::Protocol);
@@ -716,13 +720,13 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                     GameFailure::Protocol
                 })?;
             }
-            if mode == CameraQualification::EditorCamera && !context.cancelled() {
+            if mode.editor_stream() && !context.cancelled() {
                 let frame = super::game_camera_frame::read(&host.control, context.session())?;
                 context.publish_frame(frame)?;
             }
             if context.runtime_ready(evidence)? {
                 let mut input = super::game_camera_input::InputWriter::default();
-                let mut stream = if mode == CameraQualification::EditorCamera {
+                let mut stream = if mode.editor_stream() {
                     Some(super::game_camera_frame::LiveFrames::subscribe(&host.control, context.session())?)
                 } else { None };
                 shutdown = binding;
@@ -920,6 +924,13 @@ mod tests {
         mode.configure(&mut command);
         assert!(command.get_args().eq(["--generic-camera", "--cancellable", "--persistent",
             "--editor-input-ci"].map(std::ffi::OsStr::new)));
+        let scene=CameraQualification::SceneCamera;
+        assert!(scene.editor_stream()&&scene.persistent());
+        assert_eq!(scene.windows_job(),cfg!(windows));
+        assert_eq!(scene.outer_scope(),cfg!(target_os="linux"));
+        let mut command=Command::new("node");scene.configure(&mut command);
+        assert!(command.get_args().eq(["--generic-camera","--cancellable","--persistent","--editor-camera-ci"].map(std::ffi::OsStr::new)));
+
     }
 
     #[test]

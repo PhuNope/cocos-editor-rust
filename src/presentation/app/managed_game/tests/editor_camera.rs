@@ -920,3 +920,67 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
     if edit == SavedLayoutEdit::GroupCenterY { println!("Native mesh Group Center Y saved/reopened, translated silhouette bounds and clean Stop verified"); }
     println!("Cold reopened layout painted twice, input/blur release verified, and stopped cleanly");
 }
+
+#[test]
+#[ignore = "requires Engine, Chromium and Windows Job"]
+fn actual_scene3d_separate_camera_both_projections(){
+    use crate::application::scene3d::{Projection,Stamp};
+    use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture,SCENE_URL};
+    let fixture=LayoutSaveFixture::new();let gui=egui::Context::default();
+    let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+        LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+    app.screenshot=None;let original=app.ctx.scene.clone();let saved=fixture.bytes();
+    let observe=|frame:&CameraFrame|{
+        let [w,h]=frame.size;if frame.rgba.len()!=w*h*4{return false}
+        let mut blue=[0usize;2];let mut green=0usize;let mut bg=0usize;
+        for (i,p) in frame.rgba.chunks_exact(4).enumerate(){
+            let near=|rgb:[u8;3]|rgb.iter().zip(p).all(|(a,b)|a.abs_diff(*b)<=5);
+            if near([54,113,182]){blue[usize::from(i%w>=w/2)]+=1;}
+            if near([54,226,182]){green+=1;}
+            if near([14,26,46]){bg+=1;}
+        }
+        println!("Scene 3D Engine pixels blue L/R {blue:?} green {green} background {bg}");
+        blue[0]>20&&blue[1]>20&&green>20&&bg>w*h/5
+    };
+    for projection in [Projection::Perspective,Projection::Orthographic]{
+        let stamp=Stamp::capture(&app.ctx);let id=app.play_scene3d(gui.clone(),projection,stamp).unwrap();
+        let deadline=Instant::now()+Duration::from_secs(390);
+        while app.game.phase()!=Some(GameRuntimePhase::Running){
+            assert!(Instant::now()<deadline,"Scene 3D readiness deadline");
+            assert!(app.poll_managed_game(),"Scene 3D ended: {:?}",app.game.last_terminal());
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(app.game.session(),Some(id));assert!(app.game.ready_artifact().is_some());
+        assert!(app.ctx.camera_frame.is_none()&&app.ctx.camera_input.is_none()&&app.ctx.game_phase.is_none());
+        let ready=app.ctx.scene3d.as_ref().unwrap().accepted_frame(&app.ctx).unwrap();
+        let valid_initial=observe(ready);
+        let mut valid_painted=false;let mut last=0;
+        let deadline=Instant::now()+Duration::from_secs(20);
+        while Instant::now()<deadline{
+            app.project_checked=Instant::now();app.engine_checked=Instant::now();
+            let mut out=gui.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.,900.))),..Default::default()},|ui|app.draw(ui));
+            if let Some((session,number,_,size,visible))=gui.data(|d|d.get_temp::<Painted>(egui::Id::unique("scene3d-painted"))){
+                if session==id.get()&&number>last&&visible{
+                    let f=app.ctx.scene3d.as_ref().unwrap().accepted_frame(&app.ctx).unwrap();last=number;
+                    assert_eq!(f.size,size);valid_painted=observe(f);if valid_painted{out.textures_delta.clear();break}
+                }
+            }
+            out.textures_delta.clear();thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(app.ctx.scene,original);fixture.assert_unchanged(&saved);
+        if projection==Projection::Orthographic{
+            // A real authoring edit invalidates the session immediately.
+            assert!(app.ctx.execute(Box::new(SetNodeField::new(crate::domain::NodeId(4),NodeField::Position(Vec3::new(7.,1.,0.))))));
+            assert!(app.ctx.scene3d.as_ref().unwrap().accepted_frame(&app.ctx).is_none());
+            app.poll_managed_game();
+            if let Some(s)=&app.ctx.scene3d{assert!(s.stale&&s.frame.is_none());}
+        }else{assert!(app.stop_managed_game(id).unwrap());}
+        let stop=Instant::now()+Duration::from_secs(25);
+        while app.poll_managed_game(){assert!(Instant::now()<stop,"Scene 3D ownership stop deadline");thread::sleep(Duration::from_millis(20));}
+        assert_eq!(app.game.last_terminal(),Some((id,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+        assert!(app.ctx.scene3d.is_none()&&app.ctx.camera_frame.is_none()&&app.ctx.camera_input.is_none());assert!(app.game.quarantine().is_none());
+        if projection==Projection::Orthographic{app.ctx.undo();}
+        assert_eq!(app.ctx.scene,original);fixture.assert_unchanged(&saved);
+        assert!(valid_initial&&valid_painted,"Scene 3D {projection:?} did not render all visible static mesh colors including game-camera-culled right owner");
+    }
+}

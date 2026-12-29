@@ -117,3 +117,12 @@ test("GD6c TileSet and TileMap use editor asset types and a registered authoring
  assert.ok(c.menu.some(m=>m.message==="open-panel"&&m.args?.panel==="tile-authoring"));
  assert.match(readFileSync(new URL("../src/presentation/core_extension.rs",import.meta.url),"utf8"),/register_panel\("tile-authoring"/);
 });
+
+test("GD7a actual Scene 3D panel has a separate registered route",()=>{
+ const item=manifest.contributions.menu.find(m=>m.path==="Panel"&&m.label==="Scene 3D");
+ assert.deepEqual(item?.args,{panel:"scene-3d"});
+ assert.match(readFileSync(new URL("../src/presentation/core_extension.rs",import.meta.url),"utf8"),/register_panel\("scene-3d"/);
+ const ui=readFileSync(new URL("../src/presentation/panels/scene3d.rs",import.meta.url),"utf8");
+ assert.match(ui,/accepted_frame\(ctx\)/);
+ assert.doesNotMatch(ui,/ctx\.camera_frame/);
+});
