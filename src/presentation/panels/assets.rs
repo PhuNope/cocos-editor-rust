@@ -54,6 +54,9 @@ impl Panel for AssetsPanel {
                 env.ctx.post("open-panel",serde_json::json!({"panel":"asset-identity"}));
             }
 
+            if ui.small_button("Import").on_hover_text("Open Import Queue").clicked(){
+                env.ctx.post("open-panel",serde_json::json!({"panel":"asset-import"}));
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text("Name / path / UUID / t:type")

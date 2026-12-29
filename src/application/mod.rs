@@ -61,3 +61,5 @@ pub(crate) mod camera_input;
 pub mod scene_recovery;
 
 pub mod signal_edit;
+
+pub mod asset_import;

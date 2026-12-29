@@ -31,3 +31,5 @@ pub mod physics_debugger;
 pub mod signals;
 
 pub mod asset_identity;
+
+pub mod asset_import;

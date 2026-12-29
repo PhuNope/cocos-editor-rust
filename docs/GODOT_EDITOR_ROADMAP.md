@@ -1,8 +1,12 @@
 # Godot-inspired Editor roadmap — Windows first
 
+## 2026-12-29 · GD4c · Versioned import worker and artifact cache
+
+Assets > Import Queue imports selected/all supported PNG/JPEG and .renderer via a bounded off-UI worker. Small/Standard/Large thumbnail presets, Import Changed, force Reimport, cooperative Cancel, per-source status and actual thumbnail. Cache v1 under temp, one atomic digest-verified record keyed by stable UUID and source/settings/sorted direct dependency content fingerprints. Rechecks current sources before publication; error/cancel leaves previous record; never modifies source or runtime input. Other formats, transitive dependency import policy and runtime subassets are GD4d/e. Windows ZIP/G0 and paired gates pending. [GD4c plan](GD4C_IMPORT_QUEUE_PLAN.md).
+
 ## 2026-12-29 · GD4b · FileSystem navigation and owners
 
-Assets All/Favorites/Recent, user/project-scoped pins, stable UUID resolution after migration, path/name/type/UUID search, exact Quick Open confirmation, explicit saved-file direct typed dependency audit with incomplete-result diagnostics and Locate. Scene, prefab/variant, ScriptableObject, renderer and supported material, Effect native metadata included. No inferred strings, script analysis, transitive graph, unsaved document edits, or reimport. Windows ZIP/G0 and paired regression gates pending. [GD4b plan](GD4B_FILESYSTEM_PLAN.md). Next GD4c import queue.
+Assets All/Favorites/Recent, user/project-scoped pins, stable UUID resolution after migration, path/name/type/UUID search, exact Quick Open confirmation, explicit saved-file direct typed dependency audit with incomplete-result diagnostics and Locate. Scene, prefab/variant, ScriptableObject, renderer and supported material, Effect native metadata included. No inferred strings, script analysis, transitive graph, unsaved document edits, or reimport. Windows ZIP and 471 Rust tests passed (52475254116); G0/paired status checked separately. [GD4b plan](GD4B_FILESYSTEM_PLAN.md). Next GD4c import queue.
 
 ## 2026-12-29 · GD4a · Stable Asset UUID and metadata
 
