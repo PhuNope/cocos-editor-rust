@@ -18,6 +18,8 @@ pub enum SettingsScope {
     Layout,
     /// Per user and per project: recent resource identities.
     RecentAssets,
+    /// Per user and project: pinned resource identities.
+    FavoriteAssets,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

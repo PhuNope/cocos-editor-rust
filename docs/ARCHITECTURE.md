@@ -1,8 +1,12 @@
 # Architecture
 
+## 2026-12-29 · GD4b · FileSystem navigation and owners
+
+Assets All/Favorites/Recent, user/project-scoped pins, stable UUID resolution after migration, path/name/type/UUID search, exact Quick Open confirmation, explicit saved-file direct typed dependency audit with incomplete-result diagnostics and Locate. Scene, prefab/variant, ScriptableObject, renderer and supported material, Effect native metadata included. No inferred strings, script analysis, transitive graph, unsaved document edits, or reimport. Windows ZIP/G0 and paired regression gates pending. [GD4b plan](GD4B_FILESYSTEM_PLAN.md). Next GD4c import queue.
+
 ## 2026-12-29 · GD4a · Stable Asset UUID and metadata
 
-Project-local versioned settings/asset-identities.json; read-only scans, explicit migration preserving legacy IDs, registered creation, external missing/untracked fail-closed, explicit reattach/retire and duplicate survivor repair, stable descendants across rename/move and opaque Cocos .meta transfer. Runtime asset lookup, native prefab catalog and build URL map honor stable IDs; existing scene-node UUIDs and Cocos Effect native UUIDs unchanged. File > Asset Identity or Assets IDs toolbar. Windows ZIP/G0 and actual migrated-and-moved mesh saved/reopened Chromium gate pending. GD3d corrected ZIP/host-tools passed, actual signals rerun pending. Next GD4b filesystem favorites/recent/search/dependency owners. [GD4a plan](GD4A_ASSET_IDENTITY_PLAN.md).
+Project-local versioned settings/asset-identities.json; read-only scans, explicit migration preserving legacy IDs, registered creation, external missing/untracked fail-closed, explicit reattach/retire and duplicate survivor repair, stable descendants across rename/move and opaque Cocos .meta transfer. Runtime asset lookup, native prefab catalog and build URL map honor stable IDs; existing scene-node UUIDs and Cocos Effect native UUIDs unchanged. File > Asset Identity or Assets IDs toolbar. Windows ZIP/G0 and actual migrated-and-moved mesh saved/reopened Chromium gate passed (Editor runs 52458384210/52458384189, Engine 52458523169); all previous seven and GD3d actual signals passed. Next GD4b filesystem favorites/recent/search/dependency owners. [GD4a plan](GD4A_ASSET_IDENTITY_PLAN.md).
 
 ## 2026-12-29 · GD3d · Signals-style typed Button Click
 

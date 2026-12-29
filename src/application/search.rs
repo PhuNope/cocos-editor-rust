@@ -39,7 +39,7 @@ impl SearchQuery {
 
     pub fn matches_asset(&self, a: &AssetInfo) -> bool {
         let ty = |t: &String| a.asset_type.to_lowercase().contains(t.as_str()) || a.sub_type.as_deref().is_some_and(|s| s.to_lowercase().contains(t.as_str()));
-        self.name_ok(&a.name) && self.types.iter().all(ty)
+        self.name_ok(&format!("{} {} {}",a.name,a.url,a.uuid)) && self.types.iter().all(ty)
     }
 }
 

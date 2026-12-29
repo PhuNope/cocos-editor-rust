@@ -113,6 +113,7 @@ pub struct EditorContext {
     pub asset_types: AssetTypeTable,
     pub assets: Vec<AssetInfo>,
     recent_assets: super::recent_assets::RecentAssets,
+    favorite_assets: super::filesystem::FavoriteAssets,
     pub ui_requests: Vec<UiRequest>,
     /// Key/value data owned by extensions; data-driven panels bind their widgets here.
     pub store: BTreeMap<String, Json>,
@@ -239,6 +240,7 @@ impl EditorContext {
             asset_types: AssetTypeTable::default(),
             assets: Vec::new(),
             recent_assets: Default::default(),
+            favorite_assets: Default::default(),
             ui_requests: Vec::new(),
             store: BTreeMap::new(),
             keymap: Keymap::default(),
@@ -2729,6 +2731,7 @@ impl EditorContext {
         if let Some(recent)=store.load(SettingsScope::RecentAssets) {
             self.recent_assets=super::recent_assets::RecentAssets::from_json(&recent);
         }
+        if let Some(favorites)=store.load(SettingsScope::FavoriteAssets){self.favorite_assets=super::filesystem::FavoriteAssets::from_json(&favorites);}
         if let Some(k) = store.load(SettingsScope::Shortcuts) {
             self.keymap.load_overrides(&k);
         }
@@ -2794,6 +2797,7 @@ impl EditorContext {
             SettingsScope::Shortcuts => self.keymap.reset_all(),
             SettingsScope::Layout => {}
             SettingsScope::RecentAssets => self.recent_assets.clear(),
+            SettingsScope::FavoriteAssets => self.favorite_assets.clear(),
         }
         self.save_settings(scope);
     }
@@ -2820,6 +2824,7 @@ impl EditorContext {
             SettingsScope::Shortcuts => self.keymap.overrides_json(),
             SettingsScope::Layout => return,
             SettingsScope::RecentAssets => self.recent_assets.json(),
+            SettingsScope::FavoriteAssets => self.favorite_assets.json(),
         };
         self.save_setting_value(scope, &value);
     }
@@ -2832,6 +2837,16 @@ impl EditorContext {
         }
     }
 
+    pub fn favorite_assets(&self)->&[super::recent_assets::RecentAsset]{self.favorite_assets.entries()}
+    pub fn toggle_favorite_asset(&mut self,a:&AssetInfo)->Result<bool,String>{
+        let current=self.assets_repo().scan()?;
+        if !current.iter().any(|v|v.url==a.url&&v.uuid==a.uuid){return Err("Asset moved or no longer exists".into())}
+        let added=self.favorite_assets.toggle(super::recent_assets::RecentAsset{uuid:a.uuid.clone(),url:a.url.clone()})?;
+        self.save_settings(SettingsScope::FavoriteAssets);Ok(added)
+    }
+    pub fn remove_favorite_asset(&mut self,uuid:&str){
+        if self.favorite_assets.remove(uuid){self.save_settings(SettingsScope::FavoriteAssets);}
+    }
     pub fn recent_assets(&self)->&[super::recent_assets::RecentAsset] {self.recent_assets.entries()}
     pub fn remember_asset(&mut self,a:&AssetInfo) {
         if !a.is_dir && self.recent_assets.remember(super::recent_assets::RecentAsset {uuid:a.uuid.clone(),url:a.url.clone()}) {

@@ -69,11 +69,13 @@ fn asset_reason(ctx:&EditorContext,a:&AssetInfo)->Option<String> {
 }
 
 pub fn assets(ctx:&EditorContext)->Vec<PaletteEntry> {
+    let migrated=ctx.assets_repo().identity_migrated();
+    let recent:std::collections::BTreeMap<_,_>=ctx.recent_assets().iter().enumerate().filter_map(|(i,r)|super::filesystem::resolve_entry(r,&ctx.assets,migrated).map(|a|(&a.url,i))).collect();
     ctx.assets.iter().filter(|a|!a.is_dir).map(|a| PaletteEntry {
         label:a.name.clone(),detail:a.url.clone(),
         kind:match &a.sub_type {Some(t)=>format!("{} {t}",a.asset_type),None=>a.asset_type.clone()},
         shortcut:None,message:"quick-open-asset".into(),args:json!({"url":a.url,"uuid":a.uuid}),
-        disabled:asset_reason(ctx,a),recent_rank:ctx.recent_assets().iter().position(|r|r.matches(a))
+        disabled:asset_reason(ctx,a),recent_rank:recent.get(&a.url).copied()
     }).collect()
 }
 

@@ -1,5 +1,5 @@
 //! Project-scoped recent assets. A history entry is not authority to open a
-//! resource: Quick Open still requires the exact current scanned URL + UUID.
+//! resource: migrated history resolves unique UUID, Quick Open still requires the exact current scanned URL + UUID.
 use serde::{Deserialize,Serialize};
 use serde_json::Value as Json;
 use crate::domain::asset::AssetInfo;
@@ -10,7 +10,7 @@ pub const LIMIT:usize=20;
 pub struct RecentAsset {pub uuid:String,pub url:String}
 
 impl RecentAsset {
-    fn valid(&self)->bool {
+    pub(crate) fn valid(&self)->bool {
         !self.uuid.is_empty() && self.uuid.len()<=128 && self.url.len()<=2048
             && self.url.strip_prefix("db://assets/").is_some_and(|p|p.split('/').all(|s|
                 !s.is_empty() && s!="." && s!=".." && !s.chars().any(|c|matches!(c,':'|'\\'|'\0'))))
@@ -25,7 +25,7 @@ impl RecentAssets {
         if let Some(items)=value.as_array() {
             for value in items.iter().take(LIMIT) {
                 if let Ok(entry)=serde_json::from_value::<RecentAsset>(value.clone())
-                    && entry.valid() && !result.entries.contains(&entry) {
+                    && entry.valid() && !result.entries.iter().any(|e|e.uuid==entry.uuid) {
                     result.entries.push(entry);
                 }
             }
@@ -36,7 +36,7 @@ impl RecentAssets {
     pub fn json(&self)->Json{serde_json::to_value(&self.entries).unwrap_or_default()}
     pub fn remember(&mut self,entry:RecentAsset)->bool {
         if !entry.valid() || self.entries.first()==Some(&entry){return false;}
-        self.entries.retain(|e|e!=&entry);
+        self.entries.retain(|e|e.uuid!=entry.uuid);
         self.entries.insert(0,entry);
         self.entries.truncate(LIMIT);
         true

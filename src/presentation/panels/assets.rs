@@ -7,6 +7,9 @@ use egui::{Align2, Color32, FontId, RichText, Sense, Ui, vec2};
 
 use crate::application::{EditorContext, Selection};
 use crate::domain::asset::AssetInfo;
+use crate::application::{filesystem::{DependencyReport,dependency_owners,resolve_entry},recent_assets::RecentAsset};
+#[derive(Default,PartialEq,Eq)]
+enum BrowserMode{#[default] All,Favorites,Recent}
 use crate::extension::api::{Panel, PanelEnv};
 use crate::presentation::theme;
 
@@ -20,6 +23,9 @@ pub struct AssetsPanel {
     filter: String,
     renaming: Option<(String, String, bool)>,
     scanned: bool,
+    mode: BrowserMode,
+    audit: Option<RecentAsset>,
+    report: Option<Result<DependencyReport,String>>,
     /// A prefab instance dropped into Assets: ask Original Prefab or Prefab Variant (Unity).
     pending_prefab: Option<(crate::domain::NodeId, String)>,
 }
@@ -36,6 +42,7 @@ impl Panel for AssetsPanel {
             env.ctx.refresh_assets();
             self.scanned = true;
         }
+        if crate::presentation::ping::current_ping(ui.ctx()).is_some_and(|(_,age)|age<0.1){self.mode=BrowserMode::All;self.filter.clear();}
         ui.horizontal(|ui| {
             ui.menu_button(RichText::new("+").strong(), |ui| {
                 create_menu(ui, env.ctx, "db://assets")
@@ -49,19 +56,48 @@ impl Panel for AssetsPanel {
 
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text("Search assets (t:texture, t:EnemyConfig)")
+                    .hint_text("Name / path / UUID / t:type")
                     .desired_width(f32::INFINITY),
             );
         });
+        ui.horizontal_wrapped(|ui|{
+            ui.selectable_value(&mut self.mode,BrowserMode::All,"All");
+            let favorite_tab=ui.selectable_value(&mut self.mode,BrowserMode::Favorites,"Favorites");
+            #[cfg(test)] ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("filesystem-favorites-tab"),favorite_tab.rect));
+            #[cfg(not(test))] let _=favorite_tab;
+            ui.selectable_value(&mut self.mode,BrowserMode::Recent,"Recent");
+            if self.mode==BrowserMode::Recent && ui.small_button("Clear Recent").clicked(){env.ctx.clear_recent_assets();}
+        });
         ui.separator();
         let assets = env.ctx.assets.clone();
+        let migrated=env.ctx.assets_repo().identity_migrated();
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let q = crate::application::search::SearchQuery::parse(&self.filter);
+                if self.mode!=BrowserMode::All {
+                    let favorites=self.mode==BrowserMode::Favorites;
+                    let entries=if favorites{env.ctx.favorite_assets()}else{env.ctx.recent_assets()}.to_vec();
+                    if entries.is_empty(){ui.weak(if favorites{"Pin an asset or folder via its context menu."}else{"Open an asset to add it to Recent."});}
+                    for entry in entries {
+                        if let Some(a)=resolve_entry(&entry,&assets,migrated).filter(|a|favorites||!a.is_dir){
+                            if q.matches_asset(a){
+                                self.row(ui,env,a,0,&assets);
+                                ui.weak(&a.url);
+                            }
+                        }else if q.is_empty()||entry.url.to_lowercase().contains(&self.filter.to_lowercase()){
+                            ui.horizontal_wrapped(|ui|{
+                                ui.weak(format!("Unavailable: {}",entry.url));
+                                if favorites&&ui.small_button("Unpin").clicked(){env.ctx.remove_favorite_asset(&entry.uuid);}
+                            });
+                        }
+                    }
+                    return;
+                }
                 if !q.is_empty() {
-                    for a in assets.iter().filter(|a| !a.is_dir && q.matches_asset(a)) {
+                    for a in assets.iter().filter(|a| q.matches_asset(a)) {
                         self.row(ui, env, a, 0, &assets);
+                        ui.weak(&a.url);
                     }
                     return;
                 }
@@ -88,6 +124,7 @@ impl Panel for AssetsPanel {
                 }
             });
         self.prefab_choice(ui, env);
+        self.dependency_window(ui,env);
     }
 }
 
@@ -277,19 +314,8 @@ impl AssetsPanel {
             env.ctx.selection.set(Selection::Asset(a.url.clone()));
         }
         if resp.double_clicked() {
-            match a.asset_type.as_str() {
-                "folder" => self.toggle(&a.url),
-                "scene" => env
-                    .ctx
-                    .post("open-scene", serde_json::json!({ "url": a.url })),
-                "script" => env
-                    .ctx
-                    .post("open-project-in-ide", serde_json::json!({ "file": a.url })),
-                "prefab" => env
-                    .ctx
-                    .post("edit-prefab", serde_json::json!({ "url": a.url })),
-                _ => {}
-            }
+            if a.is_dir {self.toggle(&a.url);}
+            else {env.ctx.post("quick-open-asset",serde_json::json!({"url":a.url,"uuid":a.uuid}));}
         }
         if !a.is_dir {
             resp.dnd_set_drag_payload(AssetDrag(a.uuid.clone()));
@@ -359,6 +385,25 @@ impl AssetsPanel {
             };
             ui.menu_button("Create", |ui| create_menu(ui, env.ctx, &parent));
             ui.separator();
+            if !is_root {
+                let pinned=env.ctx.favorite_assets().iter().any(|e|e.uuid==a.uuid);
+                if ui.button(if pinned{"Remove from Favorites"}else{"Add to Favorites"}).clicked(){
+                    if let Err(e)=env.ctx.toggle_favorite_asset(a){env.ctx.console.error(e);}
+                    ui.close();
+                }
+                if !a.is_dir && ui.button("Find Dependency Owners").clicked(){
+                    let entry=RecentAsset{uuid:a.uuid.clone(),url:a.url.clone()};
+                    self.report=Some(dependency_owners(env.ctx.assets_repo(),&entry));
+                    self.audit=Some(entry);
+                    ui.close();
+                }
+                if self.mode!=BrowserMode::All && ui.button("Show in FileSystem").clicked(){
+                    self.mode=BrowserMode::All;
+                    self.filter.clear();
+                    crate::presentation::ping::ping_asset(ui.ctx(),&a.url);
+                    ui.close();
+                }
+            }
             if a.is_dir && !is_root {
                 let named = crate::domain::asset::is_editor_folder_name(&a.name);
                 let mut on = a.editor_only;
@@ -407,6 +452,42 @@ impl AssetsPanel {
                 ui.close();
             }
         });
+    }
+
+    fn dependency_window(&mut self,ui:&mut Ui,env:&mut PanelEnv){
+        let Some(entry)=self.audit.clone()else{return};
+        let mut open=true;
+        let mut locate=None;
+        egui::Window::new("Dependency Owners (saved files)").open(&mut open).resizable(true).show(ui.ctx(),|ui|{
+            ui.label("Direct stored references only. Unsaved edits, scripts and transitive dependencies are not included.");
+            if ui.button("Refresh report").clicked(){self.report=Some(dependency_owners(env.ctx.assets_repo(),&entry));}
+            match &self.report{
+                Some(Ok(r))=>{
+                    ui.strong(&r.target.url);
+                    ui.label(format!("{} owner files · {} parsed · {} skipped",r.owners.len(),r.scanned,r.skipped.len()));
+                    if !r.skipped.is_empty(){ui.colored_label(egui::Color32::YELLOW,"Incomplete audit: some files could not be read or parsed.");}
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui,|ui|{
+                        for o in &r.owners{
+                            ui.horizontal_wrapped(|ui|{
+                                if ui.button("Locate").clicked(){locate=Some(o.asset.clone());}
+                                ui.label(format!("{} ({} references)",o.asset.url,o.references));
+                            });
+                        }
+                        for e in &r.skipped{ui.weak(e);}
+                    });
+                }
+                Some(Err(e))=>{ui.colored_label(egui::Color32::LIGHT_RED,e);}
+                None=>{}
+            }
+        });
+        if let Some(owner)=locate{
+            match env.ctx.assets_repo().scan().and_then(|assets|resolve_entry(&owner,&assets,env.ctx.assets_repo().identity_migrated())
+                .map(|a|a.url.clone()).ok_or_else(||"Owner moved or no longer exists".into())){
+                Ok(url)=>{env.ctx.refresh_assets();env.ctx.selection.set(Selection::Asset(url.clone()));self.mode=BrowserMode::All;self.filter.clear();crate::presentation::ping::ping_asset(ui.ctx(),&url);}
+                Err(e)=>env.ctx.console.error(e)
+            }
+        }
+        if !open{self.audit=None;self.report=None;}
     }
 
     fn toggle(&mut self, url: &str) {
@@ -489,4 +570,32 @@ fn create_menu(ui: &mut Ui, ctx: &mut EditorContext, parent: &str) {
         ctx.create_asset_file(parent, &name, SCRIPT_TEMPLATE.as_bytes());
         ui.close();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn filesystem_favorite_tab_and_owner_report_are_read_only(){
+    use crate::infrastructure::layout_save_fixture::LayoutSaveFixture;
+    use egui::{Event,Id,Modifiers,PointerButton,Pos2,RawInput,Rect};
+    let fixture=LayoutSaveFixture::new();let mut ctx=fixture.open();
+    let asset=ctx.assets.iter().find(|a|a.url.ends_with("/crystal.mesh")).unwrap().clone();
+    ctx.toggle_favorite_asset(&asset).unwrap();
+    let gui=egui::Context::default();let mut panel=AssetsPanel::default();
+    let reg=crate::extension::registry::Registries::default();
+    let frame=|ctx:&mut EditorContext,panel:&mut AssetsPanel,events:Vec<Event>|{
+        let mut out=gui.run_ui(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(1000.,900.))),focused:true,events,..Default::default()},
+            |ui|panel.ui(ui,&mut PanelEnv{ctx,reg:&reg,focused:true}));out.textures_delta.clear();
+    };
+    frame(&mut ctx,&mut panel,vec![]);frame(&mut ctx,&mut panel,vec![]);
+    let pos=gui.data(|d|d.get_temp::<Rect>(Id::new("filesystem-favorites-tab"))).unwrap().center();
+    frame(&mut ctx,&mut panel,vec![Event::PointerMoved(pos)]);
+    for pressed in [true,false]{frame(&mut ctx,&mut panel,vec![Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE}]);}
+    assert!(panel.mode==BrowserMode::Favorites);
+    let entry=RecentAsset{uuid:asset.uuid,url:asset.url};
+    panel.report=Some(dependency_owners(ctx.assets_repo(),&entry));
+    assert!(panel.report.as_ref().unwrap().as_ref().unwrap().owners.iter().any(|o|o.asset.url.ends_with("runtime-shared-mesh.scene")));
+    panel.audit=Some(entry);
+    frame(&mut ctx,&mut panel,vec![]);
+    assert!(ctx.history.is_empty());
+    assert!(!fixture.root().join("settings/asset-identities.json").exists());
 }

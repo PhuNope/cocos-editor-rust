@@ -66,6 +66,13 @@ pub trait AssetRepository {
     fn move_asset(&self,_url:&str,_folder:&str)->Result<String,String>{Err("Asset move is not supported".into())}
 
     fn read_text(&self, url: &str) -> Result<String, String>;
+    /// Bounded read for explicit dependency audit.
+    fn read_dependency_text(&self,url:&str,limit:u64)->Result<String,String>{
+        let text=self.read_text(url)?;
+        if text.len() as u64>limit{return Err("Dependency source exceeds byte limit".into())}
+        Ok(text)
+    }
+    fn native_effect_id(&self,_url:&str)->Result<String,String>{Err("Native Effect metadata unavailable".into())}
     /// Bounded raw indexed mesh data for authoring; filesystem implementations
     /// enforce the same plain-file contract as managed game staging.
     fn read_mesh_bytes(&self, url: &str) -> Result<Vec<u8>, String> {

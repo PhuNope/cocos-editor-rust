@@ -287,6 +287,19 @@ impl AssetRepository for FsAssetRepository {
         fs::read_to_string(p).map_err(|e| e.to_string())
     }
 
+    fn read_dependency_text(&self,url:&str,limit:u64)->Result<String,String>{
+        let path=asset_identity::plain_path(&self.paths,url)?;
+        let bytes=super::web_compilation::read_plain(&path,limit.min(512*1024))?;
+        String::from_utf8(bytes).map_err(|e|e.to_string())
+    }
+    fn native_effect_id(&self,url:&str)->Result<String,String>{
+        if !url.to_ascii_lowercase().ends_with(".effect"){return Err("Expected Effect asset".into())}
+        let path=asset_identity::plain_path(&self.paths,url)?;
+        let mut meta=path.as_os_str().to_os_string();meta.push(".meta");
+        let m=fs::symlink_metadata(PathBuf::from(meta)).map_err(|e|e.to_string())?;
+        if !m.is_file()||!asset_identity::plain_asset(&m){return Err("Effect metadata must be a plain file".into())}
+        super::shader_catalog::effect_uuid(&path)
+    }
     fn read_mesh_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
         let relative = url.strip_prefix("db://assets/").ok_or("Invalid mesh asset URL")?;
         if !relative.to_ascii_lowercase().ends_with(".mesh") { return Err("Expected .mesh asset".into()); }
@@ -380,11 +393,11 @@ impl FsSettingsStore {
             S::Preferences => self.user_dir.join("preferences.json"),
             S::Shortcuts => self.user_dir.join("shortcuts.json"),
             S::Layout => self.user_dir.join("layout.json"),
-            S::RecentAssets => {
+            S::RecentAssets | S::FavoriteAssets => {
                 use sha2::{Digest,Sha256};
                 let root=self.project.root.canonicalize().unwrap_or_else(|_| self.project.root.clone());
                 let digest=Sha256::digest(root.to_string_lossy().as_bytes());
-                self.user_dir.join("recent-assets").join(format!("{digest:x}.json"))
+                self.user_dir.join(if scope==S::RecentAssets {"recent-assets"}else{"favorite-assets"}).join(format!("{digest:x}.json"))
             }
             S::Project => self.project.root.join("settings").join("project.json"),
         }
@@ -396,6 +409,7 @@ impl crate::application::ports::SettingsStore for FsSettingsStore {
         let path=self.path(scope);
         if scope==crate::application::settings::SettingsScope::RecentAssets
             && fs::metadata(&path).ok()?.len()>64*1024 {return None;}
+        if scope==crate::application::settings::SettingsScope::FavoriteAssets && fs::metadata(&path).ok()?.len()>512*1024{return None;}
         let text = fs::read_to_string(path).ok()?;
         serde_json::from_str(&text).ok()
     }
