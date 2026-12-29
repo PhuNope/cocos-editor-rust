@@ -30,3 +30,9 @@ Button Click has no serializable event argument in this slice.
    not execute, two clones isolated, ordered last write, no pre-click change.
    Run Windows ZIP/G0 and paired Engine regression; no physical GUI claim.
    Push both main fast-forward only, no tag/release; next GD4 editor workflow.
+
+G0 correction: declare serializedClickSignals as a hidden object array with
+empty default in cc.Button schema (the dedicated Signals panel owns editing).
+Retain exact mapping/schema equality. Separate source-audited custom native
+fixture and negative controls cover typed argument and component-class errors;
+upstream Cocos fixtures remain unchanged.

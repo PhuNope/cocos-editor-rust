@@ -1,0 +1,12 @@
+[
+  {"__type__":"cc.Prefab","data":{"__id__":1}},
+  {"__type__":"cc.Node","_name":"Signal Button","_parent":null,"_children":[{"__id__":2}],"_components":[{"__id__":3}]},
+  {"__type__":"cc.Node","_name":"Caption","_parent":{"__id__":1},"_children":[],"_components":[{"__id__":4}]},
+  {"__type__":"cc.Button","node":{"__id__":1},"serializedClickSignals":[
+    {"__type__":"cc.SerializedSignalBinding","id":"text-1","enabled":true,"action":"cc.Label.SetText.v1","target":{"__id__":4},"textValue":"Ready!"},
+    {"__type__":"cc.SerializedSignalBinding","id":"size-1","enabled":true,"action":"cc.Label.SetFontSize.v1","target":{"__id__":4},"numberValue":32},
+    {"__type__":"cc.SerializedSignalBinding","id":"disable-1","enabled":true,"action":"cc.Button.SetInteractable.v1","target":{"__id__":3},"boolValue":false},
+    {"__type__":"cc.SerializedSignalBinding","id":"disabled-missing","enabled":false,"action":"cc.Label.SetText.v1","target":null,"textValue":"Not invoked"}
+  ]},
+  {"__type__":"cc.Label","node":{"__id__":2}}
+]

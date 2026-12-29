@@ -1390,6 +1390,14 @@
         ],
         "properties": [
           {
+            "name": "serializedClickSignals",
+            "kind": "array",
+            "element_kind": "object",
+            "object_type": "cocos.SerializedSignalBinding.v1",
+            "default": [],
+            "hidden": true
+          },
+          {
             "name": "target",
             "kind": "node"
           },
