@@ -8,6 +8,7 @@ pub mod extensions;
 pub mod game;
 pub mod hierarchy;
 pub mod hierarchy_batch;
+pub mod reusable_content;
 pub mod inspector;
 pub mod layout_import;
 pub mod layout_export;

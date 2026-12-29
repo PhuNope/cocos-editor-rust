@@ -67,6 +67,25 @@ pub enum Value {
 }
 
 impl Value {
+    /// Typed references include Node and component-owner references, nested
+    /// through arrays and serializable objects, never arbitrary integers/strings.
+    pub fn map_node_references(&mut self,map:&mut impl FnMut(NodeId)->Option<NodeId>){
+        match self{
+            Self::Node(id)=>{if let Some(old)=*id{*id=map(old);}},
+            Self::Array(items)=>for value in items{value.map_node_references(map);},
+            Self::Object{fields,..}=>for value in fields.values_mut(){value.map_node_references(map);},
+            _=>{}
+        }
+    }
+    pub fn references_node(&self,id:NodeId)->bool{
+        match self{
+            Self::Node(other)=>*other==Some(id),
+            Self::Array(items)=>items.iter().any(|value|value.references_node(id)),
+            Self::Object{fields,..}=>fields.values().any(|value|value.references_node(id)),
+            _=>false,
+        }
+    }
+
     /// The zero value for a kind.
     pub fn zero(kind: ValueKind) -> Value {
         match kind {

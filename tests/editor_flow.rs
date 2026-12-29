@@ -834,6 +834,92 @@ fn editor_lock_inherits_and_guards_ancestor_structural_and_transform_edits(){
 }
 
 #[test]
+fn reusable_group_and_ungroup_preserve_refs_local_transform_and_exact_order(){
+    use cocos_editor_rs::application::{Selection,hierarchy_edit::HierarchyEditPlan};
+    use cocos_editor_rs::domain::{Component,ComponentId,Vec3};
+    let (mut ctx,_,_)=editor(MemScenes::default());let root=ctx.scene.root;
+    let a=ctx.scene.create_node(root,"A",None).unwrap();
+    let b=ctx.scene.create_node(root,"B",None).unwrap();
+    let c=ctx.scene.create_node(root,"C",None).unwrap();
+    ctx.scene.node_mut(a).unwrap().position=Vec3::new(3.,5.,7.);
+    let component=ComponentId(ctx.scene.alloc_id());
+    ctx.scene.node_mut(b).unwrap().components.push(Component{id:component,type_id:"game.Ref".into(),enabled:true,props:BTreeMap::from([("target".into(),Value::Node(Some(c)))])});
+    let original=ctx.scene.clone();
+    ctx.selection.set(Selection::Nodes(vec![c,a]));
+    let plan=HierarchyEditPlan::prepare_group(&ctx).unwrap();
+    assert_eq!(ctx.scene,original);
+    plan.apply(&mut ctx).unwrap();
+    let group=ctx.selection.nodes()[0];
+    assert_eq!(ctx.scene.node(root).unwrap().children,vec![group,b]);
+    assert_eq!(ctx.scene.node(group).unwrap().children,vec![a,c]);
+    assert_eq!(ctx.scene.node(group).unwrap().position,Vec3::ZERO);
+    assert_eq!(ctx.scene.node(a).unwrap().position,Vec3::new(3.,5.,7.));
+    assert_eq!(ctx.scene.node(b).unwrap().components[0].props["target"],Value::Node(Some(c)));
+    ctx.undo();
+    assert_eq!(ctx.scene.node(root).unwrap().children,vec![a,b,c]);
+    ctx.redo();
+    ctx.selection.select_node(group);
+    assert!(ctx.set_editor_node_locked(c,true));
+    assert!(HierarchyEditPlan::prepare_ungroup(&ctx).is_err());
+    ctx.unlock_all_editor_nodes();
+    ctx.selection.select_node(group);
+    HierarchyEditPlan::prepare_ungroup(&ctx).unwrap().apply(&mut ctx).unwrap();
+    assert!(!ctx.scene.contains(group));
+    assert_eq!(ctx.scene.node(root).unwrap().children,vec![a,c,b]);
+    ctx.undo();
+    assert_eq!(ctx.scene.node(group).unwrap().children,vec![a,c]);
+}
+
+#[test]
+fn reusable_prefab_dependency_cycles_and_stage_override_revert_are_guarded(){
+    use cocos_editor_rs::application::commands::{NodeField,SetNodeField};
+    use cocos_editor_rs::domain::prefab::{PrefabAsset,PrefabLink,PrefabVariant,PrefabFile,OverrideTarget,OverrideField};
+    let (mut ctx,files)=prefab_edit_fixture();
+    const BASE:&str="db://assets/prefabs/Slime.prefab";
+    const VARIANT:&str="db://assets/Big Slime.prefab";
+    let original=files.read_text(VARIANT).unwrap();
+    let mut base:PrefabAsset=serde_json::from_str(&files.read_text(BASE).unwrap()).unwrap();
+    let saved_base=base.to_json();
+    // Prospective dependency cycle: base -> its variant -> base.
+    base.nodes[0].prefab=Some(PrefabLink{asset:VARIANT.into(),url:VARIANT.into(),file_id:1,root:true});
+    files.write_text(BASE,&base.to_json()).unwrap();
+    ctx.refresh_assets();
+    let error=ctx.reusable_content_report(BASE).unwrap_err();
+    assert!(error.contains("cycle"),"{error}");
+    let graph=ctx.scene.clone();
+    assert!(ctx.instantiate_prefab(VARIANT,None,None).is_none());
+    assert!(!ctx.enter_prefab_edit(BASE));
+    assert_eq!(ctx.scene,graph);
+    base.nodes[0].prefab=Some(PrefabLink{asset:"unknown".into(),url:"db://assets/missing.prefab".into(),file_id:1,root:true});
+    files.write_text(BASE,&base.to_json()).unwrap();
+    assert!(ctx.reusable_content_report(BASE).unwrap_err().contains("Missing"));
+    files.write_text(BASE,&saved_base).unwrap();
+    ctx.refresh_assets();
+    let report=ctx.reusable_content_report(VARIANT).unwrap();
+    assert!(report.edges.iter().any(|edge|edge.to==BASE));
+    assert!(ctx.enter_prefab_edit(BASE));
+    assert!(ctx.instantiate_prefab(VARIANT,Some(ctx.scene.root),None).is_none());
+    assert!(!ctx.history.is_dirty());
+    ctx.exit_prefab_edit(false);
+    assert!(ctx.enter_prefab_edit(VARIANT));
+    let id=ctx.scene.root;
+    assert!(ctx.stage_node_inherited(id));
+    ctx.execute(Box::new(SetNodeField::new(id,NodeField::Name("Draft".into()))));
+    let report=ctx.stage_override_rows().unwrap();
+    let row=report.iter().find(|r|r.target==OverrideTarget::NodeField{node:id.0,field:OverrideField::Name}).unwrap();
+    assert!(ctx.revert_stage_override(&row.target));
+    assert_eq!(ctx.scene.node(id).unwrap().name,"Slime");
+    assert_eq!(files.read_text(VARIANT).unwrap(),original);
+    ctx.undo();
+    assert_eq!(ctx.scene.node(id).unwrap().name,"Draft");
+    ctx.redo();
+    ctx.save_prefab_edit();
+    assert!(matches!(ctx.prefab_file(VARIANT).unwrap().1,PrefabFile::Variant(PrefabVariant{..})));
+    assert_eq!(files.read_text(BASE).unwrap(),saved_base);
+    assert_ne!(files.read_text(VARIANT).unwrap(),original);
+}
+
+#[test]
 fn prefab_stage_close_is_token_guarded_and_restores_owner() {
     use cocos_editor_rs::application::{commands::{NodeField, SetNodeField}, context::{AuthoringStageId, SceneCloseDecision}, camera_bookmarks::CameraView};
     use cocos_editor_rs::domain::Vec2;

@@ -50,6 +50,7 @@ impl Panel for HierarchyPanel {
             }
         }
         ui.horizontal(|ui| {
+            if ui.small_button("Library").on_hover_text("Reusable Scene/Prefab Content").clicked(){env.ctx.post("open-panel",serde_json::json!({"panel":"reusable-content"}));}
             if ui.small_button("Batch…").on_hover_text("Batch Rename, Duplicate, Reparent").clicked(){env.ctx.post("open-hierarchy-batch",serde_json::json!({}));}
             ui.menu_button(RichText::new("+").strong(), |ui| {
                 menus::create_node_menu(ui, env.ctx)
@@ -285,7 +286,7 @@ impl HierarchyPanel {
             ui.painter().with_clip_rect(content.intersect(ui.clip_rect())).text(
                 egui::pos2(x0 + 18.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                &node.name,
+                if env.ctx.stage_is_variant(){format!("{} {}",node.name,if env.ctx.stage_node_inherited(id){"[base]"}else{"[local]"})}else{node.name.clone()},
                 FontId::proportional(12.5),
                 color,
             );

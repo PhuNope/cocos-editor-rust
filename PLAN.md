@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD3c · Group, reusable scenes/prefabs, inheritance
+
+- [~] Group/Ungroup identity wrapper with one Undo, reusable browser and scene copy, canonical bounded dependency graph/cycle admission, file/instance typed refs, inherited variant draft override rows/revert, nested links and identity validation. Full phase Windows CI pending. No runtime additive loading or groups schema. GD3d Signals-style serialized events next.
+
 ## 2026-12-29 · GD3b · Batch Rename, Duplicate, Reparent
 
 - [~] Detached stage-stamped batch preview; stable sibling/name validation, forest-wide typed reference remap and unique copy IDs, exact ordered structural reparent with local TRS retained, one-step Undo/Redo. Ctrl+D/Paste/DnD share planner. Native export and egui tests; Windows verification pending. GD3a all 3 gates passed. Next GD3c groups and prefab browser.

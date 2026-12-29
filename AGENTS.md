@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD3c: Reusable Content actions bind exact UUID/URL/activation; reject dependency cycles (variant base/nested prefab) before stage entry, nesting or writing prospective candidate. Structural Group/Ungroup preserves authored identities/local TRS via one Batch; no runtime groups. Scene insertion is detached copy, not linked runtime scene. Prefab typed refs map file/instance spaces; draft inherited override revert must be representable, isolated, and Undo-able without writing base. See docs/GD3C_REUSABLE_CONTENT_PLAN.md.
+
 GD3b: Batch hierarchy preview is detached and stage/graph-stamped; never allocate authored IDs or edit on typing. Duplicate/paste remap typed Node owner refs for the entire copy forest (including arrays/objects), existing external refs stay local, missing refs clear; do not rewrite numeric/string/asset or prefab file IDs. Reparent uses exact before/after sibling lists, preserves local TRS and identity, never partial moves on failure. See docs/GD3B_HIERARCHY_BATCH_PLAN.md.
 
 GD3a: node hide, lock, isolate and selection filter live in the owning editor stage only. Never change Node.active/layer, serialization or runtime packet to hide an editor node. Route actions with activation epoch; preflight a complete Command/Batch against locks before apply. Undo/Redo explicitly replays authored history, independent of editor flags. Verify actual hidden/locked meshes still render in the saved-layout Camera case. See docs/GD3A_EDITOR_NODE_STATE_PLAN.md.

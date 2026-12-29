@@ -56,6 +56,8 @@ impl PrefabAsset {
             };
             ids.insert(n.id, id);
         }
+        let mut component_used:std::collections::BTreeSet<u64>=ids.values().map(|id|id.0).collect();
+        let mut component_next=component_used.iter().copied().chain(tree.nodes.iter().flat_map(|n|n.components.iter().map(|c|c.id.0))).max().unwrap_or(0).saturating_add(1);
         let outer = tree
             .nodes
             .iter()
@@ -73,6 +75,14 @@ impl PrefabAsset {
                     n.parent.map(|p| *ids.get(&p).unwrap_or(&p))
                 };
                 c.children = n.children.iter().map(|ch| ids[ch]).collect();
+                for component in &mut c.components{
+                    if !component_used.insert(component.id.0){
+                        while component_used.contains(&component_next)&&component_next<u64::MAX{component_next+=1;}
+                        component.id=super::scene::ComponentId(component_next);
+                        component_used.insert(component_next);component_next=component_next.saturating_add(1);
+                    }
+                    for value in component.props.values_mut(){value.map_node_references(&mut |id|ids.get(&id).copied());}
+                }
                 // A nested instance keeps its own prefab link. Links to the prefab being saved do not.
                 c.prefab = n
                     .prefab
@@ -120,6 +130,19 @@ impl PrefabAsset {
         copy.parent = Some(parent);
         copy.index = index;
         copy
+    }
+
+    /// Components are matched by type/order for variant deltas; scene-local
+    /// component IDs are not overrides, unlike node hierarchy and property refs.
+    pub fn equivalent_variant_graph(&self,other:&Self)->bool{
+        if self.root!=other.root{return false;}
+        let normalize=|asset:&Self|{
+            let mut nodes=asset.nodes.clone();
+            nodes.sort_by_key(|n|n.id.0);
+            for n in &mut nodes{for c in &mut n.components{c.id=super::scene::ComponentId(0);}}
+            nodes
+        };
+        normalize(self)==normalize(other)
     }
 
     pub fn to_json(&self) -> String {
@@ -391,93 +414,72 @@ pub fn apply_overrides(base: &PrefabAsset, o: &VariantOverrides) -> PrefabAsset 
     for n in &mut nodes {
         n.children.retain(|c| !gone.contains(&c.0));
     }
+    let live_base:std::collections::BTreeSet<u64>=nodes.iter().map(|n|n.id.0).collect();
+    let mut used:std::collections::BTreeSet<u64>=nodes.iter().flat_map(|n|
+        std::iter::once(n.id.0).chain(n.components.iter().map(|c|c.id.0))).collect();
+    let mut next=used.iter().copied()
+        .chain(o.added.iter().flat_map(|a|a.nodes.iter().flat_map(|n|std::iter::once(n.id.0).chain(n.components.iter().map(|c|c.id.0)))))
+        .chain(o.nodes.values().flat_map(|n|n.added_components.iter().map(|c|c.id.0)))
+        .max().unwrap_or(0).saturating_add(1);
+    fn reserve(used:&mut std::collections::BTreeSet<u64>,next:&mut u64,id:u64)->u64{
+        if used.insert(id){return id;}
+        while used.contains(next)&&*next<u64::MAX{*next+=1;}
+        let value=*next;used.insert(value);*next=next.saturating_add(1);value
+    }
+    let mut remap=BTreeMap::<NodeId,NodeId>::new();
+    for add in &o.added{
+        if !live_base.contains(&add.parent){continue;}
+        for n in &add.nodes{remap.insert(n.id,NodeId(reserve(&mut used,&mut next,n.id.0)));}
+    }
+    let rewrite=|value:&mut super::Value|value.map_node_references(&mut |id|Some(remap.get(&id).copied().unwrap_or(id)));
     for n in &mut nodes {
-        let Some(ov) = o.nodes.get(&n.id.0) else {
-            continue;
-        };
-        if let Some(v) = &ov.name {
-            n.name = v.clone();
-        }
-        if let Some(v) = ov.active {
-            n.active = v;
-        }
-        if let Some(v) = ov.position {
-            n.position = v;
-        }
-        if let Some(v) = ov.rotation {
-            n.rotation = v;
-        }
-        if let Some(v) = ov.scale {
-            n.scale = v;
-        }
-        if let Some(v) = ov.layer {
-            n.layer = v;
-        }
-        if let Some(v) = &ov.tag {
-            n.tag = v.clone();
-        }
+        let Some(ov) = o.nodes.get(&n.id.0) else { continue; };
+        if let Some(v) = &ov.name { n.name = v.clone(); }
+        if let Some(v) = ov.active { n.active = v; }
+        if let Some(v) = ov.position { n.position = v; }
+        if let Some(v) = ov.rotation { n.rotation = v; }
+        if let Some(v) = ov.scale { n.scale = v; }
+        if let Some(v) = ov.layer { n.layer = v; }
+        if let Some(v) = &ov.tag { n.tag = v.clone(); }
         let keys: Vec<ComponentKey> = keyed(&n.components).into_iter().map(|(k, _)| k).collect();
         let mut kept = Vec::new();
         for (k, mut c) in keys.into_iter().zip(std::mem::take(&mut n.components)) {
-            if ov.removed_components.contains(&k) {
-                continue;
-            }
+            if ov.removed_components.contains(&k) { continue; }
             if let Some(co) = ov.components.iter().find(|co| co.key == k) {
-                if let Some(e) = co.enabled {
-                    c.enabled = e;
-                }
+                if let Some(e) = co.enabled { c.enabled = e; }
                 for (name, v) in &co.props {
-                    c.props.insert(name.clone(), v.clone());
+                    let mut value=v.clone();rewrite(&mut value);c.props.insert(name.clone(),value);
                 }
             }
             kept.push(c);
         }
-        kept.extend(ov.added_components.iter().cloned());
+        for component in &ov.added_components{
+            let mut c=component.clone();
+            c.id=super::scene::ComponentId(reserve(&mut used,&mut next,c.id.0));
+            for v in c.props.values_mut(){rewrite(v);}
+            kept.push(c);
+        }
         n.components = kept;
     }
-    // Added subtrees; ids that a later base edit took are renumbered.
-    let mut used: std::collections::BTreeSet<u64> = nodes.iter().map(|n| n.id.0).collect();
-    let mut next = used.iter().max().copied().unwrap_or(0) + 1;
     for add in &o.added {
-        if !nodes.iter().any(|n| n.id.0 == add.parent) {
-            continue;
-        }
-        let mut remap: BTreeMap<u64, u64> = BTreeMap::new();
+        if !live_base.contains(&add.parent){continue;}
+        let Some(first)=add.nodes.first()else{continue};
+        let Some(&root_id)=remap.get(&first.id)else{continue};
         for n in &add.nodes {
-            let id = if used.contains(&n.id.0) {
-                while used.contains(&next) {
-                    next += 1;
-                }
-                next
-            } else {
-                n.id.0
-            };
-            used.insert(id);
-            remap.insert(n.id.0, id);
-        }
-        let Some(first) = add.nodes.first() else {
-            continue;
-        };
-        let root_id = NodeId(remap[&first.id.0]);
-        for n in &add.nodes {
-            let mut c = n.clone();
-            c.id = NodeId(remap[&n.id.0]);
-            c.parent = if n.id == first.id {
-                Some(NodeId(add.parent))
-            } else {
-                n.parent.map(|p| NodeId(*remap.get(&p.0).unwrap_or(&p.0)))
-            };
-            c.children = n
-                .children
-                .iter()
-                .map(|ch| NodeId(*remap.get(&ch.0).unwrap_or(&ch.0)))
-                .collect();
-            c.prefab = None;
+            let Some(&id)=remap.get(&n.id)else{continue};
+            let mut c=n.clone();c.id=id;
+            c.parent=if n.id==first.id{Some(NodeId(add.parent))}
+                else{n.parent.map(|p|remap.get(&p).copied().unwrap_or(p))};
+            c.children=n.children.iter().map(|ch|remap.get(ch).copied().unwrap_or(*ch)).collect();
+            for component in &mut c.components{
+                component.id=super::scene::ComponentId(reserve(&mut used,&mut next,component.id.0));
+                for v in component.props.values_mut(){rewrite(v);}
+            }
+            // Keep nested instance links carried by locally added subtree.
             nodes.push(c);
         }
-        if let Some(p) = nodes.iter_mut().find(|n| n.id.0 == add.parent) {
-            let at = add.index.min(p.children.len());
-            p.children.insert(at, root_id);
+        if let Some(p)=nodes.iter_mut().find(|n|n.id.0==add.parent){
+            let at=add.index.min(p.children.len());p.children.insert(at,root_id);
         }
     }
     PrefabAsset {
@@ -1038,29 +1040,37 @@ pub fn refresh_nested(
             .filter(|n| remove.contains(&n.id))
             .filter_map(|n| n.prefab.clone().map(|l| (n.id, l)))
             .collect();
-        let nested = subtree_asset(&nodes, root);
+        let prior_nodes:Vec<Node>=nodes.iter().filter(|n|remove.contains(&n.id)).cloned().collect();
+        // A host-local external ref is not representable in the inner file's
+        // identity space. Preserve that host rather than clearing it.
+        if prior_nodes.iter().any(|n|n.components.iter().any(|c|c.props.values().any(|v|{
+            let mut copy=v.clone();let mut external=false;
+            copy.map_node_references(&mut |id|{if !remove.contains(&id){external=true;}Some(id)});external
+        }))){return None;}
+        let nested=PrefabAsset::from_subtree(&Subtree{root,parent,index,nodes:prior_nodes.clone()});
+        let old_host:BTreeMap<_,_>=nested.nodes.iter().zip(&prior_nodes).map(|(file,host)|(file.id,host.id)).collect();
         let overrides = diff_prefabs(old_inner, &nested);
         let updated = apply_overrides(new_inner, &overrides);
+        let retained:std::collections::BTreeSet<_>=updated.nodes.iter().filter_map(|n|old_host.get(&n.id).copied()).collect();
+        if remove.difference(&retained).any(|id|nodes.iter().filter(|n|!remove.contains(&n.id)).any(|n|
+            n.components.iter().any(|c|c.props.values().any(|v|v.references_node(*id))))){return None;}
         nodes.retain(|n| !remove.contains(&n.id));
-        for n in &mut nodes {
-            n.children.retain(|c| !remove.contains(c));
+        for n in &mut nodes {n.children.retain(|c| !remove.contains(c));}
+        let mut used:std::collections::BTreeSet<u64>=nodes.iter().flat_map(|n|std::iter::once(n.id.0).chain(n.components.iter().map(|c|c.id.0))).collect();
+        let mut next=used.iter().copied().chain(prior_nodes.iter().flat_map(|n|std::iter::once(n.id.0).chain(n.components.iter().map(|c|c.id.0))))
+            .chain(updated.nodes.iter().flat_map(|n|std::iter::once(n.id.0).chain(n.components.iter().map(|c|c.id.0))))
+            .max().unwrap_or(0).checked_add(1)?;
+        let mut remap=BTreeMap::<NodeId,NodeId>::new();
+        for n in &updated.nodes{
+            if let Some(old)=old_host.get(&n.id).filter(|id|!used.contains(&id.0)){
+                used.insert(old.0);remap.insert(n.id,*old);
+            }
         }
-        let mut used: std::collections::BTreeSet<u64> = nodes.iter().map(|n| n.id.0).collect();
-        let mut next = used.iter().copied().max().unwrap_or(0) + 1;
-        let mut remap: BTreeMap<NodeId, NodeId> = BTreeMap::new();
-        for n in &updated.nodes {
-            let id = if used.contains(&n.id.0) {
-                while used.contains(&next) {
-                    next += 1;
-                }
-                let id = next;
-                next += 1;
-                id
-            } else {
-                n.id.0
-            };
-            used.insert(id);
-            remap.insert(n.id, NodeId(id));
+        for n in &updated.nodes{
+            if !remap.contains_key(&n.id){
+                while used.contains(&next){next=next.checked_add(1)?;}
+                remap.insert(n.id,NodeId(next));used.insert(next);next=next.checked_add(1)?;
+            }
         }
         let new_root = remap[&updated.root];
         let inner_ids: BTreeMap<u64, Option<PrefabLink>> = new_inner
@@ -1083,6 +1093,16 @@ pub fn refresh_nested(
                 .iter()
                 .filter_map(|ch| remap.get(ch).copied())
                 .collect();
+            for (index,component) in c.components.iter_mut().enumerate(){
+                let old=old_host.get(&n.id).and_then(|id|prior_nodes.iter().find(|node|node.id==*id))
+                    .and_then(|node|node.components.get(index)).filter(|old|old.type_id==component.type_id);
+                let id=old.map(|old|old.id.0).filter(|id|!used.contains(id)).unwrap_or_else(||{
+                    let id=next;next=next.saturating_add(1);id
+                });
+                if !used.insert(id){return None;}
+                component.id=super::scene::ComponentId(id);
+                for value in component.props.values_mut(){value.map_node_references(&mut |id|remap.get(&id).copied());}
+            }
             c.prefab = match inner_ids.get(&file_id) {
                 Some(Some(l)) if l.asset != inner_uuid => Some(l.clone()),
                 Some(_) => Some(PrefabLink {
@@ -1091,9 +1111,7 @@ pub fn refresh_nested(
                     file_id,
                     root: is_root,
                 }),
-                None => prior_links
-                    .get(&n.id)
-                    .cloned()
+                None => n.prefab.clone().or_else(||old_host.get(&n.id).and_then(|id|prior_links.get(id).cloned()))
                     .filter(|l| l.asset != inner_uuid),
             };
             nodes.push(c);
@@ -1126,34 +1144,13 @@ fn descendant_ids(nodes: &[Node], root: NodeId) -> std::collections::BTreeSet<No
     out
 }
 
-fn subtree_asset(nodes: &[Node], root: NodeId) -> PrefabAsset {
-    let ids = descendant_ids(nodes, root);
-    let kept: Vec<Node> = nodes
-        .iter()
-        .filter(|n| ids.contains(&n.id))
-        .map(|n| {
-            let mut c = n.clone();
-            if c.id == root {
-                c.parent = None;
-            }
-            c.children.retain(|ch| ids.contains(ch));
-            c.prefab = None;
-            c
-        })
-        .collect();
-    PrefabAsset {
-        kind: "prefab".into(),
-        root,
-        nodes: kept,
-    }
-}
-
 /// How many nodes of an instance differ from the prefab (ignoring the root's transform and
 /// name, which every instance sets). Added and removed nodes count too.
 pub fn count_overrides(instance: &Subtree, prefab: &PrefabAsset) -> usize {
     let by_file: BTreeMap<u64, &Node> = prefab.nodes.iter().map(|n| (n.id.0, n)).collect();
     let mut seen = std::collections::BTreeSet::new();
     let mut count = 0;
+    let reference_map:BTreeMap<_,_>=instance.nodes.iter().filter_map(|n|n.prefab.as_ref().map(|l|(n.id,NodeId(l.file_id)))).collect();
     for n in &instance.nodes {
         let Some(link) = &n.prefab else {
             count += 1;
@@ -1166,7 +1163,9 @@ pub fn count_overrides(instance: &Subtree, prefab: &PrefabAsset) -> usize {
         seen.insert(link.file_id);
         let same_comps = n.components.len() == p.components.len()
             && n.components.iter().zip(&p.components).all(|(a, b)| {
-                a.type_id == b.type_id && a.enabled == b.enabled && a.props == b.props
+                let mut props=a.props.clone();
+                for value in props.values_mut(){value.map_node_references(&mut |id|Some(reference_map.get(&id).copied().unwrap_or(NodeId(u64::MAX))));}
+                a.type_id == b.type_id && a.enabled == b.enabled && props == b.props
             });
         let same_node = n.active == p.active && n.layer == p.layer && n.tag == p.tag;
         let same_transform = link.root
@@ -1189,6 +1188,45 @@ pub fn count_overrides(instance: &Subtree, prefab: &PrefabAsset) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reusable_prefab_refs_roundtrip_and_variant_added_nodes_remap_globally(){
+        use crate::domain::{Component,ComponentId,Value};
+        let mut scene=Scene::new("source");
+        let root=scene.create_node(scene.root,"Parent",None).unwrap();
+        let child=scene.create_node(root,"Child",None).unwrap();
+        let external=scene.create_node(scene.root,"Outside",None).unwrap();
+        let id=ComponentId(scene.alloc_id());
+        scene.node_mut(root).unwrap().components.push(Component{id,type_id:"Ref".into(),enabled:true,props:BTreeMap::from([
+            ("refs".into(),Value::Array(vec![Value::Node(Some(child)),Value::Node(Some(external))]))
+        ])});
+        let prefab=PrefabAsset::from_subtree(&scene.snapshot(root).unwrap());
+        let source_root=prefab.nodes.iter().find(|n|n.id==prefab.root).unwrap();
+        assert_eq!(source_root.components[0].props["refs"],Value::Array(vec![Value::Node(Some(source_root.children[0])),Value::Node(None)]));
+        let inst=prefab.instantiate(&mut scene,NodeId(1),0,"prefab","db://assets/p.prefab");
+        let copied=inst.nodes.iter().find(|n|n.id==inst.root).unwrap();
+        assert_eq!(copied.components[0].props["refs"],Value::Array(vec![Value::Node(Some(copied.children[0])),Value::Node(None)]));
+        let mut base_scene=Scene::new("Base");
+        let base_root=base_scene.root;
+        let component=ComponentId(base_scene.alloc_id());
+        base_scene.node_mut(base_root).unwrap().components.push(Component{id:component,type_id:"Ref".into(),enabled:true,props:BTreeMap::new()});
+        let (r,nodes)=base_scene.prefab_parts();
+        let base=PrefabAsset{kind:"prefab".into(),root:r,nodes};
+        let mut a=base.nodes[0].clone();a.id=NodeId(component.0);a.parent=Some(base.root);a.name="Added A".into();a.children.clear();
+        a.components[0].id=ComponentId(101);a.components[0].props.insert("peer".into(),Value::Node(Some(NodeId(77))));
+        a.prefab=Some(PrefabLink{asset:"nested".into(),url:"db://assets/nested.prefab".into(),file_id:1,root:true});
+        let mut b=a.clone();b.id=NodeId(77);b.name="Added B".into();b.prefab=None;
+        b.components[0].id=ComponentId(102);b.components[0].props.insert("peer".into(),Value::Node(Some(a.id)));
+        let diff=VariantOverrides{added:vec![AddedSubtree{parent:r.0,index:0,nodes:vec![a]},AddedSubtree{parent:r.0,index:1,nodes:vec![b]}],..Default::default()};
+        let rebuilt=apply_overrides(&base,&diff);
+        let a=rebuilt.nodes.iter().find(|n|n.name=="Added A").unwrap();
+        let b=rebuilt.nodes.iter().find(|n|n.name=="Added B").unwrap();
+        assert_ne!(a.id.0,component.0);
+        assert_eq!(a.components[0].props["peer"],Value::Node(Some(b.id)));
+        assert_eq!(b.components[0].props["peer"],Value::Node(Some(a.id)));
+        assert_eq!(a.prefab.as_ref().unwrap().asset,"nested");
+        Scene::from_prefab("resolved",rebuilt.root,rebuilt.nodes).unwrap().validate_loaded_graph().unwrap();
+    }
 
     #[test]
     fn prefab_roundtrip_and_overrides() {

@@ -124,6 +124,12 @@ impl InspectorPanel {
     fn node_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv, nodes: &[NodeId]) {
         let first = env.ctx.scene.node(nodes[0]).cloned().expect("filtered");
         let is_scene_root = first.id == env.ctx.scene.root && env.ctx.prefab_edit_url().is_none();
+        if env.ctx.stage_is_variant(){
+            ui.horizontal_wrapped(|ui|{
+                ui.label(RichText::new(if env.ctx.stage_node_inherited(first.id){"Inherited from base · property edits become overrides"}else{"Variant-local node"}).small().strong());
+                if ui.small_button("Overrides").clicked(){env.ctx.post("open-panel",serde_json::json!({"panel":"reusable-content"}));}
+            });
+        }
         let over_active = self.field_overridden(env.ctx, first.id, &PrefabField::Active);
         let over_name = self.field_overridden(env.ctx, first.id, &PrefabField::Name);
         let mut header_menus: Vec<(egui::Response, PrefabField)> = Vec::new();
@@ -971,7 +977,7 @@ impl InspectorPanel {
         else {
             return;
         };
-        let Ok((_, base)) = env.ctx.load_prefab(&v.base) else {
+        let Ok((_, base)) = env.ctx.load_prefab(&v.base).or_else(|_|env.ctx.load_prefab(&v.base_url)) else {
             ui.label(RichText::new("Base prefab is missing").color(theme::palette(ui).warn));
             return;
         };
@@ -1136,7 +1142,7 @@ impl InspectorPanel {
         let Some(base) = prefab.nodes.iter().find(|p| p.id.0 == link.file_id) else {
             return false;
         };
-        crate::domain::prefab::field_is_override(&n, base, field)
+        ctx.prefab_field_to_instance(node,base,field).map_or(true,|local|crate::domain::prefab::field_is_override(&n,&local,field))
     }
 
     fn overridden_component_props(
@@ -1179,7 +1185,7 @@ impl InspectorPanel {
                 nth,
                 name: name.clone(),
             };
-            if crate::domain::prefab::field_is_override(&n, &base, &field) {
+            if ctx.prefab_field_to_instance(node,&base,&field).map_or(true,|local|crate::domain::prefab::field_is_override(&n,&local,&field)) {
                 out.insert(name);
             }
         }

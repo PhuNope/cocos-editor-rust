@@ -150,7 +150,7 @@ fn rewrite_reference(value:&mut Value,map:&BTreeMap<NodeId,NodeId>,source:&Scene
 /// Allocate all node IDs before rewriting any Value. This is deliberately not
 /// used for prefab asset instantiation, whose external/global identity rules
 /// differ. Existing stage-bound Copy/Paste supplies snapshots from this graph.
-fn clone_forest(source:&Scene,allocator:&mut Scene,trees:&[Subtree])->Result<(Vec<Subtree>,ReferenceStats),String>{
+pub(super) fn clone_forest(source:&Scene,allocator:&mut Scene,trees:&[Subtree])->Result<(Vec<Subtree>,ReferenceStats),String>{
     let mut originals=BTreeMap::new();
     let mut ids=BTreeSet::new();
     let mut count=0usize;
@@ -228,6 +228,59 @@ impl HierarchyEditPlan{
         }
     }
 
+    pub fn prepare_group(ctx:&EditorContext)->Result<Self,String>{
+        use crate::application::commands::ReparentForest;
+        let stamp=capture_stamp(ctx)?;
+        let roots=ordered(ctx,ctx.selection.nodes(),true)?;
+        if roots.len()<2{return Err("Select at least two sibling branches to group".into());}
+        if roots.iter().any(|n|ctx.editor_subtree_locked(*n)||ctx.stage_node_inherited(*n)){
+            return Err("Unlock branches or edit the base prefab before grouping inherited nodes".into());
+        }
+        let parent=ctx.scene.node(roots[0]).and_then(|n|n.parent).ok_or("Group parent missing")?;
+        if roots.iter().any(|id|ctx.scene.node(*id).and_then(|n|n.parent)!=Some(parent)){
+            return Err("Group requires sibling branches (preserves local/world transforms)".into());
+        }
+        let position=ctx.scene.index_in_parent(roots[0]).ok_or("Group position missing")?;
+        let mut scratch=ctx.scene.clone();
+        if !scratch.can_allocate_ids(1){return Err("Node IDs exhausted".into());}
+        let name=scratch.unique_child_name(parent,"Group");
+        let group=scratch.create_node(parent,&name,Some(position)).map_err(|e|e.to_string())?;
+        let tree=scratch.snapshot(group).ok_or("Group creation failed")?;
+        let movement=ReparentForest::prepare(&scratch,&roots,group,0)?.ok_or("No group move")?;
+        let rows=roots.iter().map(|id|HierarchyChange{node:*id,before:parent_label(&ctx.scene,Some(parent)),
+            after:ctx.scene.node(*id).unwrap().name.clone(),destination:format!("{name} #{}",group.0)}).collect();
+        let commands:Vec<Box<dyn Command>>=vec![Box::new(InsertSubtree::new("Create Group",tree)),Box::new(movement)];
+        Ok(Self{stamp,rows,stats:Default::default(),commands,label:"Group nodes",result_selection:Some(vec![group])})
+    }
+
+    pub fn prepare_ungroup(ctx:&EditorContext)->Result<Self,String>{
+        use crate::domain::Vec3;
+        use crate::application::commands::RemoveNode;
+        let stamp=capture_stamp(ctx)?;
+        let roots=ordered(ctx,ctx.selection.nodes(),true)?;
+        if roots.len()!=1{return Err("Select one plain identity wrapper to ungroup".into());}
+        let group=roots[0];
+        let node=ctx.scene.node(group).ok_or("Group missing")?;
+        if node.children.is_empty()||!node.components.is_empty()||node.prefab.is_some()||!node.tag.is_empty()||!node.active
+            ||node.position!=Vec3::ZERO||node.rotation!=Vec3::ZERO||node.scale!=Vec3::ONE{
+            return Err("Ungroup requires an active plain identity wrapper with children, no components, prefab or tag".into());
+        }
+        if ctx.editor_subtree_locked(group)||ctx.scene.descendants(group).iter().any(|id|ctx.stage_node_inherited(*id)){
+            return Err("Unlock branches or edit the base prefab before ungrouping".into());
+        }
+        if ctx.scene.nodes().any(|n|n.components.iter().any(|c|c.props.values().any(|v|v.references_node(group)))){
+            return Err("Group has a serialized node reference; clear it before ungrouping".into());
+        }
+        let parent=node.parent.ok_or("Group parent missing")?;
+        let index=ctx.scene.index_in_parent(group).ok_or("Group index missing")?;
+        let children=node.children.clone();
+        let movement=ReparentForest::prepare(&ctx.scene,&children,parent,index)?.ok_or("No ungroup move")?;
+        let rows=children.iter().map(|id|HierarchyChange{node:*id,before:node.name.clone(),
+            after:ctx.scene.node(*id).unwrap().name.clone(),destination:parent_label(&ctx.scene,Some(parent))}).collect();
+        let commands:Vec<Box<dyn Command>>=vec![Box::new(movement),Box::new(RemoveNode::new(group))];
+        Ok(Self{stamp,rows,stats:Default::default(),commands,label:"Ungroup nodes",result_selection:Some(children)})
+    }
+
     pub fn prepare_move(ctx:&EditorContext,ids:&[NodeId],destination:HierarchyDestination)->Result<Self,String>{
         let stamp=capture_stamp(ctx)?;
         let roots=ordered(ctx,ids,true)?;
@@ -302,6 +355,7 @@ impl HierarchyEditPlan{
     }
 
     fn reparent(ctx:&EditorContext,stamp:StageStamp,roots:&[NodeId],destination:HierarchyDestination)->Result<Self,String>{
+        if roots.iter().any(|id|ctx.stage_node_inherited(*id)){return Err("Inherited node order/parent is owned by the base prefab".into());}
         if ctx.editor_node_locked(destination.parent)||roots.iter().any(|id|ctx.editor_subtree_locked(*id)){
             return Err("Unlock protected branches or destination before moving nodes".into());
         }

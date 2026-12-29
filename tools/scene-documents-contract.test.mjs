@@ -65,3 +65,17 @@ test('GD3b Batch Hierarchy Edit is a registered preview panel and multi-F2 route
  assert.match(plan,/Value::Object\{fields/);
  assert.match(plan,/SceneRevision::of_scene/);
 });
+test('GD3c reusable content, Group and Ungroup use registered routes',()=>{
+ const core=readFileSync(new URL('../src/presentation/core_extension.rs',import.meta.url),'utf8');
+ const routes=readFileSync(new URL('../src/application/messages.rs',import.meta.url),'utf8');
+ const menu=manifest.contributions.menu;
+ for(const m of ['group-selected','ungroup-selected']){
+  assert.equal(menu.filter(x=>x.message===m).length,1);
+  assert.ok(routes.includes('"'+m+'"'));
+ }
+ assert.match(core,/register_panel\("reusable-content"/);
+ assert.ok(routes.includes('"reusable-content-action"'));
+ const graph=readFileSync(new URL('../src/application/context/reusable_content.rs',import.meta.url),'utf8');
+ assert.match(graph,/Prefab dependency cycle/);
+ assert.match(graph,/MAX_VISITED/);
+});

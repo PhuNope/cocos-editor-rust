@@ -12,6 +12,8 @@ pub trait Command: Any {
     fn label(&self) -> String;
     fn apply(&mut self, scene: &mut Scene) -> CmdResult;
     fn revert(&mut self, scene: &mut Scene);
+    /// Read-only preflight of fallible asset undo, including before any batch child is reverted.
+    fn preflight_revert(&self,_scene:&Scene)->CmdResult{Ok(())}
     /// Asset commands may fail if the underlying file changed outside the editor.
     fn try_revert(&mut self, scene: &mut Scene) -> CmdResult {
         self.revert(scene);
@@ -408,6 +410,28 @@ impl Command for ReparentForest{
     any_impl!();
 }
 
+/// Replace a validated isolated prefab draft without lowering ID high water.
+pub struct ReplacePrefabDraft{before:Scene,after:Scene}
+impl ReplacePrefabDraft{
+    pub fn new(before:Scene,after:Scene)->Self{Self{before,after}}
+    fn swap(scene:&mut Scene,expected:&Scene,next:&Scene)->CmdResult{
+        if scene.name!=expected.name||scene.prefab_parts()!=expected.prefab_parts(){return Err("Prefab draft changed before replay".into());}
+        next.validate_loaded_graph()?;
+        scene.replace_graph_preserving_allocator(next.clone());
+        Ok(())
+    }
+}
+impl Command for ReplacePrefabDraft{
+    fn check_editor_lock(&self,scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        ensure_subtree_unlocked(scene,scene.root,locked)
+    }
+    fn label(&self)->String{"Revert inherited override".into()}
+    fn apply(&mut self,scene:&mut Scene)->CmdResult{Self::swap(scene,&self.before,&self.after)}
+    fn revert(&mut self,scene:&mut Scene){let _=Self::swap(scene,&self.after,&self.before);}
+    fn try_revert(&mut self,scene:&mut Scene)->CmdResult{Self::swap(scene,&self.after,&self.before)}
+    any_impl!();
+}
+
 pub struct AddComponent {
     pub node: NodeId,
     pub component: Component,
@@ -552,10 +576,26 @@ impl Command for Batch {
         }
         Ok(())
     }
-    fn revert(&mut self, scene: &mut Scene) {
-        for c in self.items[..self.applied].iter_mut().rev() {
-            c.revert(scene);
+    fn preflight_revert(&self,scene:&Scene)->CmdResult{
+        for c in self.items[..self.applied].iter().rev(){c.preflight_revert(scene)?;}
+        Ok(())
+    }
+    fn revert(&mut self, scene: &mut Scene) {let _=self.try_revert(scene);}
+    fn try_revert(&mut self,scene:&mut Scene)->CmdResult{
+        self.preflight_revert(scene)?;
+        for i in (0..self.applied).rev(){
+            if let Err(error)=self.items[i].try_revert(scene){
+                // A post-preflight external file race can still fail. Never
+                // overwrite the external edit; best-effort restore prior state.
+                for j in i+1..self.applied{
+                    if let Err(restore)=self.items[j].apply(scene){
+                        return Err(format!("{error}; undo rollback failed: {restore}"));
+                    }
+                }
+                return Err(error);
+            }
         }
+        Ok(())
     }
     fn can_merge(&self, next: &dyn Command) -> bool {
         match next.as_any().downcast_ref::<Batch>() {
@@ -679,12 +719,17 @@ impl Command for WriteAssetText {
         format!("Write {}", self.url.rsplit('/').next().unwrap_or(&self.url))
     }
     fn apply(&mut self, _scene: &mut Scene) -> CmdResult {
-        self.repo.write_text(&self.url, &self.after)
+        let before=self.before.as_deref().ok_or("Missing prefab source baseline")?;
+        self.repo.write_text_checked(&self.url,before,&self.after)
     }
-    fn revert(&mut self, _scene: &mut Scene) {
-        if let Some(b) = &self.before {
-            let _ = self.repo.write_text(&self.url, b);
-        }
+    fn revert(&mut self, scene: &mut Scene) {let _=self.try_revert(scene);}
+    fn preflight_revert(&self,_scene:&Scene)->CmdResult{
+        if self.repo.read_text(&self.url)?!=self.after{return Err(format!("Cannot undo: {} changed outside this session",self.url));}
+        Ok(())
+    }
+    fn try_revert(&mut self,_scene:&mut Scene)->CmdResult{
+        let before=self.before.as_deref().ok_or("Missing prefab source baseline")?;
+        self.repo.write_text_checked(&self.url,&self.after,before)
     }
     any_impl!();
 }
@@ -712,6 +757,11 @@ impl Command for EditAssetText {
 
     fn revert(&mut self, scene: &mut Scene) {
         let _ = self.try_revert(scene);
+    }
+
+    fn preflight_revert(&self,_scene:&Scene)->CmdResult{
+        if self.repo.read_text(&self.url)?!=self.after{return Err(format!("Cannot undo: {} changed on disk",self.url));}
+        Ok(())
     }
 
     fn try_revert(&mut self, _: &mut Scene) -> CmdResult {

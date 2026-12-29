@@ -56,6 +56,7 @@ impl EditorContext {
     }
 
     fn open_prefab_document(&mut self, key: &str) -> Result<(), String> {
+        self.validate_prefab_dependencies(key)?;
         let info = self.asset(key).filter(|a| a.asset_type == "prefab")
             .ok_or_else(|| format!("Prefab {key} not found"))?;
         let url = info.url.clone();
@@ -96,7 +97,9 @@ impl EditorContext {
         let (root, nodes) = self.scene.prefab_parts();
         let asset = PrefabAsset { kind: "prefab".into(), root, nodes };
         let Some(base) = &session.base else {
-            return serde_json::to_string_pretty(&asset).map_err(|e| e.to_string());
+            let text=serde_json::to_string_pretty(&asset).map_err(|e|e.to_string())?;
+            self.validate_prefab_candidate(&session.url,&text)?;
+            return Ok(text);
         };
         let PrefabFile::Variant(mut variant) = PrefabFile::from_json(&session.source)? else {
             return Err("Expected a prefab variant".into());
@@ -114,7 +117,57 @@ impl EditorContext {
         if restored != asset {
             return Err("These edits cannot be represented as variant overrides. Undo them before saving".into());
         }
+        self.validate_prefab_candidate(&session.url,&text)?;
         Ok(text)
+    }
+
+    pub fn stage_is_variant(&self)->bool{self.prefab_edit.as_ref().is_some_and(|s|s.base.is_some())}
+    pub fn stage_node_inherited(&self,id:crate::domain::NodeId)->bool{
+        self.prefab_edit.as_ref().and_then(|s|s.base.as_ref()).is_some_and(|base|base.nodes.iter().any(|n|n.id==id))
+    }
+
+    fn current_stage_diff(&self)->Result<(&PrefabAsset,crate::domain::prefab::VariantOverrides),String>{
+        let stage=self.prefab_edit.as_ref().ok_or("No Prefab Stage")?;
+        let base=stage.base.as_ref().ok_or("Not a variant stage")?;
+        self.scene.validate_loaded_graph()?;
+        let (root,nodes)=self.scene.prefab_parts();
+        let draft=PrefabAsset{kind:"prefab".into(),root,nodes};
+        let diff=diff_prefabs(base,&draft);
+        let mut restored=apply_overrides(base,&diff);
+        restored.nodes.sort_by_key(|n|n.id.0);
+        if restored!=draft{return Err("Current draft contains unsupported inherited structure. Undo it before reverting overrides.".into());}
+        Ok((base,diff))
+    }
+
+    pub fn stage_override_rows(&self)->Result<Vec<crate::domain::prefab::OverrideRow>,String>{
+        let (base,diff)=self.current_stage_diff()?;
+        Ok(crate::domain::prefab::list_overrides(base,&diff))
+    }
+
+    pub fn revert_stage_override(&mut self,target:&crate::domain::prefab::OverrideTarget)->bool{
+        let result=(||->Result<Scene,String>{
+            if self.editor_has_locks(){return Err("Unlock draft nodes before reverting inherited overrides".into());}
+            let stage=self.prefab_edit.as_ref().ok_or("No Prefab Stage")?;
+            let (base,mut diff)=self.current_stage_diff()?;
+            if self.asset_repo.read_text(&stage.url)?!=stage.source{return Err("Prefab source changed; reopen stage".into());}
+            let PrefabFile::Variant(v)=PrefabFile::from_json(&stage.source)?else{return Err("Not a variant stage".into());};
+            if &self.variant_base(&v)?!=base{return Err("Base changed; reopen variant stage".into());}
+            if !crate::domain::prefab::list_overrides(base,&diff).iter().any(|row|&row.target==target)
+                ||!crate::domain::prefab::drop_override(&mut diff,target){return Err("Override no longer exists".into());}
+            let restored=apply_overrides(base,&diff);
+            let next=Scene::from_prefab(&self.scene.name,restored.root,restored.nodes)?;
+            next.validate_loaded_graph()?;
+            for removed in self.scene.nodes().filter(|n|!next.contains(n.id)){
+                if next.nodes().any(|n|n.components.iter().any(|c|c.props.values().any(|v|v.references_node(removed.id)))){
+                    return Err("Revert would remove a referenced node; clear its references first".into());
+                }
+            }
+            Ok(next)
+        })();
+        match result{
+            Ok(next)=>self.execute(Box::new(crate::application::commands::ReplacePrefabDraft::new(self.scene.clone(),next))),
+            Err(error)=>{self.console.error(error);false}
+        }
     }
 
     pub fn save_prefab_edit(&mut self) {

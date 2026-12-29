@@ -193,6 +193,12 @@ impl Scene {
         }
     }
 
+    /// Rebuild a validated authored draft without reusing previously allocated IDs.
+    pub(crate) fn replace_graph_preserving_allocator(&mut self, mut next:Scene){
+        next.next_id=next.next_id.max(self.next_id);
+        *self=next;
+    }
+
     /// Safe admission before planning a complete copied forest on a scratch scene.
     pub(crate) fn can_allocate_ids(&self,count:usize)->bool{
         u64::try_from(count).ok().and_then(|n|self.next_id.checked_add(n)).is_some_and(|next|next<u64::MAX)
@@ -334,6 +340,7 @@ impl Scene {
                 c.children = n.children.iter().map(|ch| map[ch]).collect();
                 for comp in &mut c.components {
                     comp.id = ComponentId(self.alloc_id());
+                    for value in comp.props.values_mut(){value.map_node_references(&mut |id|map.get(&id).copied());}
                 }
                 c
             })

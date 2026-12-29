@@ -268,6 +268,23 @@ pub fn register_builtin(r: &mut MessageRouter) {
             c.ui_requests.push(UiRequest::RenameNode(n));
         }
     });
+    r.on("group-selected",O,|c,_|{
+        match super::hierarchy_edit::HierarchyEditPlan::prepare_group(c).and_then(|p|p.apply(c)){
+            Ok(n)=>c.console.info(format!("Grouped {n} branches")),Err(e)=>c.console.warn(e)
+        }
+    });
+    r.on("ungroup-selected",O,|c,_|{
+        match super::hierarchy_edit::HierarchyEditPlan::prepare_ungroup(c).and_then(|p|p.apply(c)){
+            Ok(n)=>c.console.info(format!("Ungrouped {n} branches")),Err(e)=>c.console.warn(e)
+        }
+    });
+    r.on("reusable-content-action",O,|c,a|{
+        if a.get("epoch").and_then(Json::as_u64)!=Some(c.scene_document_epoch()){return;}
+        if let (Some(url),Some(uuid),Some(action))=(a.get("url").and_then(Json::as_str),
+            a.get("uuid").and_then(Json::as_str),a.get("action").and_then(Json::as_str)){
+            c.reusable_content_action(url,uuid,action);
+        }
+    });
     r.on("open-hierarchy-batch",O,|c,_|{
         c.ui_requests.push(UiRequest::OpenPanel("hierarchy-batch".into()));
     });

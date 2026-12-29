@@ -197,6 +197,8 @@ impl EditorVisualPreview {
 mod editor_node_state;
 pub use editor_node_state::{EditorNodeFlags,EditorSelectionFilter};
 mod prefab_edit;
+mod reusable_content;
+pub use reusable_content::{ReusableContentReport,DependencyEdge,DependencyKind};
 mod scene_documents;
 pub use prefab_edit::{AuthoringStageId, PrefabClosePrompt};
 pub use scene_documents::{SceneCloseDecision, SceneClosePrompt, SceneComparison, SceneDiskState, SceneDocumentId, SceneDocumentInfo, SceneReloadReview};
@@ -923,7 +925,9 @@ impl EditorContext {
             .asset(url_or_uuid)
             .cloned()
             .ok_or_else(|| format!("prefab {url_or_uuid} not found"))?;
+        self.validate_prefab_dependencies_cached(&a.uuid)?;
         let p = self.resolve_prefab(&a.uuid, None)?;
+        reusable_content::validate_prefab_asset(&p)?;
         Ok((a, p))
     }
 
@@ -949,7 +953,7 @@ impl EditorContext {
     ) -> Result<crate::domain::prefab::PrefabAsset, String> {
         use crate::domain::prefab::PrefabFile;
         let mut chain = Vec::new();
-        let mut cur = uuid.to_owned();
+        let mut cur = self.asset(uuid).map(|a|a.uuid.clone()).unwrap_or_else(||uuid.to_owned());
         let base = loop {
             if let Some((id, p)) = pending
                 && id == cur
@@ -960,21 +964,21 @@ impl EditorContext {
                 return Err(format!("prefab variant chain loops at {cur}"));
             }
             match self.prefab_file(&cur)?.1 {
-                PrefabFile::Prefab(p) => break p,
+                PrefabFile::Prefab(p) => {reusable_content::validate_prefab_asset(&p)?;break p;},
                 PrefabFile::Variant(v) => {
+                    reusable_content::validate_variant_shape(&v)?;
                     chain.push((cur.clone(), v.overrides));
                     // The uuid is the identity; the saved url finds a base whose id changed.
-                    cur = if self.asset(&v.base).is_some() {
-                        v.base
-                    } else {
-                        v.base_url
-                    };
+                    cur=self.asset(&v.base).or_else(||self.asset(&v.base_url)).ok_or("Missing variant base")?.uuid.clone();
                 }
             }
         };
-        Ok(chain.iter().rev().fold(base, |p, (_, o)| {
-            crate::domain::prefab::apply_overrides(&p, o)
-        }))
+        let mut resolved=base;
+        for (_,o) in chain.iter().rev(){
+            resolved=crate::domain::prefab::apply_overrides(&resolved,o);
+            reusable_content::validate_prefab_asset(&resolved)?;
+        }
+        Ok(resolved)
     }
 
     /// The prefab a variant inherits from (None for a plain prefab).
@@ -1021,6 +1025,7 @@ impl EditorContext {
     /// follows its base until it overrides something.
     pub fn create_prefab_variant(&mut self, base: &str, folder: Option<&str>) -> Option<String> {
         if self.prefab_edit.is_some() { self.console.warn("Exit Prefab Stage before writing other prefab assets"); return None; }
+        if let Err(error)=self.validate_prefab_dependencies(base){self.console.error(error);return None;}
         let Some(b) = self.asset(base).cloned() else {
             self.console.error(format!("prefab {base} not found"));
             return None;
@@ -1057,11 +1062,13 @@ impl EditorContext {
     /// Save a prefab instance's changes as a new variant of its prefab; the instance becomes an
     /// instance of the variant (Unity's "Prefab Variant" choice when dragging into Assets).
     pub fn create_variant_from_instance(&mut self, root: NodeId, folder: &str) -> Option<String> {
+        if self.prefab_edit.is_some(){self.console.warn("Exit Prefab Stage before creating a variant asset");return None;}
         if self.refuse_editor_locked(root,true){return None;}
         use crate::domain::prefab::{PrefabAsset, PrefabLink, PrefabVariant, diff_prefabs};
         let link = self.scene.node(root)?.prefab.clone().filter(|l| l.root)?;
         let tree = self.scene.snapshot(root)?;
         let base_asset = self.asset(&link.asset).cloned()?;
+        if let Err(error)=self.validate_prefab_dependencies(&base_asset.uuid){self.console.error(error);return None;}
         let base = match self.resolve_prefab(&base_asset.uuid, None) {
             Ok(p) => p,
             Err(e) => {
@@ -1070,6 +1077,7 @@ impl EditorContext {
             }
         };
         let mut target = PrefabAsset::from_subtree(&tree);
+        if let Err(error)=self.validate_reusable_nodes(&target.nodes){self.console.error(error);return None;}
         // The instance's place and name in this scene aren't part of the variant.
         if let (Some(r), Some(b)) = (
             target.nodes.iter_mut().find(|n| n.id == target.root),
@@ -1078,11 +1086,11 @@ impl EditorContext {
             r.position = b.position;
             r.name = b.name.clone();
         }
-        let v = PrefabVariant::new(
-            &base_asset.uuid,
-            &base_asset.url,
-            diff_prefabs(&base, &target),
-        );
+        let diff=diff_prefabs(&base,&target);
+        if !crate::domain::prefab::apply_overrides(&base,&diff).equivalent_variant_graph(&target){
+            self.console.warn("Instance structure cannot be represented by a variant; undo structural edits first");return None;
+        }
+        let v=PrefabVariant::new(&base_asset.uuid,&base_asset.url,diff);
         let name = self.scene.node(root)?.name.clone();
         let file = self.unique_asset_name(folder, &format!("{name} Variant"), "prefab");
         let url = match self
@@ -1136,6 +1144,13 @@ impl EditorContext {
         let tree = self.scene.snapshot(node)?;
         let name = self.scene.node(node)?.name.clone();
         let mut prefab = crate::domain::prefab::PrefabAsset::from_subtree(&tree);
+        let source_ids:std::collections::BTreeSet<_>=tree.nodes.iter().map(|n|n.id).collect();
+        let mut external=0usize;
+        for n in &tree.nodes{for c in &n.components{for v in c.props.values(){
+            let mut value=v.clone();value.map_node_references(&mut |id|{if !source_ids.contains(&id){external+=1;}Some(id)});
+        }}}
+        if external>0{self.console.warn(format!("{external} external scene references are cleared in the reusable prefab file only"));}
+        if let Err(error)=self.validate_reusable_nodes(&prefab.nodes){self.console.error(error);return None;}
         if let Some(r) = prefab.nodes.iter_mut().find(|n| n.id == prefab.root) {
             r.position = crate::domain::Vec3::ZERO;
         }
@@ -1205,31 +1220,16 @@ impl EditorContext {
                 return None;
             }
         };
-        let mut parent = parent
-            .filter(|p| self.scene.contains(*p))
-            .unwrap_or_else(|| self.insertion_parent());
-        if self.refuse_editor_locked(parent,false){return None;}
-        // A prefab can't contain itself: placing it inside one of its own instances goes to the root.
-        let mut up = Some(parent);
-        while let Some(p) = up {
-            let n = self.scene.node(p);
-            if n.and_then(|n| n.prefab.as_ref())
-                .is_some_and(|l| l.asset == asset.uuid)
-            {
-                self.console.warn(format!(
-                    "{} can't go inside its own instance; placed at the scene root",
-                    asset.name
-                ));
-                parent = self.scene.root;
-                break;
-            }
-            up = n.and_then(|n| n.parent);
-        }
+        let parent=parent.unwrap_or_else(||self.insertion_parent());
+        if !self.scene.contains(parent)||self.refuse_editor_locked(parent,false){return None;}
+        if let Err(error)=self.validate_reusable_nesting(&asset.uuid,parent){self.console.error(error);return None;}
         let index = self
             .scene
             .node(parent)
             .map(|p| p.children.len())
             .unwrap_or(0);
+        let required=prefab.nodes.iter().map(|n|1+n.components.len()).sum::<usize>();
+        if !self.scene.can_allocate_ids(required){self.console.error("Prefab instance IDs exhausted");return None;}
         let mut tree = prefab.instantiate(&mut self.scene, parent, index, &asset.uuid, &asset.url);
         let root = tree.root;
         let base = asset.name.trim_end_matches(".prefab").to_owned();
@@ -1295,6 +1295,7 @@ impl EditorContext {
                 Ok(base) => {
                     let o = crate::domain::prefab::diff_prefabs(&base, &prefab);
                     let resolved = crate::domain::prefab::apply_overrides(&base, &o);
+                    if !resolved.equivalent_variant_graph(&prefab){self.console.warn("Variant cannot represent these inherited structural changes");return;}
                     let base_url = self
                         .asset(&v.base)
                         .map(|a| a.url.clone())
@@ -1311,6 +1312,7 @@ impl EditorContext {
             },
             _ => (prefab.to_json(), prefab.clone()),
         };
+        if let Err(error)=self.validate_prefab_candidate(&asset.uuid,&text){self.console.error(error);return;}
         let saved = prefab;
         let prefab = resolved;
         let old_resolved = self.load_prefab(&asset.uuid).ok().map(|(_, p)| p);
@@ -1419,7 +1421,7 @@ impl EditorContext {
     /// Plain prefab files that contain an instance of `applied`, rewritten in memory.
     /// The open prefab-edit file is skipped so an unsaved outer edit is not overwritten.
     fn refreshed_host_prefabs(
-        &self,
+        &mut self,
         applied: &AssetInfo,
         old_inner: Option<&crate::domain::prefab::PrefabAsset>,
         new_inner: &crate::domain::prefab::PrefabAsset,
@@ -1452,6 +1454,8 @@ impl EditorContext {
                 new_inner,
             ) {
                 out.push((host, updated));
+            }else if file.nodes.iter().any(|n|n.prefab.as_ref().is_some_and(|l|l.root&&l.asset==applied.uuid)){
+                self.console.warn(format!("Dependent prefab {} retained: refresh would invalidate references",host.url));
             }
         }
         out
@@ -1481,20 +1485,52 @@ impl EditorContext {
         let old = self.scene.node(root)?.clone();
         let parent = old.parent?;
         let index = self.scene.index_in_parent(root).unwrap_or(0);
+        let previous=self.scene.snapshot(root)?;
+        let key=|link:&crate::domain::prefab::PrefabLink|(link.asset.clone(),link.file_id,link.root);
+        let mut prior:BTreeMap<(String,u64,bool),Vec<NodeId>>=BTreeMap::new();
+        for n in &previous.nodes{if let Some(link)=&n.prefab{prior.entry(key(link)).or_default().push(n.id);}}
+        let expected_key=|n:&Node|{
+            n.prefab.as_ref().map(&key).unwrap_or_else(||(asset.uuid.clone(),n.id.0,n.id==prefab.root))
+        };
+        let mut expected:BTreeMap<(String,u64,bool),usize>=BTreeMap::new();
+        for n in &prefab.nodes{*expected.entry(expected_key(n)).or_default()+=1;}
+        let mut ids=BTreeMap::<NodeId,NodeId>::new();
+        ids.insert(prefab.root,root);
+        for n in &prefab.nodes{
+            if n.id==prefab.root{continue;}
+            let k=expected_key(n);
+            if expected.get(&k)==Some(&1)&&let Some([id])=prior.get(&k).map(Vec::as_slice){
+                if *id!=root{ids.insert(n.id,*id);}
+            }
+        }
+        let retained:std::collections::BTreeSet<_>=ids.values().copied().collect();
+        let before:std::collections::BTreeSet<_>=previous.nodes.iter().map(|n|n.id).collect();
+        for removed in before.difference(&retained){
+            if self.scene.nodes().filter(|n|!before.contains(&n.id)).any(|n|n.components.iter().any(|c|c.props.values().any(|v|v.references_node(*removed)))){
+                self.console.warn("Prefab update would remove an externally referenced node; instance retained");
+                return None;
+            }
+        }
+        let required=prefab.nodes.iter().map(|n|1+n.components.len()).sum::<usize>();
+        if !self.scene.can_allocate_ids(required){self.console.error("Prefab instance IDs exhausted");return None;}
         let mut tree = prefab.instantiate(&mut self.scene, parent, index, &asset.uuid, &asset.url);
-        // Keep the instance's own root: same id (selection and references survive), name and place.
+        let remap:BTreeMap<_,_>=tree.nodes.iter().zip(&prefab.nodes)
+            .filter_map(|(copy,file)|ids.get(&file.id).map(|id|(copy.id,*id))).collect();
         let new_root = tree.root;
         for n in &mut tree.nodes {
-            if n.id == new_root {
-                n.id = root;
+            let was_root=n.id==new_root;
+            n.id=remap.get(&n.id).copied().unwrap_or(n.id);
+            n.parent=n.parent.map(|id|remap.get(&id).copied().unwrap_or(id));
+            for child in &mut n.children{*child=remap.get(child).copied().unwrap_or(*child);}
+            for component in &mut n.components{for value in component.props.values_mut(){
+                value.map_node_references(&mut |id|Some(remap.get(&id).copied().unwrap_or(id)));
+            }}
+            if was_root {
                 n.name = old.name.clone();
                 n.position = old.position;
                 n.rotation = old.rotation;
                 n.scale = old.scale;
                 n.active = old.active;
-            }
-            if n.parent == Some(new_root) {
-                n.parent = Some(root);
             }
         }
         tree.root = root;
@@ -1546,6 +1582,9 @@ impl EditorContext {
             self.console
                 .error("That node is not in the prefab any more");
             return;
+        };
+        let source=match self.prefab_field_to_file(node,&source,&field){
+            Ok(n)=>n,Err(e)=>{self.console.error(e);return;}
         };
         if !field_is_override(&source, &old_node, &field) {
             return;
@@ -1610,10 +1649,10 @@ impl EditorContext {
             let Some(inst) = self.scene.node(id).cloned() else {
                 continue;
             };
-            if !field_equals(&inst, &old_node, &field) {
-                continue;
-            }
-            if let Some(cmd) = field_edit(id, &inst, &field, &new_node) {
+            let Ok(old_local)=self.prefab_field_to_instance(id,&old_node,&field)else{continue};
+            let Ok(new_local)=self.prefab_field_to_instance(id,&new_node,&field)else{continue};
+            if !field_equals(&inst, &old_local, &field) {continue;}
+            if let Some(cmd) = field_edit(id, &inst, &field, &new_local) {
                 cmds.push(cmd);
             }
         }
@@ -1638,10 +1677,11 @@ impl EditorContext {
         let Some(src) = prefab.nodes.iter().find(|n| n.id.0 == link.file_id) else {
             return;
         };
-        if field_equals(&inst, src, &field) || !field_is_override(&inst, src, &field) {
+        let src=match self.prefab_field_to_instance(node,src,&field){Ok(n)=>n,Err(e)=>{self.console.error(e);return;}};
+        if field_equals(&inst, &src, &field) || !field_is_override(&inst, &src, &field) {
             return;
         }
-        if let Some(cmd) = field_edit(node, &inst, &field, src) {
+        if let Some(cmd) = field_edit(node, &inst, &field, &src) {
             self.execute(cmd);
         }
     }
@@ -1677,6 +1717,7 @@ impl EditorContext {
             .unwrap_or(variant.base_url.clone());
         let text =
             prefab::PrefabVariant::new(&variant.base, &base_url, variant.overrides).to_json();
+        if let Err(error)=self.validate_prefab_candidate(&asset.uuid,&text){self.console.error(error);return;}
         let before = self.asset_repo.read_text(&asset.url).ok();
         let mut cmds: Vec<Box<dyn Command>> = vec![Box::new(super::commands::WriteAssetText::new(
             self.asset_repo.clone(),

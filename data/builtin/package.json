@@ -2582,6 +2582,25 @@
       },
       {
         "path": "Node",
+        "label": "Group Selected",
+        "message": "group-selected",
+        "order": 21
+      },
+      {
+        "path": "Node",
+        "label": "Ungroup Selected",
+        "message": "ungroup-selected",
+        "order": 22
+      },
+      {
+        "path": "Node",
+        "label": "Reusable Content...",
+        "message": "open-panel",
+        "args": {"panel":"reusable-content"},
+        "order": 23
+      },
+      {
+        "path": "Node",
         "label": "Batch Hierarchy Edit...",
         "message": "open-hierarchy-batch",
         "order": 20
@@ -3006,6 +3025,16 @@
       {
         "message": "select-clear",
         "win": "esc",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "group-selected",
+        "win": "ctrl+g",
+        "when": "hierarchy|scene"
+      },
+      {
+        "message": "ungroup-selected",
+        "win": "ctrl+shift+g",
         "when": "hierarchy|scene"
       },
       {
