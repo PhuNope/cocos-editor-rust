@@ -1019,3 +1019,33 @@ fn actual_scene3d_separate_camera_both_projections(){
         assert!(moved,"Scene 3D {projection:?} latest pose revision did not produce changed Engine pixels");
     }
 }
+
+#[test]
+fn gd7a_pending_scene3d_open_does_not_trigger_early_stop(){
+    use crate::application::scene3d::{self,Projection,ViewSession};
+    use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture,SCENE_URL};
+    let fixture=LayoutSaveFixture::new();let gui=egui::Context::default();
+    let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+        LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+    app.screenshot=None;
+    let (snapshot,capture)=scene3d::prepare(&app.ctx,Projection::Perspective).unwrap();
+    let id=app.start_with_snapshot(snapshot,|_,worker|{
+        let deadline=Instant::now()+Duration::from_secs(8);
+        while !worker.cancelled(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(5));}
+        Ok(GameShutdownOutcome::CancelledBeforeLaunch)
+    }).unwrap();
+    let navigation=capture.initial;
+    app.ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None});
+    app.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-3d".into()));
+    assert!(!app.workbench.is_open("scene-3d"));
+    app.project_checked=Instant::now();app.engine_checked=Instant::now();
+    let mut out=gui.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.,900.))),..Default::default()},|ui|app.draw(ui));out.textures_delta.clear();
+    assert!(app.workbench.is_open("scene-3d"));assert_eq!(app.game.phase(),Some(GameRuntimePhase::Building));
+    app.ctx.ui_requests.push(crate::application::UiRequest::ClosePanel("scene-3d".into()));
+    let mut out=gui.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.,900.))),..Default::default()},|ui|app.draw(ui));out.textures_delta.clear();
+    assert!(!app.workbench.is_open("scene-3d"));
+    assert_eq!(app.game.phase(),Some(GameRuntimePhase::Stopping));
+    let deadline=Instant::now()+Duration::from_secs(8);
+    while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(5));}
+    assert_eq!(app.game.last_terminal(),Some((id,GameTerminal::Stopped(GameShutdownOutcome::CancelledBeforeLaunch))));
+}

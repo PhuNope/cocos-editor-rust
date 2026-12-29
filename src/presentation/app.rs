@@ -604,9 +604,6 @@ impl EditorApp {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.border)).show(ui, |ui| {
             self.workbench.show(ui, &mut self.ctx, &self.reg);
         });
-        if !self.workbench.is_open("scene-3d")&&let Some(id)=self.ctx.scene3d.as_ref().map(|s|s.session){
-            let _=self.stop_managed_game(id);
-        }
 
         if self.ctx.camera_captured && !self.ctx.camera_visible {
             if let (Some(frame), Some(input)) = (&self.ctx.camera_frame, &self.ctx.camera_input) {
@@ -659,6 +656,13 @@ impl EditorApp {
             ectx.request_repaint_after(std::time::Duration::from_secs(3));
         }
         self.workbench.handle_requests(&mut self.ctx, &self.reg);
+        // Open/close requests are resolved at the end of the frame. A
+        // newly admitted scene session queues OpenPanel; do not interpret
+        // that pending open as a user closure before it has been handled.
+        if !self.workbench.is_open("scene-3d")&&let Some(id)=self.ctx.scene3d.as_ref().map(|s|s.session){
+            let _=self.stop_managed_game(id);
+        }
+
         // Apply live preferences on the next egui pass, including resets.
         ectx.set_zoom_factor(self.ctx.profile.ui_zoom_factor());
         // Save the layout once a drag or resize has finished.
