@@ -1,5 +1,5 @@
 //! Session-local, bounded editor-to-game input. No general command channel.
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::{AtomicU64,Ordering}};
 use serde::Serialize;
 use super::managed_game_lifecycle::GameSessionId;
 
@@ -10,7 +10,19 @@ pub(crate) enum CameraKey {
     KeyW, KeyA, KeyS, KeyD, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+pub(crate) struct ScenePose{
+    pub position:[f64;3],pub euler:[f64;3],pub projection:u8,pub ortho_height:f64,pub near:f64,pub far:f64,
+}
+impl ScenePose{
+    pub(crate) fn valid(self)->bool{
+        self.position.iter().all(|p|p.is_finite()&&p.abs()<=1e6)
+            &&(-90. ..=90.).contains(&self.euler[0])&&(-180. ..=180.).contains(&self.euler[1])&&self.euler[2]==0.
+            &&self.projection<=1&&(0.001..=1e6).contains(&self.ortho_height)
+            &&self.near.is_finite()&&self.near>0.&&self.far.is_finite()&&self.far>self.near&&self.far<=2e6
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub(crate) enum CameraEvent {
     Move { x: u16, y: u16 },
@@ -18,6 +30,7 @@ pub(crate) enum CameraEvent {
     Key { code: CameraKey, down: bool },
     Pilot { enabled: bool },
     Reset,
+    ScenePose {revision:u64,position:[f64;3],euler:[f64;3],projection:u8,ortho_height:f64,near:f64,far:f64},
 }
 
 #[derive(Clone)]
@@ -25,11 +38,12 @@ pub(crate) struct CameraInput {
     session: GameSessionId,
     pending: Arc<Mutex<Vec<CameraEvent>>>,
     notify: Option<Arc<dyn Fn() + Send + Sync>>,
+    last_scene_revision:Arc<AtomicU64>,
 }
 
 impl CameraInput {
     pub(crate) fn new(session: GameSessionId) -> Self {
-        Self { session, pending: Arc::default(), notify: None }
+        Self { session, pending: Arc::default(), notify: None,last_scene_revision:Arc::new(AtomicU64::new(0)) }
     }
 
     pub(crate) fn with_notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
@@ -42,7 +56,7 @@ impl CameraInput {
     }
 
     pub(crate) fn submit(&self, session: GameSessionId, event: CameraEvent) {
-        if session != self.session { return; }
+        if session != self.session||matches!(event,CameraEvent::ScenePose{..}) { return; }
         let mut events = self.pending.lock().expect("camera input queue");
         let wake = events.is_empty();
         if matches!(event, CameraEvent::Move { .. })
@@ -65,6 +79,16 @@ impl CameraInput {
         if wake {
             if let Some(notify) = &self.notify { notify(); }
         }
+    }
+
+    pub(crate) fn submit_scene_pose(&self,session:GameSessionId,revision:u64,pose:ScenePose)->bool{
+        if session!=self.session||revision==0||revision>(1<<53)-1||!pose.valid(){return false}
+        let mut events=self.pending.lock().expect("camera input queue");
+        if events.iter().any(|e|!matches!(e,CameraEvent::ScenePose{..}))||revision<=self.last_scene_revision.load(Ordering::Relaxed){return false}
+        self.last_scene_revision.store(revision,Ordering::Relaxed);
+        let wake=events.is_empty();
+        events.clear();events.push(CameraEvent::ScenePose{revision,position:pose.position,euler:pose.euler,projection:pose.projection,ortho_height:pose.ortho_height,near:pose.near,far:pose.far});
+        drop(events);if wake{if let Some(notify)=&self.notify{notify();}}true
     }
 
     pub(crate) fn take(&self) -> Vec<CameraEvent> {
@@ -95,6 +119,17 @@ mod tests {
         assert_eq!(input.take().len(), 2);
         input.submit(session, CameraEvent::Reset);
         assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn scene_absolute_pose_latest_wins_and_replay_is_rejected(){
+        let mut ledger=ManagedGameLifecycle::default();let id=ledger.begin().unwrap();let input=CameraInput::new(id);
+        let pose=ScenePose{position:[1.,2.,3.],euler:[0.,10.,0.],projection:1,ortho_height:2.,near:0.1,far:100.};
+        for revision in 1..50{assert!(input.submit_scene_pose(id,revision,pose))}
+        assert!(matches!(input.take().as_slice(),[CameraEvent::ScenePose{revision:49,..}]));
+        assert!(!input.submit_scene_pose(id,48,pose));assert!(!input.submit_scene_pose(id,50,ScenePose{position:[f64::NAN,0.,0.],..pose}));
+        assert!(input.submit_scene_pose(id,50,pose));
+        let event=input.take()[0];input.submit(id,event);assert!(input.is_empty());
     }
 
     #[test]

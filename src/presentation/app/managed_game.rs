@@ -87,7 +87,7 @@ impl EditorApp {
             worker.on_frame(move ||gui.request_repaint());
             stage.run_scene_camera(snapshot,worker)
         }).map_err(|e|format!("Scene 3D start failed: {e:?}"))?;
-        self.ctx.scene3d=Some(ViewSession{session:id,capture,phase:crate::application::managed_game_lifecycle::GameRuntimePhase::Building,frame:None,stale:false});
+        let navigation=capture.initial;self.ctx.scene3d=Some(ViewSession{session:id,capture,phase:crate::application::managed_game_lifecycle::GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None});
         self.ctx.scene3d_status=None;self.sync_camera_view();
         self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-3d".into()));
         Ok(id)
@@ -151,7 +151,9 @@ impl EditorApp {
         let scene_current=self.ctx.scene3d.as_ref().is_some_and(|s|s.capture.current(&self.ctx));
         if let Some(s)=&mut self.ctx.scene3d{
             s.phase=self.game.phase().unwrap_or(crate::application::managed_game_lifecycle::GameRuntimePhase::Stopping);
-            s.frame=if scene_current&&!s.stale&&self.game.session()==Some(s.session){self.game.ready_frame()}else{None};
+            let current=scene_current&&!s.stale&&self.game.session()==Some(s.session);
+            s.frame=if current{self.game.ready_frame()}else{None};
+            s.input=if current{self.game.ready_input()}else{None};
             self.ctx.game_phase=None;self.ctx.camera_frame=None;self.ctx.camera_input=None;
         }else{
             self.ctx.game_phase = self.game.phase();

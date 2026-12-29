@@ -242,7 +242,7 @@ fn game_input_is_opt_in_and_escape_returns_control_to_the_editor() {
     app.ctx.camera_input = Some(queue.clone());
     app.ctx.game_phase = Some(GameRuntimePhase::Running);
     app.ctx.camera_frame = Some(std::sync::Arc::new(CameraFrame {
-        session, director_frame: 1, size: [2, 1], rgba: std::sync::Arc::new(vec![255; 8]), projection: None,
+        session, director_frame: 1,scene_pose_revision:None, size: [2, 1], rgba: std::sync::Arc::new(vec![255; 8]), projection: None,
     }));
     let mut panel = GamePanel::default();
     let mut draw = |events| {
@@ -968,6 +968,40 @@ fn actual_scene3d_separate_camera_both_projections(){
             out.textures_delta.clear();thread::sleep(Duration::from_millis(25));
         }
         assert_eq!(app.ctx.scene,original);fixture.assert_unchanged(&saved);
+        // GD7b: submit two absolute poses to the same contained session. The
+        // latest revision can coalesce but must be acknowledged by a real new
+        // Engine frame, not by a rebuilt scene or fabricated preview.
+        let before=app.ctx.scene3d.as_ref().unwrap().frame.as_ref().unwrap().rgba.clone();
+        let director=app.ctx.scene3d.as_ref().unwrap().frame.as_ref().unwrap().director_frame;
+        {
+            let s=app.ctx.scene3d.as_mut().unwrap();
+            let nav=s.navigation.orbit(75.,25.).unwrap();assert!(s.set_navigation(nav));
+            let projection=if projection==Projection::Perspective{Projection::Orthographic}else{Projection::Perspective};
+            let next=nav.pan(40.,-10.,720.).unwrap().switch(projection).unwrap();
+            assert!(s.set_navigation(next));
+        }
+        let nav_deadline=Instant::now()+Duration::from_secs(20);let mut moved=false;
+        while Instant::now()<nav_deadline{
+            if !app.poll_managed_game(){break}
+            if let Some(s)=&app.ctx.scene3d{
+                if let Some(f)=s.accepted_frame(&app.ctx){
+                    if f.scene_pose_revision==Some(2)&&f.director_frame>director{
+                        moved=f.rgba.as_slice()!=before.as_slice();break;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(app.ctx.camera_frame.is_none()&&app.ctx.camera_input.is_none());assert_eq!(app.game.session(),Some(id));
+        // Paint the acknowledged pose through the actual separate panel.
+        if moved{
+            app.project_checked=Instant::now();app.engine_checked=Instant::now();
+            let mut out=gui.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.,900.))),..Default::default()},|ui|app.draw(ui));
+            let painted=gui.data(|d|d.get_temp::<Painted>(egui::Id::unique("scene3d-painted")));
+            moved=painted.is_some_and(|(session,number,_,_,visible)|session==id.get()&&number>director&&visible);
+            out.textures_delta.clear();
+        }
+        assert_eq!(app.ctx.scene,original);fixture.assert_unchanged(&saved);
         if projection==Projection::Orthographic{
             // A real authoring edit invalidates the session immediately.
             assert!(app.ctx.execute(Box::new(SetNodeField::new(crate::domain::NodeId(4),NodeField::Position(Vec3::new(7.,1.,0.))))));
@@ -982,5 +1016,6 @@ fn actual_scene3d_separate_camera_both_projections(){
         if projection==Projection::Orthographic{app.ctx.undo();}
         assert_eq!(app.ctx.scene,original);fixture.assert_unchanged(&saved);
         assert!(valid_initial&&valid_painted,"Scene 3D {projection:?} did not render all visible static mesh colors including game-camera-culled right owner");
+        assert!(moved,"Scene 3D {projection:?} latest pose revision did not produce changed Engine pixels");
     }
 }

@@ -18,6 +18,8 @@ pub(crate) struct CameraFrame {
     /// Zero denotes the initial PNG. Subsequent values are sampled just
     /// before capture from the running Engine's Director.
     pub director_frame: u64,
+    /// Scene-only pose acknowledgement; Game Camera frames carry None.
+    pub scene_pose_revision:Option<u64>,
     pub size: [usize; 2],
     pub rgba: std::sync::Arc<Vec<u8>>,
     /// Private fixture-only capture measurement; not part of production wire format.

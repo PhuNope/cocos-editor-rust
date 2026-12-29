@@ -391,6 +391,10 @@ impl TrustedGameStage {
         self.check_contract("managed-game-camera-pilot-v1.md",
             include_str!("../../docs/contracts/managed-game-camera-pilot-v1.md"))
             .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
+        if mode==super::game_live_qualification::CameraQualification::SceneCamera{
+            self.check_contract("managed-game-scene-navigation-v1.md",include_str!("../../docs/contracts/managed-game-scene-navigation-v1.md"))
+                .map_err(|_| GameFailure::Protocol)?;
+        }
         self.run_camera_qualification(snapshot, worker, |_| {}, mode, LeasePolicy::Maintain)
     }
 

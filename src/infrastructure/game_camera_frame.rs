@@ -38,13 +38,20 @@ pub(super) struct LiveFrames {
     last: u64,
     received: Instant,
     previous: Option<(Vec<u8>, CameraFrame)>,
+    scene:bool,last_pose:u64,
 }
 
 impl LiveFrames {
     pub(super) fn subscribe(control: &Path, session: GameSessionId) -> Result<Self, GameFailure> {
+        Self::subscribe_mode(control,session,false)
+    }
+    pub(super) fn subscribe_scene(control:&Path,session:GameSessionId)->Result<Self,GameFailure>{
+        Self::subscribe_mode(control,session,true)
+    }
+    fn subscribe_mode(control:&Path,session:GameSessionId,scene:bool)->Result<Self,GameFailure>{
         // Acknowledge the bootstrap only after admission and successful decode.
         fs::remove_file(control.join("editor-frame.png")).map_err(|_| GameFailure::Protocol)?;
-        Ok(Self { session, last: 0, received: Instant::now(), previous: None })
+        Ok(Self { session, last: 0, received: Instant::now(), previous: None,scene,last_pose:0 })
     }
 
     pub(super) fn poll(&mut self, control: &Path) -> Result<Option<CameraFrame>, GameFailure> {
@@ -54,10 +61,17 @@ impl LiveFrames {
             Ok(meta) if meta.is_file() => {}
             _ => return Err(GameFailure::Protocol),
         }
-        let packet = read_plain(&path, MAX_BYTES + HEADER as u64).map_err(|_| GameFailure::Protocol)?;
-        let (header, png) = packet.split_first_chunk::<HEADER>().ok_or(GameFailure::Protocol)?;
-        let session = u64::from_be_bytes(header[..8].try_into().unwrap());
-        let number = u64::from_be_bytes(header[8..].try_into().unwrap());
+        let header_len=if self.scene{24}else{HEADER};
+        let packet=read_plain(&path,MAX_BYTES+header_len as u64).map_err(|_|GameFailure::Protocol)?;
+        if packet.len()<=header_len{return Err(GameFailure::Protocol)}
+        let (header,png)=packet.split_at(header_len);
+        let session=u64::from_be_bytes(header[..8].try_into().unwrap());
+        let number=u64::from_be_bytes(header[8..16].try_into().unwrap());
+        let pose=if self.scene{
+            let pose=u64::from_be_bytes(header[16..24].try_into().unwrap());
+            if pose<self.last_pose||pose>(1<<53)-1{return Err(GameFailure::Protocol)}
+            Some(pose)
+        }else{None};
         if session != self.session.get() || number <= self.last || number > ((1 << 53) - 1) {
             return Err(GameFailure::Protocol);
         }
@@ -71,11 +85,11 @@ impl LiveFrames {
                 image
             }
         };
-        frame.director_frame = number;
+        frame.director_frame = number;frame.scene_pose_revision=pose;
         #[cfg(test)]
         {frame.projection=projection(&control.join("editor-live.frame.projection.json"),Some(number))?;}
         fs::remove_file(path).map_err(|_| GameFailure::Protocol)?;
-        self.last = number;
+        self.last=number;if let Some(p)=pose{self.last_pose=p;}
         self.received = Instant::now();
         Ok(Some(frame))
     }
@@ -90,7 +104,7 @@ fn decode(bytes: &[u8], session: GameSessionId) -> Result<CameraFrame, GameFailu
     reader.limits(limits);
     let image = reader.decode().map_err(|_| GameFailure::Protocol)?.into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
-    Ok(CameraFrame { session, director_frame: 0, size, rgba: std::sync::Arc::new(image.into_raw()), #[cfg(test)] projection: None })
+    Ok(CameraFrame { session, director_frame: 0, scene_pose_revision:None,size, rgba: std::sync::Arc::new(image.into_raw()), #[cfg(test)] projection: None })
 }
 
 #[cfg(test)]
@@ -170,6 +184,19 @@ mod tests {
         fs::write(&meta,br#"{"source":"readback","packet":2}"#).unwrap();
         assert_eq!(stream.poll(dir).unwrap().unwrap().projection.unwrap()["packet"],2);
         assert!(!slot.exists()&&!meta.exists());
+    }
+
+    #[test]
+    fn scene_pose_revision_is_mode_bound_and_never_regresses(){
+        let root=crate::infrastructure::host_process::RunDirectory::create().unwrap();let dir=&root.0;
+        let id=ManagedGameLifecycle::default().begin().unwrap();let slot=dir.join("editor-live.frame");
+        fs::write(dir.join("editor-frame.png"),png(1)).unwrap();let mut stream=LiveFrames::subscribe_scene(dir,id).unwrap();
+        let packet=|frame:u64,pose:u64|{let mut b=id.get().to_be_bytes().to_vec();b.extend(frame.to_be_bytes());b.extend(pose.to_be_bytes());b.extend(png(1));b};
+        fs::write(&slot,packet(1,4)).unwrap();assert_eq!(stream.poll(dir).unwrap().unwrap().scene_pose_revision,Some(4));
+        fs::write(&slot,packet(2,3)).unwrap();assert!(stream.poll(dir).is_err());assert!(slot.exists());
+        fs::write(&slot,packet(2,5)).unwrap();assert_eq!(stream.poll(dir).unwrap().unwrap().scene_pose_revision,Some(5));
+        fs::write(dir.join("editor-frame.png"),png(1)).unwrap();let mut game=LiveFrames::subscribe(dir,id).unwrap();
+        fs::write(&slot,packet(1,1)).unwrap();assert!(game.poll(dir).is_err());
     }
 
     #[test]

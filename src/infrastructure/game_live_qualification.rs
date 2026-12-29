@@ -369,9 +369,9 @@ impl CameraQualification {
         if self == Self::CancellableAuthored || self.persistent() { command.arg("--cancellable"); }
         if self.persistent() { command.arg("--persistent"); }
         if self.editor_stream() {
-            command.arg(if cfg!(test) {
-                if self==Self::EditorCamera{"--editor-input-ci"}else{"--editor-camera-ci"}
-            } else { "--editor-camera" });
+            command.arg(if self==Self::SceneCamera{
+                if cfg!(test){"--scene-camera-ci"}else{"--scene-camera"}
+            }else if cfg!(test){"--editor-input-ci"}else{"--editor-camera"});
         }
         if self.crash_probe() { command.arg("--crash-probe"); }
         if self == Self::ScopedCrashProbeAuthored { command.arg("--linux-scope"); }
@@ -722,12 +722,15 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
             }
             if mode.editor_stream() && !context.cancelled() {
                 let frame = super::game_camera_frame::read(&host.control, context.session())?;
+                let mut frame=frame;if mode==CameraQualification::SceneCamera{frame.scene_pose_revision=Some(0);}
                 context.publish_frame(frame)?;
             }
             if context.runtime_ready(evidence)? {
                 let mut input = super::game_camera_input::InputWriter::default();
                 let mut stream = if mode.editor_stream() {
-                    Some(super::game_camera_frame::LiveFrames::subscribe(&host.control, context.session())?)
+                    Some(if mode==CameraQualification::SceneCamera{
+                        super::game_camera_frame::LiveFrames::subscribe_scene(&host.control,context.session())?
+                    }else{super::game_camera_frame::LiveFrames::subscribe(&host.control,context.session())?})
                 } else { None };
                 shutdown = binding;
                 scope_binding = scoped;
@@ -929,7 +932,7 @@ mod tests {
         assert_eq!(scene.windows_job(),cfg!(windows));
         assert_eq!(scene.outer_scope(),cfg!(target_os="linux"));
         let mut command=Command::new("node");scene.configure(&mut command);
-        assert!(command.get_args().eq(["--generic-camera","--cancellable","--persistent","--editor-camera-ci"].map(std::ffi::OsStr::new)));
+        assert!(command.get_args().eq(["--generic-camera","--cancellable","--persistent","--scene-camera-ci"].map(std::ffi::OsStr::new)));
 
     }
 
