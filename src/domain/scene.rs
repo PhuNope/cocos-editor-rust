@@ -193,6 +193,11 @@ impl Scene {
         }
     }
 
+    /// Safe admission before planning a complete copied forest on a scratch scene.
+    pub(crate) fn can_allocate_ids(&self,count:usize)->bool{
+        u64::try_from(count).ok().and_then(|n|self.next_id.checked_add(n)).is_some_and(|next|next<u64::MAX)
+    }
+
     pub fn alloc_id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
@@ -313,7 +318,7 @@ impl Scene {
         Ok(root)
     }
 
-    /// Copy a subtree giving every node and component fresh ids (for duplicate and paste).
+    /// Copy one prefab subtree with fresh ids. Hierarchy duplicate/paste uses a forest-wide typed remap.
     pub fn clone_with_new_ids(&mut self, tree: &Subtree) -> Subtree {
         let mut map = BTreeMap::new();
         for n in &tree.nodes {

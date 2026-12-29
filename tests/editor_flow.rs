@@ -118,6 +118,152 @@ fn json_extension_drives_components_actions_and_undo() {
 }
 
 #[test]
+fn hierarchy_batch_duplicate_remaps_cross_root_nested_and_external_references(){
+    use cocos_editor_rs::application::hierarchy_edit::{HierarchyEditPlan,HierarchyOperation};
+    use cocos_editor_rs::domain::{NodeId,Component,ComponentId};
+    let (mut ctx,router,_)=editor(MemScenes::default());
+    let root=ctx.scene.root;
+    let p=ctx.scene.create_node(root,"P",None).unwrap();
+    let q=ctx.scene.create_node(root,"Q",None).unwrap();
+    let a=ctx.scene.create_node(p,"Item",None).unwrap();
+    let ac=ctx.scene.create_node(a,"Child",None).unwrap();
+    let b=ctx.scene.create_node(q,"Item",None).unwrap();
+    let outside=ctx.scene.create_node(root,"Outside",None).unwrap();
+    let c=ComponentId(ctx.scene.alloc_id());
+    ctx.scene.node_mut(a).unwrap().components.push(Component{id:c,type_id:"game.Reference".into(),enabled:true,
+        props:BTreeMap::from([
+            ("target".into(),Value::Node(Some(b))),
+            ("nested".into(),Value::Object{type_id:"Data".into(),fields:BTreeMap::from([
+                ("list".into(),Value::Array(vec![Value::Node(Some(ac)),Value::Node(Some(outside)),Value::Node(Some(NodeId(999_999))),Value::Int(b.0 as i64)]))
+            ])})
+        ])});
+    let back=ComponentId(ctx.scene.alloc_id());
+    ctx.scene.node_mut(b).unwrap().components.push(Component{id:back,type_id:"game.Reference".into(),enabled:true,props:BTreeMap::from([("target".into(),Value::Node(Some(a)))])});
+    ctx.selection.set(cocos_editor_rs::application::Selection::Nodes(vec![b,ac,a]));
+    let before=ctx.scene.clone();let history=ctx.history.version();
+    let plan=HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Duplicate{copies:2}).unwrap();
+    assert_eq!(plan.rows().len(),4);
+    assert_eq!(plan.reference_stats().remapped,6);
+    assert_eq!(plan.reference_stats().retained,2);
+    assert_eq!(plan.reference_stats().cleared,2);
+    assert_eq!(ctx.scene,before);assert_eq!(ctx.history.version(),history);
+    assert_eq!(plan.apply(&mut ctx).unwrap(),4);
+    let copies_a=ctx.scene.node(p).unwrap().children.clone();
+    let copies_b=ctx.scene.node(q).unwrap().children.clone();
+    assert_eq!(copies_a[0],a);assert_eq!(copies_b[0],b);
+    assert_eq!(copies_a.len(),3);assert_eq!(copies_b.len(),3);
+    for i in 1..3{
+        let ca=ctx.scene.node(copies_a[i]).unwrap();
+        let cb=ctx.scene.node(copies_b[i]).unwrap();
+        assert_eq!(ca.name,format!("Item-{i:03}"));
+        assert_eq!(cb.name,format!("Item-{i:03}"));
+        assert_ne!(ca.components[0].id,c);
+        assert_eq!(ca.components[0].props["target"],Value::Node(Some(cb.id)));
+        assert_eq!(cb.components[0].props["target"],Value::Node(Some(ca.id)));
+        let Value::Object{fields,..}=&ca.components[0].props["nested"]else{panic!("missing object")};
+        assert_eq!(fields["list"],Value::Array(vec![Value::Node(Some(ca.children[0])),Value::Node(Some(outside)),Value::Node(None),Value::Int(b.0 as i64)]));
+    }
+    assert_eq!(ctx.scene.node(a).unwrap(),before.node(a).unwrap());
+    let duplicated=ctx.scene.clone();
+    ctx.undo();
+    assert_eq!(ctx.scene.node(p).unwrap().children,vec![a]);
+    assert_eq!(ctx.scene.node(q).unwrap().children,vec![b]);
+    ctx.redo();assert_eq!(ctx.scene,duplicated);
+    // Paste the same selected forest to a single destination, remapping both roots together.
+    ctx.selection.set(cocos_editor_rs::application::Selection::Nodes(vec![a,b]));
+    router.pump(&mut ctx);
+    ctx.copy_selected();
+    ctx.selection.select_node(outside);
+    ctx.paste(true);
+    let pasted=&ctx.scene.node(outside).unwrap().children;
+    assert_eq!(pasted.len(),2);
+    assert_eq!(ctx.scene.node(pasted[0]).unwrap().components[0].props["target"],Value::Node(Some(pasted[1])));
+    assert_eq!(ctx.scene.node(pasted[1]).unwrap().name,"Item-001");
+}
+
+#[test]
+fn hierarchy_copy_partial_prefab_detaches_only_incomplete_instance_links(){
+    use cocos_editor_rs::application::{hierarchy_edit::{HierarchyEditPlan,HierarchyOperation},Selection};
+    use cocos_editor_rs::domain::prefab::PrefabLink;
+    let (mut ctx,_,_)=editor(MemScenes::default());
+    let root=ctx.scene.root;
+    let outer=ctx.scene.create_node(root,"Outer",None).unwrap();
+    let partial=ctx.scene.create_node(outer,"Part",None).unwrap();
+    let nested=ctx.scene.create_node(partial,"Nested",None).unwrap();
+    let leaf=ctx.scene.create_node(nested,"Leaf",None).unwrap();
+    let link=|asset:&str,file_id:u64,is_root:bool|PrefabLink{asset:asset.into(),url:format!("db://assets/{asset}.prefab"),file_id,root:is_root};
+    ctx.scene.node_mut(outer).unwrap().prefab=Some(link("outer",1,true));
+    ctx.scene.node_mut(partial).unwrap().prefab=Some(link("outer",2,false));
+    ctx.scene.node_mut(nested).unwrap().prefab=Some(link("nested",1,true));
+    ctx.scene.node_mut(leaf).unwrap().prefab=Some(link("nested",2,false));
+    ctx.selection.set(Selection::Nodes(vec![partial]));
+    let plan=HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Duplicate{copies:1}).unwrap();
+    assert_eq!(plan.reference_stats().detached_prefab_links,1);
+    plan.apply(&mut ctx).unwrap();
+    let copy=ctx.selection.nodes()[0];
+    let n=ctx.scene.node(copy).unwrap();
+    assert!(n.prefab.is_none());
+    let nested_copy=ctx.scene.node(n.children[0]).unwrap();
+    assert_eq!(nested_copy.prefab,ctx.scene.node(nested).unwrap().prefab);
+    assert_eq!(ctx.scene.node(nested_copy.children[0]).unwrap().prefab,ctx.scene.node(leaf).unwrap().prefab);
+    assert!(ctx.scene.node(partial).unwrap().prefab.is_some());
+}
+
+#[test]
+fn hierarchy_batch_rename_reparent_stale_guards_and_exact_undo(){
+    use cocos_editor_rs::application::{hierarchy_edit::{HierarchyEditPlan,HierarchyOperation,HierarchyDestination,RenameSpec},Selection};
+    let (mut ctx,_,_)=editor(MemScenes::default());
+    let r=ctx.scene.root;
+    let a=ctx.scene.create_node(r,"A",None).unwrap();
+    let b=ctx.scene.create_node(r,"B",None).unwrap();
+    let c=ctx.scene.create_node(r,"C",None).unwrap();
+    let d=ctx.scene.create_node(r,"D",None).unwrap();
+    let child=ctx.scene.create_node(a,"Child",None).unwrap();
+    let graph=ctx.scene.clone();
+    ctx.selection.set(Selection::Nodes(vec![c,a]));
+    let rename=HierarchyOperation::Rename(RenameSpec{pattern:"Part_{n}".into(),find:String::new(),replace:String::new(),start:7,padding:2});
+    let plan=HierarchyEditPlan::prepare(&ctx,rename.clone()).unwrap();
+    assert_eq!(plan.rows()[0].node,a);
+    assert_eq!(plan.rows()[0].after,"Part_07");
+    assert_eq!(plan.rows()[1].after,"Part_08");
+    assert!(ctx.set_editor_node_locked(c,true));
+    assert!(plan.apply(&mut ctx).is_err());
+    assert_eq!(ctx.scene,graph);
+    ctx.unlock_all_editor_nodes();
+    ctx.selection.set(Selection::Nodes(vec![c,a]));
+    assert!(HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Rename(RenameSpec{pattern:"Same".into(),..Default::default()})).is_err());
+    HierarchyEditPlan::prepare(&ctx,rename).unwrap().apply(&mut ctx).unwrap();
+    assert_eq!(ctx.scene.node(a).unwrap().name,"Part_07");
+    ctx.undo();assert_eq!(ctx.scene,graph);
+    ctx.selection.set(Selection::Nodes(vec![c,a,child]));
+    assert!(HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Reparent(HierarchyDestination{parent:child,index:0})).is_err());
+    let move_plan=HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Reparent(HierarchyDestination{parent:r,index:4})).unwrap();
+    assert_eq!(move_plan.rows().len(),2);
+    move_plan.apply(&mut ctx).unwrap();
+    assert_eq!(ctx.scene.node(r).unwrap().children,vec![b,d,a,c]);
+    assert_eq!(ctx.scene.node(child).unwrap().parent,Some(a));
+    let moved=ctx.scene.clone();
+    ctx.undo();assert_eq!(ctx.scene,graph);
+    ctx.redo();assert_eq!(ctx.scene,moved);
+    ctx.selection.set(Selection::Nodes(vec![c,a]));
+    let plan=HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Reparent(HierarchyDestination{parent:b,index:0})).unwrap();
+    plan.apply(&mut ctx).unwrap();
+    assert_eq!(ctx.scene.node(b).unwrap().children,vec![a,c]);
+    ctx.undo();assert_eq!(ctx.scene,moved);
+    let raw_stale=HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Duplicate{copies:1}).unwrap();
+    ctx.scene.node_mut(d).unwrap().name="Outside history".into();
+    let raw=ctx.scene.clone();
+    assert!(raw_stale.apply(&mut ctx).is_err());
+    assert_eq!(ctx.scene,raw);
+    ctx.scene.node_mut(d).unwrap().name="D".into();
+    let stale=HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Duplicate{copies:1}).unwrap();
+    ctx.new_scene_document();
+    let other=ctx.scene.clone();
+    assert!(stale.apply(&mut ctx).is_err());
+    assert_eq!(ctx.scene,other);
+}
+
+#[test]
 fn copy_paste_duplicate_delete_and_save_roundtrip() {
     let scenes = MemScenes::default();
     let (mut ctx, router, _) = editor(scenes.clone());

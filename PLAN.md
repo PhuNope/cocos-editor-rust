@@ -1,5 +1,9 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-29 · GD3b · Batch Rename, Duplicate, Reparent
+
+- [~] Detached stage-stamped batch preview; stable sibling/name validation, forest-wide typed reference remap and unique copy IDs, exact ordered structural reparent with local TRS retained, one-step Undo/Redo. Ctrl+D/Paste/DnD share planner. Native export and egui tests; Windows verification pending. GD3a all 3 gates passed. Next GD3c groups and prefab browser.
+
 ## 2026-12-29 · GD3a · Editor visibility, lock, isolate, selection filters
 
 - [~] Stage-scoped nonserialized flags, inherited visibility/locking, isolated view and filter controls; draw, select, transform and command preflight gates; real pointer and stage tests. Actual saved-layout Game View must still render hidden/locked/isolated-out meshes. Windows verification pending. GD2d 3/3 passed. Next GD3b batch hierarchy operations.

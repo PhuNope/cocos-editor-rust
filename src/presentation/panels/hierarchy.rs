@@ -50,6 +50,7 @@ impl Panel for HierarchyPanel {
             }
         }
         ui.horizontal(|ui| {
+            if ui.small_button("Batch…").on_hover_text("Batch Rename, Duplicate, Reparent").clicked(){env.ctx.post("open-hierarchy-batch",serde_json::json!({}));}
             ui.menu_button(RichText::new("+").strong(), |ui| {
                 menus::create_node_menu(ui, env.ctx)
             });
@@ -327,7 +328,7 @@ impl HierarchyPanel {
             }
             menus::node_context_menu(ui, env.ctx, env.reg);
             if ui.button("Rename").clicked() {
-                self.renaming = Some((id, node.name.clone(), true));
+                if env.ctx.selection.nodes().len()>1{env.ctx.post("open-hierarchy-batch",serde_json::json!({}));}else{self.renaming=Some((id,node.name.clone(),true));}
                 ui.close();
             }
             ui.separator();
@@ -453,30 +454,12 @@ impl HierarchyPanel {
                 scene.index_in_parent(t).unwrap_or(0) + 1,
             ),
         };
-        if env.ctx.editor_node_locked(parent)||moving.iter().any(|id|env.ctx.editor_subtree_locked(*id)){
-            env.ctx.console.warn("Unlock protected branches before moving nodes");return;
+        use crate::application::hierarchy_edit::{HierarchyEditPlan,HierarchyDestination};
+        match HierarchyEditPlan::prepare_move(env.ctx,&moving,HierarchyDestination{parent,index})
+            .and_then(|plan|plan.apply(env.ctx)){
+            Ok(count)=>{if count>0{self.collapsed.remove(&parent);}},
+            Err(error)=>env.ctx.console.warn(error),
         }
-        if moving
-            .iter()
-            .any(|m| *m == parent || scene.is_ancestor(*m, parent))
-        {
-            env.ctx.console.warn("A node can't be moved inside itself");
-            return;
-        }
-        let mut cmds: Vec<Box<dyn crate::application::commands::Command>> = Vec::new();
-        for (i, m) in moving.iter().enumerate() {
-            cmds.push(Box::new(crate::application::commands::Reparent::new(
-                *m,
-                parent,
-                index + i,
-            )));
-        }
-        self.collapsed.remove(&parent);
-        env.ctx
-            .execute(Box::new(crate::application::commands::Batch::new(
-                "Move nodes",
-                cmds,
-            )));
     }
 }
 

@@ -210,6 +210,7 @@ impl Workbench {
         ctx.ui_requests = keep;
         self.apply_ops();
         if !self.is_open("layout-import") { ctx.discard_layout_import_preview(); }
+        if !self.is_open("hierarchy-batch"){self.instances.remove("hierarchy-batch");}
     }
 
     pub fn show(&mut self, ui: &mut Ui, ctx: &mut EditorContext, reg: &Registries) {
@@ -217,7 +218,7 @@ impl Workbench {
         if self.document_epoch.replace(epoch).is_some_and(|old| old != epoch) {
             // Local NodeIds can repeat across documents. Recreate panels
             // that own drag/rename/inspector/preview state, not their docks.
-            for id in ["scene", "hierarchy", "inspector", "layout-import", "layout-export"] {
+            for id in ["scene", "hierarchy", "inspector", "layout-import", "layout-export", "hierarchy-batch"] {
                 self.instances.remove(id);
             }
             egui::DragAndDrop::clear_payload(ui.ctx());
@@ -273,6 +274,7 @@ impl Workbench {
         }
         self.apply_ops();
         if !self.is_open("layout-import") && ctx.discard_layout_import_preview() { ui.ctx().request_repaint(); }
+        if !self.is_open("hierarchy-batch"){self.instances.remove("hierarchy-batch");}
     }
 
     fn apply_ops(&mut self) {

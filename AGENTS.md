@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD3b: Batch hierarchy preview is detached and stage/graph-stamped; never allocate authored IDs or edit on typing. Duplicate/paste remap typed Node owner refs for the entire copy forest (including arrays/objects), existing external refs stay local, missing refs clear; do not rewrite numeric/string/asset or prefab file IDs. Reparent uses exact before/after sibling lists, preserves local TRS and identity, never partial moves on failure. See docs/GD3B_HIERARCHY_BATCH_PLAN.md.
+
 GD3a: node hide, lock, isolate and selection filter live in the owning editor stage only. Never change Node.active/layer, serialization or runtime packet to hide an editor node. Route actions with activation epoch; preflight a complete Command/Batch against locks before apply. Undo/Redo explicitly replays authored history, independent of editor flags. Verify actual hidden/locked meshes still render in the saved-layout Camera case. See docs/GD3A_EDITOR_NODE_STATE_PLAN.md.
 
 GD2d: Prefab is an isolated stage with explicit owner/activation, not a scene document or runtime graph. Route dirty stage Exit/Ctrl+W/Quit through token-bound Save/Discard/Cancel. Stage transition invalidates local IDs and pings. Save only the exact source with checked staged write; preserve variants. Optional reference scenes are borrowed parked graphs, visual-only, never selectable/merged/serialized/runtime-loaded. See docs/GD2D_STAGE_WORKSPACE_PLAN.md.

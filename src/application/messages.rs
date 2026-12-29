@@ -262,9 +262,14 @@ pub fn register_builtin(r: &mut MessageRouter) {
     });
     r.on("select-clear", O, |c, _| c.selection.clear());
     r.on("rename-node", O, |c, _| {
-        if let Some(n) = c.selection.nodes().first().copied().filter(|n|c.editor_can_select(*n)) {
+        if c.selection.nodes().len()>1{
+            c.ui_requests.push(UiRequest::OpenPanel("hierarchy-batch".into()));
+        }else if let Some(n) = c.selection.nodes().first().copied().filter(|n|c.editor_can_select(*n)) {
             c.ui_requests.push(UiRequest::RenameNode(n));
         }
+    });
+    r.on("open-hierarchy-batch",O,|c,_|{
+        c.ui_requests.push(UiRequest::OpenPanel("hierarchy-batch".into()));
     });
     r.on("create-node", O, |c, a| {
         let t = str_arg(a, "template").unwrap_or("empty").to_owned();

@@ -140,6 +140,7 @@ pub fn create_node_menu(ui: &mut Ui, ctx: &mut EditorContext) {
 
 pub fn node_context_menu(ui: &mut Ui, ctx: &mut EditorContext, _reg: &Registries) {
     ui.menu_button("Create", |ui| create_node_menu(ui, ctx));
+    if ui.button("Batch Edit…").clicked(){ctx.post("open-hierarchy-batch",serde_json::Value::Null);ui.close();}
     ui.separator();
     for (label, msg) in [("Copy", "copy-node"), ("Cut", "cut-node"), ("Paste", "paste-node"), ("Paste As Child", "paste-as-child"), ("Duplicate", "duplicate-node"), ("Delete", "remove-node")] {
         let mut b = egui::Button::new(label);

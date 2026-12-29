@@ -47,6 +47,51 @@ fn graph_and_forward_component_ref_are_deterministic() {
 }
 
 #[test]
+fn hierarchy_duplicate_exports_forward_component_and_node_refs_to_each_copy(){
+    use cocos_editor_rs::application::{EditorContext,Selection,profile::EditorProfile,hierarchy_edit::{HierarchyEditPlan,HierarchyOperation,HierarchyDestination}};
+    use cocos_editor_rs::infrastructure::fs_repos::{FsSceneRepository,FsAssetRepository,ProjectPaths};
+    let paths=ProjectPaths{root:std::env::temp_dir()};
+    let mut ctx=EditorContext::new(EditorProfile::default(),Box::new(FsSceneRepository{paths:paths.clone()}),
+        Box::new(FsAssetRepository{paths,types:Default::default(),max_entries:0}));
+    let canvas=ctx.scene.create_node(ctx.scene.root,"Canvas",None).unwrap();
+    let camera=ctx.scene.create_node(canvas,"Camera",None).unwrap();
+    let marker=ctx.scene.create_node(ctx.scene.root,"Marker",None).unwrap();
+    add(&mut ctx.scene,canvas,"cc.UITransform",[]);
+    add(&mut ctx.scene,canvas,"cc.Canvas",[("cameraComponent",Value::Node(Some(camera)))]);
+    add(&mut ctx.scene,camera,"cc.Camera",[("projection",Value::Enum(0))]);
+    add(&mut ctx.scene,marker,"Health",[("targets",Value::Array(vec![Value::Node(Some(camera)),Value::Node(Some(marker))]))]);
+    let registry:ProjectRegistry=serde_json::from_value(json!({"classes":{"Health":{"classId":"runtime-health","fields":{
+        "targets":{"target":"targets","kind":"array","element":{"target":"item","kind":"node-ref"}}
+    }}}})).unwrap();
+    ctx.selection.set(Selection::Nodes(vec![marker,canvas]));
+    HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Duplicate{copies:1}).unwrap().apply(&mut ctx).unwrap();
+    let copied_canvas=ctx.scene.node(ctx.scene.root).unwrap().children[1];
+    let copied_camera=ctx.scene.node(copied_canvas).unwrap().children[0];
+    let copied_marker=ctx.scene.node(ctx.scene.root).unwrap().children[3];
+    assert_eq!(ctx.scene.node(copied_marker).unwrap().components[0].props["targets"],
+        Value::Array(vec![Value::Node(Some(copied_camera)),Value::Node(Some(copied_marker))]));
+    // Reparent camera without changing its identity; exported Canvas component
+    // reference must still point to the camera component on the copied node.
+    ctx.selection.select_node(copied_camera);
+    HierarchyEditPlan::prepare(&ctx,HierarchyOperation::Reparent(HierarchyDestination{parent:copied_marker,index:0})).unwrap().apply(&mut ctx).unwrap();
+    let table=export_scene(&ctx.scene,"db://assets/refs.scene",&registry).unwrap().table;
+    let copied_canvas_component=table.iter().find(|record|record["__type__"]=="cc.Canvas"
+        && table[index(&record["node"])]["_name"]=="Canvas-001").unwrap();
+    let camera_component=&table[index(&copied_canvas_component["_cameraComponent"])];
+    let camera_node=&table[index(&camera_component["node"])];
+    assert_eq!(camera_component["__type__"],"cc.Camera");
+    assert_eq!(table[index(&camera_node["_parent"])]["_name"],"Marker-001");
+    let script=table.iter().find(|record|record["__type__"]=="runtime-health"
+        &&table[index(&record["node"])]["_name"]=="Marker-001").unwrap();
+    assert_eq!(script["targets"][0],camera_component["node"]);
+    assert_eq!(script["targets"][1],script["node"]);
+    ctx.undo();
+    assert_eq!(ctx.scene.node(copied_camera).unwrap().parent,Some(copied_canvas));
+    ctx.redo();
+    assert_eq!(ctx.scene.node(copied_camera).unwrap().parent,Some(copied_marker));
+}
+
+#[test]
 fn mixed_euler_and_widget_flags() {
     let mut scene=Scene::new("Rotation");
     let n=scene.create_node(scene.root,"Rotated",None).unwrap();

@@ -52,3 +52,16 @@ test('GD3a node editor flags are routed with stage epoch and kept outside scene 
  assert.match(panels,/ctx\.scene_document_epoch\(\)/);
  assert.doesNotMatch(state,/serde::Serialize|serde::Deserialize/);
 });
+test('GD3b Batch Hierarchy Edit is a registered preview panel and multi-F2 route',()=>{
+ const routes=readFileSync(new URL('../src/application/messages.rs',import.meta.url),'utf8');
+ const core=readFileSync(new URL('../src/presentation/core_extension.rs',import.meta.url),'utf8');
+ const menu=manifest.contributions.menu.find(m=>m.path==='Node'&&m.label==='Batch Hierarchy Edit...');
+ assert.equal(menu?.message,'open-hierarchy-batch');
+ assert.match(routes,/r\.on\("open-hierarchy-batch"/);
+ assert.match(core,/h\.register_panel\("hierarchy-batch"/);
+ const plan=readFileSync(new URL('../src/application/hierarchy_edit.rs',import.meta.url),'utf8');
+ assert.match(plan,/Value::Node\(Some\(id\)\)/);
+ assert.match(plan,/Value::Array\(items\)/);
+ assert.match(plan,/Value::Object\{fields/);
+ assert.match(plan,/SceneRevision::of_scene/);
+});

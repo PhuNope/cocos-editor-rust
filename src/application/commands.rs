@@ -331,6 +331,83 @@ impl Command for Reparent {
     any_impl!();
 }
 
+/// Move an ordered forest as one structural transaction. Parent child lists
+/// are computed from the same pre-move graph, so same-parent drops cannot drift.
+pub struct ReparentForest {
+    roots:Vec<(NodeId,NodeId)>,
+    target:NodeId,
+    before:std::collections::BTreeMap<NodeId,Vec<NodeId>>,
+    after:std::collections::BTreeMap<NodeId,Vec<NodeId>>,
+}
+
+impl ReparentForest {
+    /// Destination index addresses a boundary in the ORIGINAL target children.
+    pub fn prepare(scene:&Scene,roots:&[NodeId],target:NodeId,index:usize)->Result<Option<Self>,String>{
+        use std::collections::{BTreeMap,BTreeSet};
+        if roots.is_empty(){return Err("Select nodes to move".into());}
+        let target_node=scene.node(target).ok_or("Destination parent not found")?;
+        let moving:BTreeSet<_>=roots.iter().copied().collect();
+        if moving.len()!=roots.len(){return Err("Duplicate moving roots".into());}
+        let mut parents=BTreeMap::new();
+        parents.insert(target,target_node.children.clone());
+        let mut origins=Vec::new();
+        for id in roots{
+            if *id==scene.root||*id==target||scene.is_ancestor(*id,target){
+                return Err("Cannot move a root or place a branch inside itself".into());
+            }
+            if roots.iter().any(|other|other!=id&&scene.is_ancestor(*other,*id)){
+                return Err("Moving roots overlap".into());
+            }
+            let parent=scene.node(*id).and_then(|n|n.parent).ok_or("Moving node missing")?;
+            let source=scene.node(parent).ok_or("Source parent missing")?;
+            if !source.children.contains(id){return Err("Source parent mismatch".into());}
+            parents.entry(parent).or_insert_with(||source.children.clone());
+            origins.push((*id,parent));
+        }
+        let mut after=parents.clone();
+        for children in after.values_mut(){children.retain(|id|!moving.contains(id));}
+        let old=&target_node.children;
+        let boundary=index.min(old.len());
+        let adjusted=boundary-old[..boundary].iter().filter(|id|moving.contains(*id)).count();
+        let children=after.get_mut(&target).expect("target admitted");
+        children.splice(adjusted..adjusted,roots.iter().copied());
+        if after==parents&&origins.iter().all(|(_,p)|*p==target){return Ok(None);}
+        Ok(Some(Self{roots:origins,target,before:parents,after}))
+    }
+
+    fn transition(&self,scene:&mut Scene,forward:bool)->CmdResult{
+        let (expected,next)=if forward{(&self.before,&self.after)}else{(&self.after,&self.before)};
+        // Verify every touched relationship before writing any of them.
+        for (parent,children) in expected{
+            if scene.node(*parent).is_none_or(|n|n.children!=*children){
+                return Err("Hierarchy changed before the move could be replayed".into());
+            }
+        }
+        for (root,original) in &self.roots{
+            let parent=if forward{*original}else{self.target};
+            if scene.node(*root).is_none_or(|n|n.parent!=Some(parent)){return Err("Moving node parent changed".into());}
+        }
+        for (parent,children) in next{scene.node_mut(*parent).expect("verified parent").children=children.clone();}
+        for (root,original) in &self.roots{
+            scene.node_mut(*root).expect("verified node").parent=Some(if forward{self.target}else{*original});
+        }
+        Ok(())
+    }
+}
+
+impl Command for ReparentForest{
+    fn check_editor_lock(&self,scene:&Scene,locked:&dyn Fn(NodeId)->bool)->CmdResult{
+        ensure_unlocked(self.target,locked)?;
+        for (root,_) in &self.roots{ensure_subtree_unlocked(scene,*root,locked)?;}
+        Ok(())
+    }
+    fn label(&self)->String{"Reparent nodes".into()}
+    fn apply(&mut self,scene:&mut Scene)->CmdResult{self.transition(scene,true)}
+    fn revert(&mut self,scene:&mut Scene){let _=self.transition(scene,false);}
+    fn try_revert(&mut self,scene:&mut Scene)->CmdResult{self.transition(scene,false)}
+    any_impl!();
+}
+
 pub struct AddComponent {
     pub node: NodeId,
     pub component: Component,

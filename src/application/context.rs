@@ -495,17 +495,19 @@ impl EditorContext {
     }
 
     pub fn copy_selected(&mut self) {
-        self.clipboard = self
-            .selected_roots()
-            .into_iter()
-            .filter_map(|n| self.scene.snapshot(n))
-            .collect();
+        let roots=self.selected_roots();
+        let set:std::collections::BTreeSet<_>=roots.iter().copied().collect();
+        if roots.len()!=set.len()||roots.iter().any(|node|!self.editor_can_select(*node)){
+            self.console.warn("Cannot copy protected or invalid selection");return;
+        }
+        self.clipboard=self.scene.descendants(self.scene.root).into_iter().filter(|id|set.contains(id))
+            .filter_map(|id|self.scene.snapshot(id)).collect();
         self.console
             .log(format!("Copied {} node(s)", self.clipboard.len()));
     }
 
     pub fn cut_selected(&mut self) {
-        if self.selected_roots().iter().any(|id|self.editor_subtree_locked(*id)){self.console.warn("Unlock selected branches before Cut");return;}
+        if self.selected_roots().iter().any(|id|self.editor_subtree_locked(*id)||!self.editor_can_select(*id)){self.console.warn("Unlock selected branches before Cut");return;}
         self.copy_selected();
         self.delete_selected();
     }
@@ -543,41 +545,17 @@ impl EditorContext {
     }
 
     pub fn duplicate_selected(&mut self) {
-        let snaps: Vec<Subtree> = self
-            .selected_roots()
-            .into_iter()
-            .filter_map(|n| self.scene.snapshot(n))
-            .collect();
-        if let Some(first) = snaps.first() {
-            let parent = first.parent.unwrap_or(self.scene.root);
-            let index = first.index + snaps.len();
-            self.insert_copies(&snaps, parent, index, "Duplicate");
+        use super::hierarchy_edit::{HierarchyEditPlan,HierarchyOperation};
+        match HierarchyEditPlan::prepare(self,HierarchyOperation::Duplicate{copies:1}).and_then(|plan|plan.apply(self)){
+            Ok(count)=>self.console.info(format!("Duplicated {count} root(s)")),
+            Err(error)=>self.console.warn(error),
         }
     }
 
-    fn insert_copies(&mut self, trees: &[Subtree], parent: NodeId, index: usize, label: &str) {
-        if self.refuse_editor_locked(parent,false){return;}
-        let mut cmds: Vec<Box<dyn Command>> = Vec::new();
-        let mut roots = Vec::new();
-        let base = index.min(
-            self.scene
-                .node(parent)
-                .map(|p| p.children.len())
-                .unwrap_or(0),
-        );
-        for (i, t) in trees.iter().enumerate() {
-            let mut copy = self.scene.clone_with_new_ids(t);
-            copy.parent = Some(parent);
-            copy.index = base + i;
-            if let Some(r) = copy.nodes.iter_mut().find(|n| n.id == copy.root) {
-                r.name = self.scene.unique_child_name(parent, &r.name);
-            }
-            roots.push(copy.root);
-            cmds.push(Box::new(InsertSubtree::new(label, copy)));
-        }
-        if self.execute(Box::new(Batch::new(label, cmds))) {
-            self.selection.set(Selection::Nodes(roots));
-        }
+    fn insert_copies(&mut self, trees: &[Subtree], parent: NodeId, index: usize, _label: &str) {
+        use super::hierarchy_edit::{HierarchyEditPlan,HierarchyDestination};
+        let result=HierarchyEditPlan::prepare_paste(self,trees,HierarchyDestination{parent,index}).and_then(|plan|plan.apply(self));
+        match result{Ok(count)=>self.console.info(format!("Pasted {count} root(s)")),Err(error)=>self.console.warn(error)}
     }
 
     pub fn move_node(&mut self, node: NodeId, parent: NodeId, index: usize) {

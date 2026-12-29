@@ -2581,6 +2581,12 @@
         "order": 13
       },
       {
+        "path": "Node",
+        "label": "Batch Hierarchy Edit...",
+        "message": "open-hierarchy-batch",
+        "order": 20
+      },
+      {
         "path": "Edit",
         "label": "Delete",
         "message": "remove-node",
