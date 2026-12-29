@@ -26,7 +26,7 @@
       "layer": 33554432,
       "components": [
         {
-          "id": 27,
+          "id": 30,
           "type_id": "cc.UITransform",
           "enabled": true,
           "props": {

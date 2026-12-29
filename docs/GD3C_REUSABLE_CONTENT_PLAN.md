@@ -43,3 +43,9 @@ Windows Editor only. Full phase code before testing.
   unchanged then Save, actual browser panel selection/actions/scene copy.
   Retain exact Windows ZIP/G0/paired Game View; no runtime packet changes,
   push both main fast-forward, no tag/release. Next GD3d typed Signals UI.
+
+Windows qualification correction: the existing sample Enemy prefab had
+UITransform id 27 equal to its root node id. Assign component id 30,
+leaving root and every node reference unchanged. The strict dependency
+graph validator remains intact; explicitly cover Enemy alongside Coin and
+the Big Slime variant in the Scene View drop regression.

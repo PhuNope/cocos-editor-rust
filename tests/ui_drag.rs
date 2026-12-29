@@ -125,8 +125,12 @@ fn sample_prefabs_and_variant_drop_into_the_scene() {
     let (_, big) = c.load_prefab("db://assets/prefabs/Big Slime.prefab").unwrap();
     assert_eq!(big.nodes[0].scale.x, 2.0, "the variant's own scale");
     assert!(big.nodes[0].component("game.Enemy").is_some(), "inherited from Slime");
-    for name in ["Coin", "Big Slime"] {
-        let uuid = h.app.context().asset(&format!("db://assets/prefabs/{name}.prefab")).unwrap().uuid.clone();
+    for (name, url) in [
+        ("Coin", "db://assets/prefabs/Coin.prefab"),
+        ("Big Slime", "db://assets/prefabs/Big Slime.prefab"),
+        ("Enemy", "db://assets/editor/Enemy.prefab"),
+    ] {
+        let uuid = h.app.context().asset(url).unwrap().uuid.clone();
         let before = h.app.context().scene.len();
         h.drop_asset(&uuid, pos2(720.0, 330.0));
         assert!(h.app.context().scene.len() > before, "{name} placed");
