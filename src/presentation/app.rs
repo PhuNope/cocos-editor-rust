@@ -1641,7 +1641,10 @@ mod palette_ui_tests {
             let mut raw=RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440./dpi,900./dpi))),
                 focused:true,events,..Default::default()};
             raw.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point=Some(dpi);
-            let _=gui.run_ui(raw,|ui|app.draw(ui));
+            let mut output=gui.run_ui(raw,|ui|app.draw(ui));
+            // No GPU renderer in this fixture: acknowledge intentionally
+            // discarded font texture updates, as the other UI tests do.
+            output.textures_delta.clear();
         };
         assert!(app.ctx.set_setting("ui_scale",serde_json::json!("100%")));
         for dpi in [1.,1.5,2.] {
