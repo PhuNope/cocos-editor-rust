@@ -10,3 +10,6 @@ Windows Editor only. Retain existing Value wire representation and custom schema
     {"name":"ramp","kind":"array","element_kind":"object","object_type":"MyGame.GradientStop","ui":"gradient"}
 
 Register MyGame.GradientStop as a serializable record with editable float position and color color fields. The editor stores Value::Array/Value::Object exactly as with other properties. The previews are editor-only linear interpolation of those authored values; they do not introduce a native Cocos AnimationCurve or Gradient serializer.
+
+## Windows qualification correction
+Initial GD5c ZIP and G0 reproduced two existing real egui UI tests timing out on epaint RwLock: ColorDrawer invoked Response::has_focus inside Context::data_mut, recursively acquiring Context. Evaluate the input/focus state before acquiring the data write lock; add focused and unfocused idle color frames with exact unpremultiplied RGBA checks. Retain both original palette/prefab tests and all previous phase assertions.

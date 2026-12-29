@@ -252,7 +252,12 @@ impl PropertyDrawer for ColorDrawer{
                 if let Some(c)=crate::domain::value::parse_hex(&text){color=c;}else{resp.clone().on_hover_text("Invalid HEX; value unchanged");}
                 resp.surrender_focus();
                 ui.data_mut(|d|d.insert_temp(id,(text,false)));
-            }else{ui.data_mut(|d|d.insert_temp(id,(text,resp.has_focus())));}
+             }else{
+                // Response::has_focus reads the same egui Context lock.
+                // Evaluate it before taking the data_mut write lock.
+                let focused=resp.has_focus();
+                ui.data_mut(|d|d.insert_temp(id,(text,focused)));
+            }
 
         });
         ui.horizontal_wrapped(|ui|{
@@ -747,3 +752,29 @@ impl PropertyDrawer for ObjectDrawer {
 }
 
 pub mod curves;
+
+#[cfg(test)]
+#[test]
+fn color_drawer_idle_and_focused_frames_do_not_reenter_context_lock(){
+    use egui::{RawInput,Rect,Pos2};
+    let gui=egui::Context::default();
+    let reg=crate::extension::registry::Registries::default();
+    let schemas=crate::domain::SchemaRegistry::default();
+    let scene=crate::domain::Scene::new("Color drawer");
+    let types=crate::domain::asset::AssetTypeTable::default();
+    let env=DrawEnv{assets:&[],asset_types:&types,scene:&scene,label_width:0.45,schemas:&schemas,reg:&reg,emphasis:false};
+    let prop:PropertySchema=serde_json::from_value(serde_json::json!({"name":"tint","kind":"color"})).unwrap();
+    let original=Value::Color(Color::rgba(137,47,203,17));let mut value=original.clone();
+    let mut field_id=None;
+    for frame in 0..6{
+        if frame==3{
+            let id=field_id.unwrap();gui.memory_mut(|m|m.request_focus(id));
+        }
+        let mut output=gui.run_ui(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(640.,360.))),focused:true,..Default::default()},|ui|{
+            field_id=Some(ui.make_persistent_id((&prop.name,"exact-hex")));
+            assert!(!ColorDrawer.ui(ui,&prop,&mut value,&env));
+        });
+        output.textures_delta.clear();
+        assert_eq!(value,original);
+    }
+}
