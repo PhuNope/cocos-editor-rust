@@ -50,7 +50,7 @@ impl EditorContext {
     }
 
     fn variant_base(&self, variant: &PrefabVariant) -> Result<PrefabAsset, String> {
-        let info = self.asset(&variant.base).or_else(|| self.asset(&variant.base_url))
+        let info = self.asset_reference(&variant.base,&variant.base_url)
             .ok_or_else(|| format!("Missing prefab base {}", variant.base_url))?;
         self.resolve_prefab(&info.uuid, None)
     }

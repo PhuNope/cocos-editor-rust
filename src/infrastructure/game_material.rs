@@ -1,5 +1,5 @@
 //! Keep asset selection on the editor side and bounded reads on the stage worker.
-//! Material identity uses the Assets URL. Effects use their Cocos .meta identity.
+//! Material identity uses project asset metadata. Effects use their Cocos .meta identity.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use serde_json::{Value as Json, json};
@@ -21,8 +21,8 @@ pub(super) struct MaterialSource {
     effects: Vec<String>,
 }
 
-fn relative(info: &AssetInfo) -> Result<String, String> {
-    if info.editor_only || info.is_dir || uuid_for_url(&info.url) != info.uuid {
+fn relative(root:&Path,info: &AssetInfo) -> Result<String, String> {
+    if info.editor_only || info.is_dir || super::asset_identity::identity_at(root,&info.url)? != info.uuid {
         return Err("Use a runtime Material or Effect from Assets".into());
     }
     let path = info.url.strip_prefix("db://assets/").ok_or("Invalid Material or Effect URL")?;
@@ -42,14 +42,14 @@ impl MaterialSource {
                 || !info.url.to_ascii_lowercase().ends_with(".mtl") || info.size > MATERIAL_LIMIT {
                 return Err("Assign one unambiguous .mtl up to 64 KiB".into());
             }
-            materials.insert(id.to_owned(), relative(info)?);
+            materials.insert(id.to_owned(), relative(root,info)?);
         }
         let passes = passes.into_iter().map(|(id, pass)| (id.to_owned(), pass)).collect();
         let mut effects = Vec::new();
         for entry in assets.iter().filter(|a| !a.editor_only && !a.is_dir && a.asset_type == "effect") {
             if effects.len() >= MAX_EFFECTS { return Err("Camera V2 supports up to 256 indexed Effects".into()); }
             if !entry.url.to_ascii_lowercase().ends_with(".effect") { return Err("Invalid Effect extension".into()); }
-            effects.push(relative(entry)?);
+            effects.push(relative(root,entry)?);
         }
         Ok(Some(Self { root: root.join("assets"), materials, passes, effects }))
     }
@@ -94,7 +94,10 @@ impl MaterialSource {
     }
 
     fn capture(&self, uuid: &str, effects: &BTreeMap<String, Vec<PathBuf>>, control: &BuildControl) -> Result<Json, String> {
-        let path = resolve_file(&self.root, self.materials.get(uuid).ok_or("Missing Material binding")?)?;
+        let relative=self.materials.get(uuid).ok_or("Missing Material binding")?;
+        let index=super::asset_identity::Index::load(self.root.parent().ok_or("Missing project root")?)?;
+        if index.resolve(&format!("db://assets/{relative}"))?!=uuid{return Err("Material identity changed after capture".into())}
+        let path = resolve_file(&self.root, relative)?;
         let material = String::from_utf8(read_plain(&path, MATERIAL_LIMIT)?)
             .map_err(|_| "Material must be UTF-8")?;
         let record: Json = serde_json::from_str(&material).map_err(|e| format!("Invalid Material JSON: {e}"))?;
@@ -106,6 +109,7 @@ impl MaterialSource {
             .map_err(|_| "Effect must be UTF-8")?;
         if effect_uuid(path)? != id { return Err("Effect identity changed during capture".into()); }
         let chunks = super::game_chunks::capture(&self.root, &effect, control)?;
+        index.verify_current()?;
         Ok(json!({
             "chunks": chunks,
             "uuid": uuid, "material": material, "effectUuid": id, "effect": effect,

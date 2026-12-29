@@ -119,7 +119,7 @@ impl Source {
                     || entry.editor_only
                     || entry.asset_type != kind
                     || entry.size > limit
-                    || uuid_for_url(&entry.url) != id
+                    || super::asset_identity::identity_at(root,&entry.url)? != id
                     || !entry.url.to_ascii_lowercase().ends_with(extension)
                 {
                     return Err(format!(
@@ -169,10 +169,13 @@ impl Source {
     fn packet(&self) -> Result<(&'static str, serde_json::Value), String> {
         let mut meshes = Vec::new();
         let mut materials = Vec::new();
+        let index=super::asset_identity::Index::load(self.root.parent().ok_or("Missing project root")?)?;
         for (id, path) in &self.meshes {
+            if index.resolve(&format!("db://assets/{path}"))?!=*id{return Err("Mesh asset identity changed after capture".into())}
             meshes.push(self.geometry(id, path)?);
         }
         for (id, path) in &self.materials {
+            if index.resolve(&format!("db://assets/{path}"))?!=*id{return Err("Mesh material identity changed after capture".into())}
             let material: Material = serde_json::from_slice(&read_plain(
                 &resolve_file(&self.root, path)?,
                 MATERIAL_LIMIT,
@@ -180,6 +183,7 @@ impl Source {
             .map_err(|e| format!("Invalid mesh Material: {e}"))?;
             materials.push(json!({"uuid":id,"tint":material.tint}));
         }
+        index.verify_current()?;
         if let [only] = self.selection.as_slice() {
             return Ok((
                 "meshV1",

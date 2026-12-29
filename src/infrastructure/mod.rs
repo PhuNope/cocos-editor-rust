@@ -86,3 +86,5 @@ pub(crate) mod layout_save_fixture;
 
 pub(crate) mod atomic_scene_file;
 pub mod scene_recovery;
+
+pub(crate) mod asset_identity;

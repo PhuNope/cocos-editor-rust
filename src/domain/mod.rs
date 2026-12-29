@@ -21,3 +21,5 @@ pub use value::{Value, ValueKind};
 pub mod semantic;
 
 pub mod signals;
+
+pub mod asset_identity;

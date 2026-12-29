@@ -25,7 +25,7 @@ pub(crate) fn lower(scene: &Scene, root: &Path, assets: &[AssetInfo]) -> Result<
     let mut candidates = assets.iter().filter(|a| a.uuid == id);
     let entry = candidates.next().ok_or("Renderer Asset is missing from Assets")?;
     if candidates.next().is_some() || entry.asset_type != KIND || entry.editor_only || entry.is_dir
-        || entry.size > MAX_BYTES || uuid_for_url(&entry.url) != id
+        || entry.size > MAX_BYTES || super::asset_identity::identity_at(root,&entry.url)? != id
         || !entry.url.to_ascii_lowercase().ends_with(".renderer") {
         return Err("Assign an unambiguous runtime .renderer asset up to 64 KiB".into());
     }

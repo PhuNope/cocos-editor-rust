@@ -770,7 +770,7 @@ impl EditorContext {
     pub fn refresh_assets(&mut self) {
         match self.asset_repo.scan() {
             Ok(a) => self.assets = a,
-            Err(e) => self.console.error(format!("Asset scan failed: {e}")),
+            Err(e) => {self.assets.clear();self.console.error(format!("Asset scan failed: {e}"));},
         }
         self.import_scripts();
     }
@@ -778,8 +778,12 @@ impl EditorContext {
     /// Hot reload: re-scan the project; when scripts changed on disk (edited in the IDE, added,
     /// removed), they are re-imported and the Inspector shows the new fields. Call periodically.
     pub fn poll_project_changes(&mut self) {
-        let Ok(assets) = self.asset_repo.scan() else {
-            return;
+        let assets=match self.asset_repo.scan(){
+            Ok(assets)=>assets,
+            Err(error)=>{
+                if !self.assets.is_empty(){self.assets.clear();self.import_scripts();self.console.error(format!("Asset scan failed: {error}"));}
+                return
+            }
         };
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -795,7 +799,7 @@ impl EditorContext {
             || assets
                 .iter()
                 .zip(&self.assets)
-                .any(|(a, b)| a.url != b.url || a.size != b.size);
+                .any(|(a, b)| a.url != b.url || a.uuid!=b.uuid || a.size != b.size);
         let scripts_changed = self.scripts_fingerprint.is_some_and(|old| old != fp);
         self.scripts_fingerprint = Some(fp);
         if scripts_changed {
@@ -968,8 +972,7 @@ impl EditorContext {
                 PrefabFile::Variant(v) => {
                     reusable_content::validate_variant_shape(&v)?;
                     chain.push((cur.clone(), v.overrides));
-                    // The uuid is the identity; the saved url finds a base whose id changed.
-                    cur=self.asset(&v.base).or_else(||self.asset(&v.base_url)).ok_or("Missing variant base")?.uuid.clone();
+                    cur=self.asset_reference(&v.base,&v.base_url).ok_or("Missing variant base")?.uuid.clone();
                 }
             }
         };
@@ -985,8 +988,7 @@ impl EditorContext {
     pub fn prefab_base(&self, url_or_uuid: &str) -> Option<AssetInfo> {
         match self.prefab_file(url_or_uuid).ok()?.1 {
             crate::domain::prefab::PrefabFile::Variant(v) => self
-                .asset(&v.base)
-                .or_else(|| self.asset(&v.base_url))
+                .asset_reference(&v.base,&v.base_url)
                 .cloned(),
             crate::domain::prefab::PrefabFile::Prefab(_) => None,
         }
@@ -1854,6 +1856,37 @@ impl EditorContext {
             .find(|a| a.url == url_or_uuid || a.uuid == url_or_uuid)
     }
 
+    pub(crate) fn asset_reference(&self,uuid:&str,fallback:&str)->Option<&AssetInfo>{
+        if self.asset_repo.identity_migrated(){self.assets.iter().find(|a|a.uuid==uuid)}else{self.asset(uuid).or_else(||self.asset(fallback))}
+    }
+    pub(crate) fn asset_identity_busy(&self)->bool{
+        self.playing||self.runtime_reserved()||self.build_busy()||self.packages_busy()
+    }
+    pub fn migrate_asset_identities(&mut self)->Result<usize,String>{
+        if self.asset_identity_busy(){return Err("Asset metadata unavailable while busy".into())}
+        let count=self.asset_repo.migrate_identities()?;
+        self.refresh_assets();Ok(count)
+    }
+    pub fn repair_asset_identity_move(&mut self,old:&str,new:&str)->Result<(),String>{
+        if self.asset_identity_busy()||self.workspace_owns_path(old)||self.workspace_owns_path(new){return Err("Close affected scene/prefab or stop runtime/build before repair".into())}
+        self.asset_repo.repair_identity_move(old,new)?;self.refresh_assets();Ok(())
+    }
+    pub fn repair_asset_identity_collision(&mut self,keep:&str,change:&str)->Result<(),String>{
+        if self.asset_identity_busy()||self.workspace_owns_path(keep)||self.workspace_owns_path(change){return Err("Close affected scene/prefab or stop runtime/build before repair".into())}
+        self.asset_repo.repair_identity_collision(keep,change)?;self.refresh_assets();Ok(())
+    }
+    pub fn retire_missing_asset_identity(&mut self,url:&str)->Result<(),String>{
+        if self.asset_identity_busy()||self.workspace_owns_path(url){return Err("Close affected scene/prefab or stop runtime/build before retirement".into())}
+        self.asset_repo.retire_missing_identity(url)?;self.refresh_assets();Ok(())
+    }
+    pub fn move_asset(&mut self,url:&str,folder:&str)->Result<String,String>{
+        if self.playing||self.runtime_reserved()||self.build_busy()||self.packages_busy(){return Err("Asset move unavailable while runtime/build/package is busy".into())}
+        if self.workspace_owns_path(url){return Err("Close open scene or prefab stage before moving its asset".into())}
+        let result=self.asset_repo.move_asset(url,folder)?;
+        self.refresh_assets();
+        self.selection.set(Selection::Asset(result.clone()));
+        Ok(result)
+    }
     pub fn assets_repo(&self) -> &dyn AssetRepository {
         self.asset_repo.as_ref()
     }
@@ -1937,6 +1970,7 @@ impl EditorContext {
     }
 
     pub fn rename_asset(&mut self, url: &str, name: &str) {
+        if self.playing||self.runtime_reserved()||self.build_busy()||self.packages_busy(){self.console.warn("Asset rename unavailable while runtime/build/package is busy");return;}
         if self.workspace_owns_path(url) {
             self.console.warn("Close the open scene or prefab stage before changing its asset path");
             return;

@@ -28,6 +28,7 @@ pub struct ReusableContentReport{
 
 struct Catalog<'a>{
     repo:&'a dyn AssetRepository,
+    strict_identity:bool,
     assets:Vec<AssetInfo>,
     by_url:BTreeMap<String,usize>,
     by_uuid:BTreeMap<String,Vec<usize>>,
@@ -43,14 +44,14 @@ impl<'a> Catalog<'a>{
         for (i,a) in assets.iter().enumerate().filter(|(_,a)|!a.is_dir&&matches!(a.asset_type.as_str(),"scene"|"prefab")){
             by_url.insert(a.url.clone(),i);by_uuid.entry(a.uuid.clone()).or_default().push(i);
         }
-        Self{repo,assets,by_url,by_uuid,visited:BTreeSet::new(),stack:vec![],edges:vec![],candidate:None}
+        Self{repo,strict_identity:repo.identity_migrated(),assets,by_url,by_uuid,visited:BTreeSet::new(),stack:vec![],edges:vec![],candidate:None}
     }
     fn lookup(&self,key:&str,fallback:Option<&str>,kind:Option<&str>)->Result<AssetInfo,String>{
-        let index=if let Some(i)=self.by_url.get(key){Some(*i)}
+        let index=if let Some(i)=self.by_url.get(key).filter(|_|!self.strict_identity||fallback.is_none()){Some(*i)}
             else if let Some(ids)=self.by_uuid.get(key){
                 if ids.len()!=1{return Err(format!("Ambiguous reusable asset UUID: {key}"));}
                 Some(ids[0])
-            }else{fallback.and_then(|url|self.by_url.get(url).copied())};
+            }else if !self.strict_identity{fallback.and_then(|url|self.by_url.get(url).copied())}else{None};
         let asset=index.and_then(|i|self.assets.get(i)).ok_or_else(||format!("Missing reusable dependency: {}",fallback.filter(|s|!s.is_empty()).unwrap_or(key)))?;
         if kind.is_some_and(|k|k!=asset.asset_type){return Err(format!("Expected prefab dependency: {}",asset.url));}
         if self.by_uuid.get(&asset.uuid).is_some_and(|ids|ids.len()!=1){return Err(format!("Ambiguous reusable asset UUID: {}",asset.uuid));}

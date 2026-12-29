@@ -2601,6 +2601,13 @@
         "order": 22
       },
       {
+        "path": "File",
+        "label": "Asset Identity...",
+        "message": "open-panel",
+        "args": {"panel":"asset-identity"},
+        "order": 28
+      },
+      {
         "path": "Node",
         "label": "Signals...",
         "message": "open-panel",

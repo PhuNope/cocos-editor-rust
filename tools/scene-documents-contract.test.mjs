@@ -96,3 +96,15 @@ test('GD3d native signal method identifiers match shared runtime contract',()=>{
  const tsIds=[...new Set([...ts.matchAll(/'(cc\.[A-Za-z]+\.Set[A-Za-z]+\.v1)'/g)].map(m=>m[1]))].sort();
  assert.equal(rustIds.length,5);assert.deepEqual(rustIds,tsIds);
 });
+test('GD4a Asset Identity registration and stable build identity are routed',()=>{
+ const core=readFileSync(new URL('../src/presentation/core_extension.rs',import.meta.url),'utf8');
+ const panel=readFileSync(new URL('../src/presentation/panels/assets.rs',import.meta.url),'utf8');
+ const build=readFileSync(new URL('../src/infrastructure/build/mod.rs',import.meta.url),'utf8');
+ const fs=readFileSync(new URL('../src/infrastructure/fs_repos.rs',import.meta.url),'utf8');
+ assert.ok(manifest.contributions.menu.some(m=>m.label==='Asset Identity...'&&m.args?.panel==='asset-identity'));
+ assert.match(core,/register_panel\("asset-identity"/);
+ assert.match(panel,/"panel":"asset-identity"/);
+ assert.match(build,/catalog\.insert_with_uuid/);
+ assert.match(build,/identities\.resolve\(&url\)/);
+ assert.match(fs,/index\.remap_prefix\(url,&dest\)/);
+});

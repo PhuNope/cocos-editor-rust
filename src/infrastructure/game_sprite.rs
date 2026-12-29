@@ -91,7 +91,7 @@ impl SpriteSource {
     pub(super) fn resolve(scene: &Scene, root: &Path, assets: &[AssetInfo]) -> Result<Self, String> {
         let mut textures = BTreeMap::new();
         for id in validate(scene)? {
-            let relative = Self::relative_path(&id, assets)?;
+            let relative = Self::relative_path(root,&id, assets)?;
             textures.insert(id, relative);
         }
         let candidates = if !super::game_render_objects::selection(scene)?.is_empty() {
@@ -100,12 +100,12 @@ impl SpriteSource {
         Ok(Self { root: root.join("assets"), textures, candidates })
     }
 
-    fn relative_path(id: &str, assets: &[AssetInfo]) -> Result<String, String> {
+    fn relative_path(root:&Path,id: &str, assets: &[AssetInfo]) -> Result<String, String> {
         let mut matches = assets.iter().filter(|a| a.uuid == id);
         let info = matches.next().ok_or("Sprite Frame texture is missing from Assets")?;
         let relative = info.url.strip_prefix("db://assets/").ok_or("Invalid Sprite URL")?;
         if matches.next().is_some() || info.asset_type != "texture" || info.editor_only
-            || info.is_dir || uuid_for_url(&info.url) != id || info.size > MAX_PNG
+            || info.is_dir || super::asset_identity::identity_at(root,&info.url)? != id || info.size > MAX_PNG
             || !relative.to_ascii_lowercase().ends_with(".png")
             || relative.split('/').any(|s| s.is_empty() || s.starts_with('.') || s.contains([':', '\\'])
                 || is_editor_folder_name(s) || s.chars().any(char::is_control)) {
@@ -123,7 +123,7 @@ impl SpriteSource {
         if !validate(scene)?.iter().eq(self.textures.keys()) { return Err("Sprite snapshot changed".into()); }
         let mut textures = self.textures.clone();
         for id in ids {
-            textures.insert(id.clone(), Self::relative_path(id, &self.candidates)?);
+            textures.insert(id.clone(), Self::relative_path(self.root.parent().ok_or("Missing project root")?,id, &self.candidates)?);
         }
         if textures.len() > MAX_TEXTURES { return Err("Material exceeds Camera texture budget".into()); }
         self.pack(&textures, control)
@@ -131,8 +131,10 @@ impl SpriteSource {
 
     fn pack(&self, textures: &BTreeMap<String, String>, control: &BuildControl) -> Result<Vec<u8>, String> {
         let mut packet = Vec::new();
+        let index=super::asset_identity::Index::load(self.root.parent().ok_or("Missing project root")?)?;
         for (uuid, relative) in textures {
             control.checkpoint()?;
+            if index.resolve(&format!("db://assets/{relative}"))?!=*uuid{return Err("Sprite asset identity changed after capture".into())}
             let image = self.decode(relative)?;
             if packet.len() + 44 + image.as_raw().len() > MAX_PACKET {
                 return Err("Decoded Sprite packet exceeds 16 MiB".into());
@@ -142,6 +144,7 @@ impl SpriteSource {
             packet.extend(image.height().to_be_bytes());
             packet.extend_from_slice(image.as_raw());
         }
+        index.verify_current()?;
         Ok(packet)
     }
 

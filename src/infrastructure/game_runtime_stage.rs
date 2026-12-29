@@ -761,6 +761,46 @@ mod tests {
         fixture.assert_unchanged(&saved);
     }
 
+    fn moved_mesh_layout_fixture()->(crate::infrastructure::layout_save_fixture::LayoutSaveFixture,crate::application::EditorContext,Vec<u8>,Vec<u8>){
+        use crate::infrastructure::layout_save_fixture::LayoutSaveFixture;
+        let fixture=LayoutSaveFixture::new();
+        let mut ctx=fixture.open();
+        let (expected,saved)=fixture.apply_and_save(&mut ctx);
+        let old_url="db://assets/crystal.mesh";
+        let id=ctx.asset(old_url).unwrap().uuid.clone();
+        let before=fs::read(fixture.root().join("assets/crystal.mesh")).unwrap();
+        ctx.migrate_asset_identities().unwrap();
+        ctx.assets_repo().create_folder("db://assets","Geometry").unwrap();
+        let moved=ctx.move_asset(old_url,"db://assets/Geometry").unwrap();
+        assert_eq!(moved,"db://assets/Geometry/crystal.mesh");
+        drop(ctx);
+        let fresh=fixture.open();
+        assert_eq!(fresh.asset(&id).unwrap().url,moved);
+        assert!(fresh.asset(old_url).is_none());
+        fixture.assert_reopened(&fresh,&expected);
+        assert_eq!(fixture.bytes(),saved);
+        assert_eq!(fs::read(fixture.root().join("assets/Geometry/crystal.mesh")).unwrap(),before);
+        (fixture,fresh,saved,before)
+    }
+    #[test]
+    fn moved_mesh_identity_cold_reopen_preserves_managed_packet(){
+        let(fixture,fresh,saved,before)=moved_mesh_layout_fixture();
+        assert_saved_layout_packet(&fresh.capture_build_snapshot(),fixture.root(),&fresh.assets);
+        assert_eq!(fixture.bytes(),saved);
+        assert_eq!(fs::read(fixture.root().join("assets/Geometry/crystal.mesh")).unwrap(),before);
+    }
+    #[test]
+    #[ignore = "requires paired Engine, Node and Chromium"]
+    fn actual_moved_mesh_identity_managed_artifact(){
+        let(fixture,fresh,saved,before)=moved_mesh_layout_fixture();
+        let snapshot=fresh.capture_build_snapshot();
+        assert_saved_layout_packet(&snapshot,fixture.root(),&fresh.assets);
+        qualify_scene((snapshot,fixture.root().to_owned(),fresh.assets.clone()),
+            ManagedGameProfile::SingleCamera,"qualify-saved-layout.mjs");
+        assert_eq!(fixture.bytes(),saved);
+        assert_eq!(fs::read(fixture.root().join("assets/Geometry/crystal.mesh")).unwrap(),before);
+    }
+
     #[test]
     #[ignore = "requires paired Engine, Node and Chromium"]
     fn actual_shared_mesh_lifetime() {

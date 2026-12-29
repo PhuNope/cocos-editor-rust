@@ -179,6 +179,7 @@ pub(super) fn effect_uuid(path:&Path)->Result<String,String>{
 }
 struct Scan<'a>{
     options:&'a ShaderCatalogOptions,control:&'a BuildControl,
+    project_identities:super::asset_identity::Index,
     effects:BTreeMap<String,Value>,materials:BTreeMap<(String,String),Value>,chunks:BTreeMap<(String,String),Value>,
     references:Vec<(String,String,String)>,assets:Vec<ShaderCatalogAsset>,
     sources:BTreeMap<String,Vec<u8>>,total:u64,visits:usize,
@@ -218,7 +219,7 @@ impl Scan<'_>{
                 let effect=material["_effectAsset"]["__uuid__"].as_str().filter(|s|uuid(s))
                     .ok_or_else(||format!("Invalid Material Effect UUID: {url}"))?;
                 if material["__type__"].as_str()!=Some("cc.Material"){return Err(format!("Expected cc.Material: {url}"));}
-                let id=uuid_for_url(&url);
+                let id=if root.engine{uuid_for_url(&url)}else{self.project_identities.resolve(&url)?};
                 self.references.push((package.id.clone(),effect.to_owned(),url.clone()));
                 if self.materials.insert((package.id.clone(),id.clone()),json!({"package":package.id,"id":id,"sha256":sha})).is_some(){
                     return Err("Duplicate Material identity".into());
@@ -304,7 +305,8 @@ impl FsShaderCatalogCollector{
             if builtin.starts_with(&assets)||assets.starts_with(&builtin){return Err("Engine and project shader roots overlap".into());}
             Ok::<_,String>(builtin)
         }).transpose()?;
-        let mut scan=Scan{options,control,effects:BTreeMap::new(),materials:BTreeMap::new(),chunks:BTreeMap::new(),
+        let project_identities=super::asset_identity::Index::load(&self.paths.root)?;
+        let mut scan=Scan{options,control,project_identities,effects:BTreeMap::new(),materials:BTreeMap::new(),chunks:BTreeMap::new(),
             references:Vec::new(),assets:Vec::new(),sources:BTreeMap::new(),total:0,visits:0};
         let mut roots=BTreeMap::new();
         for id in selected{

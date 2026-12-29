@@ -56,6 +56,15 @@ pub trait AssetRepository {
     fn create_file(&self, parent_url: &str, name: &str, contents: &[u8]) -> Result<String, String>;
     fn delete(&self, url: &str) -> Result<(), String>;
     fn rename(&self, url: &str, new_name: &str) -> Result<String, String>;
+    fn identity_migrated(&self)->bool{false}
+    fn identity_for_url(&self,url:&str)->Result<String,String>{Ok(crate::domain::asset::uuid_for_url(url))}
+    fn identity_report(&self)->Result<crate::domain::asset_identity::IdentityReport,String>{Err("Asset identity metadata is not supported".into())}
+    fn migrate_identities(&self)->Result<usize,String>{Err("Asset identity metadata is not supported".into())}
+    fn repair_identity_move(&self,_old:&str,_new:&str)->Result<(),String>{Err("Asset identity metadata is not supported".into())}
+    fn retire_missing_identity(&self,_url:&str)->Result<(),String>{Err("Asset identity metadata is not supported".into())}
+    fn repair_identity_collision(&self,_keep:&str,_change:&str)->Result<(),String>{Err("Asset identity metadata is not supported".into())}
+    fn move_asset(&self,_url:&str,_folder:&str)->Result<String,String>{Err("Asset move is not supported".into())}
+
     fn read_text(&self, url: &str) -> Result<String, String>;
     /// Bounded raw indexed mesh data for authoring; filesystem implementations
     /// enforce the same plain-file contract as managed game staging.

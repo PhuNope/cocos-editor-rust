@@ -1,5 +1,9 @@
 # Architecture
 
+## 2026-12-29 · GD4a · Stable Asset UUID and metadata
+
+Project-local versioned settings/asset-identities.json; read-only scans, explicit migration preserving legacy IDs, registered creation, external missing/untracked fail-closed, explicit reattach/retire and duplicate survivor repair, stable descendants across rename/move and opaque Cocos .meta transfer. Runtime asset lookup, native prefab catalog and build URL map honor stable IDs; existing scene-node UUIDs and Cocos Effect native UUIDs unchanged. File > Asset Identity or Assets IDs toolbar. Windows ZIP/G0 and actual migrated-and-moved mesh saved/reopened Chromium gate pending. GD3d corrected ZIP/host-tools passed, actual signals rerun pending. Next GD4b filesystem favorites/recent/search/dependency owners. [GD4a plan](GD4A_ASSET_IDENTITY_PLAN.md).
+
 ## 2026-12-29 · GD3d · Signals-style typed Button Click
 
 Node > Signals / Inspector opens a detached exact Button draft with ordered stable listener IDs, enabled state, same-stage class-qualified unique targets, five explicit built-in methods and typed constant arguments. Apply is one Undo, stale/locked/runtime edits rejected. Native export emits direct component refs and Engine Button dispatches explicit adapters (not reflection or legacy ClickEvent). Disabled unresolved refs remain inert. No custom/static/dynamic tuple methods, arbitrary script discovery, or legacy removal; separate EV0–EV9 roadmap retained. Windows ZIP/G0 and actual Chromium prefab dispatch gate pending; GD3c corrected ZIP 452 tests and G0 passed. [GD3d plan](GD3D_SIGNALS_PLAN.md).

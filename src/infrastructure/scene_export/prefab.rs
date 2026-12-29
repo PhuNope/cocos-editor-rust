@@ -10,6 +10,7 @@ use super::{AssetKind, Diagnostic, LinkPolicy, SceneExport, error, export_graph,
 pub struct PrefabCatalog {
     files: BTreeMap<String, PrefabFile>,
     urls_by_uuid: BTreeMap<String, String>,
+    strict_identity:bool,
 }
 
 #[derive(Clone, Debug)]
@@ -19,8 +20,12 @@ pub struct ResolvedPrefab {
 }
 
 impl PrefabCatalog {
+    pub fn require_stable_identities(&mut self,strict:bool){self.strict_identity=strict;}
     pub fn insert(&mut self, url: String, file: PrefabFile) -> Result<(), Diagnostic> {
         let uuid = uuid_for_url(&url);
+        self.insert_with_uuid(url,uuid,file)
+    }
+    pub fn insert_with_uuid(&mut self,url:String,uuid:String,file:PrefabFile)->Result<(),Diagnostic>{
         if self.files.contains_key(&url) || self.urls_by_uuid.contains_key(&uuid) {
             return Err(error(url, "duplicate prefab URL or UUID"));
         }
@@ -31,7 +36,8 @@ impl PrefabCatalog {
 
     fn url(&self, uuid: &str, fallback: &str) -> Result<String, Diagnostic> {
         if let Some(url) = self.urls_by_uuid.get(uuid) { return Ok(url.clone()); }
-        if self.files.contains_key(fallback) { return Ok(fallback.to_owned()); }
+        // Legacy pre-migration projects retain their documented fallback only.
+        if !self.strict_identity&&self.files.contains_key(fallback){return Ok(fallback.to_owned());}
         Err(error(fallback, format!("missing or excluded prefab dependency {uuid}")))
     }
 

@@ -1,7 +1,7 @@
 //! Asset-bound indexed mesh geometry for the native selection plan.
 //! The asset repository provides bounded bytes; no filesystem access here.
 use std::collections::BTreeMap;
-use crate::domain::{NodeId, Value, asset::{AssetInfo,uuid_for_url}, static_mesh::{MESH_LIMIT,StaticMesh,MeshBounds}};
+use crate::domain::{NodeId, Value, asset::AssetInfo, static_mesh::{MESH_LIMIT,StaticMesh,MeshBounds}};
 use super::EditorContext;
 
 struct MeshInput {
@@ -20,7 +20,7 @@ fn resolve<'a>(ctx: &'a EditorContext, id: &str) -> Result<&'a AssetInfo,String>
     let mut matches=ctx.assets.iter().filter(|asset| asset.uuid==id);
     let asset=matches.next().ok_or("Assigned mesh asset is missing")?;
     if matches.next().is_some() || asset.is_dir || asset.editor_only || asset.asset_type!="model"
-        || asset.size>MESH_LIMIT || uuid_for_url(&asset.url)!=id
+        || asset.size>MESH_LIMIT || ctx.assets_repo().identity_for_url(&asset.url)?!=id
         || !asset.url.starts_with("db://assets/") || !asset.url.to_ascii_lowercase().ends_with(".mesh")
     {
         return Err("Expected one runtime .mesh asset within budget".into());

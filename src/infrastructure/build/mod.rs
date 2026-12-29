@@ -141,9 +141,10 @@ fn native_registry(paths: &ProjectPaths, files: &[PathBuf]) -> Result<ProjectReg
         Err(e) if e.kind()==std::io::ErrorKind::NotFound => ProjectRegistry::default(),
         Err(e) => return Err(format!("{}: {e}",config.display())),
     };
+    let identities=crate::infrastructure::asset_identity::Index::load(&paths.root)?;
     registry.restrict_assets(files.iter()
         .filter(|p| !p.extension().and_then(|e|e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ts") || e.eq_ignore_ascii_case("meta")))
-        .map(|p|crate::domain::asset::uuid_for_url(&paths.to_url(p))).collect());
+        .map(|p|identities.resolve(&paths.to_url(p))).collect::<Result<_,_>>()?);
     Ok(registry)
 }
 
@@ -160,12 +161,14 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
     let links = if opts.native_prefabs { LinkPolicy::Flatten } else { LinkPolicy::Reject };
     if opts.native_prefabs {
         let mut catalog = PrefabCatalog::default();
+        let identities=crate::infrastructure::asset_identity::Index::load(&paths.root)?;
+        catalog.require_stable_identities(identities.migrated());
         let mut source_paths = BTreeMap::new();
         for path in files.iter().filter(|p|p.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("prefab"))) {
             let url = paths.to_url(path);
             let text = fs::read_to_string(path).map_err(|e|format!("{url}: {e}"))?;
             let file = PrefabFile::from_json(&text).map_err(|e|format!("{url}: {e}"))?;
-            catalog.insert(url.clone(),file).map_err(|e|e.to_string())?;
+            catalog.insert_with_uuid(url.clone(),identities.resolve(&url)?,file).map_err(|e|e.to_string())?;
             source_paths.insert(url,path);
         }
         let resolved = catalog.resolve_all().map_err(|e|format!("Native prefab export: {e}"))?;
@@ -340,6 +343,7 @@ impl FsBuilder {
         let mut editor_dirs = Vec::new();
         walk(&assets_dir, &mut files, &mut editor_dirs, control)?;
         control.advance(BuildStage::NativePreflight)?;
+        let identities=crate::infrastructure::asset_identity::Index::load(&self.paths.root)?;
         // Validate before generating artifacts. The published output stays untouched.
         let physics = physics_web::PhysicsWebExport::prepare(&self.paths.root, opts, control)?;
         let native = prepare_native(&self.paths,input,&files,opts)?;
@@ -366,6 +370,7 @@ impl FsBuilder {
 
         report.editor_folders_skipped = editor_dirs.len();
         let mut asset_urls: BTreeMap<String, String> = BTreeMap::new();
+
         for f in &files {
             control.checkpoint()?;
             let rel = f.strip_prefix(&assets_dir).unwrap_or(f).to_string_lossy().replace('\\', "/");
@@ -395,7 +400,10 @@ impl FsBuilder {
                 }
             }
             let url = format!("db://assets/{rel}");
-            asset_urls.insert(crate::domain::asset::uuid_for_url(&url), format!("assets/{rel}"));
+            if ext!="meta"{
+                let id=identities.resolve(&url)?;
+                if asset_urls.insert(id,format!("assets/{rel}")).is_some(){return Err("Duplicate build asset UUID".into());}
+            }
         }
 
         // Runtime helpers the transformed scripts import, and the interface registry.
@@ -463,6 +471,7 @@ impl FsBuilder {
         report.millis = started.elapsed().as_millis();
         write(&out.join("build-report.json"), &serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)?;
         control.advance(BuildStage::Publishing)?;
+        identities.verify_current()?;
         transaction.publish()?;
         Ok(report)
     }

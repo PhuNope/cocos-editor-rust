@@ -43,6 +43,10 @@ impl Panel for AssetsPanel {
             if ui.button("⟳").on_hover_text("Refresh").clicked() {
                 env.ctx.refresh_assets();
             }
+            if ui.small_button("IDs").on_hover_text("Asset Identity: migrate, move and repair stable UUIDs").clicked(){
+                env.ctx.post("open-panel",serde_json::json!({"panel":"asset-identity"}));
+            }
+
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text("Search assets (t:texture, t:EnemyConfig)")
