@@ -5,7 +5,7 @@ use super::{Affine2, Vec2, Vec3};
 
 pub(crate) const MESH_LIMIT: u64 = 512 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StaticMesh {
     pub(crate) positions: Vec<f32>,

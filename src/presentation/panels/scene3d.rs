@@ -1,10 +1,69 @@
 //! Real Scene 3D V2 capture consumer. Navigation is an absolute, bounded
 //! Editor-camera pose; never routes Game input or rebuilds the snapshot.
-use egui::{Color32,Rect,Ui,PointerButton,Sense,Key,pos2};
-use crate::{application::{UiRequest,scene3d::{Projection,Stamp},scene_navigation::{Axis,Navigation},managed_game_lifecycle::{GameRuntimePhase,GameSessionId}},domain::Vec3,extension::api::{Panel,PanelEnv}};
+use egui::{Color32,Rect,Ui,PointerButton,Sense,Key,pos2,Pos2,Stroke};
+use crate::{application::{UiRequest,scene3d::{Projection,Stamp},scene_navigation::{Axis,Navigation},managed_game_lifecycle::{GameRuntimePhase,GameSessionId}},domain::{Vec3,NodeId},extension::api::{Panel,PanelEnv}};
+use crate::application::scene3d_edit::{self as edit,Tool,Space,Transform,Viewport};
 struct Texture{session:GameSessionId,pixels:std::sync::Weak<Vec<u8>>,handle:egui::TextureHandle}
 #[derive(Default)]
-pub struct Scene3dPanel{texture:Option<Texture>,blocked_until_release:bool}
+pub struct Scene3dPanel{texture:Option<Texture>,blocked_until_release:bool,tool:Tool,space:Space,snap:bool,drag:Option<Drag>,pick_press:Option<PickPress>}
+#[derive(Clone,Copy)]
+struct PickPress{session:u64,revision:u64,rect:Rect,view:Viewport,ctrl:bool}
+#[derive(Clone,Copy)]
+struct Drag{
+    id:NodeId,session:u64,revision:u64,view:Viewport,rect:Rect,tool:Tool,space:Space,axis:usize,
+    start:Transform,next:Transform,origin:Pos2,tangent:egui::Vec2,units:f64,snap:bool,
+}
+#[derive(Clone,Copy)]
+struct Segment{axis:usize,a:Pos2,b:Pos2,units:f64}
+fn screen(view:Viewport,rect:Rect,p:Vec3)->Option<Pos2>{
+    let [x,y]=view.project(p)?;
+    let point=pos2(rect.left()+rect.width()*x as f32,rect.top()+rect.height()*y as f32);
+    (point.x.is_finite()&&point.y.is_finite()).then_some(point)
+}
+fn normalized(rect:Rect,p:Pos2)->Option<[f64;2]>{
+    if !rect.is_positive()||!rect.contains(p){return None}
+    Some([f64::from((p.x-rect.left())/rect.width()),f64::from((p.y-rect.top())/rect.height())])
+}
+fn color(i:usize)->Color32{[Color32::from_rgb(244,90,90),Color32::from_rgb(103,222,117),Color32::from_rgb(93,151,255)][i]}
+fn segments(view:Viewport,rect:Rect,t:Transform,tool:Tool,space:Space)->Vec<Segment>{
+    let mut out=vec![];
+    let Some(p)=screen(view,rect,t.position)else{return out};
+    if !rect.contains(p){return out}
+    let depth=if view.nav.projection==Projection::Perspective{
+        let b=view.nav.basis().2;let d=edit::sub(view.nav.position(),t.position);
+        (b.x*d.x+b.y*d.y+b.z*d.z)*(crate::application::scene_navigation::FOV/2.).to_radians().tan()
+    }else{view.nav.ortho_height};
+    let length=depth*2.*68./f64::from(rect.height().max(1.));
+    if !length.is_finite()||length<=0.{return out}
+    for i in 0..3{
+        if !edit::handles(t,tool,space,i){continue}
+        if tool==Tool::Rotate{
+            let a=edit::direction(t,(i+1)%3,space);let b=edit::direction(t,(i+2)%3,space);
+            // Project a circle in the selected world/local axis plane. Every
+            // segment records radians per screen length at its actual location.
+            for j in 0..48{
+                let point=|k:usize|{let angle=k as f64*std::f64::consts::TAU/48.;
+                    screen(view,rect,edit::add(t.position,edit::mul(edit::add(edit::mul(a,angle.cos()),edit::mul(b,angle.sin())),length)))};
+                if let (Some(a),Some(b))=(point(j),point(j+1)){
+                    let pixels=(b-a).length();
+                    if pixels>2.{out.push(Segment{axis:i,a,b,units:7.5/f64::from(pixels)});}
+                }
+            }
+        }else if tool!=Tool::Select{
+            let Some(end)=screen(view,rect,edit::add(t.position,edit::mul(edit::direction(t,i,space),length)))else{continue};
+            let pixels=(end-p).length();if pixels<12.{continue}
+            let a=p+(end-p)*0.23;
+            out.push(Segment{axis:i,a,b:end,units:if tool==Tool::Move{length/f64::from(pixels)}else{1./f64::from(pixels)}});
+        }
+    }out
+}
+fn closest(segments:&[Segment],p:Pos2)->Option<Segment>{
+    segments.iter().copied().filter_map(|s|{
+        let d=s.b-s.a;let l=d.length_sq();if l<1.{return None}
+        let at=((p-s.a).dot(d)/l).clamp(0.,1.);let dist=(p-(s.a+d*at)).length();
+        (dist<=7.).then_some((s,dist))
+    }).min_by(|a,b|a.1.total_cmp(&b.1)).map(|(s,_)|s)
+}
 impl Scene3dPanel{
     fn navigation(&mut self,ui:&Ui,resp:&egui::Response,target:Rect,focused:bool,current:Navigation)->Option<Navigation>{
         let cancel=ui.input(|i|!i.focused||i.key_pressed(Key::Escape)||i.events.iter().any(|e|matches!(e,egui::Event::PointerGone)));
@@ -73,7 +132,7 @@ impl Panel for Scene3dPanel{
                 }
             });
         }else{
-            self.blocked_until_release=false;
+            self.blocked_until_release=false;self.drag=None;self.pick_press=None;
             let ready=!ctx.runtime_reserved()&&!ctx.playing&&ctx.prefab_edit_url().is_none();
             ui.horizontal_wrapped(|ui|{
                 for (p,label) in [(Projection::Perspective,"Start Perspective"),(Projection::Orthographic,"Start Orthographic")]{
@@ -82,9 +141,19 @@ impl Panel for Scene3dPanel{
             });
             if !ready{ui.weak("Stop other runtime work and exit Prefab Stage before starting.");}
         }
+        if ctx.scene3d.is_some(){
+            ui.horizontal_wrapped(|ui|{
+                for (tool,label) in [(Tool::Select,"Select"),(Tool::Move,"Move"),(Tool::Rotate,"Rotate"),(Tool::Scale,"Scale")]{
+                    ui.selectable_value(&mut self.tool,tool,label);
+                }
+                ui.selectable_value(&mut self.space,Space::World,"World");ui.selectable_value(&mut self.space,Space::Local,"Local");
+                ui.checkbox(&mut self.snap,"Snap (0.5 / 15° / 0.1)");
+            });
+            ui.weak("Click mesh · Ctrl toggle · drag XYZ (one selected root mesh) · wireframe draft · release commits, restart Scene 3D to refresh");
+        }
         if let Some(s)=&ctx.scene3d_status{ui.label(s);}
         let Some(frame)=ctx.scene3d.as_ref().and_then(|s|s.accepted_frame(ctx))else{
-            self.texture=None;if ctx.scene3d.is_some(){ui.spinner();}return
+            self.texture=None;self.drag=None;self.pick_press=None;if ctx.scene3d.is_some(){ui.spinner();}return
         };
         let [w,h]=frame.size;if w==0||h==0||w>4096||h>4096||w.checked_mul(h).and_then(|n|n.checked_mul(4))!=Some(frame.rgba.len()){self.texture=None;ui.label("Invalid Engine frame dimensions");return}
         let pixels=std::sync::Arc::downgrade(&frame.rgba);
@@ -103,11 +172,136 @@ impl Panel for Scene3dPanel{
         ui.painter().rect_filled(area,0.,Color32::from_rgb(14,20,30));
         if target.is_positive(){ui.painter().image(texture.id(),target,Rect::from_min_max(pos2(0.,0.),pos2(1.,1.)),Color32::WHITE);}
         #[cfg(test)]
-        ui.ctx().data_mut(|data|data.insert_temp(egui::Id::unique("scene3d-painted"),(frame.session.get(),frame.director_frame,texture.id(),texture.size(),target.is_positive())));
-        if pending.is_none()&&let Some(current)=nav{pending=self.navigation(ui,&resp,target,env.focused,current);}
+        ui.ctx().data_mut(|data|{
+            data.insert_temp(egui::Id::unique("scene3d-painted"),(frame.session.get(),frame.director_frame,texture.id(),texture.size(),target.is_positive()));
+            data.insert_temp(egui::Id::unique("scene3d-target"),target);
+        });
+        let mut commit=None;
+        let mut selection=None;
+        let mut editing=self.drag.is_some();
+        if let Some(s)=ctx.scene3d.as_ref(){
+            let ready=s.pick_ready(ctx)&&target.is_positive()&&pending.is_none();
+            let view=Viewport::new(s.navigation,frame.size);
+            let session=s.session.get();
+            let input=ui.input(|i|(i.focused,i.key_pressed(Key::Escape),i.events.iter().any(|e|matches!(e,egui::Event::PointerGone)),
+                i.pointer.primary_pressed(),i.pointer.primary_down(),i.pointer.primary_released(),i.pointer.interact_pos(),i.modifiers.alt,
+                i.modifiers.ctrl,i.pointer.button_down(PointerButton::Secondary)||i.pointer.button_down(PointerButton::Middle)));
+            let (focused,escape,gone,pressed,down,released,point,alt,ctrl,other)=input;
+            let painter=ui.painter().with_clip_rect(target);
+            if !ready{self.drag=None;self.pick_press=None;}
+            if !focused||escape||gone||alt||other||!env.focused{self.pick_press=None;}
+            if pressed{self.pick_press=None;}
+            if let Some(d)=self.drag{
+                if !focused||escape||gone||alt||other||!env.focused||d.session!=session||d.revision!=s.revision||d.rect!=target
+                    ||view!=Some(d.view)||ctx.selection.nodes()!=[d.id]||!ctx.editor_can_select(d.id)||ctx.editor_subtree_locked(d.id)
+                    ||d.tool!=self.tool||d.space!=self.space||d.snap!=self.snap {
+                    self.drag=None;
+                }else if let Some(p)=point{
+                    let amount=f64::from((p-d.origin).dot(d.tangent))*d.units;
+                    if let Some(next)=edit::draft(d.start,d.tool,d.space,d.axis,amount,d.snap){
+                        let next=Drag{next,..d};
+                        if released{commit=Some(next);self.drag=None;}else if down{self.drag=Some(next);}else{self.drag=None;}
+                    }else if released||!down{self.drag=None;}
+                }else{self.drag=None;}
+            }
+            if ready&&let Some(view)=view{
+                let owner=if ctx.selection.nodes().len()==1{s.capture.geometry.iter().find(|o|o.id==ctx.selection.nodes()[0]&&ctx.editor_can_select(o.id)&&!ctx.editor_subtree_locked(o.id))}else{None};
+                let handles=owner.map(|o|segments(view,target,o.transform,self.tool,self.space)).unwrap_or_default();
+                for h in &handles{
+                    painter.line_segment([h.a,h.b],Stroke::new(2.4,color(h.axis)));
+                    if self.tool!=Tool::Rotate{painter.circle_filled(h.b,4.,color(h.axis));painter.text(h.b+egui::vec2(5.,-5.),egui::Align2::LEFT_BOTTOM,["X","Y","Z"][h.axis],egui::FontId::monospace(12.),color(h.axis));}
+                }
+                if !editing&&focused&&!escape&&!gone&&!alt&&!other&&env.focused&&pressed
+                    &&resp.hovered()&&let Some(p)=point&&target.contains(p){
+                    if let (Some(o),Some(h))=(owner,closest(&handles,p)){
+                        self.drag=Some(Drag{id:o.id,session,revision:s.revision,view,rect:target,tool:self.tool,space:self.space,axis:h.axis,
+                            start:o.transform,next:o.transform,origin:p,tangent:(h.b-h.a).normalized(),units:h.units,snap:self.snap});
+                        editing=true;
+                    }else{
+                        self.pick_press=Some(PickPress{session,revision:s.revision,rect:target,view,ctrl});
+                    }
+                }
+                if let Some(d)=self.drag{
+                    if let Some(o)=s.capture.geometry.iter().find(|o|o.id==d.id){
+                        for triangle in o.triangles(d.next).take(2048){
+                            if let (Some(a),Some(b),Some(c))=(screen(view,target,triangle[0]),screen(view,target,triangle[1]),screen(view,target,triangle[2])){
+                                for edge in [[a,b],[b,c],[c,a]]{painter.line_segment(edge,Stroke::new(1.,Color32::from_rgb(255,208,100)));}
+                            }
+                        }
+                        ui.ctx().request_repaint();
+                    }
+                }else if !editing&&!alt&&!other&&!escape&&!gone&&resp.clicked_by(PointerButton::Primary)
+                    &&let Some(p)=point&&let Some(uv)=normalized(target,p){
+                    if self.pick_press.take().is_some_and(|press|press.session==session&&press.revision==s.revision&&press.rect==target&&press.view==view&&press.ctrl==ctrl)
+                        &&edit::geometry_current(&s.capture.geometry,ctx){
+                        selection=Some((edit::pick(&s.capture.geometry,view,uv),ctrl));
+                    }
+                }
+            }
+        }
+        if ui.input(|i|i.pointer.primary_released()){self.pick_press=None;}
+        if let Some((hit,ctrl))=selection{
+            match hit{Some(id) if ctx.editor_can_select(id)=>{if ctrl{ctx.selection.toggle_node(id);}else{ctx.selection.select_node(id);}},None if !ctrl=>ctx.selection.clear(),_=>{}}
+        }
+        if let Some(d)=commit{
+            if edit::apply(ctx,d.id,d.session,d.revision,d.start,d.next,d.tool){ctx.scene3d_status=Some("Transform committed. Restart Scene 3D to refresh; Undo restores authored value.".into());}
+            editing=true;
+        }
+        if !editing&&pending.is_none()&&let Some(current)=nav{pending=self.navigation(ui,&resp,target,env.focused,current);}
+        if editing{pending=None;}
         if let Some(next)=pending{
             let valid=ctx.scene3d.as_ref().is_some_and(|s|s.capture.current(ctx));
             if valid&&let Some(s)=&mut ctx.scene3d{if s.set_navigation(next){ui.ctx().request_repaint();}}
         }
+    }
+}
+
+#[cfg(test)]mod tests{
+    use super::*;
+    #[test]fn pick_and_drag_with_actual_panel_input(){
+        use crate::application::{scene3d::{self,ViewSession},managed_game_lifecycle::{ManagedGameLifecycle,CameraFrame}};
+        use crate::extension::registry::Registries;
+        use std::sync::Arc;
+        let fixture=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();let mut ctx=fixture.open();
+        let original=ctx.scene.clone();let bytes=fixture.bytes();let (_,capture)=scene3d::prepare(&ctx,Projection::Orthographic).unwrap();
+        let nav=capture.initial.axis(Axis::Front).unwrap();let id=ManagedGameLifecycle::default().begin().unwrap();
+        ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session:id,director_frame:1,size:[800,450],rgba:Arc::new(vec![0;800*450*4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:None});
+        let gui=egui::Context::default();let reg=Registries::default();let mut panel=Scene3dPanel::default();
+        fn draw(gui:&egui::Context,panel:&mut Scene3dPanel,ctx:&mut crate::application::EditorContext,reg:&Registries,events:Vec<egui::Event>){
+            let mut out=gui.run_ui(egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(1000.,700.))),focused:true,events,..Default::default()},|ui|panel.ui(ui,&mut PanelEnv{ctx,reg,focused:true}));
+            out.textures_delta.clear();
+        }
+        let button=|pos,pressed|egui::Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Default::default()};
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![]);draw(&gui,&mut panel,&mut ctx,&reg,vec![]);
+        let rect=gui.data(|d|d.get_temp::<Rect>(egui::Id::unique("scene3d-target"))).unwrap();
+        let view=Viewport::new(nav,[800,450]).unwrap();let node=NodeId(6);
+        let start=Transform::from_node(ctx.scene.node(node).unwrap());
+        let mouse=screen(view,rect,start.position).unwrap();
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![egui::Event::PointerMoved(mouse)]);
+        // Pending pose at press, then ACK on release: cannot select wrong frame.
+        ctx.scene3d.as_mut().unwrap().revision=1;
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![button(mouse,true)]);
+        ctx.scene3d.as_mut().unwrap().revision=0;
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![button(mouse,false)]);
+        assert!(ctx.selection.nodes().is_empty());
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![button(mouse,true)]);
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![button(mouse,false)]);
+        assert_eq!(ctx.selection.nodes(),[node]);
+        panel.tool=Tool::Move;
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![]);
+        let h=segments(view,rect,start,Tool::Move,Space::World).into_iter().find(|h|h.axis==0).unwrap();
+        let p=h.a+(h.b-h.a)*0.5;let q=p+(h.b-h.a).normalized()*25.;
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![egui::Event::PointerMoved(p)]);
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![button(p,true)]);
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![egui::Event::PointerMoved(q)]);
+        assert!(panel.drag.is_some());assert_eq!(ctx.scene,original);assert!(ctx.history.is_empty());
+        draw(&gui,&mut panel,&mut ctx,&reg,vec![button(q,false)]);
+        assert_eq!(ctx.history.len(),1);assert!(ctx.scene.node(node).unwrap().position.x>start.position.x);
+        ctx.undo();assert_eq!(ctx.scene,original);fixture.assert_unchanged(&bytes);
+    }
+    #[test]fn fitted_rectangle_excludes_letterbox(){
+        let r=Rect::from_min_size(pos2(0.,75.),egui::vec2(800.,450.));
+        assert_eq!(normalized(r,pos2(400.,300.)),Some([0.5,0.5]));
+        assert!(normalized(r,pos2(400.,50.)).is_none());
     }
 }

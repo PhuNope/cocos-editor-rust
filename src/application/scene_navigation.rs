@@ -24,7 +24,7 @@ impl Navigation{
         let n=Self{target:scene.center,yaw:35.,pitch:-25.,distance:1.,ortho_height:1.,projection,scene};
         n.frame(scene)
     }
-    fn basis(self)->(Vec3,Vec3,Vec3){
+    pub(crate) fn basis(self)->(Vec3,Vec3,Vec3){
         let (sy,cy)=self.yaw.to_radians().sin_cos();let (sp,cp)=self.pitch.to_radians().sin_cos();
         (Vec3::new(cy,0.,-sy),Vec3::new(sy*sp,cp,cy*sp),Vec3::new(sy*cp,-sp,cy*cp))
     }

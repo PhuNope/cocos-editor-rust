@@ -1,6 +1,6 @@
 //! Scene 3D capture policy over the existing verified Camera V2 mesh profile.
 //! This is not a renderer. Never mutate the authored scene or run its scripts.
-use super::{EditorContext,build::BuildSnapshot,camera_input::CameraInput,scene_navigation::{Bounds,Navigation},managed_game_lifecycle::{CameraFrame,GameRuntimePhase,GameSessionId}};
+use super::{EditorContext,build::BuildSnapshot,camera_input::CameraInput,scene_navigation::{Bounds,Navigation},scene3d_edit::Owner,managed_game_lifecycle::{CameraFrame,GameRuntimePhase,GameSessionId}};
 use crate::domain::{Scene,NodeId,Component,ComponentId,Value,Vec3,Color,static_mesh::StaticMesh};
 use std::{collections::BTreeMap,sync::Arc};
 const DEFAULT_LAYER:i64=1<<30;
@@ -18,7 +18,7 @@ impl Stamp{
 #[derive(Clone,Debug,PartialEq)]
 pub struct Capture{
     pub stamp:Stamp,pub authored:Scene,pub source_url:Option<String>,pub projection:Projection,pub camera:NodeId,
-    pub owners:usize,pub omitted:usize,pub initial:Navigation,pub owner_bounds:Vec<(NodeId,Bounds)>,
+    pub owners:usize,pub omitted:usize,pub initial:Navigation,pub owner_bounds:Vec<(NodeId,Bounds)>,pub(crate) geometry:Vec<Owner>,
 }
 impl Capture{
     pub fn selection_bounds(&self,selected:&[NodeId])->Option<Bounds>{
@@ -34,6 +34,9 @@ pub(crate) struct ViewSession{
 impl ViewSession{
     pub fn accepted_frame(&self,ctx:&EditorContext)->Option<&CameraFrame>{
         self.frame.as_deref().filter(|f|!self.stale&&self.phase==GameRuntimePhase::Running&&f.session==self.session&&f.scene_pose_revision.is_some_and(|r|r<=self.revision)&&self.capture.current(ctx))
+    }
+    pub(crate) fn pick_ready(&self,ctx:&EditorContext)->bool{
+        self.accepted_frame(ctx).is_some_and(|f|f.scene_pose_revision==Some(self.revision))
     }
     pub fn set_navigation(&mut self,next:Navigation)->bool{
         if self.stale||self.phase!=GameRuntimePhase::Running||self.navigation==next{return false}
@@ -89,9 +92,11 @@ fn camera(scene:&mut Scene,volume:Sphere,projection:Projection)->Result<(NodeId,
 pub fn prepare(ctx:&EditorContext,projection:Projection)->Result<(BuildSnapshot,Capture),String>{
     if ctx.prefab_edit_url().is_some(){return Err("Exit prefab editing before Scene 3D".into())}
     if ctx.scene.len()>1024||serde_json::to_vec(&ctx.scene).map_err(|e|e.to_string())?.len()>4*1024*1024{return Err("Scene 3D supports up to 1024 authored nodes / 4 MiB source graph".into())}
+    let root=ctx.scene.node(ctx.scene.root).ok_or("Missing scene root")?;
+    if root.position!=Vec3::ZERO||root.rotation!=Vec3::ZERO||root.scale!=Vec3::ONE{return Err("Scene 3D root transform must be identity until hierarchical picking is supported".into())}
     let stamp=Stamp::capture(ctx);let authored=ctx.scene.clone();let mut snapshot=ctx.capture_build_snapshot();
-    let assets=ctx.assets_repo().scan()?;let mut meshes=BTreeMap::<String,StaticMesh>::new();
-    let mut spheres=vec![];let mut owner_bounds=vec![];let mut omitted=0usize;
+    let assets=ctx.assets_repo().scan()?;let mut meshes=BTreeMap::<String,(String,Arc<StaticMesh>)>::new();
+    let mut geometry=vec![];let mut spheres=vec![];let mut owner_bounds=vec![];let mut omitted=0usize;
     let ids:Vec<_>=authored.nodes().map(|n|n.id).collect();
     for id in ids{
         let src=authored.node(id).ok_or("Missing captured node")?;
@@ -111,9 +116,11 @@ pub fn prepare(ctx:&EditorContext,projection:Projection)->Result<(BuildSnapshot,
                 let a=found.next().ok_or("Missing mesh identity")?;
                 if found.next().is_some()||a.is_dir||a.editor_only||a.asset_type!="model"||!a.url.to_ascii_lowercase().ends_with(".mesh"){return Err("Expected unique runtime .mesh asset".into())}
                 let bytes=ctx.assets_repo().read_mesh_bytes(&a.url)?;
-                meshes.insert(mesh.clone(),StaticMesh::parse(&bytes)?);
+                meshes.insert(mesh.clone(),(a.url.clone(),Arc::new(StaticMesh::parse(&bytes)?)));
             }
-            let b=sphere(meshes.get(mesh).ok_or("Mesh missing")?,src.position,src.scale)?;spheres.push(b);owner_bounds.push((id,Bounds{center:b.center,radius:b.radius}));
+            let (url,data)=meshes.get(mesh).ok_or("Mesh missing")?;
+            let b=sphere(data,src.position,src.scale)?;
+            geometry.push(Owner{id,uuid:mesh.clone(),url:url.clone(),mesh:data.clone(),transform:super::scene3d_edit::Transform::from_node(src)});spheres.push(b);owner_bounds.push((id,Bounds{center:b.center,radius:b.radius}));
             // Shadow passes unsupported by this managed unlit mesh profile.
             r.props.insert("shadowCastingMode".into(),Value::Enum(0));
             component=Some(r);
@@ -129,7 +136,7 @@ pub fn prepare(ctx:&EditorContext,projection:Projection)->Result<(BuildSnapshot,
     // Reference viewport uses the real Camera V2 producer; scripts/interfaces
     // are not included in the private geometry snapshot.
     snapshot.interfaces.clear();snapshot.implementations.clear();
-    let capture=Capture{stamp,authored,source_url:ctx.scene_url.clone(),projection,camera:cam,owners:spheres.len(),omitted,initial,owner_bounds};
+    let capture=Capture{stamp,authored,source_url:ctx.scene_url.clone(),projection,camera:cam,owners:spheres.len(),omitted,initial,owner_bounds,geometry};
     if !capture.current(ctx){return Err("Scene changed during capture".into())}
     Ok((snapshot,capture))
 }

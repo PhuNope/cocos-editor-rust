@@ -954,6 +954,23 @@ fn actual_scene3d_separate_camera_both_projections(){
         assert!(app.ctx.camera_frame.is_none()&&app.ctx.camera_input.is_none()&&app.ctx.game_phase.is_none());
         let ready=app.ctx.scene3d.as_ref().unwrap().accepted_frame(&app.ctx).unwrap();
         let valid_initial=observe(ready);
+        // Compare actual jade-colored mesh pixels against CPU triangle selection
+        // using the same full native frame and acknowledged projection.
+        let check_pick=|s:&crate::application::scene3d::ViewSession,f:&CameraFrame|{
+            use crate::application::scene3d_edit::{Viewport,pick};
+            let v=Viewport::new(s.navigation,f.size).unwrap();
+            let [w,h]=f.size;let mut count=0usize;let mut correct=0usize;
+            for (i,p) in f.rgba.chunks_exact(4).enumerate().step_by(7){
+                if [54u8,226,182].iter().zip(p).all(|(a,b)|a.abs_diff(*b)<=5){
+                    count+=1;
+                    let uv=[(i%w)as f64/w as f64+0.5/w as f64,(i/w)as f64/h as f64+0.5/h as f64];
+                    if pick(&s.capture.geometry,v,uv)==Some(crate::domain::NodeId(6)){correct+=1;}
+                }
+            }
+            println!("GD7c.1 native jade selection pixels {correct}/{count}");
+            assert!(count>20&&correct*100>=count*85,"CPU picking disagrees with actual native jade mesh");
+        };
+        check_pick(app.ctx.scene3d.as_ref().unwrap(),ready);
         let mut valid_painted=false;let mut last=0;
         let deadline=Instant::now()+Duration::from_secs(20);
         while Instant::now()<deadline{
@@ -986,7 +1003,7 @@ fn actual_scene3d_separate_camera_both_projections(){
             if let Some(s)=&app.ctx.scene3d{
                 if let Some(f)=s.accepted_frame(&app.ctx){
                     if f.scene_pose_revision==Some(2)&&f.director_frame>director{
-                        moved=f.rgba.as_slice()!=before.as_slice();break;
+                        moved=f.rgba.as_slice()!=before.as_slice();check_pick(s,f);break;
                     }
                 }
             }
@@ -1004,7 +1021,12 @@ fn actual_scene3d_separate_camera_both_projections(){
         assert_eq!(app.ctx.scene,original);fixture.assert_unchanged(&saved);
         if projection==Projection::Orthographic{
             // A real authoring edit invalidates the session immediately.
-            assert!(app.ctx.execute(Box::new(SetNodeField::new(crate::domain::NodeId(4),NodeField::Position(Vec3::new(7.,1.,0.))))));
+            use crate::application::scene3d_edit::{self as edit,Tool,Space,Transform};
+            let node=crate::domain::NodeId(4);app.ctx.selection.select_node(node);
+            let start=Transform::from_node(app.ctx.scene.node(node).unwrap());
+            let next=edit::draft(start,Tool::Move,Space::World,0,2.,true).unwrap();
+            assert!(edit::apply(&mut app.ctx,node,id.get(),2,start,next,Tool::Move));
+            assert_eq!(app.ctx.history.len(),1);fixture.assert_unchanged(&saved);
             assert!(app.ctx.scene3d.as_ref().unwrap().accepted_frame(&app.ctx).is_none());
             app.poll_managed_game();
             if let Some(s)=&app.ctx.scene3d{assert!(s.stale&&s.frame.is_none());}

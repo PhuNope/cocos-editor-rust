@@ -81,5 +81,6 @@ pub mod tile_authoring;
 pub mod scene_helpers2d;
 
 pub mod scene3d;
+pub(crate) mod scene3d_edit;
 
 pub mod scene_navigation;

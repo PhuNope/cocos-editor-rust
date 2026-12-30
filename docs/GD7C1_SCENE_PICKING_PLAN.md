@@ -1,0 +1,8 @@
+# GD7c.1 — frame-aligned static mesh selection & authored transform drafts
+
+Windows Editor only. Baseline GD7b paired qualification passed. Keep Game frame/input unchanged.
+
+- Scene-only frames are the entire native render surface (including bootstrap); require fixed camera/viewport dimensions and full viewport. Do not infer the crop from a fitted dock. Native camera revision must equal requested revision before selection or manipulation.
+- Copy bounded indexed geometry from the same checked mesh assets used to create the detached snapshot. Root static mesh owners only; precise nearest two-sided indexed triangle hit with near/far clipping; hidden/locked/filtered owners cannot be selected. A blocked nearest owner occludes others. Ctrl toggles selection, blank clears; letterbox clicks do nothing.
+- Single-selected root owner gizmos XYZ Move/Rotate/Scale with Local/World, distance/angle/factor snapping; axis-projected drag, explicit wireframe draft over real frame. Lock, selection, document, pose, rectangle and mesh source revalidation; Escape cancels; release one undoable command; no per-frame disk edits or host rebuild. World nonaligned scale disabled rather than introduce shear; root constraints remain. Actual authored change invalidates snapshot and existing Stop/Join; restart to see committed mesh. GD7c.2 will extend live native transform IPC, hierarchy transforms and marquee.
+- Tests: front-vs-rear triangle (not box), orthographic/perspective, near/far, fitted rectangle and pending revision, rotation convention and snap, stale/lock/selection and exact undo; actual Windows paired gate selects projected colored geometry and checks same live session, no bytes changed. Full phase implementation before testing/build.
