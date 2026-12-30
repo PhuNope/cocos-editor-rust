@@ -113,7 +113,11 @@ jobs:
           $env:COCOS_SEMANTIC_TYPESCRIPT = Join-Path $env:GITHUB_WORKSPACE "tools/semantic-index/node_modules/typescript"
           cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_build real_build_preflight -- --ignored --exact
       - name: Actual pinned script language and source-map debugger adapter
-        run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::script_host::tests::actual_script_language_and_debug_adapter -- --ignored --exact
+        shell: pwsh
+        run: |
+          $env:COCOS_SEMANTIC_NODE = $env:COCOS_NODE_EXECUTABLE
+          $env:COCOS_SEMANTIC_TOOL = Join-Path $env:GITHUB_WORKSPACE "tools/semantic-index/snapshot.cjs"
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::script_host::tests::actual_script_language_and_debug_adapter -- --ignored --exact
       - name: Workspace tests
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
       - name: Actual Windows Job private readiness pipe and live EOF
