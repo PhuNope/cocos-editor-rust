@@ -1111,7 +1111,7 @@ fn gd7a_pending_scene3d_open_does_not_trigger_early_stop(){
         Ok(GameShutdownOutcome::CancelledBeforeLaunch)
     }).unwrap();
     let navigation=capture.initial;
-    app.ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None,preview:None});
+    app.ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None,preview:None,restart:None});
     app.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-3d".into()));
     assert!(!app.workbench.is_open("scene-3d"));
     app.project_checked=Instant::now();app.engine_checked=Instant::now();
@@ -1124,4 +1124,54 @@ fn gd7a_pending_scene3d_open_does_not_trigger_early_stop(){
     let deadline=Instant::now()+Duration::from_secs(8);
     while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(5));}
     assert_eq!(app.game.last_terminal(),Some((id,GameTerminal::Stopped(GameShutdownOutcome::CancelledBeforeLaunch))));
+}
+
+#[test]
+#[ignore = "requires Engine, Chromium and Windows Job"]
+fn actual_scene3d_empty_place_mesh_restarts_owned_snapshot(){
+    use crate::application::{scene3d::{Projection,Stamp},scene3d_edit::{Viewport,pick}};
+    use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture,SCENE_URL};
+    use crate::presentation::panels::scene3d_placement as place;
+    let fixture=LayoutSaveFixture::new();let saved=fixture.bytes();let gui=egui::Context::default();
+    let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+        LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+    app.screenshot=None;
+    for id in [4,6,8]{app.ctx.scene.remove_subtree(crate::domain::NodeId(id)).unwrap();}
+    let stamp=Stamp::capture(&app.ctx);
+    let first=app.play_scene3d(gui.clone(),Projection::Perspective,stamp).unwrap();
+    app.workbench.handle_requests(&mut app.ctx,&app.reg);
+    let ready=|app:&mut EditorApp|{
+        let deadline=Instant::now()+Duration::from_secs(390);
+        while app.game.phase()!=Some(GameRuntimePhase::Running){assert!(Instant::now()<deadline);assert!(app.poll_managed_game(),"Scene placement session ended: {:?}",app.game.last_terminal());thread::sleep(Duration::from_millis(20));}
+    };
+    ready(&mut app);
+    let s=app.ctx.scene3d.as_ref().unwrap();assert_eq!(s.capture.owners,0);
+    let frame=s.accepted_frame(&app.ctx).unwrap();assert!(frame.rgba.chunks_exact(4).filter(|p|[14u8,26,46].iter().zip(*p).all(|(a,b)|a.abs_diff(*b)<=5)).count()>frame.size[0]*frame.size[1]/2);
+    let view=Viewport::new(s.navigation,frame.size).unwrap();
+    let mesh=app.ctx.assets.iter().find(|a|a.url.ends_with("crystal.mesh")).unwrap().uuid.clone();
+    let material=app.ctx.assets.iter().find(|a|a.url.ends_with("jade.mtl")).unwrap().uuid.clone();
+    let source=place::Source::read(&app.ctx,&mesh,&material).unwrap();
+    let draft=place::draft(&app.ctx,&source,view,[0.5,0.5],true,true).unwrap();
+    let id=place::place(&mut app.ctx,draft).unwrap();assert_eq!(app.ctx.history.len(),1);fixture.assert_unchanged(&saved);
+    let stop=Instant::now()+Duration::from_secs(25);
+    while app.poll_managed_game(){assert!(Instant::now()<stop);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((first,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+    app.process_scene3d_requests(&gui);
+    let second=app.game.session().expect("placement restart credit");assert_ne!(first,second);
+    ready(&mut app);
+    let s=app.ctx.scene3d.as_ref().unwrap();assert_eq!(s.capture.owners,1);assert_eq!(s.capture.geometry[0].id,id);
+    let frame=s.accepted_frame(&app.ctx).unwrap();let view=Viewport::new(s.navigation,frame.size).unwrap();
+    let mut seen=0;let mut picked=0;let [w,h]=frame.size;
+    for (i,p) in frame.rgba.chunks_exact(4).enumerate().step_by(7){
+        if [54u8,226,182].iter().zip(p).all(|(a,b)|a.abs_diff(*b)<=5){
+            seen+=1;let uv=[(i%w)as f64/w as f64+0.5/w as f64,(i/w)as f64/h as f64+0.5/h as f64];
+            if pick(&s.capture.geometry,view,uv)==Some(id){picked+=1;}
+        }
+    }
+    println!("GD7d placed mesh native picks {picked}/{seen} across owned scene restart");
+    assert!(seen>20&&picked*100>=seen*85);
+    app.ctx.undo();assert!(!app.ctx.scene.contains(id));
+    let stop=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<stop);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((second,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+    fixture.assert_unchanged(&saved);
 }

@@ -87,7 +87,7 @@ impl EditorApp {
             worker.on_frame(move ||gui.request_repaint());
             stage.run_scene_camera(snapshot,worker)
         }).map_err(|e|format!("Scene 3D start failed: {e:?}"))?;
-        let navigation=capture.initial;self.ctx.scene3d=Some(ViewSession{session:id,capture,phase:crate::application::managed_game_lifecycle::GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None,preview:None});
+        let navigation=capture.initial;self.ctx.scene3d=Some(ViewSession{session:id,capture,phase:crate::application::managed_game_lifecycle::GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None,preview:None,restart:None});
         self.ctx.scene3d_status=None;self.sync_camera_view();
         self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-3d".into()));
         Ok(id)
@@ -98,7 +98,8 @@ impl EditorApp {
         let mut keep=vec![];
         for r in std::mem::take(&mut self.ctx.ui_requests){
             match r{
-                UiRequest::StartScene3d(projection,stamp)=>{
+                UiRequest::RestartScene3d(_,_) if !self.workbench.is_open("scene-3d")=>{},
+                UiRequest::StartScene3d(projection,stamp)|UiRequest::RestartScene3d(projection,stamp)=>{
                     #[cfg(any(windows,target_os="linux"))]
                     let result=self.play_scene3d(gui.clone(),projection,stamp).map(|_|());
                     #[cfg(not(any(windows,target_os="linux")))]
@@ -107,6 +108,7 @@ impl EditorApp {
                 }
                 UiRequest::StopScene3d(id)=>{
                     if self.ctx.scene3d.as_ref().is_some_and(|s|s.session==id){
+                        self.ctx.scene3d.as_mut().unwrap().restart=None;
                         if let Err(e)=self.stop_managed_game(id){self.ctx.console.warn(format!("Scene 3D Stop: {e:?}"));}
                     }
                 }
@@ -180,17 +182,22 @@ impl EditorApp {
         let stale=self.ctx.scene3d.as_ref().filter(|s|!s.stale&&!s.capture.current(&self.ctx)).map(|s|s.session);
         if let Some(id)=stale{
             if let Some(s)=&mut self.ctx.scene3d{s.stale=true;s.frame=None;}
-            self.ctx.scene3d_status=Some("Scene changed; preview stopped. Start again to refresh.".into());
+            self.ctx.scene3d_status=Some(if self.ctx.scene3d.as_ref().is_some_and(|s|s.restart.is_some()){"Mesh placed; rebuilding Scene 3D after confirmed Stop…"}else{"Scene changed; preview stopped. Start again to refresh."}.into());
             let _=self.stop_managed_game(id);
         }
         if let Some(terminal) = self.game.poll() {
-            if let Some(s)=self.ctx.scene3d.take(){
+            let restart=self.ctx.scene3d.take().and_then(|s|{
                 if !s.stale{self.ctx.scene3d_status=Some(format!("Scene 3D: {terminal:?}"));}
-            }
+                s.restart
+            });
             let quarantine = self.game.quarantine();
             self.ctx.set_runtime_reservation(quarantine.map(|_| RuntimeReservation::GameQuarantined));
             if quarantine.is_some() || matches!(&terminal, GameTerminal::Failed(_)) {
                 self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("console".into()));
+            }
+            if quarantine.is_none()&&matches!(&terminal,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))
+                &&self.workbench.is_open("scene-3d")&&let Some((projection,stamp))=restart&&stamp.is_current(&self.ctx){
+                self.ctx.ui_requests.push(crate::application::UiRequest::RestartScene3d(projection,stamp));
             }
             match (quarantine, terminal) {
                 (Some(q), _) => self.ctx.console.error(format!(

@@ -251,3 +251,27 @@ pub trait SceneDrawer {
         false
     }
 }
+
+/// Editor-only 3D gizmo data. Drawers return bounded world-space lines;
+/// Scene 3D owns projection, clipping, visibility and frame admission.
+/// They cannot write the scene or access a runtime handle.
+pub struct SceneGizmo3d<'a>{
+    pub node:&'a Node,
+    pub component:&'a Component,
+    pub schema:Option<&'a ComponentSchema>,
+    pub world:&'a dyn Fn(crate::domain::Vec3)->crate::domain::Vec3,
+    pub rigid:&'a dyn Fn(crate::domain::Vec3)->crate::domain::Vec3,
+    pub aspect:f64,
+    pub icon_scale:f64,
+    pub selected:bool,
+}
+impl SceneGizmo3d<'_>{
+    pub fn value(&self,name:&str)->Option<Value>{
+        self.component.get(name).cloned().or_else(||self.schema?.property(name).map(|p|p.default_value()))
+    }
+}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct GizmoLine3d{pub a:crate::domain::Vec3,pub b:crate::domain::Vec3,pub color:egui::Color32}
+pub trait SceneDrawer3d{
+    fn lines(&self,draw:&SceneGizmo3d<'_>)->Vec<GizmoLine3d>;
+}

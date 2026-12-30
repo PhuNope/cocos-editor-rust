@@ -1,5 +1,10 @@
 # Godot-inspired Editor roadmap — Windows first
 
+## 2026-12-30 · GD7d · Scene 3D gizmos and mesh placement
+
+GD7c.3 Windows 559 Rust, ZIP 52673080513 artifact 18207928410, actual camera/root live/nested live all passed. GD7d editor-only extensible SceneDrawer3d registry, camera frustum, directional light, authored 2D collider and Line/vector-path overlays, Off/Selected/All, independent indexed x-ray selection silhouette, acknowledged-pose projection/depth clip. Empty camera-only scene supported. Mesh asset drop on actual surface or XZ plane, optional snap, explicit opaque Material, raw indexed ghost, exact source/ACK/lock/budget revalidation, one subtree command; topology restart iff confirmed Stop/Join and post-edit stamp current/panel open, no disk writes before Save. Existing transform live protocol unchanged. [Plan](GD7D_SCENE_GIZMOS_PLAN.md); Windows native empty/drop/restart qualification pending. Next GD8 Game View pause/step/remote Inspector/profiler.
+
+
 ## 2026-12-30 · GD7c.3 · Hierarchical Scene 3D mesh
 
 GD7c.2 Windows ZIP 52671230112 artifact 18209005169 / 555 Rust passed; paired 52671324883 failed old Perspective Stop/Join Cleanup after successful initial and pose-2 pixel picks (236/236 and 255/255); live root step was not reached. Separate exact Windows root-live and nested-live steps now run independently of legacy Camera cleanup, retaining exact Stop/Join assertions. GD7c.3 adds canonical meshV3 child paths for nested owners with table/native backlinks, shared asset inventory, stage and binding ordinal Scene-only TRS, old V1/V2 unchanged. Full parent affine indexed world picking/marquee/fit; world Move inverse parent, Local Rotate/Scale native TRS, World Rotate uniform proper parent only, World Scale aligned orthogonal axes only, shear rejected. Descendants recomputed on admitted edit and ACK rebase. Identity scene root, bounded 16-level parent, static subset. [Plan](GD7C3_HIERARCHY_PLAN.md); Windows qualification pending. Next GD7d extensible component gizmos/outlines/drag-drop.

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use egui::Ui;
 use serde_json::Value as Json;
 
-use super::api::{AssetInspector, ComponentEditor, DrawEnv, Panel, PropertyDrawer, SceneDrawer};
+use super::api::{AssetInspector, ComponentEditor, DrawEnv, Panel, PropertyDrawer, SceneDrawer, SceneDrawer3d};
 use super::model::{DockHint, MenuItem, ShortcutDecl};
 use crate::application::keymap::KeyBinding;
 use crate::application::settings::SettingsPage;
@@ -50,6 +50,7 @@ pub struct Registries {
     pub component_editors: BTreeMap<String, Vec<(String, Rc<dyn ComponentEditor>)>>,
     pub asset_inspectors: BTreeMap<String, Vec<(String, Rc<dyn AssetInspector>)>>,
     pub scene_drawers: BTreeMap<String, Vec<(String, Rc<dyn SceneDrawer>)>>,
+    pub scene_drawers3d: BTreeMap<String, Vec<(String, Rc<dyn SceneDrawer3d>)>>,
     pub menus: Vec<MenuItem>,
     /// Settings windows (Preferences, Project Settings...) and their sections.
     pub settings_pages: Vec<SettingsPage>,
@@ -114,6 +115,7 @@ impl Registries {
         for v in self.scene_drawers.values_mut() {
             v.retain(|(o, _)| o != owner);
         }
+        for v in self.scene_drawers3d.values_mut(){v.retain(|(o,_)|o!=owner);}
         self.menus.retain(|m| m.owner != owner);
         self.extensions.retain(|e| e.name != owner);
         self.drawers_by_ui.retain(|k, _| !k.starts_with(&format!("{owner}:")));
@@ -189,6 +191,10 @@ impl ExtensionHost<'_> {
         self.note("scene drawer", type_id.to_owned());
     }
 
+    pub fn register_scene_drawer3d(&mut self,type_id:&str,d:Rc<dyn SceneDrawer3d>){
+        self.reg.scene_drawers3d.entry(type_id.into()).or_default().push((self.owner.clone(),d));
+        self.note("Scene 3D drawer",type_id.to_owned());
+    }
     pub fn add_menu(&mut self, mut item: MenuItem) {
         item.owner = self.owner.clone();
         self.note("menu", format!("{}/{}", item.path, item.label));

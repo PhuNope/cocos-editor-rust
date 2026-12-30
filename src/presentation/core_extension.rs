@@ -113,6 +113,7 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
         h.register_scene_drawer("cc.DirectionalLight", Rc::new(IconDrawer("☀")));
         h.register_scene_drawer("cc.ParticleSystem2D", Rc::new(ParticleDrawer));
         h.register_scene_drawer("cc.Widget", Rc::new(WidgetGizmo));
+        crate::presentation::panels::scene3d_gizmos::register(h);
 
         h.register_component_editor("cc.UITransform", Rc::new(AnchorPresets));
         h.register_component_editor("cc.Label", Rc::new(LabelPreview));

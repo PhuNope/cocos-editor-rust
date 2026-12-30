@@ -26,6 +26,12 @@ impl Capture{
         union(&found).ok().map(|s|Bounds{center:s.center,radius:s.radius})
     }
     pub(crate) fn all_bounds(&self)->Option<Bounds>{self.selection_bounds(&self.geometry.iter().map(|o|o.id).collect::<Vec<_>>())}
+    pub(crate) fn addition_fits(&self,mesh:&StaticMesh,at:Vec3)->bool{
+        let mut radius=0f64;
+        for &i in &mesh.indices{let i=usize::from(i)*3;let r=(mesh.positions[i] as f64).hypot(mesh.positions[i+1] as f64).hypot(mesh.positions[i+2] as f64);radius=radius.max(r);}
+        let mut spheres:Vec<_>=self.owner_bounds.iter().map(|(_,b)|Sphere{center:b.center,radius:b.radius}).collect();
+        spheres.push(Sphere{center:at,radius:radius.max(0.001)});union(&spheres).is_ok()
+    }
     pub(crate) fn rebase_transform(&mut self,ctx:&EditorContext,id:NodeId,next:Transform)->bool{
         if ctx.scene.node(id).is_none_or(|n|Transform::from_node(n)!=next){return false}
         let Ok(geometry)=geometry_with(&self.geometry,&ctx.scene,None)else{return false};
@@ -38,7 +44,7 @@ impl Capture{
 }
 pub(crate) struct ViewSession{
     pub session:GameSessionId,pub capture:Capture,pub phase:GameRuntimePhase,
-    pub frame:Option<Arc<CameraFrame>>,pub stale:bool,pub navigation:Navigation,pub revision:u64,pub input:Option<CameraInput>,pub preview:Option<Preview>,
+    pub frame:Option<Arc<CameraFrame>>,pub stale:bool,pub navigation:Navigation,pub revision:u64,pub input:Option<CameraInput>,pub preview:Option<Preview>,pub restart:Option<(Projection,Stamp)>,
 }
 impl ViewSession{
     pub fn accepted_frame(&self,ctx:&EditorContext)->Option<&CameraFrame>{
@@ -177,7 +183,7 @@ pub fn prepare(ctx:&EditorContext,projection:Projection)->Result<(BuildSnapshot,
         if keep{n.layer=DEFAULT_LAYER;}
     }
     geometry.sort_by(|a,b|a.path.cmp(&b.path));
-    let volume=union(&spheres)?;let (cam,initial)=camera(&mut snapshot.scene,volume,projection)?;
+    let volume=if spheres.is_empty(){Sphere{center:Vec3::ZERO,radius:5.}}else{union(&spheres)?};let (cam,initial)=camera(&mut snapshot.scene,volume,projection)?;
     snapshot.design=(f64::from(WIDTH),f64::from(HEIGHT));
     // Reference viewport uses the real Camera V2 producer; scripts/interfaces
     // are not included in the private geometry snapshot.

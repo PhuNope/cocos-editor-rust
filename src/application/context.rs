@@ -84,6 +84,7 @@ pub enum UiRequest {
     FrameSelection,
     FrameLayoutImportPreview,
     StartScene3d(super::scene3d::Projection, super::scene3d::Stamp),
+    RestartScene3d(super::scene3d::Projection, super::scene3d::Stamp),
     StopScene3d(super::managed_game_lifecycle::GameSessionId),
 }
 

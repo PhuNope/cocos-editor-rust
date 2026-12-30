@@ -47,10 +47,10 @@ fn euler_from_basis(x:Vec3,y:Vec3,z:Vec3)->Option<Vec3>{
 pub(crate) struct Affine3{pub p:Vec3,pub columns:[Vec3;3]}
 impl Affine3{
     pub const IDENTITY:Self=Self{p:Vec3::ZERO,columns:[Vec3::new(1.,0.,0.),Vec3::new(0.,1.,0.),Vec3::new(0.,0.,1.)]};
-    fn from_trs(t:Transform)->Self{Self{p:t.position,columns:[0,1,2].map(|i|mul(rotate(t.rotation,axis(i)),component(t.scale,i)))}}
+    pub(crate) fn from_trs(t:Transform)->Self{Self{p:t.position,columns:[0,1,2].map(|i|mul(rotate(t.rotation,axis(i)),component(t.scale,i)))}}
     pub fn vector(self,v:Vec3)->Vec3{add(add(mul(self.columns[0],v.x),mul(self.columns[1],v.y)),mul(self.columns[2],v.z))}
     pub fn point(self,v:Vec3)->Vec3{add(self.p,self.vector(v))}
-    fn then(self,b:Self)->Self{Self{p:self.point(b.p),columns:b.columns.map(|v|self.vector(v))}}
+    pub(crate) fn then(self,b:Self)->Self{Self{p:self.point(b.p),columns:b.columns.map(|v|self.vector(v))}}
     fn det(self)->f64{dot(self.columns[0],cross(self.columns[1],self.columns[2]))}
     fn valid(self)->bool{
         let scale=self.columns.map(|v|dot(v,v).sqrt());let volume=scale[0]*scale[1]*scale[2];
@@ -77,6 +77,20 @@ pub(crate) fn parent_world(scene:&Scene,id:NodeId,changed:Option<(NodeId,Transfo
         if !t.valid(){return None}
         matrix=matrix.then(Affine3::from_trs(t));if !matrix.valid(){return None}
     }Some(matrix)
+}
+pub(crate) fn world_frames(scene:&Scene,id:NodeId)->Option<(Affine3,Affine3)>{
+    let path=scene.root_path(id)?;let n=scene.node(id)?;
+    let parent=parent_world(scene,id,None)?;let t=Transform::from_node(n);
+    if !t.valid(){return None}
+    let world=parent.then(Affine3::from_trs(t));
+    let mut rigid=Affine3::IDENTITY;let mut current=scene.root;
+    for i in path{
+        current=*scene.node(current)?.children.get(i)?;
+        let n=scene.node(current)?;let t=Transform::from_node(n);
+        if !t.valid(){return None}
+        rigid=rigid.then(Affine3::from_trs(Transform{position:Vec3::ZERO,rotation:t.rotation,scale:Vec3::ONE}));
+    }
+    rigid.p=world.p;Some((world,rigid))
 }
 #[derive(Clone,Debug,PartialEq)]
 pub(crate) struct Owner{pub id:NodeId,pub uuid:String,pub url:String,pub mesh:Arc<StaticMesh>,pub transform:Transform,pub parent:Affine3,pub path:Vec<usize>}
@@ -128,7 +142,7 @@ fn hit(origin:Vec3,dir:Vec3,[a,b,c]:[Vec3;3])->Option<f64>{
     let q=cross(t,e1);let v=dot(dir,q)/d;if v<0.||u+v>1.{return None}
     let distance=dot(e2,q)/d;(distance.is_finite()&&distance>=0.).then_some(distance)
 }
-pub(crate) fn pick(owners:&[Owner],view:Viewport,p:[f64;2])->Option<NodeId>{
+pub(crate) fn hit_world(owners:&[Owner],view:Viewport,p:[f64;2])->Option<(NodeId,Vec3)>{
     let (origin,dir)=view.ray(p)?;let pose=view.nav.pose()?;let back=view.nav.basis().2;
     let mut nearest:Option<(NodeId,f64)>=None;
     for owner in owners{
@@ -138,7 +152,48 @@ pub(crate) fn pick(owners:&[Owner],view:Viewport,p:[f64;2])->Option<NodeId>{
             if depth>=pose.near&&depth<=pose.far&&nearest.is_none_or(|(_,old)|t<old){nearest=Some((owner.id,t));}
         }
     }
-    nearest.map(|(id,_)|id)
+    nearest.map(|(id,t)|(id,add(origin,mul(dir,t))))
+}
+pub(crate) fn pick(owners:&[Owner],view:Viewport,p:[f64;2])->Option<NodeId>{hit_world(owners,view,p).map(|(id,_)|id)}
+pub(crate) fn ground(view:Viewport,p:[f64;2])->Option<Vec3>{
+    let (origin,dir)=view.ray(p)?;if dir.y.abs()<1e-9{return None}
+    let t=-origin.y/dir.y;if !t.is_finite()||t<0.{return None}
+    let point=add(origin,mul(dir,t));(finite(point,1e5)&&view.project(point).is_some()).then_some(point)
+}
+/// Clip in camera depth before projecting; then clip normalized screen
+/// coordinates. Never pass enormous offscreen endpoints to the UI painter.
+pub(crate) fn project_segment(view:Viewport,a:Vec3,b:Vec3)->Option<[[f64;2];2]>{
+    if !finite(a,2e6)||!finite(b,2e6){return None}
+    let pose=view.nav.pose()?;let(r,u,back)=view.nav.basis();let pos=view.nav.position();
+    let depth=|p| -dot(sub(p,pos),back);let (da,db)=(depth(a),depth(b));
+    let mut t0=0f64;let mut t1=1f64;let slope=db-da;
+    if slope.abs()<1e-12{if da<pose.near||da>pose.far{return None}}
+    else{let n=(pose.near-da)/slope;let f=(pose.far-da)/slope;t0=t0.max(n.min(f));t1=t1.min(n.max(f));if t0>t1{return None}}
+    let project=|t|{let v=sub(add(a,mul(sub(b,a),t)),pos);let d=-dot(v,back);
+        let h=if view.nav.projection==Projection::Perspective{d*(FOV/2.).to_radians().tan()}else{view.nav.ortho_height};
+        [0.5+dot(v,r)/(2.*h*view.aspect),0.5-dot(v,u)/(2.*h)]};
+    let a=project(t0);let b=project(t1);if !a.into_iter().chain(b).all(f64::is_finite){return None}
+    let mut lo=0f64;let mut hi=1f64;
+    for i in 0..2{let d=b[i]-a[i];if d.abs()<1e-12{if !(0. ..=1.).contains(&a[i]){return None}}
+        else{let x=-a[i]/d;let y=(1.-a[i])/d;lo=lo.max(x.min(y));hi=hi.min(x.max(y));}}
+    if lo>hi{return None}
+    let p=|t:f64|[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];Some([p(lo),p(hi)])
+}
+/// Topological boundary and front/back-facing silhouette edges. Deduplicate
+/// coincident positions (mesh assets may duplicate vertices per face/color).
+/// This is an editor x-ray outline, not an occlusion/depth post-effect.
+pub(crate) fn outline(owner:&Owner,view:Viewport,t:Transform)->Vec<[Vec3;2]>{
+    let mut edges=std::collections::BTreeMap::<([u64;3],[u64;3]),(Vec3,Vec3,u32,bool,bool)>::new();
+    let key=|p:Vec3|[p.x,p.y,p.z].map(|v|if v==0.{0}else{v.to_bits()});
+    for [a,b,c] in owner.triangles(t){
+        let normal=cross(sub(b,a),sub(c,a));if dot(normal,normal)<1e-16{continue}
+        let to_camera=if view.nav.projection==Projection::Perspective{sub(view.nav.position(),a)}else{view.nav.basis().2};
+        let front=dot(normal,to_camera)>=0.;
+        for [p,q] in [[a,b],[b,c],[c,a]]{let (kp,kq)=(key(p),key(q));if kp==kq{continue}
+            let k=if kp<kq{(kp,kq)}else{(kq,kp)};
+            let e=edges.entry(k).or_insert((p,q,0,false,false));e.2+=1;e.3|=front;e.4|=!front;}
+    }
+    edges.into_values().filter(|(_,_,n,f,b)|*n==1||(*f&&*b)||*n>2).map(|(a,b,_,_,_)|[a,b]).collect()
 }
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
 pub(crate) enum Tool{#[default]Select,Move,Rotate,Scale}
@@ -321,7 +376,7 @@ pub(crate) fn marquee(owners:&[Owner],view:Viewport,a:[f64;2],b:[f64;2])->Vec<No
         let (_,capture)=prepare(&ctx,Projection::Perspective).unwrap();let nav=capture.initial;
         let id=ManagedGameLifecycle::default().begin().unwrap();let owner=NodeId(4);
         let start=capture.geometry.iter().find(|o|o.id==owner).unwrap().transform;
-        ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session:id,director_frame:1,size:[1,1],rgba:Arc::new(vec![0;4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:None,preview:None});
+        ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session:id,director_frame:1,size:[1,1],rgba:Arc::new(vec![0;4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:None,preview:None,restart:None});
         ctx.selection.select_node(owner);let next=draft(start,Tool::Move,Space::World,0,0.7,true).unwrap();
         assert!(!apply(&mut ctx,owner,id.get(),1,start,next,Tool::Move));
         ctx.selection.select_node(NodeId(6));assert!(!apply(&mut ctx,owner,id.get(),0,start,next,Tool::Move));ctx.selection.select_node(owner);
@@ -339,7 +394,7 @@ pub(crate) fn marquee(owners:&[Owner],view:Viewport,a:[f64;2],b:[f64;2])->Vec<No
         let (_,capture)=prepare(&ctx,Projection::Perspective).unwrap();let nav=capture.initial;
         let session=ManagedGameLifecycle::default().begin().unwrap();let node=NodeId(4);
         let start=capture.geometry.iter().find(|o|o.id==node).unwrap().transform;let next=draft(start,Tool::Move,Space::World,0,2.,true).unwrap();
-        ctx.scene3d=Some(ViewSession{session,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session,director_frame:1,size:[1,1],rgba:Arc::new(vec![0;4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:Some(CameraInput::new(session)),preview:None});
+        ctx.scene3d=Some(ViewSession{session,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session,director_frame:1,size:[1,1],rgba:Arc::new(vec![0;4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:Some(CameraInput::new(session)),preview:None,restart:None});
         ctx.selection.select_node(node);
         assert!(preview(&mut ctx,node,session.get(),start,next,None));
         assert!(!ctx.scene3d.as_ref().unwrap().pick_ready(&ctx));assert!(ctx.history.is_empty());
@@ -352,6 +407,17 @@ pub(crate) fn marquee(owners:&[Owner],view:Viewport,a:[f64;2],b:[f64;2])->Vec<No
         frame.scene_pose_revision=Some(2);ctx.scene3d.as_mut().unwrap().frame=Some(Arc::new(frame));
         finish_live(&mut ctx);assert!(ctx.scene3d.as_ref().unwrap().pick_ready(&ctx));
         assert!(ctx.history.is_empty());assert_eq!(ctx.scene,original);
+    }
+    #[test]fn outline_excludes_coplanar_diagonal_and_projects_clipped_edges(){
+        let v=camera(Projection::Orthographic);let o=mesh(1,0.,true);
+        assert_eq!(outline(&o,v,o.transform).len(),4);
+        let seg=project_segment(v,Vec3::new(-100.,0.,0.),Vec3::new(100.,0.,0.)).unwrap();
+        assert!(seg[0][0].abs()<1e-8&&(seg[1][0]-1.).abs()<1e-8);
+        assert!(project_segment(v,Vec3::new(-100.,100.,0.),Vec3::new(-90.,100.,0.)).is_none());
+        let n=Navigation::fitted(Bounds{center:Vec3::ZERO,radius:3.},Projection::Perspective).unwrap();
+        let view=Viewport::new(n,[800,450]).unwrap();
+        let p=ground(view,[0.5,0.5]).unwrap();assert!(p.x.abs()<1e-8&&p.y.abs()<1e-8&&p.z.abs()<1e-8);
+        assert!(hit_world(&[o],v,[0.5,0.5]).is_some());
     }
     #[test]fn parent_space_world_move_and_nested_pick(){
         let parent=Affine3::from_trs(Transform{position:Vec3::new(2.,3.,0.),rotation:Vec3::new(0.,0.,90.),scale:Vec3::new(2.,1.,1.)});

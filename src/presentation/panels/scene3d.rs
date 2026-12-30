@@ -4,8 +4,12 @@ use egui::{Color32,Rect,Ui,PointerButton,Sense,Key,pos2,Pos2,Stroke};
 use crate::{application::{UiRequest,scene3d::{Projection,Stamp},scene_navigation::{Axis,Navigation},managed_game_lifecycle::{GameRuntimePhase,GameSessionId}},domain::{Vec3,NodeId},extension::api::{Panel,PanelEnv}};
 use crate::application::scene3d_edit::{self as edit,Tool,Space,Transform,Viewport,Affine3};
 struct Texture{session:GameSessionId,pixels:std::sync::Weak<Vec<u8>>,handle:egui::TextureHandle}
-#[derive(Default)]
-pub struct Scene3dPanel{texture:Option<Texture>,blocked_until_release:bool,tool:Tool,space:Space,snap:bool,drag:Option<Drag>,pick_press:Option<PickPress>}
+use super::{assets::AssetDrag,scene3d_gizmos::{self as gizmos,Mode as GizmoMode},scene3d_placement as placement};
+pub struct Scene3dPanel{texture:Option<Texture>,blocked_until_release:bool,tool:Tool,space:Space,snap:bool,drag:Option<Drag>,pick_press:Option<PickPress>,
+    outline:bool,gizmos:GizmoMode,material:Option<String>,ground_only:bool,placement:Option<placement::Source>}
+impl Default for Scene3dPanel{
+    fn default()->Self{Self{texture:None,blocked_until_release:false,tool:Tool::default(),space:Space::default(),snap:false,drag:None,pick_press:None,outline:true,gizmos:GizmoMode::default(),material:None,ground_only:false,placement:None}}
+}
 #[derive(Clone,Copy)]
 struct PickPress{session:u64,revision:u64,rect:Rect,view:Viewport,ctrl:bool,origin:Pos2}
 #[derive(Clone,Copy)]
@@ -19,6 +23,12 @@ fn screen(view:Viewport,rect:Rect,p:Vec3)->Option<Pos2>{
     let [x,y]=view.project(p)?;
     let point=pos2(rect.left()+rect.width()*x as f32,rect.top()+rect.height()*y as f32);
     (point.x.is_finite()&&point.y.is_finite()).then_some(point)
+}
+fn world_line(painter:&egui::Painter,view:Viewport,rect:Rect,[a,b]:[Vec3;2],stroke:Stroke){
+    if let Some([a,b])=edit::project_segment(view,a,b){
+        let p=|x:[f64;2]|pos2(rect.left()+rect.width()*x[0] as f32,rect.top()+rect.height()*x[1] as f32);
+        painter.line_segment([p(a),p(b)],stroke);
+    }
 }
 fn normalized(rect:Rect,p:Pos2)->Option<[f64;2]>{
     if !rect.is_positive()||!rect.contains(p){return None}
@@ -133,7 +143,7 @@ impl Panel for Scene3dPanel{
                 }
             });
         }else{
-            self.blocked_until_release=false;self.drag=None;self.pick_press=None;
+            self.blocked_until_release=false;self.drag=None;self.pick_press=None;self.placement=None;
             let ready=!ctx.runtime_reserved()&&!ctx.playing&&ctx.prefab_edit_url().is_none();
             ui.horizontal_wrapped(|ui|{
                 for (p,label) in [(Projection::Perspective,"Start Perspective"),(Projection::Orthographic,"Start Orthographic")]{
@@ -150,11 +160,27 @@ impl Panel for Scene3dPanel{
                 ui.selectable_value(&mut self.space,Space::World,"World");ui.selectable_value(&mut self.space,Space::Local,"Local");
                 ui.checkbox(&mut self.snap,"Snap (0.5 / 15° / 0.1)");
             });
-            ui.weak("Click mesh · Ctrl toggle · drag box in Select · XYZ live preview · Esc restores · shear-producing World axes hidden");
+            ui.horizontal_wrapped(|ui|{
+                ui.checkbox(&mut self.outline,"Selection outline (X-ray)");
+                ui.label("Component gizmos:");
+                for (mode,label) in [(GizmoMode::Off,"Off"),(GizmoMode::Selected,"Selected"),(GizmoMode::All,"All")]{ui.selectable_value(&mut self.gizmos,mode,label);}
+            });
+            ui.horizontal_wrapped(|ui|{
+                let mut mats=ctx.assets.iter().filter(|a|a.asset_type=="material"&&!a.is_dir&&!a.editor_only&&a.url.to_ascii_lowercase().ends_with(".mtl")).collect::<Vec<_>>();
+                mats.sort_by(|a,b|a.url.cmp(&b.url));
+                if self.material.as_deref().is_none_or(|id|!mats.iter().any(|a|a.uuid==id)){self.material=mats.first().map(|a|a.uuid.clone());}
+                let label=mats.iter().find(|a|Some(a.uuid.as_str())==self.material.as_deref()).map_or("Choose opaque .mtl",|a|a.name.as_str());
+                ui.label("Drop mesh:");
+                egui::ComboBox::from_id_salt("scene3d-placement-material").selected_text(label).show_ui(ui,|ui|{
+                    for a in mats.iter().take(128){ui.selectable_value(&mut self.material,Some(a.uuid.clone()),&a.url);}
+                });
+                ui.checkbox(&mut self.ground_only,"XZ ground only");
+            });
+            ui.weak("Click/box select · XYZ live preview · drag .mesh from Assets · drop rebuilds scene once");
         }
         if let Some(s)=&ctx.scene3d_status{ui.label(s);}
         let Some(frame)=ctx.scene3d.as_ref().and_then(|s|s.accepted_frame(ctx))else{
-            self.texture=None;self.drag=None;self.pick_press=None;if ctx.scene3d.is_some(){ui.spinner();}return
+            self.texture=None;self.drag=None;self.pick_press=None;self.placement=None;if ctx.scene3d.is_some(){ui.spinner();}return
         };
         let [w,h]=frame.size;if w==0||h==0||w>4096||h>4096||w.checked_mul(h).and_then(|n|n.checked_mul(4))!=Some(frame.rgba.len()){self.texture=None;ui.label("Invalid Engine frame dimensions");return}
         let pixels=std::sync::Arc::downgrade(&frame.rgba);
@@ -179,6 +205,8 @@ impl Panel for Scene3dPanel{
         });
         let mut commit=None;
         let mut update=None;
+        let mut placement_commit=None;
+        let mut placement_error=None;
         let mut cancel=false;
         let mut box_selection=None;
         let mut selection=None;
@@ -192,6 +220,43 @@ impl Panel for Scene3dPanel{
                 i.modifiers.ctrl,i.pointer.button_down(PointerButton::Secondary)||i.pointer.button_down(PointerButton::Middle)));
             let (focused,escape,gone,pressed,down,released,point,alt,ctrl,other)=input;
             let painter=ui.painter().with_clip_rect(target);
+            // All independent overlays use the exact acknowledged pose, never
+            // a pending requested camera or a letterbox coordinate.
+            if ready&&let Some(view)=view{
+                if self.outline{
+                    let mut remaining=8192usize;
+                    for o in s.capture.geometry.iter().filter(|o|ctx.selection.nodes().iter().any(|id|*id==o.id||ctx.scene.is_ancestor(*id,o.id))){
+                        for edge in edit::outline(o,view,o.transform).into_iter().take(remaining){
+                            world_line(&painter,view,target,edge,Stroke::new(2.,Color32::from_rgb(255,185,83)));remaining-=1;
+                        }
+                        if remaining==0{break}
+                    }
+                }
+                for g in gizmos::collect(ctx,env.reg,self.gizmos,s.navigation.scene.radius){
+                    world_line(&painter,view,target,[g.a,g.b],Stroke::new(1.4,g.color));
+                }
+                let released_asset=if !editing&&!escape&&point.is_some_and(|p|target.contains(p)){crate::presentation::dnd::released::<AssetDrag>(&resp)}else{None};
+                let hover=released_asset.clone().or_else(||resp.dnd_hover_payload::<AssetDrag>());
+                if !editing&&!escape&&let Some(asset)=hover&&let Some(p)=point&&let Some(uv)=normalized(target,p){
+                    editing=true;self.pick_press=None;
+                    let source=self.material.as_ref().ok_or("Choose an opaque .mtl Material".to_string()).and_then(|mat|{
+                        if self.placement.as_ref().is_none_or(|cached|!cached.matches(&asset.0,mat)){
+                            self.placement=Some(placement::Source::read(ctx,&asset.0,mat)?);
+                        }
+                        Ok(self.placement.as_ref().unwrap().clone())
+                    });
+                    let candidate=source.and_then(|source|placement::draft(ctx,&source,view,uv,self.ground_only,self.snap).ok_or("No valid surface/ground placement or mesh budget exceeded".into()));
+                    if let Ok(d)=&candidate{
+                        for tri in d.source.triangles(d.at).take(2048){for edge in [[tri[0],tri[1]],[tri[1],tri[2]],[tri[2],tri[0]]]{
+                            world_line(&painter,view,target,edge,Stroke::new(1.5,Color32::from_rgb(112,255,191)));
+                        }}
+                    }
+                    if released_asset.is_some(){
+                        match candidate{Ok(d)=>placement_commit=Some(d),Err(e)=>placement_error=Some(e)}
+                        self.placement=None;
+                    }
+                }else{self.placement=None;}
+            }
             if !ready{self.pick_press=None;}
             if escape&&s.preview.is_some(){cancel=true;}
             if !focused||escape||gone||alt||other||!env.focused{self.pick_press=None;}
@@ -265,6 +330,12 @@ impl Panel for Scene3dPanel{
             for id in ids{if ctx.editor_can_select(id)&&!nodes.contains(&id){nodes.push(id);}}
             if nodes.is_empty(){ctx.selection.clear();}else{ctx.selection.set(crate::application::selection::Selection::Nodes(nodes));}
         }
+        if let Some(d)=placement_commit{
+            match placement::place(ctx,d){
+                Ok(_)=>{},Err(e)=>ctx.scene3d_status=Some(e),
+            }
+            editing=true;
+        }else if let Some(e)=placement_error{ctx.scene3d_status=Some(e);editing=true;}
         if cancel{
             edit::cancel(ctx);self.drag=None;
         }else if let Some(d)=commit{
@@ -294,7 +365,7 @@ impl Panel for Scene3dPanel{
         let fixture=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();let mut ctx=fixture.open();
         let original=ctx.scene.clone();let bytes=fixture.bytes();let (_,capture)=scene3d::prepare(&ctx,Projection::Orthographic).unwrap();
         let nav=capture.initial.axis(Axis::Front).unwrap();let id=ManagedGameLifecycle::default().begin().unwrap();
-        ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session:id,director_frame:1,size:[800,450],rgba:Arc::new(vec![0;800*450*4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:Some(crate::application::camera_input::CameraInput::new(id)),preview:None});
+        ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session:id,director_frame:1,size:[800,450],rgba:Arc::new(vec![0;800*450*4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:Some(crate::application::camera_input::CameraInput::new(id)),preview:None,restart:None});
         let gui=egui::Context::default();let reg=Registries::default();let mut panel=Scene3dPanel::default();
         fn draw(gui:&egui::Context,panel:&mut Scene3dPanel,ctx:&mut crate::application::EditorContext,reg:&Registries,events:Vec<egui::Event>){
             let mut out=gui.run_ui(egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(1000.,700.))),focused:true,events,..Default::default()},|ui|panel.ui(ui,&mut PanelEnv{ctx,reg,focused:true}));

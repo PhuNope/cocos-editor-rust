@@ -575,7 +575,7 @@ impl EditorApp {
         self.palette.capture_keys(&ectx);
         self.drive_screenshot(&ectx);
         let gaming = self.poll_managed_game();
-        if self.poll_physics_debug_session() || gaming {
+        if self.poll_physics_debug_session() || gaming || self.ctx.ui_requests.iter().any(|r|matches!(r,crate::application::UiRequest::RestartScene3d(..))) {
             ectx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         let dirty = if self.ctx.history.is_dirty() { " *" } else { "" };
@@ -660,6 +660,7 @@ impl EditorApp {
         // newly admitted scene session queues OpenPanel; do not interpret
         // that pending open as a user closure before it has been handled.
         if !self.workbench.is_open("scene-3d")&&let Some(id)=self.ctx.scene3d.as_ref().map(|s|s.session){
+            self.ctx.scene3d.as_mut().unwrap().restart=None;
             let _=self.stop_managed_game(id);
         }else if !self.workbench.panel_focused("scene-3d")&&self.ctx.scene3d.as_ref().is_some_and(|s|s.preview.is_some_and(|p|p.stage==crate::application::scene3d_edit::PreviewStage::Draft)){
             crate::application::scene3d_edit::cancel(&mut self.ctx);
