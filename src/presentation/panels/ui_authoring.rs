@@ -3,14 +3,14 @@ use crate::{application::ui_authoring as tools,domain::{ui_authoring::{Layout,Mo
 use egui::{Ui,Color32,Stroke,Rect,Pos2,pos2,vec2,Sense};
 
 #[derive(Clone,Copy,Default,PartialEq,Eq)]
-enum Tab{#[default] Layout,Sprite,Theme,Locale,Audit}
+enum Tab{#[default] Layout,Sprite,Controls,Theme,Locale,Audit}
 pub struct UiAuthoringPanel{
-    tab:Tab,layout:Layout,review:Option<tools::Review>,status:String,insets:crate::domain::runtime_ui::Insets,atlas:crate::domain::runtime_ui::Atlas,clip:crate::domain::runtime_ui::ClipRect,atlas_preview:u32,
+    tab:Tab,layout:Layout,review:Option<tools::Review>,status:String,insets:crate::domain::runtime_ui::Insets,atlas:crate::domain::runtime_ui::Atlas,clip:crate::domain::runtime_ui::ClipRect,atlas_preview:u32,control:crate::domain::runtime_ui::Control,
     texture:Option<egui::TextureHandle>,image:Option<tools::CropSource>,crop:Option<tools::CropAsset>,region:Region,pivot:Vec2,grid:[u32;4],drag:Option<Pos2>,name:String,output_size:Vec2,
     theme:Theme,theme_source:Option<tools::Source>,locale:Locale,locale_source:Option<tools::Source>,language:String,key:String,translation:String,search:String,
 }
 impl Default for UiAuthoringPanel{
-    fn default()->Self{Self{tab:Default::default(),layout:Default::default(),review:None,status:String::new(),insets:crate::domain::runtime_ui::Insets{left:4,right:4,bottom:4,top:4},atlas:Default::default(),clip:Default::default(),atlas_preview:0,texture:None,image:None,crop:None,region:Region{x:0,y:0,w:1,h:1},pivot:Vec2::new(0.5,0.5),grid:[2,2,0,0],drag:None,name:String::new(),output_size:Vec2::new(100.,100.),theme:Default::default(),theme_source:None,locale:Default::default(),locale_source:None,language:"en".into(),key:String::new(),translation:String::new(),search:String::new()}}
+    fn default()->Self{Self{tab:Default::default(),layout:Default::default(),review:None,status:String::new(),insets:crate::domain::runtime_ui::Insets{left:4,right:4,bottom:4,top:4},atlas:Default::default(),clip:Default::default(),atlas_preview:0,control:Default::default(),texture:None,image:None,crop:None,region:Region{x:0,y:0,w:1,h:1},pivot:Vec2::new(0.5,0.5),grid:[2,2,0,0],drag:None,name:String::new(),output_size:Vec2::new(100.,100.),theme:Default::default(),theme_source:None,locale:Default::default(),locale_source:None,language:"en".into(),key:String::new(),translation:String::new(),search:String::new()}}
 }
 fn color(ui:&mut Ui,label:&str,c:&mut Color){ui.label(label);let mut val=Color32::from_rgba_unmultiplied(c.r,c.g,c.b,c.a);if egui::color_picker::color_edit_button_srgba(ui,&mut val,egui::color_picker::Alpha::OnlyBlend).changed(){let [r,g,b,a]=val.to_srgba_unmultiplied();*c=Color::rgba(r,g,b,a);}}
 fn number2(ui:&mut Ui,label:&str,value:&mut Vec2,speed:f64){ui.label(label);ui.add(egui::DragValue::new(&mut value.x).speed(speed));ui.add(egui::DragValue::new(&mut value.y).speed(speed));}
@@ -108,6 +108,23 @@ impl UiAuthoringPanel{
         ui.horizontal(|ui|{ui.text_edit_singleline(&mut self.name);if ui.button("Export new PNG").clicked(){match tools::export_crop(env.ctx,src,self.region,self.pivot,&self.name){Ok(crop)=>{self.output_size=crop.size;self.status=format!("Created {}",crop.source.url);self.crop=Some(crop);},Err(e)=>self.status=e}}});
         if let Some(crop)=&self.crop{ui.label(format!("Exported {}",crop.source.url));ui.horizontal(|ui|{number2(ui,"Sprite size",&mut self.output_size,1.);if ui.button("Assign to selected SIMPLE Sprites").clicked(){self.status=match tools::assign_crop(env.ctx,crop,Some(self.output_size)){Ok(n)=>format!("Assigned {n} property edits; Save Scene"),Err(e)=>e};}});}
     }
+    fn controls_ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
+        use crate::domain::runtime_ui::ControlKind;
+        ui.label("Select active root Sprite(s). Orthographic Camera, unit scale, no TRS animation; input uses managed V2.");
+        ui.horizontal_wrapped(|ui|{for (kind,label) in [(ControlKind::Button,"Button"),(ControlKind::Toggle,"Toggle"),(ControlKind::Slider,"Slider")]{ui.selectable_value(&mut self.control.kind,kind,label);}ui.checkbox(&mut self.control.enabled,"Enabled");});
+        ui.horizontal(|ui|{ui.label("Tab order");ui.add(egui::DragValue::new(&mut self.control.tab_order).range(0..=65535));});
+        if self.control.kind==ControlKind::Toggle{ui.checkbox(&mut self.control.checked,"Initially checked");}
+        if self.control.kind==ControlKind::Slider{ui.horizontal_wrapped(|ui|{ui.label("Initial %");ui.add(egui::Slider::new(&mut self.control.value,0..=100));ui.label("Step %");ui.add(egui::DragValue::new(&mut self.control.step).range(1..=100));});}
+        ui.horizontal_wrapped(|ui|{
+            if ui.button("Read selected control").clicked(){if let Some(c)=env.ctx.selection.nodes().first().and_then(|id|env.ctx.scene.runtime_ui.controls.get(id)){self.control=*c;self.status="Loaded draft".into();}else{self.status="No managed control selected".into();}}
+            if ui.button("Apply Control").clicked(){self.status=tools::set_control(env.ctx,Some(self.control)).map(|n|format!("Applied {n} edits; Save Scene")).unwrap_or_else(|e|e);}
+            if ui.button("Remove Control").clicked(){self.status=tools::set_control(env.ctx,None).map(|n|format!("Removed {n} edits")).unwrap_or_else(|e|e);}
+        });
+        ui.separator();ui.strong("Focus order (ties follow sibling order)");
+        let mut controls=env.ctx.scene.runtime_ui.controls.iter().collect::<Vec<_>>();controls.sort_by_key(|(id,c)|(c.tab_order,env.ctx.scene.node(env.ctx.scene.root).and_then(|n|n.children.iter().position(|x|x==*id)).unwrap_or(usize::MAX)));
+        for (id,c) in controls{let name=env.ctx.scene.node(*id).map_or("<missing>",|n|n.name.as_str());ui.label(format!("{} · {} · {:?}{}",c.tab_order,name,c.kind,if c.enabled{""}else{" [disabled]"}));}
+        ui.weak("Game View: click to capture; Tab / Shift+Tab; arrows; Enter / Space. Runtime values appear in Remote Inspector. No automatic scene writes.");
+    }
     fn theme_ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
         if let Some((uuid,url))=self.asset_list(ui,env,"uitheme"){match tools::load_document::<Theme>(env.ctx,&uuid,&url,"uitheme").and_then(|(s,t)|{t.validate()?;Ok((s,t))}){Ok((s,t))=>{self.theme=t;self.theme_source=Some(s);},Err(e)=>self.status=e}}
         ui.horizontal_wrapped(|ui|{color(ui,"Sprite tint",&mut self.theme.sprite);color(ui,"Text color",&mut self.theme.text);});
@@ -129,7 +146,7 @@ impl Panel for UiAuthoringPanel{
     fn ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
         ui.heading("UI Authoring");
         if env.ctx.asset_identity_busy()||env.ctx.prefab_edit_url().is_some(){ui.label("Stop runtime/build and exit Prefab Stage.");return}
-        ui.horizontal_wrapped(|ui|{for (t,label) in [(Tab::Layout,"Canvas Layout"),(Tab::Sprite,"Sprite Editor"),(Tab::Theme,"Theme"),(Tab::Locale,"Localization"),(Tab::Audit,"Audit")]{if ui.selectable_label(self.tab==t,label).clicked(){self.tab=t;self.search.clear();}}});
-        ui.label(&self.status);egui::ScrollArea::vertical().id_salt("ui-authoring").show(ui,|ui|match self.tab{Tab::Layout=>self.layout_ui(ui,env),Tab::Sprite=>self.sprite_ui(ui,env),Tab::Theme=>self.theme_ui(ui,env),Tab::Locale=>self.locale_ui(ui,env),Tab::Audit=>{ui.label("Advisory authoring audit (not device accessibility/focus qualification)");for issue in tools::audit(&env.ctx.scene){ui.label(issue);}}});
+        ui.horizontal_wrapped(|ui|{for (t,label) in [(Tab::Layout,"Canvas Layout"),(Tab::Sprite,"Sprite Editor"),(Tab::Controls,"Controls"),(Tab::Theme,"Theme"),(Tab::Locale,"Localization"),(Tab::Audit,"Audit")]{if ui.selectable_label(self.tab==t,label).clicked(){self.tab=t;self.search.clear();}}});
+        ui.label(&self.status);egui::ScrollArea::vertical().id_salt("ui-authoring").show(ui,|ui|match self.tab{Tab::Layout=>self.layout_ui(ui,env),Tab::Sprite=>self.sprite_ui(ui,env),Tab::Controls=>self.controls_ui(ui,env),Tab::Theme=>self.theme_ui(ui,env),Tab::Locale=>self.locale_ui(ui,env),Tab::Audit=>{ui.label("Advisory authoring audit (not device accessibility/focus qualification)");for issue in tools::audit(&env.ctx.scene){ui.label(issue);}}});
     }
 }

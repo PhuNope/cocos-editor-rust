@@ -37,10 +37,14 @@ pub(crate) struct Metrics{
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct ControlReport{pub target:String,pub kind:crate::domain::runtime_ui::ControlKind,pub enabled:bool,pub focused:bool,pub pressed:bool,pub checked:bool,pub value:u8,pub activations:u64}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Report{
     pub version:u8,pub session:String,pub serial:u64,pub ack:u64,pub ok:bool,pub message:String,
     pub paused:bool,pub frame:u64,pub breakpoint:Option<u64>,pub break_hit:Option<u64>,
     pub nodes:Vec<RemoteNode>,pub metrics:Metrics,pub errors:Vec<String>,
+    #[serde(default)]pub controls:Vec<ControlReport>,
 }
 const SAFE:u64=(1<<53)-1;
 fn bounded(s:&str,n:usize)->bool{s.len()<=n&&!s.contains('\0')}
@@ -59,7 +63,11 @@ impl Report{
             if n.id.is_empty()||!bounded(&n.id,128)||!bounded(&n.name,256)||n.components.len()>32||n.components.iter().any(|s|!bounded(s,128))||invalid_parent{return false}
             if !seen.insert(n.id.as_str()){return false}
             if [n.position,n.rotation,n.scale].into_iter().flatten().any(|v|!v.is_finite()||v.abs()>1e6){return false}
-        }true
+        }
+        let mut ids=BTreeSet::new();
+        if self.controls.len()>64||self.controls.iter().filter(|c|c.focused).count()>1||self.controls.iter().filter(|c|c.pressed).count()>1{return false}
+        for c in &self.controls{if !ids.insert(c.target.as_str())||!self.nodes.iter().any(|n|n.id==c.target&&n.authored&&!n.editable)||c.value>100||c.activations>SAFE||(!c.enabled&&(c.focused||c.pressed)){return false}}
+        true
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
@@ -174,7 +182,7 @@ fn field_value(f:Field,v:RemoteValue)->Result<NodeField,String>{
         Report{version:1,session:id.get().to_string(),serial,ack,ok:true,message:String::new(),paused:true,frame:10,breakpoint:None,break_hit:None,
             nodes:vec![RemoteNode{id:"root".into(),parent:None,name:"Scene".into(),authored:true,editable:false,active:true,position:[0.;3],rotation:[0.;3],scale:[1.;3],components:vec![]},
                 RemoteNode{id:node.into(),parent:Some("root".into()),name:"Mesh".into(),authored:true,editable:true,active:true,position,rotation:[0.;3],scale:[1.;3],components:vec!["cc.MeshRenderer".into()]}],
-            metrics:Metrics::default(),errors:vec![]}
+            metrics:Metrics::default(),errors:vec![],controls:vec![]}
     }
     #[test]fn strict_report_ack_and_runtime_apply_conflict_one_undo(){
         let fixture=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();let mut ctx=fixture.open();let before=fixture.bytes();

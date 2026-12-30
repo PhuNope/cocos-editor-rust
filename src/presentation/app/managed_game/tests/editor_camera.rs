@@ -1396,3 +1396,68 @@ fn actual_gd11c_atlas_clip_exact_steps(){
     assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
     assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
 }
+
+#[test]
+#[ignore="requires paired Engine, Chromium and Windows Job"]
+fn actual_gd11d_control_focus_native_input(){
+    use crate::{application::{ui_authoring as ui,game_debug::Report,camera_input::{CameraEvent,CameraKey}},domain::{NodeId,ComponentId,Vec2,Vec3,runtime_ui::{Control,ControlKind},ui_authoring::Region}};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    image::RgbaImage::from_pixel(8,8,image::Rgba([255,255,255,255])).save(root.0.join("assets/control.png")).unwrap();
+    let path=root.0.join("assets/scenes/controls.scene");fs::create_dir_all(path.parent().unwrap()).unwrap();fs::write(&path,include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
+    app.ctx.refresh_assets();assert!(app.ctx.open_scene_document("db://assets/scenes/controls.scene"));
+    app.ctx.profile.project.design_width=640.;app.ctx.profile.project.design_height=480.;
+    let button=NodeId(4);let base=app.ctx.scene.node(button).unwrap().components.clone();let scene_root=app.ctx.scene.root;
+    let mut make=|name:&str,pos:Vec3|{
+        let id=app.ctx.scene.create_node(scene_root,name,None).unwrap();let mut components=base.clone();
+        for c in &mut components{c.id=ComponentId(app.ctx.scene.alloc_id());}
+        let n=app.ctx.scene.node_mut(id).unwrap();n.position=pos;n.components=components;n.layer=33554432;id
+    };
+    let disabled=make("Disabled",Vec3::new(0.,65.,0.));let toggle=make("Toggle",Vec3::new(90.,65.,0.));let slider=make("Slider",Vec3::new(0.,-80.,0.));
+    app.ctx.scene.node_mut(button).unwrap().position=Vec3::new(-90.,65.,0.);
+    let uuid=app.ctx.assets_repo().identity_for_url("db://assets/control.png").unwrap();let src=ui::load_image(&app.ctx,&uuid,"db://assets/control.png").unwrap();
+    let crop=ui::export_crop(&mut app.ctx,&src,Region{x:0,y:0,w:8,h:8},Vec2::new(0.5,0.5),"ControlWhite").unwrap();
+    for (id,c) in [(button,Control::default()),(disabled,Control{tab_order:1,enabled:false,..Default::default()}),(toggle,Control{tab_order:2,kind:ControlKind::Toggle,..Default::default()}),(slider,Control{tab_order:3,kind:ControlKind::Slider,..Default::default()})]{
+        app.ctx.selection.select_node(id);ui::assign_crop(&mut app.ctx,&crop,Some(Vec2::new(80.,48.))).unwrap();ui::set_control(&mut app.ctx,Some(c)).unwrap();
+    }
+    app.ctx.save_scene();let authored=app.ctx.scene.clone();let saved=fs::read(&path).unwrap();
+    let ids=[button,disabled,toggle,slider].map(|id|crate::domain::asset::runtime_scene_node_uuid("db://assets/scenes/controls.scene",id));
+    app.play_managed_debug(gui.clone(),false).unwrap();let session=app.game.session().unwrap();
+    let wait=|app:&mut EditorApp,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(390);loop{assert!(app.poll_managed_game(),"Game ended {:?}",app.game.last_terminal());if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r;}assert!(Instant::now()<deadline,"control acknowledgement deadline");thread::sleep(Duration::from_millis(20));}
+    };
+    let first=wait(&mut app,&|r|r.controls.len()==4);assert!(!first.controls[1].enabled);assert!(first.controls.iter().all(|r|!r.focused&&r.activations==0));
+    let input=app.ctx.camera_input.as_ref().unwrap().clone();
+    let key=|code|{input.submit(session,CameraEvent::Key{code,down:true});input.submit(session,CameraEvent::Key{code,down:false});};
+    let pointer=|x:u16,y:u16,down|input.submit(session,CameraEvent::Button{x,y,down});
+    // A real native click on blank canvas focuses it, then keyboard navigation.
+    pointer(32768,5000,true);pointer(32768,5000,false);key(CameraKey::Tab);
+    wait(&mut app,&|r|r.controls.iter().any(|c|c.target==ids[0]&&c.focused));
+    let visible_deadline=Instant::now()+Duration::from_secs(10);
+    loop{
+        let visible=app.ctx.camera_frame.as_ref().is_some_and(|f|f.rgba.chunks_exact(4).filter(|p|[255u8,219,112].iter().zip(*p).all(|(a,b)|a.abs_diff(*b)<=7)).count()>100);
+        if visible{break}
+        assert!(Instant::now()<visible_deadline,"native focused tint not visible");assert!(app.poll_managed_game());thread::sleep(Duration::from_millis(20));
+    }
+    key(CameraKey::Enter);wait(&mut app,&|r|r.controls[0].activations==1);
+    key(CameraKey::Tab);wait(&mut app,&|r|r.controls[2].focused);
+    key(CameraKey::Space);wait(&mut app,&|r|r.controls[2].checked&&r.controls[2].activations==1);
+    input.submit(session,CameraEvent::Key{code:CameraKey::ShiftLeft,down:true});key(CameraKey::Tab);input.submit(session,CameraEvent::Key{code:CameraKey::ShiftLeft,down:false});
+    wait(&mut app,&|r|r.controls[0].focused);
+    key(CameraKey::ArrowRight);wait(&mut app,&|r|r.controls[2].focused);key(CameraKey::Tab);wait(&mut app,&|r|r.controls[3].focused);
+    key(CameraKey::ArrowRight);wait(&mut app,&|r|r.controls[3].value==60);
+    // Actual orthographic camera: design 640x480, height 360 world units,
+    // slider at (0,-80), width 80; select near right end in the game canvas.
+    pointer(37137,47331,true);pointer(37137,47331,false);
+    let moved=wait(&mut app,&|r|r.controls[3].value>=80&&r.controls[3].focused);
+    assert!(moved.controls.iter().filter(|c|c.focused).count()==1);
+    // Arm a button via native mouse, then reset (focus loss) before release:
+    // it must never emit a second activation.
+    pointer(20480,20935,true);wait(&mut app,&|r|r.controls[0].pressed);
+    input.submit(session,CameraEvent::Reset);let canceled=wait(&mut app,&|r|!r.controls[0].pressed);
+    assert_eq!(canceled.controls[0].activations,1);
+    assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&path).unwrap(),saved);
+    println!("GD11D actual native focus and input; slider {}%, no reset activation",moved.controls[3].value);
+    assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);
+    while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+}

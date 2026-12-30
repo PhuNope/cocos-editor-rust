@@ -7,7 +7,7 @@ const MAX_EVENTS: usize = 16;
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 pub(crate) enum CameraKey {
-    KeyW, KeyA, KeyS, KeyD, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space,
+    KeyW, KeyA, KeyS, KeyD, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space, Tab, Enter, ShiftLeft,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]

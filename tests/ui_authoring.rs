@@ -70,3 +70,15 @@ fn atlas_clip_metadata_round_trip_and_invalid_grid(){
     scene.runtime_ui=ui.clone();let saved:Scene=serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();assert_eq!(saved.runtime_ui,ui);
     ui.flipbooks.insert(NodeId(999),atlas);assert!(ui.validate(&scene).is_err());
 }
+
+#[test]
+fn control_metadata_validates_exact_owner_and_round_trips(){
+    use cocos_editor_rs::domain::runtime_ui::{Control,ControlKind,RuntimeUi};
+    let mut scene:Scene=serde_json::from_str(include_str!("../sample-project/assets/scenes/runtime-sprite.scene")).unwrap();
+    let id=NodeId(4);let c=Control{kind:ControlKind::Slider,value:30,step:5,..Default::default()};
+    c.validate().unwrap();assert!(Control{step:0,..c}.validate().is_err());
+    let mut data=RuntimeUi::default();data.controls.insert(id,c);data.validate(&scene).unwrap();
+    scene.runtime_ui=data.clone();let saved:Scene=serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();assert_eq!(saved.runtime_ui,data);
+    scene.node_mut(id).unwrap().rotation.z=15.;assert!(data.validate(&scene).is_err());
+    scene.node_mut(id).unwrap().rotation.z=0.;data.controls.insert(NodeId(999),c);assert!(data.validate(&scene).is_err());
+}

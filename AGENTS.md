@@ -449,3 +449,5 @@ the explicit Export action writes it.
 Use the pending validated plan as the only overlay source. Do not mutate authored graph/selection or add hit targets; test real egui Preview/Frame/Cancel/Apply and stale/close invalidation.
 
 GD11C: managed Sprite atlas flipbook and local rectangular clip; see [GD11C plan](docs/GD11C_SPRITE_ATLAS_PLAN.md). Windows source/qualification only; generic Canvas controls and focus deferred.
+
+GD11D: managed root Sprite Button/Toggle/Slider, native mouse/keyboard focus and debug observation. See [GD11D plan](docs/GD11D_MANAGED_CONTROLS_PLAN.md); nested Canvas and runtime localization remain unqualified.

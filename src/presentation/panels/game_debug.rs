@@ -35,6 +35,11 @@ impl Panel for RemoteInspectorPanel{
             ui.separator();ui.strong(&n.name);ui.monospace(&n.id);
             for field in [Field::Position,Field::Rotation,Field::Scale,Field::Active]{ui.label(format!("{}: {}",field.label(),n.value(field).display()));}
             ui.label(format!("Components: {}",n.components.join(", ")));
+            if let Some(c)=report.controls.iter().find(|c|c.target==n.id){
+                ui.separator();ui.strong("Managed UI Control (runtime only)");
+                ui.label(format!("{:?} · {} · {}{}",c.kind,if c.enabled{"Enabled"}else{"Disabled"},if c.focused{"Focused"}else{"Unfocused"},if c.pressed{" · Pressed"}else{""}));
+                ui.label(format!("Checked: {} · Value: {}% · Activations: {}",c.checked,c.value,c.activations));
+            }
             ui.checkbox(&mut self.enabled,"Enable scoped runtime edits (paused only; Step to redraw)");
             let editable=self.enabled&&report.paused&&n.editable&&!port.pending();
             if self.enabled&&!n.editable{ui.weak("Read-only: root or Camera-critical ancestor.");}

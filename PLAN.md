@@ -1045,3 +1045,5 @@ Assets. See RENDER_OBJECTS_ROADMAP.md under docs.
 - [ ] Confirm both paired Windows/Linux Ordered Features jobs pass after repinning.
 
 GD11C: managed Sprite atlas flipbook and local rectangular clip; see [GD11C plan](docs/GD11C_SPRITE_ATLAS_PLAN.md). Windows source/qualification only; generic Canvas controls and focus deferred.
+
+GD11D: managed root Sprite Button/Toggle/Slider, native mouse/keyboard focus and debug observation. See [GD11D plan](docs/GD11D_MANAGED_CONTROLS_PLAN.md); nested Canvas and runtime localization remain unqualified.

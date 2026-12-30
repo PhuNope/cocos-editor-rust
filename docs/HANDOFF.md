@@ -2079,3 +2079,5 @@ or mirrored contract changes. Repin the two managed-game CI jobs to
 this Editor revision and rerun both exact Ordered Features cases.
 
 GD11C: managed Sprite atlas flipbook and local rectangular clip; see [GD11C plan](GD11C_SPRITE_ATLAS_PLAN.md). Windows source/qualification only; generic Canvas controls and focus deferred.
+
+GD11D: managed root Sprite Button/Toggle/Slider, native mouse/keyboard focus and debug observation. See [GD11D plan](GD11D_MANAGED_CONTROLS_PLAN.md); nested Canvas and runtime localization remain unqualified.

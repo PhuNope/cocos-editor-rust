@@ -1,0 +1,8 @@
+# GD11D — Managed Canvas controls and focus navigation
+Windows-first, complete phase source before running test/build. This is the supported root managed Sprite Canvas surface, not arbitrary native Cocos UI components.
+
+- Select root Sprite nodes and author Button, Toggle or horizontal Slider directly in UI Authoring > Controls. Stable owner ID, enabled, tab order, initial toggle state, percent/step, selected state preview. Apply/Remove is one Undo and Save is separate. Native export rejects managed metadata.
+- Exact sealed optional UI packet, independent validation, unit-scale unrotated root controls under an orthographic root Camera, no authored TRS animation conflict or active Render Objects override. No paths, no user script execution.
+- Native Cocos mouse and keyboard signals: press/release same topmost control, clipped hit region, slider drag/step, Tab/Shift+Tab wrap and directional focus, Enter/Space activate, disabled/hidden never focus. Host capture release/reset/paused/Stop cancels armed actions and cleans native listeners. Renderer uses distinct state tint & slider fill via contiguous quad clipping; base authored tint/texture preserved. Runtime Node emits bounded control click/change events; no custom script invocation qualified.
+- Remote Inspector read-only per-control state/activation counts, not authored edits. Actual Windows qualification uses real CDP input through owned Game View queue, Tab/reverse/Enter and slider mouse, checks actual runtime state, unchanged authored scene and Stop/Join.
+- General nested Canvas/Mask/ScrollView/Text input, native Widget, dynamic localization and font fallback remain unqualified. No synthetic native control claim.

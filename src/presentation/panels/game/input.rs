@@ -16,6 +16,8 @@ fn key_code(key: Key) -> Option<CameraKey> {
         Key::ArrowLeft => CameraKey::ArrowLeft,
         Key::ArrowRight => CameraKey::ArrowRight,
         Key::Space => CameraKey::Space,
+        Key::Tab => CameraKey::Tab,
+        Key::Enter => CameraKey::Enter,
         _ => return None,
     })
 }
@@ -35,6 +37,7 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
     let send = |event| input.submit(frame.session, event);
     let hit = response.hovered() || response.dragged();
     let captured = &mut ctx.camera_captured;
+    if *captured && response.has_focus(){ui.ctx().memory_mut(|m|m.set_focus_lock_filter(response.id,egui::EventFilter{tab:true,horizontal_arrows:true,vertical_arrows:true,..Default::default()}));}
     ctx.camera_visible = true;
     let keyboard_busy = ui.ctx().egui_wants_keyboard_input() && !response.has_focus();
     ui.input(|state| {
@@ -47,7 +50,7 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
             match *event {
                 Event::PointerButton { pos, button, pressed, .. } => {
                     let inside = hit && target.contains(pos);
-                    if pressed && !inside {
+                    if (pressed && !inside)||(!pressed && *captured && !target.contains(pos)) {
                         if *captured { send(CameraEvent::Reset); }
                         *captured = false;
                     } else if button == PointerButton::Primary && (inside || (!pressed && *captured)) {
@@ -65,7 +68,10 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
                 Event::Key { key, pressed, repeat: false, modifiers, .. } if *captured => {
                     if pressed && (modifiers.command || modifiers.ctrl || modifiers.alt) { continue; }
                     if let Some(code) = key_code(key) {
+                        // egui delivers Tab with modifiers, not a separate Shift Key.
+                        if code==CameraKey::Tab&&pressed&&modifiers.shift{send(CameraEvent::Key{code:CameraKey::ShiftLeft,down:true});}
                         send(CameraEvent::Key { code, down: pressed });
+                        if code==CameraKey::Tab&&!pressed{send(CameraEvent::Key{code:CameraKey::ShiftLeft,down:false});}
                     }
                 }
                 Event::PointerGone if *captured => {
@@ -77,9 +83,10 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
         }
     });
     if *captured {
+        if !response.has_focus(){response.request_focus();}
         ui.painter().rect_stroke(target, 0., egui::Stroke::new(2., egui::Color32::from_rgb(71, 220, 174)),
             egui::StrokeKind::Inside);
-    }
+    }else if response.has_focus(){response.surrender_focus();}
 }
 
 #[cfg(test)]
@@ -94,6 +101,7 @@ mod tests {
         assert_eq!(normalized(image, image.min), (0, 0));
         assert_eq!(normalized(image, image.max), (65535, 65535));
         assert_eq!(key_code(Key::Space), Some(CameraKey::Space));
+        assert_eq!(key_code(Key::Tab),Some(CameraKey::Tab));assert_eq!(key_code(Key::Enter),Some(CameraKey::Enter));
         assert_eq!(key_code(Key::Delete), None);
     }
 }
