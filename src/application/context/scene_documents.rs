@@ -318,6 +318,7 @@ impl EditorContext {
     /// Prevent losing an open document's backing file when the workspace
     /// contains multiple documents. Includes rename/delete of parent folders.
     pub(super) fn workspace_owns_path(&self, url: &str) -> bool {
+        if self.script_workspace.owns(url){return true;}
         let path = path_key(url);
         let prefix = format!("{path}/");
         if self.prefab_edit_url().is_some_and(|url| {

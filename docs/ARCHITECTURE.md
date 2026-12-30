@@ -1,5 +1,10 @@
 # Architecture
 
+## 2026-12-30 · GD9 · Script Editor
+
+GD9 integrated Script Editor: exact asset UUID/URL tabs with unsaved buffers, conflict-checked Save/reload/close, quit guard, gutter and TS-like highlighting, go-to-line, outline/diagnostics, literal replace and pinned TypeScript completion/hover/definitions/references/rename; detached checked draft transaction, undo, explicit save, no automatic npm or code evaluation. Real standalone TS source-map debugger (owned Node Inspector worker, breakpoint/step/continue/locals) only; Cocos game component debugging awaits module runtime/source-map activation. Generated Cocos declarations read-only. Windows actual UI/adapter and packaging gates pending. Next GD10 Animation. [Plan](GD9_COMPLETE_SCRIPT_EDITOR_PLAN.md)
+
+
 ## 2026-12-30 · GD8 · Full managed Game Debug
 
 GD7d Windows ZIP 52677016074 artifact 18211170490 / 563 Rust passed, actual placement paired pending at source launch. GD8 one phase: F5 configured stable startup scene, F6 current snapshot, F8 Stop; explicit managed GameDebug host with bounded private request/report and owned lifecycle. True native Pause and exact Director.tick(1/60) step with after-render PNG; paused report heartbeat and release/discard input. Remote hierarchy+component read-only default, opt-in paused typed local TRS/active on non-camera-critical nodes, explicit authored diff/checked one Undo batch and conflict validation. Native CPU frame/update/render timings, draw/triangles/instances/GFX memory, optional JS heap/GPU elapsed query, bounded actual command trace, frame breakpoint/errors. No arbitrary script debugging or unsupported GPU statistics; managed static profile still scoped. [Plan](GD8_COMPLETE_GAME_DEBUG_PLAN.md); Windows actual full native gate pending. Next GD9 TypeScript editor and debugger.

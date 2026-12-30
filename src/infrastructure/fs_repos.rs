@@ -334,7 +334,7 @@ impl AssetRepository for FsAssetRepository {
         use super::atomic_scene_file::{publish,read_bounded};
         const LIMIT:usize=512*1024;
         if text.len()>LIMIT {return Err("Prefab exceeds authoring text limit".into());}
-        let path=self.paths.to_path(url)?;
+        let path=asset_identity::plain_path(&self.paths,url)?;
         publish(&path,text.as_bytes(),false,||{
             if read_bounded(&path,LIMIT)?.as_deref()!=Some(expected.as_bytes()) {
                 return Err("Prefab changed or disappeared on disk; reopen before saving".into());

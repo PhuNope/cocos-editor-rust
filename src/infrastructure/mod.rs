@@ -94,3 +94,5 @@ pub(crate) mod asset_identity;
 pub mod asset_import;
 
 pub mod asset_bundles;
+
+pub(crate) mod script_host;

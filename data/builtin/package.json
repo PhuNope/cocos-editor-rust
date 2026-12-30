@@ -3038,6 +3038,12 @@
       },
       {
         "path": "Panel",
+        "label": "Script Editor",
+        "message": "open-panel",
+        "args": {"panel": "script-editor"}
+      },
+      {
+        "path": "Panel",
         "label": "Remote Inspector",
         "message": "open-panel",
         "args": {

@@ -47,3 +47,5 @@ mod scene_helpers2d;
 pub mod scene3d;
 pub(crate) mod scene3d_gizmos;
 pub(crate) mod scene3d_placement;
+
+pub(crate) mod script_editor;

@@ -80,7 +80,7 @@ pub fn assets(ctx:&EditorContext)->Vec<PaletteEntry> {
 }
 
 /// Re-check identity and state at dispatch. No prefab is instantiated by
-/// Quick Open; scenes/prefabs open for edit, scripts open in the IDE,
+/// Quick Open; scenes/prefabs open for edit, scripts open in the built-in source workspace,
 /// other resources are selected in the existing Inspector.
 pub fn open_asset(ctx:&mut EditorContext,args:&Json)->Result<(),String> {
     let url=args.get("url").and_then(Json::as_str).ok_or("Missing asset URL")?;
@@ -95,7 +95,7 @@ pub fn open_asset(ctx:&mut EditorContext,args:&Json)->Result<(),String> {
     let opened=match a.asset_type.as_str() {
         "scene"=>ctx.open_scene_document(&a.url),
         "prefab"=>ctx.enter_prefab_edit(&a.url),
-        "script"=>ctx.open_in_ide(Some(&a.url)),
+        "script"=>{ctx.open_script_document(&a.url,&a.uuid)?;true},
         _=>{
             ctx.selection.set(Selection::Asset(a.url.clone()));
             ctx.ui_requests.push(UiRequest::OpenPanel("inspector".into()));

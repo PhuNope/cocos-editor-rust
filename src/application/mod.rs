@@ -85,3 +85,5 @@ pub(crate) mod game_debug;
 pub(crate) mod scene3d_edit;
 
 pub mod scene_navigation;
+
+pub mod script_workspace;
