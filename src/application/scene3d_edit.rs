@@ -1,8 +1,8 @@
 //! Frame-aligned CPU picking and detached editor-only transform drafts.
-//! V2 root static meshes use the same indexed positions and Euler convention
+//! V2/V3 static meshes use the same indexed positions and Euler convention
 //! as scene_export; no bounding-box hits or arbitrary runtime commands.
 use super::{EditorContext,scene3d::{ViewSession,Projection},scene_navigation::{Navigation,FOV},commands::{SetNodeField,NodeField}};
-use crate::domain::{Node,NodeId,Vec3,static_mesh::StaticMesh};
+use crate::domain::{Node,NodeId,Scene,Vec3,static_mesh::StaticMesh};
 use std::sync::Arc;
 
 pub(crate) fn add(a:Vec3,b:Vec3)->Vec3{Vec3::new(a.x+b.x,a.y+b.y,a.z+b.z)}
@@ -31,7 +31,9 @@ fn rotate(e:Vec3,p:Vec3)->Vec3{
 fn compose(e:Vec3,axis:usize,angle:f64,local:bool)->Option<Vec3>{
     let turn=mul(self::axis(axis),angle);
     let f=|v|if local{rotate(e,rotate(turn,v))}else{rotate(turn,rotate(e,v))};
-    let x=f(self::axis(0));let y=f(self::axis(1));let z=f(self::axis(2));
+    euler_from_basis(f(self::axis(0)),f(self::axis(1)),f(self::axis(2)))
+}
+fn euler_from_basis(x:Vec3,y:Vec3,z:Vec3)->Option<Vec3>{
     // YZX decomposition. At gimbal lock choose x=0, absorb into Y.
     let rz=x.y.clamp(-1.,1.).asin();
     let (rx,ry)=if rz.cos().abs()>1e-7{((-z.y).atan2(y.y),(-x.z).atan2(x.x))}
@@ -39,12 +41,51 @@ fn compose(e:Vec3,axis:usize,angle:f64,local:bool)->Option<Vec3>{
     let next=Vec3::new(rx.to_degrees(),ry.to_degrees(),rz.to_degrees());
     finite(next,36000.).then_some(next)
 }
+/// Exact affine world chain, including shear produced by nested nonuniform
+/// scale and rotation. Authoring remains local TRS, no decomposition on pick.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct Affine3{pub p:Vec3,pub columns:[Vec3;3]}
+impl Affine3{
+    pub const IDENTITY:Self=Self{p:Vec3::ZERO,columns:[Vec3::new(1.,0.,0.),Vec3::new(0.,1.,0.),Vec3::new(0.,0.,1.)]};
+    fn from_trs(t:Transform)->Self{Self{p:t.position,columns:[0,1,2].map(|i|mul(rotate(t.rotation,axis(i)),component(t.scale,i)))}}
+    pub fn vector(self,v:Vec3)->Vec3{add(add(mul(self.columns[0],v.x),mul(self.columns[1],v.y)),mul(self.columns[2],v.z))}
+    pub fn point(self,v:Vec3)->Vec3{add(self.p,self.vector(v))}
+    fn then(self,b:Self)->Self{Self{p:self.point(b.p),columns:b.columns.map(|v|self.vector(v))}}
+    fn det(self)->f64{dot(self.columns[0],cross(self.columns[1],self.columns[2]))}
+    fn valid(self)->bool{
+        let scale=self.columns.map(|v|dot(v,v).sqrt());let volume=scale[0]*scale[1]*scale[2];
+        finite(self.p,1e5)&&self.columns.into_iter().all(|v|finite(v,1e5))&&scale.into_iter().all(|s|s>1e-8)
+            &&self.det().abs()>volume*1e-8
+    }
+    pub fn inverse_vector(self,v:Vec3)->Option<Vec3>{
+        if !self.valid(){return None}
+        let [a,b,c]=self.columns;let d=self.det();
+        let result=Vec3::new(dot(v,cross(b,c))/d,dot(v,cross(c,a))/d,dot(v,cross(a,b))/d);
+        finite(result,1e5).then_some(result)
+    }
+    fn similarity(self)->bool{
+        let [a,b,c]=self.columns;let a2=dot(a,a);let b2=dot(b,b);let c2=dot(c,c);
+        self.valid()&&self.det()>0.&&[b2,c2].into_iter().all(|n|(n-a2).abs()<=a2*1e-6)
+            &&[dot(a,b),dot(a,c),dot(b,c)].into_iter().all(|n|n.abs()<=a2*1e-6)
+    }
+}
+pub(crate) fn parent_world(scene:&Scene,id:NodeId,changed:Option<(NodeId,Transform)>)->Option<Affine3>{
+    let path=scene.root_path(id)?;let mut current=scene.root;let mut matrix=Affine3::IDENTITY;
+    for i in path.iter().take(path.len()-1){
+        current=*scene.node(current)?.children.get(*i)?;
+        let n=scene.node(current)?;let t=changed.filter(|(id,_)|*id==current).map_or(Transform::from_node(n),|(_,t)|t);
+        if !t.valid(){return None}
+        matrix=matrix.then(Affine3::from_trs(t));if !matrix.valid(){return None}
+    }Some(matrix)
+}
 #[derive(Clone,Debug,PartialEq)]
-pub(crate) struct Owner{pub id:NodeId,pub uuid:String,pub url:String,pub mesh:Arc<StaticMesh>,pub transform:Transform}
+pub(crate) struct Owner{pub id:NodeId,pub uuid:String,pub url:String,pub mesh:Arc<StaticMesh>,pub transform:Transform,pub parent:Affine3,pub path:Vec<usize>}
 impl Owner{
+    pub fn world_pivot(&self,t:Transform)->Vec3{self.parent.point(t.position)}
+    pub fn world_point(&self,t:Transform,v:Vec3)->Vec3{self.parent.point(t.point(v))}
     fn vertex(&self,i:u16)->Vec3{let n=usize::from(i)*3;Vec3::new(self.mesh.positions[n] as f64,self.mesh.positions[n+1] as f64,self.mesh.positions[n+2] as f64)}
     pub fn triangles(&self,t:Transform)->impl Iterator<Item=[Vec3;3]>+'_{
-        self.mesh.indices.chunks_exact(3).map(move |i|[t.point(self.vertex(i[0])),t.point(self.vertex(i[1])),t.point(self.vertex(i[2]))])
+        self.mesh.indices.chunks_exact(3).map(move |i|[self.world_point(t,self.vertex(i[0])),self.world_point(t,self.vertex(i[1])),self.world_point(t,self.vertex(i[2]))])
     }
     fn bytes_current(&self,ctx:&EditorContext)->bool{
         ctx.assets_repo().read_mesh_bytes(&self.url).ok().and_then(|b|StaticMesh::parse(&b).ok()).is_some_and(|m|m==*self.mesh)
@@ -121,6 +162,41 @@ pub(crate) fn draft(t:Transform,tool:Tool,space:Space,i:usize,amount:f64,snap:bo
     }
     (finite(n.position,1e5)&&finite(n.rotation,36000.)&&finite(n.scale,1e5)&&[n.scale.x,n.scale.y,n.scale.z].into_iter().all(|s|s.abs()>=1e-5)).then_some(n)
 }
+/// Gizmo directions use the real parent linear map; length is measured
+/// in world space. Rotation/scale edits only admit representable local TRS.
+pub(crate) fn world_direction(parent:Affine3,t:Transform,i:usize,space:Space)->Option<Vec3>{
+    if space==Space::World{Some(axis(i))}else{unit(parent.vector(rotate(t.rotation,axis(i))))}
+}
+pub(crate) fn owner_handles(parent:Affine3,t:Transform,tool:Tool,space:Space,i:usize)->bool{
+    if space==Space::Local||tool==Tool::Move||tool==Tool::Select{return true}
+    if tool==Tool::Rotate{return parent.similarity()}
+    let a=[0,1,2].map(|i|world_direction(parent,t,i,Space::Local));
+    let [Some(x),Some(y),Some(z)]=a else{return false};
+    [dot(x,y),dot(x,z),dot(y,z)].into_iter().all(|n|n.abs()<1e-6)
+        &&(dot([x,y,z][i],axis(i)).abs()-1.).abs()<1e-6
+}
+pub(crate) fn owner_draft(parent:Affine3,t:Transform,tool:Tool,space:Space,i:usize,amount:f64,snap:bool)->Option<Transform>{
+    if i>=3||!amount.is_finite()||!owner_handles(parent,t,tool,space,i){return None}
+    let round=|a:f64,step:f64|if snap{(a/step).round()*step}else{a};
+    let mut n=t;
+    match tool{
+        Tool::Move=>{
+            let world=mul(world_direction(parent,t,i,space)?,round(amount,0.5));
+            n.position=add(t.position,parent.inverse_vector(world)?);
+        }
+        Tool::Rotate if space==Space::World=>{
+            let angle=round(amount,15.);if angle!=0.{
+                let local=unit(parent.inverse_vector(axis(i))?)?;
+                let(s,c)=angle.to_radians().sin_cos();
+                let f=|p|{let v=rotate(t.rotation,p);add(add(mul(v,c),mul(cross(local,v),s)),mul(local,dot(local,v)*(1.-c)))};
+                n.rotation=euler_from_basis(f(axis(0)),f(axis(1)),f(axis(2)))?;
+            }
+        }
+        Tool::Rotate|Tool::Scale=>return draft(t,tool,Space::Local,i,amount,snap),
+        Tool::Select=>return None,
+    }
+    n.valid().then_some(n)
+}
 fn matches_field(start:Transform,next:Transform,tool:Tool)->bool{
     match tool{
         Tool::Move=>start.rotation==next.rotation&&start.scale==next.scale,
@@ -138,7 +214,7 @@ pub(crate) fn apply(ctx:&mut EditorContext,id:NodeId,session:u64,revision:u64,st
     let field=match tool{Tool::Move=>NodeField::Position(next.position),Tool::Rotate=>NodeField::Rotation(next.rotation),Tool::Scale=>NodeField::Scale(next.scale),Tool::Select=>return false};
     ctx.execute(Box::new(SetNodeField::new(id,field)))
 }
-/// Only the one selected root mesh can be changed in the isolated host.
+/// Only the one selected static mesh can be changed in the isolated host.
 /// A monotonic revision acknowledges both camera and mesh state. The authored
 /// graph stays unchanged until the final requested image is acknowledged.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -229,7 +305,7 @@ pub(crate) fn marquee(owners:&[Owner],view:Viewport,a:[f64;2],b:[f64;2])->Vec<No
     fn camera(p:Projection)->Viewport{let mut n=Navigation::fitted(Bounds{center:Vec3::ZERO,radius:3.},p).unwrap().axis(Axis::Front).unwrap();n=n.switch(p).unwrap();Viewport::new(n,[800,600]).unwrap()}
     fn mesh(id:u64,z:f64,quad:bool)->Owner{
         let positions=if quad{vec![-1.,-1.,0.,1.,-1.,0.,-1.,1.,0.,1.,1.,0.]}else{vec![-1.,-1.,0.,1.,-1.,0.,-1.,1.,0.]};
-        let colors=vec![0;positions.len()];Owner{id:NodeId(id),uuid:"x".into(),url:"x".into(),mesh:Arc::new(StaticMesh{positions,colors,indices:if quad{vec![0,1,2,2,1,3]}else{vec![0,1,2]}}),transform:Transform{position:Vec3::new(0.,0.,z),rotation:Vec3::ZERO,scale:Vec3::ONE}}
+        let colors=vec![0;positions.len()];Owner{id:NodeId(id),uuid:"x".into(),url:"x".into(),mesh:Arc::new(StaticMesh{positions,colors,indices:if quad{vec![0,1,2,2,1,3]}else{vec![0,1,2]}}),transform:Transform{position:Vec3::new(0.,0.,z),rotation:Vec3::ZERO,scale:Vec3::ONE},parent:Affine3::IDENTITY,path:vec![id as usize]}
     }
     #[test]fn depth_triangle_not_aabb_in_both_projections(){
         let owners=[mesh(1,2.,false),mesh(2,0.,true)];
@@ -276,6 +352,26 @@ pub(crate) fn marquee(owners:&[Owner],view:Viewport,a:[f64;2],b:[f64;2])->Vec<No
         frame.scene_pose_revision=Some(2);ctx.scene3d.as_mut().unwrap().frame=Some(Arc::new(frame));
         finish_live(&mut ctx);assert!(ctx.scene3d.as_ref().unwrap().pick_ready(&ctx));
         assert!(ctx.history.is_empty());assert_eq!(ctx.scene,original);
+    }
+    #[test]fn parent_space_world_move_and_nested_pick(){
+        let parent=Affine3::from_trs(Transform{position:Vec3::new(2.,3.,0.),rotation:Vec3::new(0.,0.,90.),scale:Vec3::new(2.,1.,1.)});
+        let t=Transform{position:Vec3::ZERO,rotation:Vec3::ZERO,scale:Vec3::ONE};
+        let moved=owner_draft(parent,t,Tool::Move,Space::World,1,1.,true).unwrap();
+        assert!((moved.position.x-0.5).abs()<1e-8&&moved.position.y.abs()<1e-8);
+        assert!(!owner_handles(parent,t,Tool::Rotate,Space::World,0));
+        assert!(owner_draft(parent,t,Tool::Rotate,Space::Local,0,30.,true).is_some());
+        let local=owner_draft(parent,t,Tool::Move,Space::Local,0,1.,true).unwrap();
+        assert!((local.position.x-0.5).abs()<1e-8);
+        let proper=Affine3::from_trs(Transform{scale:Vec3::new(2.,2.,2.),rotation:Vec3::new(0.,0.,30.),position:Vec3::ZERO});
+        let r=owner_draft(proper,t,Tool::Rotate,Space::World,1,45.,true).unwrap();
+        let actual=proper.vector(rotate(r.rotation,axis(0)));
+        let expected=rotate(Vec3::new(0.,45.,0.),proper.vector(axis(0)));
+        assert!(dot(sub(actual,expected),sub(actual,expected))<1e-10);
+        // Use a camera whose near/far covers the parent's world offset.
+        let view=camera(Projection::Orthographic);
+        let mut o=mesh(1,0.,true);o.parent=Affine3::from_trs(Transform{position:Vec3::new(1.,0.,0.),rotation:Vec3::new(0.,0.,90.),scale:Vec3::new(2.,1.,1.)});
+        assert_eq!(pick(&[o.clone()],view,view.project(o.parent.point(Vec3::new(0.2,0.3,0.))).unwrap()),Some(NodeId(1)));
+        assert_eq!(marquee(&[o],view,view.project(Vec3::new(0.8,-0.2,0.)).unwrap(),view.project(Vec3::new(1.2,0.2,0.)).unwrap()),vec![NodeId(1)]);
     }
     #[test]fn marquee_uses_triangle_intersection_not_aabb(){
         let owners=[mesh(1,2.,false),mesh(2,0.,true)];

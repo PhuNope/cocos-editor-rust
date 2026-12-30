@@ -32,6 +32,7 @@ pub(crate) enum CameraEvent {
     Reset,
     ScenePose {revision:u64,position:[f64;3],euler:[f64;3],projection:u8,ortho_height:f64,near:f64,far:f64},
     SceneTransform{revision:u64,child:u16,position:[f64;3],euler:[f64;3],scale:[f64;3]},
+    SceneBindingTransform{revision:u64,binding:u16,position:[f64;3],euler:[f64;3],scale:[f64;3]},
 }
 
 #[derive(Clone)]
@@ -57,7 +58,7 @@ impl CameraInput {
     }
 
     pub(crate) fn submit(&self, session: GameSessionId, event: CameraEvent) {
-        if session != self.session||matches!(event,CameraEvent::ScenePose{..}|CameraEvent::SceneTransform{..}) { return; }
+        if session != self.session||matches!(event,CameraEvent::ScenePose{..}|CameraEvent::SceneTransform{..}|CameraEvent::SceneBindingTransform{..}) { return; }
         let mut events = self.pending.lock().expect("camera input queue");
         let wake = events.is_empty();
         if matches!(event, CameraEvent::Move { .. })
@@ -102,6 +103,17 @@ impl CameraInput {
         self.last_scene_revision.store(revision,Ordering::Relaxed);
         let wake=events.is_empty();
         events.clear();events.push(CameraEvent::SceneTransform{revision,child,position:arr(t.position),euler:arr(t.rotation),scale:arr(t.scale)});
+        drop(events);if wake{if let Some(notify)=&self.notify{notify();}}true
+    }
+    pub(crate) fn submit_scene_binding_transform(&self,session:GameSessionId,revision:u64,binding:u16,t:super::scene3d_edit::Transform)->bool{
+        if session!=self.session||revision==0||revision>(1<<53)-1||binding>=64||!t.valid(){return false}
+        let arr=|v:crate::domain::Vec3|[v.x,v.y,v.z];
+        let mut events=self.pending.lock().expect("camera input queue");
+        if events.iter().any(|e|!matches!(e,CameraEvent::SceneBindingTransform{binding:other,..} if *other==binding))
+            ||revision<=self.last_scene_revision.load(Ordering::Relaxed){return false}
+        self.last_scene_revision.store(revision,Ordering::Relaxed);
+        let wake=events.is_empty();events.clear();
+        events.push(CameraEvent::SceneBindingTransform{revision,binding,position:arr(t.position),euler:arr(t.rotation),scale:arr(t.scale)});
         drop(events);if wake{if let Some(notify)=&self.notify{notify();}}true
     }
     pub(crate) fn take(&self) -> Vec<CameraEvent> {
@@ -159,6 +171,20 @@ mod tests {
         let pose=ScenePose{position:[1.,2.,3.],euler:[0.,10.,0.],projection:1,ortho_height:2.,near:0.1,far:100.};
         assert!(!input.submit_scene_pose(id,4,pose));let e=input.take()[0];input.submit(id,e);assert!(input.is_empty());
         assert!(input.submit_scene_pose(id,4,pose));assert!(!input.submit_scene_transform(id,5,3,t));
+    }
+
+    #[test]
+    fn nested_binding_queue_bounds_and_category_separation(){
+        use crate::{domain::Vec3,application::scene3d_edit::Transform};
+        let id=ManagedGameLifecycle::default().begin().unwrap();let queue=CameraInput::new(id);
+        let t=Transform{position:Vec3::ZERO,rotation:Vec3::ZERO,scale:Vec3::ONE};
+        assert!(!queue.submit_scene_binding_transform(id,1,64,t));
+        assert!(queue.submit_scene_binding_transform(id,1,2,t));
+        assert!(!queue.submit_scene_transform(id,2,2,t));
+        assert!(!queue.submit_scene_binding_transform(id,2,3,t));
+        assert!(queue.submit_scene_binding_transform(id,2,2,t));
+        let events=queue.take();assert!(matches!(events.as_slice(),[CameraEvent::SceneBindingTransform{binding:2,revision:2,..}]));
+        queue.submit(id,events[0]);assert!(queue.is_empty());
     }
 
     #[test]

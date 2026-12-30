@@ -924,12 +924,26 @@ fn verify_saved_layout(edit: SavedLayoutEdit) {
 #[test]
 #[ignore = "requires Engine, Chromium and Windows Job"]
 fn actual_scene3d_separate_camera_both_projections(){
+    use crate::application::scene3d::Projection;
+    qualify_scene3d(&[(Projection::Perspective,false,false),(Projection::Orthographic,false,false)]);
+}
+#[test]
+#[ignore = "requires Engine, Chromium and Windows Job"]
+fn actual_scene3d_live_root_transform(){
+    qualify_scene3d(&[(crate::application::scene3d::Projection::Orthographic,false,true)]);
+}
+#[test]
+#[ignore = "requires Engine, Chromium and Windows Job"]
+fn actual_scene3d_nested_parent_live_transform(){
+    qualify_scene3d(&[(crate::application::scene3d::Projection::Orthographic,true,true)]);
+}
+fn qualify_scene3d(cases:&[(crate::application::scene3d::Projection,bool,bool)]){
     use crate::application::scene3d::{Projection,Stamp};
     use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture,SCENE_URL};
     let fixture=LayoutSaveFixture::new();let gui=egui::Context::default();
     let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
         LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
-    app.screenshot=None;let original=app.ctx.scene.clone();let saved=fixture.bytes();
+    app.screenshot=None;let saved=fixture.bytes();
     let observe=|frame:&CameraFrame|{
         let [w,h]=frame.size;if frame.rgba.len()!=w*h*4{return false}
         let mut blue=[0usize;2];let mut green=0usize;let mut bg=0usize;
@@ -942,7 +956,15 @@ fn actual_scene3d_separate_camera_both_projections(){
         println!("Scene 3D Engine pixels blue L/R {blue:?} green {green} background {bg}");
         blue[0]>20&&blue[1]>20&&green>20&&bg>w*h/5
     };
-    for projection in [Projection::Perspective,Projection::Orthographic]{
+    for &(projection,nested,live) in cases{
+        if nested{
+            let parent=app.ctx.scene.create_node(app.ctx.scene.root,"Parent",None).unwrap();
+            app.ctx.scene.reparent(crate::domain::NodeId(6),parent,0).unwrap();
+            let p=app.ctx.scene.node_mut(parent).unwrap();
+            p.position=Vec3::new(0.5,0.,0.);p.rotation=Vec3::new(0.,0.,90.);p.scale=Vec3::new(2.,1.,1.);
+            app.ctx.scene.node_mut(crate::domain::NodeId(6)).unwrap().position=Vec3::new(0.4,0.2,0.);
+        }
+        let original=app.ctx.scene.clone();
         let stamp=Stamp::capture(&app.ctx);let id=app.play_scene3d(gui.clone(),projection,stamp).unwrap();
         let deadline=Instant::now()+Duration::from_secs(390);
         while app.game.phase()!=Some(GameRuntimePhase::Running){
@@ -1019,7 +1041,7 @@ fn actual_scene3d_separate_camera_both_projections(){
             out.textures_delta.clear();
         }
         assert_eq!(app.ctx.scene,original);fixture.assert_unchanged(&saved);
-        if projection==Projection::Orthographic{
+        if live{
             // Native preview applies only to the contained scene. ACK must
             // arrive from actual rendering before the authored transaction.
             use crate::application::scene3d_edit::{self as edit,Tool,Space,Transform};
@@ -1035,7 +1057,9 @@ fn actual_scene3d_separate_camera_both_projections(){
             };
             let start=Transform::from_node(app.ctx.scene.node(node).unwrap());
             let before=app.ctx.scene3d.as_ref().unwrap().frame.as_ref().unwrap().rgba.clone();
-            let next=edit::draft(start,Tool::Move,Space::World,0,5.,true).unwrap();
+            let parent=app.ctx.scene3d.as_ref().unwrap().capture.geometry.iter().find(|o|o.id==node).unwrap().parent;
+            let next=edit::owner_draft(parent,start,Tool::Move,Space::World,0,5.,true).unwrap();
+            if nested{assert!((next.position.y-(start.position.y-5.)).abs()<1e-7&&(next.position.x-start.position.x).abs()<1e-7);}
             assert!(edit::preview(&mut app.ctx,node,id.get(),start,next,None));assert!(!app.ctx.scene3d.as_ref().unwrap().pick_ready(&app.ctx));
             let preview=wait_ack(&mut app);assert_ne!(preview.as_slice(),before.as_slice(),"native preview pixels did not move");
             assert!(app.ctx.history.is_empty());assert_eq!(app.ctx.scene,original);
@@ -1044,16 +1068,18 @@ fn actual_scene3d_separate_camera_both_projections(){
             assert!(app.ctx.history.is_empty()&&app.ctx.scene3d.as_ref().unwrap().preview.is_none());
             for (tool,amount) in [(Tool::Move,5.),(Tool::Rotate,45.),(Tool::Scale,0.5)]{
                 let start=Transform::from_node(app.ctx.scene.node(node).unwrap());
-                let next=edit::draft(start,tool,Space::Local,0,amount,true).unwrap();
+                let space=if tool==Tool::Move{Space::World}else{Space::Local};
+                let next=edit::owner_draft(parent,start,tool,space,0,amount,true).unwrap();
                 let before=app.ctx.scene3d.as_ref().unwrap().frame.as_ref().unwrap().rgba.clone();let history=app.ctx.history.len();
                 assert!(edit::preview(&mut app.ctx,node,id.get(),start,next,Some(tool)));
                 assert_eq!(app.ctx.history.len(),history);
                 let after=wait_ack(&mut app);assert_ne!(after.as_slice(),before.as_slice(),"native {tool:?} pixels unchanged");
                 assert_eq!(app.ctx.history.len(),history+1);assert_eq!(Transform::from_node(app.ctx.scene.node(node).unwrap()),next);
                 let s=app.ctx.scene3d.as_ref().unwrap();assert!(s.pick_ready(&app.ctx)&&s.capture.current(&app.ctx));assert_eq!(s.session,id);
+                if nested && tool==Tool::Move{check_pick(s,s.frame.as_ref().unwrap());}
                 fixture.assert_unchanged(&saved);
             }
-            println!("GD7c.2 same-session native Move Rotate Scale, cancel and ACK-guarded history passed");
+            println!("GD7c.2 same-session native Move Rotate Scale, cancel and ACK-guarded history passed (nested={nested})");
             app.ctx.undo();app.ctx.undo();app.ctx.undo();
             assert_eq!(app.ctx.scene,original);
             assert!(app.ctx.scene3d.as_ref().unwrap().accepted_frame(&app.ctx).is_none());

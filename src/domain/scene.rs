@@ -210,6 +210,19 @@ impl Scene {
         id
     }
 
+    /// Bounded canonical position of a non-root node in the exported
+    /// hierarchy. Verify both graph directions and reject cycles.
+    pub(crate) fn root_path(&self,mut id:NodeId)->Option<Vec<usize>>{
+        let mut path=vec![];
+        while id!=self.root{
+            if path.len()>=16{return None}
+            let parent=self.node(id)?.parent?;let n=self.node(parent)?;
+            let mut refs=n.children.iter().enumerate().filter(|(_,child)|**child==id);
+            let (index,_)=refs.next()?;if refs.next().is_some()||index>=1024{return None}
+            path.push(index);id=parent;
+        }
+        path.reverse();(!path.is_empty()).then_some(path)
+    }
     pub fn node(&self, id: NodeId) -> Option<&Node> {
         self.nodes.get(&id)
     }

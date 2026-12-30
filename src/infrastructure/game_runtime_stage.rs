@@ -696,6 +696,22 @@ mod tests {
     }
 
     #[test]
+    fn hierarchical_mesh_packet_preserves_native_path_and_shared_assets(){
+        use crate::infrastructure::game_mesh::Source;
+        let (mut sample,root,assets)=shared_sample();
+        let group=sample.scene.create_node(sample.scene.root,"Group",None).unwrap();
+        sample.scene.reparent(crate::domain::NodeId(6),group,0).unwrap();
+        let path=sample.scene.root_path(crate::domain::NodeId(6)).unwrap();assert_eq!(path.len(),2);
+        let source=Source::resolve(&sample.scene,&root,&assets).unwrap().unwrap();
+        let binding=GameSceneBinding::capture_bound(&sample,ManagedGameProfile::SingleCamera,Some(&source)).unwrap();
+        let table:serde_json::Value=serde_json::from_slice(&binding.bytes).unwrap();
+        let packet=&table[0]["meshV3"];assert_eq!(packet["meshes"].as_array().unwrap().len(),1);
+        assert!(table[0].get("meshV2").is_none());assert!(packet["bindings"].as_array().unwrap().iter().any(|b|b["path"]==serde_json::json!(path)));
+        sample.scene.node_mut(group).unwrap().active=false;
+        assert!(Source::resolve(&sample.scene,&root,&assets).is_err());
+    }
+
+    #[test]
     fn shared_scene_layout_identity_matches_saved_asset() {
         use crate::infrastructure::game_mesh::Source;
         let (sample, root, assets) = shared_sample();

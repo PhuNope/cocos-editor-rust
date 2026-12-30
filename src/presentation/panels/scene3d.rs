@@ -2,7 +2,7 @@
 //! Editor-camera pose; never routes Game input or rebuilds the snapshot.
 use egui::{Color32,Rect,Ui,PointerButton,Sense,Key,pos2,Pos2,Stroke};
 use crate::{application::{UiRequest,scene3d::{Projection,Stamp},scene_navigation::{Axis,Navigation},managed_game_lifecycle::{GameRuntimePhase,GameSessionId}},domain::{Vec3,NodeId},extension::api::{Panel,PanelEnv}};
-use crate::application::scene3d_edit::{self as edit,Tool,Space,Transform,Viewport};
+use crate::application::scene3d_edit::{self as edit,Tool,Space,Transform,Viewport,Affine3};
 struct Texture{session:GameSessionId,pixels:std::sync::Weak<Vec<u8>>,handle:egui::TextureHandle}
 #[derive(Default)]
 pub struct Scene3dPanel{texture:Option<Texture>,blocked_until_release:bool,tool:Tool,space:Space,snap:bool,drag:Option<Drag>,pick_press:Option<PickPress>}
@@ -11,7 +11,7 @@ struct PickPress{session:u64,revision:u64,rect:Rect,view:Viewport,ctrl:bool,orig
 #[derive(Clone,Copy)]
 struct Drag{
     id:NodeId,session:u64,view:Viewport,rect:Rect,tool:Tool,space:Space,axis:usize,
-    start:Transform,next:Transform,origin:Pos2,tangent:egui::Vec2,units:f64,snap:bool,
+    start:Transform,next:Transform,parent:Affine3,origin:Pos2,tangent:egui::Vec2,units:f64,snap:bool,
 }
 #[derive(Clone,Copy)]
 struct Segment{axis:usize,a:Pos2,b:Pos2,units:f64}
@@ -25,32 +25,33 @@ fn normalized(rect:Rect,p:Pos2)->Option<[f64;2]>{
     Some([f64::from((p.x-rect.left())/rect.width()),f64::from((p.y-rect.top())/rect.height())])
 }
 fn color(i:usize)->Color32{[Color32::from_rgb(244,90,90),Color32::from_rgb(103,222,117),Color32::from_rgb(93,151,255)][i]}
-fn segments(view:Viewport,rect:Rect,t:Transform,tool:Tool,space:Space)->Vec<Segment>{
+fn segments(view:Viewport,rect:Rect,parent:Affine3,t:Transform,tool:Tool,space:Space)->Vec<Segment>{
     let mut out=vec![];
-    let Some(p)=screen(view,rect,t.position)else{return out};
+    let pivot=parent.point(t.position);let Some(p)=screen(view,rect,pivot)else{return out};
     if !rect.contains(p){return out}
     let depth=if view.nav.projection==Projection::Perspective{
-        let b=view.nav.basis().2;let d=edit::sub(view.nav.position(),t.position);
+        let b=view.nav.basis().2;let d=edit::sub(view.nav.position(),pivot);
         (b.x*d.x+b.y*d.y+b.z*d.z)*(crate::application::scene_navigation::FOV/2.).to_radians().tan()
     }else{view.nav.ortho_height};
     let length=depth*2.*68./f64::from(rect.height().max(1.));
     if !length.is_finite()||length<=0.{return out}
     for i in 0..3{
-        if !edit::handles(t,tool,space,i){continue}
+        if !edit::owner_handles(parent,t,tool,space,i){continue}
         if tool==Tool::Rotate{
-            let a=edit::direction(t,(i+1)%3,space);let b=edit::direction(t,(i+2)%3,space);
+            let (Some(a),Some(b))=(edit::world_direction(parent,t,(i+1)%3,space),edit::world_direction(parent,t,(i+2)%3,space))else{continue};
             // Project a circle in the selected world/local axis plane. Every
             // segment records radians per screen length at its actual location.
             for j in 0..48{
                 let point=|k:usize|{let angle=k as f64*std::f64::consts::TAU/48.;
-                    screen(view,rect,edit::add(t.position,edit::mul(edit::add(edit::mul(a,angle.cos()),edit::mul(b,angle.sin())),length)))};
+                    screen(view,rect,edit::add(pivot,edit::mul(edit::add(edit::mul(a,angle.cos()),edit::mul(b,angle.sin())),length)))};
                 if let (Some(a),Some(b))=(point(j),point(j+1)){
                     let pixels=(b-a).length();
                     if pixels>2.{out.push(Segment{axis:i,a,b,units:7.5/f64::from(pixels)});}
                 }
             }
         }else if tool!=Tool::Select{
-            let Some(end)=screen(view,rect,edit::add(t.position,edit::mul(edit::direction(t,i,space),length)))else{continue};
+            let Some(axis)=edit::world_direction(parent,t,i,space)else{continue};
+            let Some(end)=screen(view,rect,edit::add(pivot,edit::mul(axis,length)))else{continue};
             let pixels=(end-p).length();if pixels<12.{continue}
             let a=p+(end-p)*0.23;
             out.push(Segment{axis:i,a,b:end,units:if tool==Tool::Move{length/f64::from(pixels)}else{1./f64::from(pixels)}});
@@ -149,7 +150,7 @@ impl Panel for Scene3dPanel{
                 ui.selectable_value(&mut self.space,Space::World,"World");ui.selectable_value(&mut self.space,Space::Local,"Local");
                 ui.checkbox(&mut self.snap,"Snap (0.5 / 15° / 0.1)");
             });
-            ui.weak("Click mesh · Ctrl toggle · drag box in Select · XYZ live preview · release waits for ACK, Esc restores");
+            ui.weak("Click mesh · Ctrl toggle · drag box in Select · XYZ live preview · Esc restores · shear-producing World axes hidden");
         }
         if let Some(s)=&ctx.scene3d_status{ui.label(s);}
         let Some(frame)=ctx.scene3d.as_ref().and_then(|s|s.accepted_frame(ctx))else{
@@ -202,7 +203,7 @@ impl Panel for Scene3dPanel{
                     self.drag=None;cancel=true;
                 }else if let Some(p)=point{
                     let amount=f64::from((p-d.origin).dot(d.tangent))*d.units;
-                    if let Some(next)=edit::draft(d.start,d.tool,d.space,d.axis,amount,d.snap){
+                    if let Some(next)=edit::owner_draft(d.parent,d.start,d.tool,d.space,d.axis,amount,d.snap){
                         let next=Drag{next,..d};
                         if released{commit=Some(next);self.drag=None;}else if down{self.drag=Some(next);update=Some(next);}else{self.drag=None;cancel=true;}
                     }else if released||!down{self.drag=None;cancel=true;}
@@ -210,7 +211,7 @@ impl Panel for Scene3dPanel{
             }
             if (ready||self.drag.is_some())&&let Some(view)=view{
                 let owner=if ctx.selection.nodes().len()==1{s.capture.geometry.iter().find(|o|o.id==ctx.selection.nodes()[0]&&ctx.editor_can_select(o.id)&&!ctx.editor_subtree_locked(o.id))}else{None};
-                let handles=owner.map(|o|segments(view,target,self.drag.map_or(o.transform,|d|d.next),self.tool,self.space)).unwrap_or_default();
+                let handles=owner.map(|o|segments(view,target,o.parent,self.drag.map_or(o.transform,|d|d.next),self.tool,self.space)).unwrap_or_default();
                 for h in &handles{
                     painter.line_segment([h.a,h.b],Stroke::new(2.4,color(h.axis)));
                     if self.tool!=Tool::Rotate{painter.circle_filled(h.b,4.,color(h.axis));painter.text(h.b+egui::vec2(5.,-5.),egui::Align2::LEFT_BOTTOM,["X","Y","Z"][h.axis],egui::FontId::monospace(12.),color(h.axis));}
@@ -219,7 +220,7 @@ impl Panel for Scene3dPanel{
                     &&resp.hovered()&&let Some(p)=point&&target.contains(p){
                     if let (Some(o),Some(h))=(owner,closest(&handles,p)){
                         self.drag=Some(Drag{id:o.id,session,view,rect:target,tool:self.tool,space:self.space,axis:h.axis,
-                            start:o.transform,next:o.transform,origin:p,tangent:(h.b-h.a).normalized(),units:h.units,snap:self.snap});
+                            start:o.transform,next:o.transform,parent:o.parent,origin:p,tangent:(h.b-h.a).normalized(),units:h.units,snap:self.snap});
                         editing=true;
                     }else{
                         self.pick_press=Some(PickPress{session,revision:s.revision,rect:target,view,ctrl,origin:p});
@@ -317,7 +318,7 @@ impl Panel for Scene3dPanel{
         assert_eq!(ctx.selection.nodes(),[node]);
         panel.tool=Tool::Move;
         draw(&gui,&mut panel,&mut ctx,&reg,vec![]);
-        let h=segments(view,rect,start,Tool::Move,Space::World).into_iter().find(|h|h.axis==0).unwrap();
+        let h=segments(view,rect,Affine3::IDENTITY,start,Tool::Move,Space::World).into_iter().find(|h|h.axis==0).unwrap();
         let p=h.a+(h.b-h.a)*0.5;let q=p+(h.b-h.a).normalized()*25.;
         draw(&gui,&mut panel,&mut ctx,&reg,vec![egui::Event::PointerMoved(p)]);
         draw(&gui,&mut panel,&mut ctx,&reg,vec![button(p,true)]);

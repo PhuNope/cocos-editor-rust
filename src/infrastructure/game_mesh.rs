@@ -22,7 +22,7 @@ const MATERIAL_LIMIT: u64 = 4096;
 #[derive(Clone, PartialEq)]
 pub(super) struct Selection {
     owner: NodeId,
-    child: usize,
+    path: Vec<usize>,
     mesh: String,
     material: String,
 }
@@ -35,19 +35,20 @@ pub(super) fn selection(scene: &Scene) -> Result<Vec<Selection>, String> {
         }
         selected.push(select_owner(scene, node)?);
     }
-    selected.sort_by_key(|s| s.child);
+    selected.sort_by(|a,b|a.path.cmp(&b.path));
     Ok(selected)
 }
 
 fn select_owner(scene: &Scene, node: &crate::domain::Node) -> Result<Selection, String> {
     let renderer = node.component(TYPE).ok_or("Missing mesh")?;
+    let path=scene.root_path(node.id).ok_or("Detached or over-depth mesh owner")?;
     let visibility = scene
         .nodes()
         .find_map(|n| n.component("cc.Camera"))
         .and_then(|c| c.get("visibility"));
-    if node.parent != Some(scene.root)
+    if node.id == scene.root
         || node.components.len() != 1
-        || !node.active
+        || !scene.active_in_hierarchy(node.id)
         || !renderer.enabled
         || node.layer != DEFAULT
         || !matches!(visibility,Some(Value::Int(v)) if v & DEFAULT != 0)
@@ -60,12 +61,8 @@ fn select_owner(scene: &Scene, node: &crate::domain::Node) -> Result<Selection, 
             .keys()
             .any(|k| !matches!(k.as_str(), "mesh" | "materials" | "shadowCastingMode"))
     {
-        return Err("Camera V2 requires an active DEFAULT root child per renderer with only MeshRenderer, visible and shadows off".into());
+        return Err("Camera V2 requires an active DEFAULT mesh node with only MeshRenderer, visible and shadows off".into());
     }
-    let child = scene
-        .node(scene.root)
-        .and_then(|n| n.children.iter().position(|&id| id == node.id))
-        .ok_or("Detached mesh owner")?;
     let Some(Value::Asset(Some(mesh))) = renderer.get("mesh") else {
         return Err("Assign a .mesh asset".into());
     };
@@ -80,7 +77,7 @@ fn select_owner(scene: &Scene, node: &crate::domain::Node) -> Result<Selection, 
     }
     Ok(Selection {
         owner: node.id,
-        child,
+        path,
         mesh: mesh.clone(),
         material: material.clone(),
     })
@@ -184,16 +181,20 @@ impl Source {
             materials.push(json!({"uuid":id,"tint":material.tint}));
         }
         index.verify_current()?;
+        if self.selection.iter().any(|s|s.path.len()>1){
+            let bindings=self.selection.iter().map(|s|json!({"path":s.path,"mesh":s.mesh,"material":s.material})).collect::<Vec<_>>();
+            return Ok(("meshV3",json!({"bindings":bindings,"meshes":meshes,"materials":materials})));
+        }
         if let [only] = self.selection.as_slice() {
             return Ok((
                 "meshV1",
-                json!({"child":only.child,"mesh":meshes[0],"material":materials[0]}),
+                json!({"child":only.path[0],"mesh":meshes[0],"material":materials[0]}),
             ));
         }
         let bindings = self
             .selection
             .iter()
-            .map(|item| json!({"child":item.child,"mesh":item.mesh,"material":item.material}))
+            .map(|item| json!({"child":item.path[0],"mesh":item.mesh,"material":item.material}))
             .collect::<Vec<_>>();
         Ok((
             "meshV2",
