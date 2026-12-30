@@ -163,10 +163,12 @@ impl GameSceneBinding {
             let flipbooks:Vec<_>=snapshot.scene.runtime_ui.flipbooks.iter().map(|(&id,atlas)|serde_json::json!({"target":uuid(id),"atlas":atlas})).collect();
             let clips:Vec<_>=snapshot.scene.runtime_ui.clips.iter().map(|(&id,rect)|serde_json::json!({"target":uuid(id),"rect":rect})).collect();
             let controls:Vec<_>=snapshot.scene.runtime_ui.controls.iter().map(|(&id,control)|serde_json::json!({"target":uuid(id),"control":control})).collect();
+            let panels:Vec<_>=snapshot.scene.runtime_ui.panels.iter().map(|(&id,panel)|serde_json::json!({"target":uuid(id),"panel":panel})).collect();
             let mut packet=serde_json::json!({"version":1,"groups":groups,"slices":slices});
             if !flipbooks.is_empty(){packet["flipbooks"]=serde_json::json!(flipbooks);}
             if !clips.is_empty(){packet["clips"]=serde_json::json!(clips);}
             if !controls.is_empty(){packet["controls"]=serde_json::json!(controls);}
+            if !panels.is_empty(){packet["panels"]=serde_json::json!(panels);}
             exported.table[0]["uiV1"]=packet;
         }
         if !exported.warnings.is_empty() {

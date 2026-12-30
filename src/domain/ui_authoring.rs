@@ -31,7 +31,10 @@ impl Layout{
         let first=scene.node(selected[0]).ok_or("Missing UI node")?;let parent=first.parent.ok_or("Select child UI nodes")?;
         let p=scene.node(parent).ok_or("Missing parent")?;
         if p.prefab.is_some()||automatic(p){return Err("Exit prefab or disable parent automatic layout before baking".into())}
-        let parent_anchor=if parent==scene.root{if self.resize_parent{return Err("Scene root uses virtual design rectangle".into())}Vec2::new(0.5,0.5)}else{rect(scene,parent)?.1};
+        let parent_anchor=if parent==scene.root{if self.resize_parent{return Err("Scene root uses virtual design rectangle".into())}Vec2::new(0.5,0.5)}else if let Some(panel)=scene.runtime_ui.panels.get(&parent){
+            if self.resize_parent||self.size!=Vec2::new(panel.width,panel.content_height){return Err("Use Panel content size; resize the panel in Panel authoring".into())}
+            Vec2::new(0.5,1.-panel.height/(2.*panel.content_height))
+        }else{rect(scene,parent)?.1};
         let mut ids:Vec<_>=p.children.iter().filter(|id|selected.contains(id)).copied().collect();
         if ids.len()!=selected.len(){return Err("Select only siblings in one parent".into())}
         let origin=Vec2::new(-self.size.x*parent_anchor.x,-self.size.y*parent_anchor.y);

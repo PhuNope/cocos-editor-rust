@@ -210,3 +210,11 @@ pub fn set_control(ctx:&mut EditorContext,control:Option<crate::domain::runtime_
     if after==before{return Ok(0)}
     commit(ctx,"Set managed UI control",vec![Box::new(EditRuntimeUi{before,after})])
 }
+
+pub fn set_panel(ctx:&mut EditorContext,panel:Option<crate::domain::runtime_ui::Panel>)->Result<usize,String>{
+    let ids=selected(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();
+    for id in ids{if let Some(p)=panel{p.validate()?;after.panels.insert(id,p);}else{after.panels.remove(&id);}}
+    after.validate(&ctx.scene)?;
+    if after==before{return Ok(0)}
+    commit(ctx,"Set managed scroll panel",vec![Box::new(EditRuntimeUi{before,after})])
+}

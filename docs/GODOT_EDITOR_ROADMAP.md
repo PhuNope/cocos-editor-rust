@@ -208,3 +208,5 @@ CRP2au verified on Windows: [ZIP / 420 workspace tests](https://github.com/PhuNo
 GD11C: managed Sprite atlas flipbook and local rectangular clip; see [GD11C plan](GD11C_SPRITE_ATLAS_PLAN.md). Windows source/qualification only; generic Canvas controls and focus deferred.
 
 GD11D: managed root Sprite Button/Toggle/Slider, native mouse/keyboard focus and debug observation. See [GD11D plan](GD11D_MANAGED_CONTROLS_PLAN.md); nested Canvas and runtime localization remain unqualified.
+
+GD11E: nested managed native Node panels, viewport intersection, vertical scroll, panel content layout. See [GD11E plan](GD11E_NESTED_SCROLL_PLAN.md); TextInput and dynamic localization remain unqualified.

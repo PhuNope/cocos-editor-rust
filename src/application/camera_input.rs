@@ -27,6 +27,7 @@ impl ScenePose{
 pub(crate) enum CameraEvent {
     Move { x: u16, y: u16 },
     Button { x: u16, y: u16, down: bool },
+    Wheel { x:u16,y:u16,delta:i16 },
     Key { code: CameraKey, down: bool },
     Pilot { enabled: bool },
     Reset,
@@ -58,6 +59,7 @@ impl CameraInput {
     }
 
     pub(crate) fn submit(&self, session: GameSessionId, event: CameraEvent) {
+        if matches!(event,CameraEvent::Wheel{delta,..} if delta==0||!(-1200..=1200).contains(&delta)){return}
         if session != self.session||matches!(event,CameraEvent::ScenePose{..}|CameraEvent::SceneTransform{..}|CameraEvent::SceneBindingTransform{..}) { return; }
         let mut events = self.pending.lock().expect("camera input queue");
         let wake = events.is_empty();

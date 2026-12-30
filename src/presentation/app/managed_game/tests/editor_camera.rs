@@ -1461,3 +1461,64 @@ fn actual_gd11d_control_focus_native_input(){
     while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
     assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
 }
+
+#[test]
+#[ignore="requires paired Engine, Chromium and Windows Job"]
+fn actual_gd11e_nested_panel_scroll_native(){
+    use crate::{application::{ui_authoring as ui,game_debug::Report,camera_input::CameraEvent},domain::{NodeId,ComponentId,Vec2,Vec3,runtime_ui::{Panel,Control},ui_authoring::Region}};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    let path=root.0.join("assets/scenes/panels.scene");fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path,include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
+    for (name,color) in [("green",[18,230,105,255]),("red",[235,57,160,255])]{image::RgbaImage::from_pixel(8,8,image::Rgba(color)).save(root.0.join(format!("assets/{name}.png"))).unwrap();}
+    app.ctx.refresh_assets();assert!(app.ctx.open_scene_document("db://assets/scenes/panels.scene"));
+    app.ctx.profile.project.design_width=640.;app.ctx.profile.project.design_height=480.;
+    let scene_root=app.ctx.scene.root;let outer=app.ctx.scene.create_node(scene_root,"Scroll Panel",None).unwrap();
+    app.ctx.selection.select_node(outer);ui::set_panel(&mut app.ctx,Some(Panel{width:160.,height:120.,content_height:240.,offset:0.,step:120.})).unwrap();
+    let inner=app.ctx.scene.create_node(outer,"Nested Clip Panel",None).unwrap();app.ctx.scene.node_mut(inner).unwrap().position.y=-100.;
+    app.ctx.selection.select_node(inner);ui::set_panel(&mut app.ctx,Some(Panel{width:100.,height:100.,content_height:100.,offset:0.,step:40.})).unwrap();
+    let green=NodeId(4);let base=app.ctx.scene.node(green).unwrap().components.clone();app.ctx.scene.reparent(green,outer,0).unwrap();app.ctx.scene.node_mut(green).unwrap().position=Vec3::new(0.,30.,0.);
+    let red=app.ctx.scene.create_node(inner,"Nested Button",None).unwrap();let mut components=base;
+    for c in &mut components{c.id=ComponentId(app.ctx.scene.alloc_id());}let n=app.ctx.scene.node_mut(red).unwrap();n.components=components;n.layer=33554432;
+    for (id,name,size) in [(green,"green",Vec2::new(80.,40.)),(red,"red",Vec2::new(160.,60.))]{
+        let url=format!("db://assets/{name}.png");let uuid=app.ctx.assets_repo().identity_for_url(&url).unwrap();let source=ui::load_image(&app.ctx,&uuid,&url).unwrap();
+        let crop=ui::export_crop(&mut app.ctx,&source,Region{x:0,y:0,w:8,h:8},Vec2::new(0.5,0.5),&format!("Crop_{name}")).unwrap();
+        app.ctx.selection.select_node(id);ui::assign_crop(&mut app.ctx,&crop,Some(size)).unwrap();
+    }
+    app.ctx.selection.select_node(red);ui::set_control(&mut app.ctx,Some(Control::default())).unwrap();
+    app.ctx.save_scene();let authored=app.ctx.scene.clone();let saved=fs::read(&path).unwrap();
+    let outer_uuid=crate::domain::asset::runtime_scene_node_uuid("db://assets/scenes/panels.scene",outer);
+    app.play_managed_debug(gui.clone(),false).unwrap();let session=app.game.session().unwrap();
+    let wait=|app:&mut EditorApp,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(390);loop{assert!(app.poll_managed_game(),"Game ended {:?}",app.game.last_terminal());if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r;}assert!(Instant::now()<deadline,"Panel report timeout");thread::sleep(Duration::from_millis(20));}
+    };
+    let pixels=|app:&mut EditorApp,red_visible:bool|{
+        let deadline=Instant::now()+Duration::from_secs(15);loop{
+            if let Some(f)=&app.ctx.camera_frame{
+                let [w,h]=f.size;let(mut g,mut r,mut min,mut max)=(0,0,w,0);
+                for (i,p) in f.rgba.chunks_exact(4).enumerate(){
+                    if [18u8,230,105].iter().zip(p).all(|(a,b)|a.abs_diff(*b)<=6){g+=1;}
+                    if [235u8,57,160].iter().zip(p).all(|(a,b)|a.abs_diff(*b)<=6){r+=1;min=min.min(i%w);max=max.max(i%w);}
+                }
+                if !red_visible&&g>100&&r==0{return;}
+                if red_visible&&r>100&&g==0{let expected=100.*h as f64/360.;assert!(((max-min+1) as f64-expected).abs()<8.,"Nested clipped width {}, expected {expected}",max-min+1);return;}
+            }
+            assert!(Instant::now()<deadline,"scroll palette not visible");assert!(app.poll_managed_game());thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let first=wait(&mut app,&|r|r.panels.len()==2&&r.controls.len()==1);assert!(!first.controls[0].enabled);pixels(&mut app,false);
+    let input=app.ctx.camera_input.as_ref().unwrap().clone();
+    input.submit(session,CameraEvent::Wheel{x:32768,y:32768,delta:120});
+    let r=wait(&mut app,&|r|r.panels.iter().any(|p|p.target==outer_uuid&&p.offset==120.)&&r.controls[0].enabled);
+    assert_eq!(r.controls[0].activations,0);pixels(&mut app,true);
+    // Outside inner clip but inside raw 160-wide Sprite; must not activate.
+    for down in [true,false]{input.submit(session,CameraEvent::Button{x:41642,y:29127,down});}
+    let serial=r.serial;let outside=wait(&mut app,&|r|r.serial>=serial+2);assert_eq!(outside.controls[0].activations,0);
+    for down in [true,false]{input.submit(session,CameraEvent::Button{x:32768,y:29127,down});}
+    wait(&mut app,&|r|r.controls[0].activations==1);
+    input.submit(session,CameraEvent::Wheel{x:32768,y:32768,delta:-120});
+    wait(&mut app,&|r|r.panels.iter().any(|p|p.target==outer_uuid&&p.offset==0.)&&!r.controls[0].enabled);
+    pixels(&mut app,false);assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&path).unwrap(),saved);
+    println!("GD11E nested Panel scroll offsets 0 → 120 → 0, actual clipped pixels and control hit");
+    assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+}

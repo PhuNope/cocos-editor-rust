@@ -82,3 +82,17 @@ fn control_metadata_validates_exact_owner_and_round_trips(){
     scene.node_mut(id).unwrap().rotation.z=15.;assert!(data.validate(&scene).is_err());
     scene.node_mut(id).unwrap().rotation.z=0.;data.controls.insert(NodeId(999),c);assert!(data.validate(&scene).is_err());
 }
+
+#[test]
+fn nested_panel_scroll_and_baked_content_layout_validate(){
+    use cocos_editor_rs::domain::runtime_ui::{Panel,RuntimeUi};
+    let mut scene:Scene=serde_json::from_str(include_str!("../sample-project/assets/scenes/runtime-sprite.scene")).unwrap();
+    let root=scene.root;let panel=scene.create_node(root,"Scroll",None).unwrap();let leaf=NodeId(4);scene.reparent(leaf,panel,0).unwrap();
+    let mut data=RuntimeUi::default();let p=Panel{width:200.,height:100.,content_height:300.,offset:0.,step:50.};data.panels.insert(panel,p);data.validate(&scene).unwrap();
+    assert!(data.panel_parent(&scene,leaf));assert!(Panel{content_height:50.,..p}.validate().is_err());assert!(Panel{offset:201.,..p}.validate().is_err());
+    scene.runtime_ui=data.clone();let d=Layout{size:Vec2::new(200.,300.),anchor:Vec2::new(0.5,1.),margin:Vec2::new(0.,0.),..Default::default()};
+    let plan=d.compute(&scene,&[leaf]).unwrap();assert_eq!(plan.parent,panel);
+    let height=plan.placements[0].size.y;assert!((plan.placements[0].position.y+height/2.-50.).abs()<0.001);
+    let saved:Scene=serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();assert_eq!(saved.runtime_ui,data);
+    scene.node_mut(panel).unwrap().scale.x=2.;assert!(data.validate(&scene).is_err());
+}

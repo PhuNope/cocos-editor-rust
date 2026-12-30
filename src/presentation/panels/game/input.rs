@@ -65,6 +65,12 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
                     let (x, y) = normalized(target, pos);
                     send(CameraEvent::Move { x, y });
                 }
+                Event::MouseWheel {delta,modifiers,..} if *captured&&!modifiers.command&&!modifiers.ctrl&&!modifiers.alt=>{
+                    if let Some(pos)=state.pointer.hover_pos().filter(|p|target.contains(*p)){
+                        let (x,y)=normalized(target,pos);let d=(-delta.y).round().clamp(-1200.,1200.) as i16;
+                        if d!=0{send(CameraEvent::Wheel{x,y,delta:d});}
+                    }
+                }
                 Event::Key { key, pressed, repeat: false, modifiers, .. } if *captured => {
                     if pressed && (modifiers.command || modifiers.ctrl || modifiers.alt) { continue; }
                     if let Some(code) = key_code(key) {

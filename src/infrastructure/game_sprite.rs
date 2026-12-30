@@ -27,7 +27,7 @@ pub(crate) fn validate(scene: &Scene) -> Result<BTreeSet<String>, String> {
         }
         count += 1;
         if count > MAX_SPRITES { return Err("Camera V2 supports up to 64 Sprites".into()); }
-        if node.parent != Some(scene.root) || !node.active || node.components.iter().any(|c| !c.enabled)
+        if !scene.runtime_ui.panel_parent(scene,node.id) || !node.active || node.components.iter().any(|c| !c.enabled)
             || node.components.len() != (if sorting.is_some() { 3 } else { 2 }) {
             return Err("Each Sprite needs an active root child with UITransform and optional Sorting2D".into());
         }
