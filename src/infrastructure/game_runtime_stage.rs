@@ -160,7 +160,12 @@ impl GameSceneBinding {
             let uuid=|id|crate::domain::asset::runtime_scene_node_uuid(&namespace,id);
             let groups:Vec<_>=snapshot.scene.runtime_ui.groups.iter().map(|g|serde_json::json!({"layout":g.layout,"targets":g.targets.iter().copied().map(uuid).collect::<Vec<_>>()})).collect();
             let slices:Vec<_>=snapshot.scene.runtime_ui.slices.iter().map(|(&id,insets)|serde_json::json!({"target":uuid(id),"insets":insets})).collect();
-            exported.table[0]["uiV1"]=serde_json::json!({"version":1,"groups":groups,"slices":slices});
+            let flipbooks:Vec<_>=snapshot.scene.runtime_ui.flipbooks.iter().map(|(&id,atlas)|serde_json::json!({"target":uuid(id),"atlas":atlas})).collect();
+            let clips:Vec<_>=snapshot.scene.runtime_ui.clips.iter().map(|(&id,rect)|serde_json::json!({"target":uuid(id),"rect":rect})).collect();
+            let mut packet=serde_json::json!({"version":1,"groups":groups,"slices":slices});
+            if !flipbooks.is_empty(){packet["flipbooks"]=serde_json::json!(flipbooks);}
+            if !clips.is_empty(){packet["clips"]=serde_json::json!(clips);}
+            exported.table[0]["uiV1"]=packet;
         }
         if !exported.warnings.is_empty() {
             return Err("Managed game native export would lose authored data".into());
@@ -399,7 +404,7 @@ impl TrustedGameStage {
         use super::game_live_qualification::LeasePolicy;
         use crate::application::managed_game_lifecycle::{GameFailure, GameShutdownOutcome};
         if worker.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
-        if mode==super::game_live_qualification::CameraQualification::SceneCamera{snapshot.scene.animation=Default::default();snapshot.scene.runtime_ui.groups.clear();}
+        if mode==super::game_live_qualification::CameraQualification::SceneCamera{snapshot.scene.animation=Default::default();snapshot.scene.runtime_ui.groups.clear();snapshot.scene.runtime_ui.flipbooks.clear();}
         if let Some((root, assets)) = self.renderer_project.take() {
             snapshot.scene = super::game_renderer_asset::lower(&snapshot.scene, &root, &assets)
                 .map_err(|_| GameFailure::RendererAsset)?;

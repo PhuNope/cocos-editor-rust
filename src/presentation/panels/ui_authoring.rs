@@ -5,12 +5,12 @@ use egui::{Ui,Color32,Stroke,Rect,Pos2,pos2,vec2,Sense};
 #[derive(Clone,Copy,Default,PartialEq,Eq)]
 enum Tab{#[default] Layout,Sprite,Theme,Locale,Audit}
 pub struct UiAuthoringPanel{
-    tab:Tab,layout:Layout,review:Option<tools::Review>,status:String,insets:crate::domain::runtime_ui::Insets,
+    tab:Tab,layout:Layout,review:Option<tools::Review>,status:String,insets:crate::domain::runtime_ui::Insets,atlas:crate::domain::runtime_ui::Atlas,clip:crate::domain::runtime_ui::ClipRect,atlas_preview:u32,
     texture:Option<egui::TextureHandle>,image:Option<tools::CropSource>,crop:Option<tools::CropAsset>,region:Region,pivot:Vec2,grid:[u32;4],drag:Option<Pos2>,name:String,output_size:Vec2,
     theme:Theme,theme_source:Option<tools::Source>,locale:Locale,locale_source:Option<tools::Source>,language:String,key:String,translation:String,search:String,
 }
 impl Default for UiAuthoringPanel{
-    fn default()->Self{Self{tab:Default::default(),layout:Default::default(),review:None,status:String::new(),insets:crate::domain::runtime_ui::Insets{left:4,right:4,bottom:4,top:4},texture:None,image:None,crop:None,region:Region{x:0,y:0,w:1,h:1},pivot:Vec2::new(0.5,0.5),grid:[2,2,0,0],drag:None,name:String::new(),output_size:Vec2::new(100.,100.),theme:Default::default(),theme_source:None,locale:Default::default(),locale_source:None,language:"en".into(),key:String::new(),translation:String::new(),search:String::new()}}
+    fn default()->Self{Self{tab:Default::default(),layout:Default::default(),review:None,status:String::new(),insets:crate::domain::runtime_ui::Insets{left:4,right:4,bottom:4,top:4},atlas:Default::default(),clip:Default::default(),atlas_preview:0,texture:None,image:None,crop:None,region:Region{x:0,y:0,w:1,h:1},pivot:Vec2::new(0.5,0.5),grid:[2,2,0,0],drag:None,name:String::new(),output_size:Vec2::new(100.,100.),theme:Default::default(),theme_source:None,locale:Default::default(),locale_source:None,language:"en".into(),key:String::new(),translation:String::new(),search:String::new()}}
 }
 fn color(ui:&mut Ui,label:&str,c:&mut Color){ui.label(label);let mut val=Color32::from_rgba_unmultiplied(c.r,c.g,c.b,c.a);if egui::color_picker::color_edit_button_srgba(ui,&mut val,egui::color_picker::Alpha::OnlyBlend).changed(){let [r,g,b,a]=val.to_srgba_unmultiplied();*c=Color::rgba(r,g,b,a);}}
 fn number2(ui:&mut Ui,label:&str,value:&mut Vec2,speed:f64){ui.label(label);ui.add(egui::DragValue::new(&mut value.x).speed(speed));ui.add(egui::DragValue::new(&mut value.y).speed(speed));}
@@ -67,8 +67,29 @@ impl UiAuthoringPanel{
         ui.separator();ui.label("Native SpriteFrame nine-slice (selected root Sprites)");
         ui.horizontal_wrapped(|ui|{for (label,n) in [("Left",&mut self.insets.left),("Right",&mut self.insets.right),("Bottom",&mut self.insets.bottom),("Top",&mut self.insets.top)]{ui.label(label);ui.add(egui::DragValue::new(n).range(0..=1024));}});
         ui.horizontal(|ui|{if ui.button("Apply nine-slice").clicked(){self.status=tools::set_slice(env.ctx,Some(self.insets)).map(|n|format!("Applied {n} edits")).unwrap_or_else(|e|e);}if ui.button("Reset SIMPLE").clicked(){self.status=tools::set_slice(env.ctx,None).map(|n|format!("Applied {n} edits")).unwrap_or_else(|e|e);}});
+        ui.separator();ui.label("Managed Sprite Atlas Flipbook (selected SIMPLE Sprite)");
+        ui.horizontal_wrapped(|ui|{for (label,n,limit) in [("Columns",&mut self.atlas.columns,64),("Rows",&mut self.atlas.rows,64),("First",&mut self.atlas.first,4095),("Count",&mut self.atlas.count,256),("FPS",&mut self.atlas.fps,60)]{ui.label(label);ui.add(egui::DragValue::new(n).range(0..=limit));}ui.checkbox(&mut self.atlas.looped,"Loop");});
+        ui.horizontal_wrapped(|ui|{if ui.button("Apply Flipbook").clicked(){self.status=tools::set_atlas(env.ctx,Some(self.atlas)).map(|n|format!("Applied {n} edits; Save Scene")).unwrap_or_else(|e|e);}if ui.button("Remove Flipbook").clicked(){self.status=tools::set_atlas(env.ctx,None).map(|n|format!("Removed {n} edits")).unwrap_or_else(|e|e);}});
+        ui.label("Sprite-local rectangular clip (normalized bottom-left)");
+        ui.horizontal_wrapped(|ui|{for (label,n) in [("X",&mut self.clip.x),("Y",&mut self.clip.y),("W",&mut self.clip.w),("H",&mut self.clip.h)]{ui.label(label);ui.add(egui::DragValue::new(n).speed(0.01).range(0.0..=1.));}});
+        ui.horizontal_wrapped(|ui|{if ui.button("Apply Clip").clicked(){self.status=tools::set_clip(env.ctx,Some(self.clip)).map(|n|format!("Applied {n} edits; Save Scene")).unwrap_or_else(|e|e);}if ui.button("Remove Clip").clicked(){self.status=tools::set_clip(env.ctx,None).map(|n|format!("Removed {n} edits")).unwrap_or_else(|e|e);}ui.label(format!("{} flipbooks · {} clips",env.ctx.scene.runtime_ui.flipbooks.len(),env.ctx.scene.runtime_ui.clips.len()));});
         let Some(src)=&self.image else{return};let (w,h)=src.image.dimensions();
         ui.label(format!("{} · {w} × {h} px",src.source.url));
+        if self.atlas.validate(w,h).is_ok()&&self.clip.validate().is_ok(){
+            self.atlas_preview=self.atlas_preview.min(self.atlas.count-1);
+            ui.horizontal(|ui|{ui.label("Atlas draft frame");ui.add(egui::Slider::new(&mut self.atlas_preview,0..=self.atlas.count-1));});
+            if let Some(texture)=&self.texture{
+                let cell=self.atlas.first+self.atlas_preview;let cols=self.atlas.columns as f32;let rows=self.atlas.rows as f32;
+                let u=(cell%self.atlas.columns) as f32/cols;let v=(cell/self.atlas.columns) as f32/rows;
+                let (r,_)=ui.allocate_exact_size(vec2(160.,96.),Sense::hover());let painter=ui.painter_at(r);
+                painter.rect_filled(r,0.,Color32::from_gray(25));
+                let c=self.clip;let rect=Rect::from_min_max(pos2(r.left()+r.width()*c.x as f32,r.bottom()-r.height()*(c.y+c.h) as f32),pos2(r.left()+r.width()*(c.x+c.w) as f32,r.bottom()-r.height()*c.y as f32));
+                let uv=Rect::from_min_max(pos2(u+c.x as f32/cols,v+(1.-c.y-c.h) as f32/rows),pos2(u+(c.x+c.w) as f32/cols,v+(1.-c.y) as f32/rows));
+                painter.image(texture.id(),rect,uv,Color32::WHITE);painter.rect_stroke(rect,0.,Stroke::new(1.,Color32::YELLOW),egui::StrokeKind::Inside);
+                ui.label("Detached draft preview of loaded atlas + clip; Apply writes metadata only.");
+            }
+        }
+
         if let Some(texture)=&self.texture{
             let scale=(ui.available_width().max(80.)/w as f32).min(260./h as f32);
             let(rect,response)=ui.allocate_exact_size(vec2(w as f32*scale,h as f32*scale),Sense::click_and_drag());

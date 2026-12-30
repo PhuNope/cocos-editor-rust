@@ -2077,3 +2077,5 @@ Pilot-off Game View baseline and ignore unchanged pixels. The regression
 covers static Coral, Pilot overlapping it and Pilot movement. No runtime
 or mirrored contract changes. Repin the two managed-game CI jobs to
 this Editor revision and rerun both exact Ordered Features cases.
+
+GD11C: managed Sprite atlas flipbook and local rectangular clip; see [GD11C plan](GD11C_SPRITE_ATLAS_PLAN.md). Windows source/qualification only; generic Canvas controls and focus deferred.

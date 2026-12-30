@@ -55,3 +55,18 @@ fn runtime_ui_metadata_is_versionless_default_and_explicit_undo(){
     metadata.groups[0].targets.push(id);assert!(metadata.validate(&scene).is_err());
     assert!(Insets{left:4,right:4,bottom:1,top:1}.validate(8,8).is_err());
 }
+
+#[test]
+fn atlas_clip_metadata_round_trip_and_invalid_grid(){
+    use cocos_editor_rs::domain::runtime_ui::{Atlas,ClipRect,RuntimeUi};
+    let mut scene:Scene=serde_json::from_str(include_str!("../sample-project/assets/scenes/runtime-sprite.scene")).unwrap();
+    let id=NodeId(4);let atlas=Atlas{columns:2,rows:1,first:0,count:2,fps:60,looped:true};
+    atlas.validate(32,16).unwrap();assert!(atlas.validate(31,16).is_err());
+    assert!(Atlas{first:1,..atlas}.validate(32,16).is_err());
+    assert!(Atlas{columns:0,..atlas}.validate(32,16).is_err());
+    let clip=ClipRect{x:0.,y:0.,w:0.5,h:1.};clip.validate().unwrap();
+    assert!(ClipRect{x:0.75,..clip}.validate().is_err());
+    let mut ui=RuntimeUi::default();ui.flipbooks.insert(id,atlas);ui.clips.insert(id,clip);ui.validate(&scene).unwrap();
+    scene.runtime_ui=ui.clone();let saved:Scene=serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();assert_eq!(saved.runtime_ui,ui);
+    ui.flipbooks.insert(NodeId(999),atlas);assert!(ui.validate(&scene).is_err());
+}

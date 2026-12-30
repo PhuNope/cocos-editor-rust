@@ -176,3 +176,29 @@ pub fn clear_all_runtime_ui(ctx:&mut EditorContext)->Result<usize,String>{
     if !before.is_empty(){commands.push(Box::new(EditRuntimeUi{before,after:Default::default()}));}
     commit(ctx,"Clear managed UI metadata",commands)
 }
+
+/// Edit only metadata, keeping Sprite texture and source bytes unchanged.
+pub fn set_atlas(ctx:&mut EditorContext,atlas:Option<crate::domain::runtime_ui::Atlas>)->Result<usize,String>{
+    let ids=selected(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();
+    for id in ids {
+        if let Some(a)=atlas{
+            let c=ctx.scene.node(id).and_then(|n|n.component("cc.Sprite")).ok_or("Select Sprite nodes")?;
+            let Some(Value::Asset(Some(uuid)))=c.get("spriteFrame")else{return Err("Assign atlas PNG first".into())};
+            let candidates:Vec<_>=ctx.assets_repo().scan()?.into_iter().filter(|f|f.uuid==*uuid).collect();
+            if candidates.len()!=1{return Err("Missing or ambiguous atlas texture".into())}
+            let f=&candidates[0];let src=load_image(ctx,&f.uuid,&f.url)?;
+            if !f.url.to_ascii_lowercase().ends_with(".png")||image::guess_format(&src.source.bytes).ok()!=Some(image::ImageFormat::Png)||src.image.width()>1024||src.image.height()>1024{return Err("Flipbook requires bounded PNG".into())}
+            a.validate(src.image.width(),src.image.height())?;after.flipbooks.insert(id,a);
+        }else{after.flipbooks.remove(&id);}
+    }
+    after.validate(&ctx.scene)?;
+    if after==before{return Ok(0)}
+    commit(ctx,"Set Sprite flipbook",vec![Box::new(EditRuntimeUi{before,after})])
+}
+pub fn set_clip(ctx:&mut EditorContext,clip:Option<crate::domain::runtime_ui::ClipRect>)->Result<usize,String>{
+    let ids=selected(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();
+    for id in ids {if let Some(c)=clip{c.validate()?;after.clips.insert(id,c);}else{after.clips.remove(&id);}}
+    after.validate(&ctx.scene)?;
+    if after==before{return Ok(0)}
+    commit(ctx,"Set Sprite local clip",vec![Box::new(EditRuntimeUi{before,after})])
+}

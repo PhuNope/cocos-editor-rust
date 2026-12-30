@@ -1043,3 +1043,5 @@ Assets. See RENDER_OBJECTS_ROADMAP.md under docs.
 - [x] Reproduce the false-positive Coral color and isolate Pilot from the immutable scene baseline.
 - [x] Reproduce changed-Coral centroid bias; verify the exact teal cockpit marker through Chromium WebGL → PNG.
 - [ ] Confirm both paired Windows/Linux Ordered Features jobs pass after repinning.
+
+GD11C: managed Sprite atlas flipbook and local rectangular clip; see [GD11C plan](docs/GD11C_SPRITE_ATLAS_PLAN.md). Windows source/qualification only; generic Canvas controls and focus deferred.

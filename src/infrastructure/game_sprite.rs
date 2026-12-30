@@ -137,6 +137,7 @@ impl SpriteSource {
             if index.resolve(&format!("db://assets/{relative}"))?!=*uuid{return Err("Sprite asset identity changed after capture".into())}
             let image = self.decode(relative)?;
             for (&id,insets) in &scene.runtime_ui.slices{if scene.node(id).and_then(|n|n.component("cc.Sprite")).and_then(|c|c.get("spriteFrame"))==Some(&Value::Asset(Some(uuid.clone()))){insets.validate(image.width(),image.height())?;}}
+            for (&id,atlas) in &scene.runtime_ui.flipbooks{if scene.node(id).and_then(|n|n.component("cc.Sprite")).and_then(|c|c.get("spriteFrame"))==Some(&Value::Asset(Some(uuid.clone()))){atlas.validate(image.width(),image.height())?;}}
             if packet.len() + 44 + image.as_raw().len() > MAX_PACKET {
                 return Err("Decoded Sprite packet exceeds 16 MiB".into());
             }

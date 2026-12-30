@@ -447,3 +447,5 @@ the explicit Export action writes it.
 
 ## CRP2aj · Scene layout ghost (2026-12-24)
 Use the pending validated plan as the only overlay source. Do not mutate authored graph/selection or add hit targets; test real egui Preview/Frame/Cancel/Apply and stale/close invalidation.
+
+GD11C: managed Sprite atlas flipbook and local rectangular clip; see [GD11C plan](docs/GD11C_SPRITE_ATLAS_PLAN.md). Windows source/qualification only; generic Canvas controls and focus deferred.

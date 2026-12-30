@@ -192,6 +192,9 @@ fn double_click_prefab_and_variant_edit_without_instantiating() {
         let history = h.app.context().history.labels();
         let url = format!("db://assets/prefabs/{name}.prefab");
         h.search_asset(&format!("{name}.prefab"));
+        // egui 0.37 counts a triple when the previous two clicks were close
+        // in time even if the first was on the search field. Separate them.
+        for _ in 0..24 { h.frame(vec![]); }
         let row = h.label_pos(&format!("{name}.prefab"));
         assert!(!h.ctx.data(|d|d.get_temp::<Rect>(egui::Id::new("cocos.assets.search.rect"))).unwrap().contains(row), "double click must target the asset row, not the search input");
         h.click(row);
@@ -199,6 +202,8 @@ fn double_click_prefab_and_variant_edit_without_instantiating() {
         assert_eq!(h.app.context().scene, scene);
         assert!(h.app.context().prefab_edit_url().is_none());
         h.click(row);
+        assert!(h.ctx.input(|i|i.pointer.button_double_clicked(PointerButton::Primary)), "two real row clicks must be a double, not a triple");
+        h.frame(vec![]);
         let ctx = h.app.context();
         assert_eq!(ctx.prefab_edit_url(), Some(url.as_str()));
         assert!(ctx.scene_url.is_none() && ctx.history.is_empty());

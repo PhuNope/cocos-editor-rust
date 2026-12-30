@@ -1303,7 +1303,14 @@ fn actual_gd11_baked_ui_crop_game_view(){
     assert!(sx/count<width/2&&sy/count<height/2,"baked anchor must move Sprite to upper left");
     assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&scene_path).unwrap(),saved);assert_eq!(fs::read(&source).unwrap(),original_source);
     println!("GD11 actual crop pixels {count} centroid {},{}",sx/count,sy/count);
-    // Editor Camera qualification includes native mouse/W press and focus-loss release before Stop.
+    // Paint the actual Game panel first: the toolbar hit targets are emitted
+    // by draw(), not by polling the host. Keep the full existing input proof.
+    let paint=Instant::now()+Duration::from_secs(5);
+    loop{
+        draw_live(&gui,&mut app,vec![],true);
+        if gui.data(|d|d.get_temp::<egui::Rect>(egui::Id::unique("camera-pilot"))).is_some(){break}
+        assert!(Instant::now()<paint,"Game View pilot toolbar missing");
+    }
     exercise_live_input(&gui,&mut app);
     assert!(app.stop_managed_game(session).unwrap());let stop=Instant::now()+Duration::from_secs(25);
     while app.poll_managed_game(){assert!(Instant::now()<stop);thread::sleep(Duration::from_millis(20));}
@@ -1346,4 +1353,46 @@ fn actual_gd11b_responsive_nine_slice_two_aspects(){
         assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
     }
     assert!(xs[0]-xs[1]>30.,"Responsive native positions {xs:?}");println!("GD11B native nine slice two aspect positions {xs:?}");
+}
+
+#[test]
+#[ignore="requires paired Engine, Chromium and Windows Job"]
+fn actual_gd11c_atlas_clip_exact_steps(){
+    use crate::{application::{ui_authoring as ui,game_debug::{Operation,Report}},domain::{NodeId,Vec2,runtime_ui::{Atlas,ClipRect},ui_authoring::Region}};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    let src=image::RgbaImage::from_fn(32,16,|x,_|if x<16{image::Rgba([235,57,160,255])}else{image::Rgba([18,230,105,255])});
+    src.save(root.0.join("assets/atlas.png")).unwrap();let original=fs::read(root.0.join("assets/atlas.png")).unwrap();
+    let path=root.0.join("assets/scenes/atlas.scene");fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path,include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
+    app.ctx.refresh_assets();assert!(app.ctx.open_scene_document("db://assets/scenes/atlas.scene"));app.ctx.selection.select_node(NodeId(4));
+    let uuid=app.ctx.assets_repo().identity_for_url("db://assets/atlas.png").unwrap();let source=ui::load_image(&app.ctx,&uuid,"db://assets/atlas.png").unwrap();
+    let crop=ui::export_crop(&mut app.ctx,&source,Region{x:0,y:0,w:32,h:16},Vec2::new(0.5,0.5),"AtlasGrid").unwrap();
+    ui::assign_crop(&mut app.ctx,&crop,Some(Vec2::new(120.,90.))).unwrap();
+    let atlas=Atlas{columns:2,rows:1,first:0,count:2,fps:60,looped:true};let clip=ClipRect{x:0.,y:0.,w:0.5,h:1.};
+    ui::set_atlas(&mut app.ctx,Some(atlas)).unwrap();ui::set_clip(&mut app.ctx,Some(clip)).unwrap();
+    app.ctx.undo();assert!(app.ctx.scene.runtime_ui.clips.is_empty());app.ctx.redo();assert_eq!(app.ctx.scene.runtime_ui.clips.get(&NodeId(4)),Some(&clip));
+    app.ctx.save_scene();let saved=fs::read(&path).unwrap();let authored=app.ctx.scene.clone();
+    app.play_managed_debug(gui.clone(),false).unwrap();let session=app.game.session().unwrap();
+    let wait=|app:&mut EditorApp,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(390);loop{assert!(app.poll_managed_game(),"Game ended {:?}",app.game.last_terminal());if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r;}assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    };
+    wait(&mut app,&|r|r.frame>0);let port=app.ctx.game_debug.as_ref().unwrap().clone();assert!(port.submit(Operation::Pause));let frozen=wait(&mut app,&|r|r.paused&&r.ack==1);
+    let mut colors=Vec::new();
+    for ack in 2..=3 {
+        assert!(port.submit(Operation::Step));let r=wait(&mut app,&|r|r.paused&&r.ack==ack);assert_eq!(r.frame,frozen.frame+ack-1);
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while app.ctx.camera_frame.as_ref().is_none_or(|f|f.director_frame<r.frame){assert!(Instant::now()<deadline);assert!(app.poll_managed_game());thread::sleep(Duration::from_millis(20));}
+        let f=app.ctx.camera_frame.as_ref().unwrap();assert_eq!(f.director_frame,r.frame);let mut counts=[0usize;2];
+        let [w,h]=f.size;let mut right=0usize;
+        for (i,p) in f.rgba.chunks_exact(4).enumerate(){
+            for (j,c) in [[235u8,57,160],[18,230,105]].iter().enumerate(){if c.iter().zip(p).all(|(a,b)|a.abs_diff(*b)<=5){counts[j]+=1;if i%w>w/2+3{right+=1;}}}
+        }
+        assert!(counts[0].max(counts[1])>100&&counts[0].min(counts[1])==0&&right==0,"clipped atlas palette {counts:?}, right {right}, frame {w}x{h}");
+        colors.push(counts[0]>counts[1]);
+    }
+    assert_ne!(colors[0],colors[1],"consecutive Director steps must advance atlas frame");
+    assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&path).unwrap(),saved);assert_eq!(fs::read(root.0.join("assets/atlas.png")).unwrap(),original);
+    println!("GD11C flattened atlas clip palette toggled on exact native frames");
+    assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
 }
