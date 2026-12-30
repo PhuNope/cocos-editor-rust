@@ -97,7 +97,7 @@ impl EditorApp {
         let stage=TrustedGameStage::editor_tools(&snapshot,&self.project_root,&assets)?;
         let name=format!("{} · Pass {}",req.url,req.pass);
         let id=self.start_with_snapshot(snapshot,move|snapshot,mut worker|{
-            worker.on_frame(move||gui.request_repaint());stage.run_editor_camera(snapshot,worker)
+            worker.on_frame(move||gui.request_repaint());stage.run_material_preview(snapshot,worker)
         }).map_err(|e|format!("Material preview start: {e:?}"))?;
         self.ctx.material_preview=Some(name);self.sync_camera_view();
         self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("game".into()));

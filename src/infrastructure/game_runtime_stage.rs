@@ -396,6 +396,11 @@ impl TrustedGameStage {
         self.run_editor_camera_mode(snapshot,worker,super::game_live_qualification::CameraQualification::EditorCamera)
     }
     #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn run_material_preview(self, snapshot: BuildSnapshot, worker: super::managed_game_worker::GameWorkerContext)
+        -> Result<crate::application::managed_game_lifecycle::GameShutdownOutcome, crate::application::managed_game_lifecycle::GameFailure> {
+        self.run_editor_camera_mode(snapshot, worker, super::game_live_qualification::CameraQualification::MaterialPreview)
+    }
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn run_debug_game(self,snapshot:BuildSnapshot,worker:super::managed_game_worker::GameWorkerContext)
         ->Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,crate::application::managed_game_lifecycle::GameFailure>{
         self.run_editor_camera_mode(snapshot,worker,super::game_live_qualification::CameraQualification::GameDebug)
