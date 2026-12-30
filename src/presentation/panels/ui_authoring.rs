@@ -1,0 +1,105 @@
+//! Windows UI authoring surface: detached layout, crop, theme and locale.
+use crate::{application::ui_authoring as tools,domain::{ui_authoring::{Layout,Mode,Region,Theme,Locale},Vec2,Color},extension::api::{Panel,PanelEnv}};
+use egui::{Ui,Color32,Stroke,Rect,Pos2,pos2,vec2,Sense};
+
+#[derive(Clone,Copy,Default,PartialEq,Eq)]
+enum Tab{#[default] Layout,Sprite,Theme,Locale,Audit}
+pub struct UiAuthoringPanel{
+    tab:Tab,layout:Layout,review:Option<tools::Review>,status:String,
+    texture:Option<egui::TextureHandle>,image:Option<tools::CropSource>,crop:Option<tools::CropAsset>,region:Region,pivot:Vec2,grid:[u32;4],drag:Option<Pos2>,name:String,output_size:Vec2,
+    theme:Theme,theme_source:Option<tools::Source>,locale:Locale,locale_source:Option<tools::Source>,language:String,key:String,translation:String,search:String,
+}
+impl Default for UiAuthoringPanel{
+    fn default()->Self{Self{tab:Default::default(),layout:Default::default(),review:None,status:String::new(),texture:None,image:None,crop:None,region:Region{x:0,y:0,w:1,h:1},pivot:Vec2::new(0.5,0.5),grid:[2,2,0,0],drag:None,name:String::new(),output_size:Vec2::new(100.,100.),theme:Default::default(),theme_source:None,locale:Default::default(),locale_source:None,language:"en".into(),key:String::new(),translation:String::new(),search:String::new()}}
+}
+fn color(ui:&mut Ui,label:&str,c:&mut Color){ui.label(label);let mut val=Color32::from_rgba_unmultiplied(c.r,c.g,c.b,c.a);if egui::color_picker::color_edit_button_srgba(ui,&mut val,egui::color_picker::Alpha::OnlyBlend).changed(){let [r,g,b,a]=val.to_srgba_unmultiplied();*c=Color::rgba(r,g,b,a);}}
+fn number2(ui:&mut Ui,label:&str,value:&mut Vec2,speed:f64){ui.label(label);ui.add(egui::DragValue::new(&mut value.x).speed(speed));ui.add(egui::DragValue::new(&mut value.y).speed(speed));}
+impl UiAuthoringPanel{
+    fn layout_ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
+        ui.label("Select sibling UI nodes. Preview is detached; Apply bakes local positions and sizes.");
+        ui.horizontal_wrapped(|ui|{for (name,w,h) in [("16:9",1280.,720.),("9:16",720.,1280.),("4:3",960.,720.),("Square",720.,720.)]{if ui.button(name).clicked(){self.layout.size=Vec2::new(w,h);self.review=None;}}
+            if ui.button("Project design").clicked(){self.layout.size=Vec2::new(env.ctx.profile.project.design_width,env.ctx.profile.project.design_height);self.review=None;}
+            if ui.button("Parent size").clicked(){if let Some(parent)=env.ctx.selection.nodes().first().and_then(|id|env.ctx.scene.node(*id)).and_then(|n|n.parent){if let Ok((size,_))=crate::domain::ui_authoring::rect(&env.ctx.scene,parent){self.layout.size=size;self.review=None;}}}
+        });
+        let before=self.layout;
+        ui.horizontal_wrapped(|ui|{number2(ui,"Rect W/H",&mut self.layout.size,1.);ui.checkbox(&mut self.layout.resize_parent,"Resize parent");});
+        ui.horizontal_wrapped(|ui|{for (mode,label) in [(Mode::Anchor,"Anchor"),(Mode::Horizontal,"Horizontal"),(Mode::Vertical,"Vertical"),(Mode::Grid,"Grid")]{ui.selectable_value(&mut self.layout.mode,mode,label);}});
+        ui.horizontal_wrapped(|ui|{number2(ui,"Margins X/Y",&mut self.layout.margin,1.);ui.label("Gap");ui.add(egui::DragValue::new(&mut self.layout.gap).speed(1.));ui.label("Columns");ui.add(egui::DragValue::new(&mut self.layout.columns).range(1..=128));});
+        ui.horizontal(|ui|{ui.checkbox(&mut self.layout.stretch[0],"Stretch X");ui.checkbox(&mut self.layout.stretch[1],"Stretch Y");});
+        ui.label("Anchor / cell alignment");for y in [1.,0.5,0.]{ui.horizontal(|ui|{for x in [0.,0.5,1.]{if ui.selectable_label(self.layout.anchor==Vec2::new(x,y),format!("{x:.1}/{y:.1}")).clicked(){self.layout.anchor=Vec2::new(x,y);}}});}
+        if before!=self.layout{self.review=None;}
+        ui.horizontal(|ui|{
+            if ui.button("Preview Layout").clicked(){match tools::preview(env.ctx,&self.layout){Ok(r)=>{self.review=Some(r);self.status="Review detached UI geometry".into();},Err(e)=>{self.review=None;self.status=e;}}}
+            if ui.add_enabled(self.review.is_some(),egui::Button::new("Apply (one Undo)")).clicked(){if let Some(r)=&self.review{self.status=match tools::apply(env.ctx,r,&self.layout){Ok(n)=>format!("Applied {n} property edits; Save Scene"),Err(e)=>e};self.review=None;}}
+            if ui.button("Cancel").clicked(){self.review=None;}
+        });
+        if let Some(r)=&self.review{
+            let p=&r.plan;let (area,_)=ui.allocate_exact_size(vec2(ui.available_width().max(120.),260.),Sense::hover());let painter=ui.painter_at(area);
+            painter.rect_filled(area,4.,Color32::from_gray(23));let scale=(f64::from(area.width()-16.)/p.size.x).min(f64::from(area.height()-16.)/p.size.y) as f32;
+            let size=vec2(p.size.x as f32*scale,p.size.y as f32*scale);let frame=Rect::from_center_size(area.center(),size);
+            painter.rect_stroke(frame,1.,Stroke::new(1.,Color32::LIGHT_BLUE),egui::StrokeKind::Inside);
+            let ox=-p.size.x*p.parent_anchor.x;let oy=-p.size.y*p.parent_anchor.y;
+            for item in &p.placements{let min=pos2(frame.left()+(item.min.x-ox) as f32*scale,frame.bottom()-(item.min.y-oy+item.size.y) as f32*scale);let rect=Rect::from_min_size(min,vec2(item.size.x as f32*scale,item.size.y as f32*scale));painter.rect_filled(rect,2.,Color32::from_rgba_unmultiplied(105,200,210,55));painter.rect_stroke(rect,1.,Stroke::new(1.,Color32::LIGHT_GREEN),egui::StrokeKind::Inside);painter.text(rect.center(),egui::Align2::CENTER_CENTER,format!("#{}",item.node.0),egui::FontId::proportional(11.),Color32::WHITE);}
+            ui.label(format!("{} placements · {:.1} × {:.1} design units",p.placements.len(),p.size.x,p.size.y));
+        }
+    }
+    fn asset_list(&mut self,ui:&mut Ui,env:&PanelEnv,kind:&str)->Option<(String,String)>{
+        ui.horizontal(|ui|{ui.label("Assets search");ui.text_edit_singleline(&mut self.search);});let filter=self.search.to_lowercase();
+        let mut selected=None;egui::ScrollArea::vertical().id_salt(("ui-assets",kind)).max_height(130.).show(ui,|ui|{
+            for a in env.ctx.assets.iter().filter(|a|!a.is_dir&&!a.editor_only&&a.asset_type==kind&&a.url.to_lowercase().contains(&filter)){if ui.button(&a.url).clicked(){selected=Some((a.uuid.clone(),a.url.clone()));}}
+        });selected
+    }
+    fn sprite_ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
+        if let Some((uuid,url))=self.asset_list(ui,env,"texture"){
+            match tools::load_image(env.ctx,&uuid,&url){Ok(src)=>{
+                let (w,h)=src.image.dimensions();
+                let preview=image::DynamicImage::ImageRgba8(src.image.clone()).thumbnail(1024,1024).to_rgba8();
+                self.texture=Some(ui.ctx().load_texture(format!("gd11-{uuid}"),egui::ColorImage::from_rgba_unmultiplied([preview.width() as usize,preview.height() as usize],preview.as_raw()),egui::TextureOptions::NEAREST));
+                self.region=Region{x:0,y:0,w:w.min(1024),h:h.min(1024)};self.image=Some(src);self.crop=None;self.drag=None;self.status="Select crop using mouse or pixel fields".into();
+            },Err(e)=>self.status=e}
+        }
+        let Some(src)=&self.image else{return};let (w,h)=src.image.dimensions();
+        ui.label(format!("{} · {w} × {h} px",src.source.url));
+        if let Some(texture)=&self.texture{
+            let scale=(ui.available_width().max(80.)/w as f32).min(260./h as f32);
+            let(rect,response)=ui.allocate_exact_size(vec2(w as f32*scale,h as f32*scale),Sense::click_and_drag());
+            let painter=ui.painter_at(rect);painter.image(texture.id(),rect,Rect::from_min_max(pos2(0.,0.),pos2(1.,1.)),Color32::WHITE);
+            if self.region.validate(w,h).is_ok(){let r=Rect::from_min_size(rect.min+vec2(self.region.x as f32*scale,self.region.y as f32*scale),vec2(self.region.w as f32*scale,self.region.h as f32*scale));painter.rect_stroke(r,0.,Stroke::new(2.,Color32::YELLOW),egui::StrokeKind::Inside);let pivot=r.min+vec2(r.width()*self.pivot.x as f32,r.height()*(1.-self.pivot.y as f32));painter.circle_stroke(pivot,5.,Stroke::new(2.,Color32::LIGHT_BLUE));}
+            if response.drag_started(){self.drag=response.interact_pointer_pos();}
+            if (response.dragged()||response.drag_stopped())&&let (Some(a),Some(b))=(self.drag,response.interact_pointer_pos()){
+                let a=(a-rect.min)/scale;let b=(b-rect.min)/scale;let x=a.x.min(b.x).floor().clamp(0.,(w-1) as f32) as u32;let y=a.y.min(b.y).floor().clamp(0.,(h-1) as f32) as u32;
+                let right=a.x.max(b.x).ceil().clamp((x+1) as f32,w as f32) as u32;let bottom=a.y.max(b.y).ceil().clamp((y+1) as f32,h as f32) as u32;self.region=Region{x,y,w:right-x,h:bottom-y};
+            }
+            if response.drag_stopped(){self.drag=None;}
+        }
+        ui.horizontal_wrapped(|ui|{for (label,n) in [("X",&mut self.region.x),("Y",&mut self.region.y),("W",&mut self.region.w),("H",&mut self.region.h)]{ui.label(label);ui.add(egui::DragValue::new(n).range(0..=4096));}});
+        ui.horizontal_wrapped(|ui|{for (label,n) in ["Cols","Rows","Col","Row"].into_iter().zip(&mut self.grid){ui.label(label);ui.add(egui::DragValue::new(n).range(0..=128));}if ui.button("Select atlas grid cell").clicked(){match Region::cell(w,h,self.grid[0],self.grid[1],self.grid[2],self.grid[3]){Ok(region)=>self.region=region,Err(e)=>self.status=e}}});
+        ui.horizontal(|ui|{ui.label("Pivot X/Y");ui.add(egui::Slider::new(&mut self.pivot.x,0.0..=1.));ui.add(egui::Slider::new(&mut self.pivot.y,0.0..=1.));});
+        ui.horizontal(|ui|{ui.text_edit_singleline(&mut self.name);if ui.button("Export new PNG").clicked(){match tools::export_crop(env.ctx,src,self.region,self.pivot,&self.name){Ok(crop)=>{self.output_size=crop.size;self.status=format!("Created {}",crop.source.url);self.crop=Some(crop);},Err(e)=>self.status=e}}});
+        if let Some(crop)=&self.crop{ui.label(format!("Exported {}",crop.source.url));ui.horizontal(|ui|{number2(ui,"Sprite size",&mut self.output_size,1.);if ui.button("Assign to selected SIMPLE Sprites").clicked(){self.status=match tools::assign_crop(env.ctx,crop,Some(self.output_size)){Ok(n)=>format!("Assigned {n} property edits; Save Scene"),Err(e)=>e};}});}
+    }
+    fn theme_ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
+        if let Some((uuid,url))=self.asset_list(ui,env,"uitheme"){match tools::load_document::<Theme>(env.ctx,&uuid,&url,"uitheme").and_then(|(s,t)|{t.validate()?;Ok((s,t))}){Ok((s,t))=>{self.theme=t;self.theme_source=Some(s);},Err(e)=>self.status=e}}
+        ui.horizontal_wrapped(|ui|{color(ui,"Sprite tint",&mut self.theme.sprite);color(ui,"Text color",&mut self.theme.text);});
+        ui.horizontal_wrapped(|ui|{ui.label("Font size");ui.add(egui::DragValue::new(&mut self.theme.font_size).range(1.0..=512.));ui.label("Line height");ui.add(egui::DragValue::new(&mut self.theme.line_height).range(1.0..=1024.));});
+        ui.horizontal_wrapped(|ui|{for (i,l) in ["Left","Center","Right"].into_iter().enumerate(){ui.selectable_value(&mut self.theme.align,i as i64,l);}for (i,l) in ["None","Clamp","Shrink","Resize height"].into_iter().enumerate(){ui.selectable_value(&mut self.theme.overflow,i as i64,l);}});
+        ui.label(egui::RichText::new("Theme preview").size(self.theme.font_size.min(64.) as f32).color(Color32::from_rgba_unmultiplied(self.theme.text.r,self.theme.text.g,self.theme.text.b,self.theme.text.a)));
+        ui.horizontal_wrapped(|ui|{ui.text_edit_singleline(&mut self.name);if ui.button("Save new .uitheme").clicked(){self.status=tools::save_theme(env.ctx,&self.name,&self.theme).unwrap_or_else(|e|e);}if ui.button("Apply to selected Sprite / Label").clicked(){self.status=tools::apply_theme(env.ctx,&self.theme,self.theme_source.as_ref()).map(|n|format!("Applied {n} property edits")).unwrap_or_else(|e|e);}if ui.button("New draft").clicked(){self.theme=Theme::default();self.theme_source=None;}});
+    }
+    fn locale_ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
+        if let Some((uuid,url))=self.asset_list(ui,env,"uilocale"){match tools::load_document::<Locale>(env.ctx,&uuid,&url,"uilocale").and_then(|(s,l)|{l.validate()?;Ok((s,l))}){Ok((s,l))=>{self.locale=l;self.locale_source=Some(s);},Err(e)=>self.status=e}}
+        ui.horizontal(|ui|{ui.label("Language");ui.text_edit_singleline(&mut self.language);ui.label("Key");ui.text_edit_singleline(&mut self.key);});ui.text_edit_multiline(&mut self.translation);
+        if ui.button("Set translation in draft").clicked(){let mut next=self.locale.clone();next.entries.entry(self.language.clone()).or_default().insert(self.key.clone(),self.translation.clone());match next.validate(){Ok(())=>self.locale=next,Err(e)=>self.status=e}}
+        if let Ok(text)=self.locale.text(&self.language,&self.key){ui.label(format!("Preview: {text}"));}
+        ui.horizontal_wrapped(|ui|{ui.text_edit_singleline(&mut self.name);if ui.button("Save new .uilocale").clicked(){self.status=tools::save_locale(env.ctx,&self.name,&self.locale).unwrap_or_else(|e|e);}if ui.button("Apply translated text").clicked(){self.status=tools::apply_locale(env.ctx,&self.locale,self.locale_source.as_ref(),&self.language,&self.key).map(|n|format!("Applied {n} property edits")).unwrap_or_else(|e|e);}if ui.button("New draft").clicked(){self.locale=Locale::default();self.locale_source=None;}});
+        ui.label("Static language snapshot; no automatic fallback or runtime language switch.");
+    }
+}
+impl Panel for UiAuthoringPanel{
+    fn ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
+        ui.heading("UI Authoring");
+        if env.ctx.asset_identity_busy()||env.ctx.prefab_edit_url().is_some(){ui.label("Stop runtime/build and exit Prefab Stage.");return}
+        ui.horizontal_wrapped(|ui|{for (t,label) in [(Tab::Layout,"Canvas Layout"),(Tab::Sprite,"Sprite Editor"),(Tab::Theme,"Theme"),(Tab::Locale,"Localization"),(Tab::Audit,"Audit")]{if ui.selectable_label(self.tab==t,label).clicked(){self.tab=t;self.search.clear();}}});
+        ui.label(&self.status);egui::ScrollArea::vertical().id_salt("ui-authoring").show(ui,|ui|match self.tab{Tab::Layout=>self.layout_ui(ui,env),Tab::Sprite=>self.sprite_ui(ui,env),Tab::Theme=>self.theme_ui(ui,env),Tab::Locale=>self.locale_ui(ui,env),Tab::Audit=>{ui.label("Advisory authoring audit (not device accessibility/focus qualification)");for issue in tools::audit(&env.ctx.scene){ui.label(issue);}}});
+    }
+}

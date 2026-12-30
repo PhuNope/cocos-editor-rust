@@ -1,5 +1,10 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-30 · GD11 · Canvas UI authoring (source implemented; Windows qualification pending)
+
+UI Authoring panel: selected sibling anchor/stretch/offset margins, horizontal/vertical/grid container and aspect previews, detached reviewed geometry and one Undo Bake to UITransform/local position; explicit Save. Sprite Editor crops PNG/JPEG, grid cell, pivot, exclusive PNG export + one Undo assignment to SIMPLE Sprite. Typed .uitheme and .uilocale resources, validated explicit apply to Sprite/Label/RichText properties and basic authoring audit. Native Camera V2 actual cropped Sprite/anchor pixel gate. No runtime dynamic Widget/Canvas/container, nine-slicing/flipbook/atlas metadata, locale switching/font fallback/focus/clipping qualification; remain tracked. Fixed GD10B missing no-thumbnail catalog type. [Plan](docs/GD11_UI_AUTHORING_PLAN.md).
+
+
 ## 2026-12-30 · GD10B · Reusable clips and native Curve evaluation (source implemented; Windows qualification pending)
 
 Create exclusive .animclip resources from a draft, exact source UUID/bytes preview, explicit one-to-one slot → NodeId retarget, copy to detached scene draft then one Undo and explicit Save. Import lossless Creator VectorTrack subset for local XYZ Position/Euler/Scale from inline/native object tables, synchronized channels and supported interpolation; reject quaternion, weighted/asynchronous/unsupported curves, native events, proxies, external or exotic data. Managed animation feature uses real AnimationClip/VectorTrack/RealCurve evaluate into detached Vec3; no custom curve fallback, fixed property only, runtime UUID-bound local TRS, transition/crossfade preserved. Sample NativeMove.anim / ReusableMove.animclip. Audio tracks require GD14 audio playback and skinned skeletal/Quaternion import and retarget remain unqualified. [Plan](docs/GD10B_REUSABLE_CLIPS_PLAN.md).

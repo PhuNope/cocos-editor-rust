@@ -96,6 +96,7 @@ pub fn open_asset(ctx:&mut EditorContext,args:&Json)->Result<(),String> {
         "scene"=>ctx.open_scene_document(&a.url),
         "prefab"=>ctx.enter_prefab_edit(&a.url),
         "script"=>ctx.open_in_ide(Some(&a.url)),
+        "uitheme"|"uilocale"=>{ctx.selection.set(Selection::Asset(a.url.clone()));ctx.ui_requests.push(UiRequest::OpenPanel("ui-authoring".into()));true},
         "animation"|"animation-clip"=>{ctx.selection.set(Selection::Asset(a.url.clone()));ctx.ui_requests.push(UiRequest::OpenPanel("animation".into()));true},
         _=>{
             ctx.selection.set(Selection::Asset(a.url.clone()));

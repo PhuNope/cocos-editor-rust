@@ -1594,6 +1594,15 @@ mod startup_scene_tests {
     impl Drop for Project { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 
     #[test]
+    fn gd11_ui_authoring_registered_and_idle_draw_preserves_scene(){
+        let p=Project::new();let gui=egui::Context::default();let mut app=EditorApp::new(&gui,Some(p.0.join("unused.png")),None,None,LaunchOptions{project:Some(p.0.clone()),..Default::default()});
+        assert!(app.reg.panel("ui-authoring").is_some());assert!(app.reg.panel("script-editor").is_none());
+        let original=app.ctx.scene.clone();app.ctx.post("open-panel",serde_json::json!({"panel":"ui-authoring"}));app.router.pump(&mut app.ctx);
+        for _ in 0..3 {let mut out=gui.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.,900.))),focused:true,..Default::default()},|ui|app.draw(ui));out.textures_delta.clear();}
+        assert!(app.workbench.is_open("ui-authoring"));assert_eq!(app.ctx.scene,original);
+    }
+
+    #[test]
     fn gd10_animation_panel_replaces_integrated_script_workspace(){
         let p=Project::new();let gui=egui::Context::default();let mut app=EditorApp::new(&gui,Some(p.0.join("unused.png")),None,None,LaunchOptions{project:Some(p.0.clone()),..Default::default()});
         assert!(app.reg.panel("script-editor").is_none());assert!(app.reg.panel("animation").is_some());

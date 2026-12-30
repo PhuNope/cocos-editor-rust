@@ -185,6 +185,8 @@
           210
         ]
       },
+      {"id":"uitheme","label":"UI Theme","extensions":["uitheme"],"icon":"T","color":[217,174,247]},
+      {"id":"uilocale","label":"UI Locale","extensions":["uilocale"],"icon":"L","color":[130,205,249]},
       {
         "id": "animation-clip",
         "label": "Reusable Animation Clip",
@@ -3043,6 +3045,7 @@
         },
         "order": 1
       },
+      {"path":"Panel","label":"UI Authoring","message":"open-panel","args":{"panel":"ui-authoring"}},
       {
         "path": "Panel",
         "label": "Animation",

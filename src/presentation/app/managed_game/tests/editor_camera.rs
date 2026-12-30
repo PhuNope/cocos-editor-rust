@@ -1272,3 +1272,38 @@ fn actual_gd10_animation_saved_clip_and_exact_step(){
     assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
     assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
 }
+
+#[test]
+#[ignore="requires paired Engine, Chromium and Windows Job"]
+fn actual_gd11_baked_ui_crop_game_view(){
+    use crate::{application::ui_authoring as ui,domain::{NodeId,Vec2,ui_authoring::{Region,Layout,Theme}}};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    let src=image::RgbaImage::from_fn(16,8,|x,_|if x<8{image::Rgba([235,57,160,255])}else{image::Rgba([18,230,105,255])});
+    let source=root.0.join("assets/source.png");src.save(&source).unwrap();let original_source=fs::read(&source).unwrap();
+    fs::create_dir_all(root.0.join("assets/scenes")).unwrap();let scene_path=root.0.join("assets/scenes/ui.scene");
+    fs::write(&scene_path,include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
+    app.ctx.refresh_assets();assert!(app.ctx.open_scene_document("db://assets/scenes/ui.scene"));app.ctx.profile.project.design_width=640.;app.ctx.profile.project.design_height=480.;
+    app.ctx.selection.select_node(NodeId(4));
+    let uuid=app.ctx.assets_repo().identity_for_url("db://assets/source.png").unwrap();let image=ui::load_image(&app.ctx,&uuid,"db://assets/source.png").unwrap();
+    let crop=ui::export_crop(&mut app.ctx,&image,Region{x:8,y:0,w:8,h:8},Vec2::new(0.5,0.5),"Cropped").unwrap();
+    ui::assign_crop(&mut app.ctx,&crop,Some(Vec2::new(80.,60.))).unwrap();
+    ui::apply_theme(&mut app.ctx,&Theme::default(),None).unwrap();
+    let d=Layout{size:Vec2::new(360.,240.),anchor:Vec2::new(0.,1.),margin:Vec2::new(20.,20.),..Default::default()};
+    let review=ui::preview(&app.ctx,&d).unwrap();ui::apply(&mut app.ctx,&review,&d).unwrap();app.ctx.save_scene();let saved=fs::read(&scene_path).unwrap();
+    let pose=app.ctx.scene.node(NodeId(4)).unwrap().position;assert!(pose.x<0.&&pose.y>0.);let authored=app.ctx.scene.clone();
+    click_camera(&gui,&mut app,"camera-play");let session=app.game.session().expect("Game View session");
+    let deadline=Instant::now()+Duration::from_secs(390);
+    while app.game.phase()!=Some(GameRuntimePhase::Running)||app.ctx.camera_frame.is_none(){assert!(Instant::now()<deadline,"UI crop game deadline");assert!(app.poll_managed_game(),"Game ended: {:?}",app.game.last_terminal());thread::sleep(Duration::from_millis(20));}
+    let f=app.ctx.camera_frame.as_ref().unwrap();let [width,height]=f.size;let(mut count,mut sx,mut sy,mut wrong)=(0usize,0usize,0usize,0usize);
+    for (i,p) in f.rgba.chunks_exact(4).enumerate(){
+        if [18u8,230,105].iter().zip(p).all(|(a,b)|a.abs_diff(*b)<=5){count+=1;sx+=i%width;sy+=i/width;}
+        if [235u8,57,160].iter().zip(p).all(|(a,b)|a.abs_diff(*b)<=5){wrong+=1;}
+    }
+    assert!(count>100&&wrong==0,"cropped green pixel evidence {count}, rejected magenta {wrong}");
+    assert!(sx/count<width/2&&sy/count<height/2,"baked anchor must move Sprite to upper left");
+    assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&scene_path).unwrap(),saved);assert_eq!(fs::read(&source).unwrap(),original_source);
+    println!("GD11 actual crop pixels {count} centroid {},{}",sx/count,sy/count);
+    assert!(app.stop_managed_game(session).unwrap());let stop=Instant::now()+Duration::from_secs(25);
+    while app.poll_managed_game(){assert!(Instant::now()<stop);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+}

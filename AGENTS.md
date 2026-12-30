@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD11: UI Authoring operates on checked detached selected sibling layout, one Undo, explicit Save. Sprite crops are new bounded PNG assets, identity/source checked, source unchanged, pivot mapped to UITransform. Theme/locale typed snapshot bake; dynamic runtime UI, focus/clipping, native atlas and font fallback not qualified. See docs/GD11_UI_AUTHORING_PLAN.md.
+
 GD10B: reusable clip asset import binds every source slot explicitly to distinct authored NodeId, never resolve native hierarchy paths. Source UUID/URL and bytes rechecked; copy only to detached draft, explicit Apply/Save. Managed runtime native AnimationClip/VectorTrack consumes only trusted fixed scratch property; no fallback. Native audio and skinned skeletal/quaternion unqualified. See docs/GD10B_REUSABLE_CLIPS_PLAN.md.
 
 GD10: Owner removed integrated Script Editor; retain external IDE and semantic compiler. Animation drafts are scene-owned, exact NodeId, explicitly applied as one command, explicit Save; detached preview never edits scene. Managed V2 animation packet uses exact native UUID and Director dt; native audio/skeletal/.anim conversion not qualified. Complete phase source before running tests/build. See docs/GD10_ANIMATION_PLAN.md.

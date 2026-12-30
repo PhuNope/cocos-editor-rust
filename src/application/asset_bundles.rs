@@ -110,7 +110,7 @@ pub fn build_report(repo:&dyn AssetRepository,cfg:&BundleConfig)->Result<BundleR
     let mut budget=AUDIT_BYTES;
     for a in assets.iter().filter(|a|!a.is_dir){
         let model=a.asset_type=="model"&&(a.url.to_ascii_lowercase().ends_with(".gltf")||a.url.to_ascii_lowercase().ends_with(".glb"));
-        let typed=matches!(a.asset_type.as_str(),"scene"|"prefab"|"scriptable"|"renderer"|"material"|"animation"|"animation-clip");
+        let typed=matches!(a.asset_type.as_str(),"scene"|"prefab"|"scriptable"|"renderer"|"material"|"animation"|"animation-clip"|"uitheme"|"uilocale");
         if !model&&!typed{continue}
         let limit=budget.min(if model{16*1024*1024}else{512*1024});
         if a.size>limit||limit==0{issue(&mut report.issues,"skipped-source",&a.url,"Dependency audit byte budget exceeded");continue}
@@ -124,6 +124,8 @@ pub fn build_report(repo:&dyn AssetRepository,cfg:&BundleConfig)->Result<BundleR
             }).collect())
         }else{
             repo.read_dependency_text(&a.url,a.size).and_then(|text|{
+                if a.asset_type=="uitheme"{let value:crate::domain::ui_authoring::Theme=serde_json::from_str(&text).map_err(|e|e.to_string())?;value.validate()?;return Ok(vec![])}
+                if a.asset_type=="uilocale"{let value:crate::domain::ui_authoring::Locale=serde_json::from_str(&text).map_err(|e|e.to_string())?;value.validate()?;return Ok(vec![])}
                 if a.asset_type=="animation-clip"{crate::domain::animation_asset::ClipAsset::parse(&text)?;return Ok(vec![])}
                 if a.asset_type=="animation"{
                     let refs=native_animation_refs(&text)?;

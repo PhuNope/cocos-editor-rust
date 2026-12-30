@@ -49,3 +49,5 @@ pub(crate) mod scene3d_gizmos;
 pub(crate) mod scene3d_placement;
 
 pub(crate) mod animation;
+
+pub(crate) mod ui_authoring;

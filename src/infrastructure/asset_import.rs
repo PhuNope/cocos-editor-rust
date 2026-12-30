@@ -205,7 +205,7 @@ fn decode_thumbnail(h:&Header,payload:&[u8])->Result<Option<ImportThumbnail>,Str
         if h.width!=0||h.height!=0||sha(payload)!=h.input.source_sha{return Err("Invalid renderer artifact".into())}
         RendererAsset::parse(payload)?;return Ok(None)
     }
-    if matches!(h.input.importer.as_str(),"gltf-catalog-v2"|"font-catalog-v2"|"animation-catalog-v2"){
+    if matches!(h.input.importer.as_str(),"gltf-catalog-v2"|"font-catalog-v2"|"animation-catalog-v2"|"reusable-animation-v1"){
         if h.width!=0||h.height!=0||serde_json::to_vec(&h.catalog).map_err(|e|e.to_string())?!=payload{return Err("Invalid catalog artifact".into())}
         return Ok(None)
     }
