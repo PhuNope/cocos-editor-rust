@@ -210,3 +210,5 @@ GD11C: managed Sprite atlas flipbook and local rectangular clip; see [GD11C plan
 GD11D: managed root Sprite Button/Toggle/Slider, native mouse/keyboard focus and debug observation. See [GD11D plan](GD11D_MANAGED_CONTROLS_PLAN.md); nested Canvas and runtime localization remain unqualified.
 
 GD11E: nested managed native Node panels, viewport intersection, vertical scroll, panel content layout. See [GD11E plan](GD11E_NESTED_SCROLL_PLAN.md); TextInput and dynamic localization remain unqualified.
+
+GD11F: managed Labels/TextInput, text/IME transport, font fallback and runtime locale switch. See [GD11F plan](GD11F_TEXT_LOCALE_PLAN.md); general native Canvas and custom font shaping outside managed scope.

@@ -3,14 +3,14 @@ use crate::{application::ui_authoring as tools,domain::{ui_authoring::{Layout,Mo
 use egui::{Ui,Color32,Stroke,Rect,Pos2,pos2,vec2,Sense};
 
 #[derive(Clone,Copy,Default,PartialEq,Eq)]
-enum Tab{#[default] Layout,Sprite,Controls,Panels,Theme,Locale,Audit}
+enum Tab{#[default] Layout,Sprite,Controls,Panels,Text,Theme,Locale,Audit}
 pub struct UiAuthoringPanel{
-    tab:Tab,layout:Layout,review:Option<tools::Review>,status:String,insets:crate::domain::runtime_ui::Insets,atlas:crate::domain::runtime_ui::Atlas,clip:crate::domain::runtime_ui::ClipRect,atlas_preview:u32,control:crate::domain::runtime_ui::Control,panel:crate::domain::runtime_ui::Panel,
+    tab:Tab,layout:Layout,review:Option<tools::Review>,status:String,insets:crate::domain::runtime_ui::Insets,atlas:crate::domain::runtime_ui::Atlas,clip:crate::domain::runtime_ui::ClipRect,atlas_preview:u32,control:crate::domain::runtime_ui::Control,panel:crate::domain::runtime_ui::Panel,text:crate::domain::runtime_ui::TextSpec,runtime_language:String,
     texture:Option<egui::TextureHandle>,image:Option<tools::CropSource>,crop:Option<tools::CropAsset>,region:Region,pivot:Vec2,grid:[u32;4],drag:Option<Pos2>,name:String,output_size:Vec2,
     theme:Theme,theme_source:Option<tools::Source>,locale:Locale,locale_source:Option<tools::Source>,language:String,key:String,translation:String,search:String,
 }
 impl Default for UiAuthoringPanel{
-    fn default()->Self{Self{tab:Default::default(),layout:Default::default(),review:None,status:String::new(),insets:crate::domain::runtime_ui::Insets{left:4,right:4,bottom:4,top:4},atlas:Default::default(),clip:Default::default(),atlas_preview:0,control:Default::default(),panel:Default::default(),texture:None,image:None,crop:None,region:Region{x:0,y:0,w:1,h:1},pivot:Vec2::new(0.5,0.5),grid:[2,2,0,0],drag:None,name:String::new(),output_size:Vec2::new(100.,100.),theme:Default::default(),theme_source:None,locale:Default::default(),locale_source:None,language:"en".into(),key:String::new(),translation:String::new(),search:String::new()}}
+    fn default()->Self{Self{tab:Default::default(),layout:Default::default(),review:None,status:String::new(),insets:crate::domain::runtime_ui::Insets{left:4,right:4,bottom:4,top:4},atlas:Default::default(),clip:Default::default(),atlas_preview:0,control:Default::default(),panel:Default::default(),text:Default::default(),runtime_language:"en".into(),texture:None,image:None,crop:None,region:Region{x:0,y:0,w:1,h:1},pivot:Vec2::new(0.5,0.5),grid:[2,2,0,0],drag:None,name:String::new(),output_size:Vec2::new(100.,100.),theme:Default::default(),theme_source:None,locale:Default::default(),locale_source:None,language:"en".into(),key:String::new(),translation:String::new(),search:String::new()}}
 }
 fn color(ui:&mut Ui,label:&str,c:&mut Color){ui.label(label);let mut val=Color32::from_rgba_unmultiplied(c.r,c.g,c.b,c.a);if egui::color_picker::color_edit_button_srgba(ui,&mut val,egui::color_picker::Alpha::OnlyBlend).changed(){let [r,g,b,a]=val.to_srgba_unmultiplied();*c=Color::rgba(r,g,b,a);}}
 fn number2(ui:&mut Ui,label:&str,value:&mut Vec2,speed:f64){ui.label(label);ui.add(egui::DragValue::new(&mut value.x).speed(speed));ui.add(egui::DragValue::new(&mut value.y).speed(speed));}
@@ -144,6 +144,33 @@ impl UiAuthoringPanel{
         for (id,p) in &env.ctx.scene.runtime_ui.panels{ui.label(format!("{} · {} × {} / {}",env.ctx.scene.node(*id).map_or("<missing>",|n|n.name.as_str()),p.width,p.height,p.content_height));}
         ui.weak("Use Layout > Parent size to bake content. Wheel in captured Game View scrolls the deepest visible Panel; offscreen descendants are clipped.");
     }
+    fn text_ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
+        use crate::domain::runtime_ui::{TextKind,TextFamily};
+        ui.label("Select SIMPLE Sprite carrier. Text uses separate runtime raster; no native Label/EditBox component required.");
+        ui.horizontal(|ui|{ui.selectable_value(&mut self.text.kind,TextKind::Label,"Label");ui.selectable_value(&mut self.text.kind,TextKind::Input,"Text Input");});
+        ui.label("Value / fallback");if self.text.kind==TextKind::Label{ui.text_edit_multiline(&mut self.text.value);}else{ui.text_edit_singleline(&mut self.text.value);ui.horizontal(|ui|{ui.label("Placeholder");ui.text_edit_singleline(&mut self.text.placeholder);ui.label("Max chars");ui.add(egui::DragValue::new(&mut self.text.max_chars).range(1..=256));});self.text.wrap=false;self.text.translations.clear();}
+        ui.horizontal_wrapped(|ui|{for (f,label) in [(TextFamily::Sans,"Sans"),(TextFamily::Serif,"Serif"),(TextFamily::Mono,"Mono")]{ui.selectable_value(&mut self.text.family,f,label);}ui.label("Font px");ui.add(egui::DragValue::new(&mut self.text.font_size).range(8..=256));for (a,label) in [(0,"Left"),(1,"Center"),(2,"Right")]{ui.selectable_value(&mut self.text.align,a,label);}if self.text.kind==TextKind::Label{ui.checkbox(&mut self.text.wrap,"Wrap");}});
+        ui.weak("System font stack with generic fallback. Glyph availability depends on runtime host.");
+        if self.text.kind==TextKind::Label{
+            if let Some((uuid,url))=self.asset_list(ui,env,"uilocale"){match tools::load_document::<Locale>(env.ctx,&uuid,&url,"uilocale").and_then(|(s,l)|{l.validate()?;Ok((s,l))}){Ok((s,l))=>{self.locale=l;self.locale_source=Some(s);},Err(e)=>self.status=e}}
+            ui.horizontal_wrapped(|ui|{ui.label("Locale key");ui.text_edit_singleline(&mut self.key);if ui.button("Copy translations").clicked(){match tools::text_translations(env.ctx,&self.locale,self.locale_source.as_ref(),&self.key){Ok(v)=>{self.text.translations=v;self.status="Copied locale draft; Apply text to bind".into();},Err(e)=>self.status=e}}if ui.button("Clear translations").clicked(){self.text.translations.clear();}});
+            ui.label(format!("{} languages · fallback uses authored value",self.text.translations.len()));
+        }
+        let preview=self.text.translations.get(&self.runtime_language).unwrap_or(&self.text.value);
+        ui.label(egui::RichText::new(if preview.is_empty(){&self.text.placeholder}else{preview}).size(self.text.font_size.min(64) as f32));
+        ui.horizontal_wrapped(|ui|{
+            if ui.button("Read selected text").clicked(){if let Some(t)=env.ctx.selection.nodes().first().and_then(|id|env.ctx.scene.runtime_ui.texts.get(id)){self.text=t.clone();}}
+            if ui.button("Apply Text").clicked(){self.status=tools::set_text(env.ctx,Some(self.text.clone())).map(|n|format!("Applied {n} edits; Save Scene")).unwrap_or_else(|e|e);}
+            if ui.button("Remove Text").clicked(){self.status=tools::set_text(env.ctx,None).map(|n|format!("Removed {n} edits")).unwrap_or_else(|e|e);}
+        });
+        ui.separator();ui.strong("Runtime localization");
+        ui.horizontal_wrapped(|ui|{ui.text_edit_singleline(&mut self.runtime_language);
+            if ui.button("Set default language").clicked(){self.status=tools::set_language(env.ctx,&self.runtime_language).map(|_|"Default locale set; Save Scene".into()).unwrap_or_else(|e|e);}
+            if ui.button("Bind selected Button to language").clicked(){self.status=tools::set_locale_switch(env.ctx,Some(&self.runtime_language)).map(|_|"Language switch bound; Save Scene".into()).unwrap_or_else(|e|e);}
+            if ui.button("Remove switch").clicked(){self.status=tools::set_locale_switch(env.ctx,None).map(|_|"Switch removed".into()).unwrap_or_else(|e|e);}
+        });
+        ui.label(format!("Active authored language: {}",env.ctx.scene.runtime_ui.language.as_deref().unwrap_or("en")));
+    }
     fn theme_ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
         if let Some((uuid,url))=self.asset_list(ui,env,"uitheme"){match tools::load_document::<Theme>(env.ctx,&uuid,&url,"uitheme").and_then(|(s,t)|{t.validate()?;Ok((s,t))}){Ok((s,t))=>{self.theme=t;self.theme_source=Some(s);},Err(e)=>self.status=e}}
         ui.horizontal_wrapped(|ui|{color(ui,"Sprite tint",&mut self.theme.sprite);color(ui,"Text color",&mut self.theme.text);});
@@ -165,7 +192,7 @@ impl Panel for UiAuthoringPanel{
     fn ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
         ui.heading("UI Authoring");
         if env.ctx.asset_identity_busy()||env.ctx.prefab_edit_url().is_some(){ui.label("Stop runtime/build and exit Prefab Stage.");return}
-        ui.horizontal_wrapped(|ui|{for (t,label) in [(Tab::Layout,"Canvas Layout"),(Tab::Sprite,"Sprite Editor"),(Tab::Controls,"Controls"),(Tab::Panels,"Scroll Panels"),(Tab::Theme,"Theme"),(Tab::Locale,"Localization"),(Tab::Audit,"Audit")]{if ui.selectable_label(self.tab==t,label).clicked(){self.tab=t;self.search.clear();}}});
-        ui.label(&self.status);egui::ScrollArea::vertical().id_salt("ui-authoring").show(ui,|ui|match self.tab{Tab::Layout=>self.layout_ui(ui,env),Tab::Sprite=>self.sprite_ui(ui,env),Tab::Controls=>self.controls_ui(ui,env),Tab::Panels=>self.panels_ui(ui,env),Tab::Theme=>self.theme_ui(ui,env),Tab::Locale=>self.locale_ui(ui,env),Tab::Audit=>{ui.label("Advisory authoring audit (not device accessibility/focus qualification)");for issue in tools::audit(&env.ctx.scene){ui.label(issue);}}});
+        ui.horizontal_wrapped(|ui|{for (t,label) in [(Tab::Layout,"Canvas Layout"),(Tab::Sprite,"Sprite Editor"),(Tab::Controls,"Controls"),(Tab::Panels,"Scroll Panels"),(Tab::Text,"Text / Locale"),(Tab::Theme,"Theme"),(Tab::Locale,"Localization"),(Tab::Audit,"Audit")]{if ui.selectable_label(self.tab==t,label).clicked(){self.tab=t;self.search.clear();}}});
+        ui.label(&self.status);egui::ScrollArea::vertical().id_salt("ui-authoring").show(ui,|ui|match self.tab{Tab::Layout=>self.layout_ui(ui,env),Tab::Sprite=>self.sprite_ui(ui,env),Tab::Controls=>self.controls_ui(ui,env),Tab::Panels=>self.panels_ui(ui,env),Tab::Text=>self.text_ui(ui,env),Tab::Theme=>self.theme_ui(ui,env),Tab::Locale=>self.locale_ui(ui,env),Tab::Audit=>{ui.label("Advisory authoring audit (not device accessibility/focus qualification)");for issue in tools::audit(&env.ctx.scene){ui.label(issue);}}});
     }
 }

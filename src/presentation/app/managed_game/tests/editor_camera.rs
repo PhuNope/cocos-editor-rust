@@ -1522,3 +1522,59 @@ fn actual_gd11e_nested_panel_scroll_native(){
     assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
     assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
 }
+
+#[test]
+#[ignore="requires paired Engine, Chromium and Windows Job"]
+fn actual_gd11f_text_ime_locale_native(){
+    use crate::{application::{ui_authoring as ui,game_debug::Report,camera_input::{CameraEvent,CameraKey}},domain::{NodeId,ComponentId,Vec2,Vec3,runtime_ui::{TextSpec,TextKind,Control,ControlKind},ui_authoring::Region}};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    let path=root.0.join("assets/scenes/text.scene");fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path,include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
+    image::RgbaImage::from_pixel(8,8,image::Rgba([255,255,255,255])).save(root.0.join("assets/text-carrier.png")).unwrap();
+    app.ctx.refresh_assets();assert!(app.ctx.open_scene_document("db://assets/scenes/text.scene"));app.ctx.profile.project.design_width=640.;app.ctx.profile.project.design_height=480.;
+    let label=NodeId(4);let base=app.ctx.scene.node(label).unwrap().components.clone();let scene_root=app.ctx.scene.root;
+    let mut make=|name:&str,pos:Vec3|{
+        let id=app.ctx.scene.create_node(scene_root,name,None).unwrap();let mut components=base.clone();
+        for c in &mut components{c.id=ComponentId(app.ctx.scene.alloc_id());}
+        let n=app.ctx.scene.node_mut(id).unwrap();n.position=pos;n.components=components;n.layer=33554432;id
+    };
+    let button=make("Vietnamese",Vec3::new(-100.,0.,0.));let field=make("Input",Vec3::new(80.,-80.,0.));app.ctx.scene.node_mut(label).unwrap().position=Vec3::new(0.,100.,0.);
+    let uuid=app.ctx.assets_repo().identity_for_url("db://assets/text-carrier.png").unwrap();let src=ui::load_image(&app.ctx,&uuid,"db://assets/text-carrier.png").unwrap();
+    let crop=ui::export_crop(&mut app.ctx,&src,Region{x:0,y:0,w:8,h:8},Vec2::new(0.5,0.5),"TextCarrier").unwrap();
+    for (id,size) in [(label,Vec2::new(200.,60.)),(button,Vec2::new(80.,48.)),(field,Vec2::new(200.,50.))]{app.ctx.selection.select_node(id);ui::assign_crop(&mut app.ctx,&crop,Some(size)).unwrap();}
+    app.ctx.selection.select_node(label);
+    let t=TextSpec{value:"HELLO".into(),align:1,font_size:32,translations:std::collections::BTreeMap::from([("en".into(),"HELLO".into()),("vi".into(),"Xin chào".into())]),..Default::default()};
+    ui::set_text(&mut app.ctx,Some(t)).unwrap();ui::set_language(&mut app.ctx,"en").unwrap();
+    app.ctx.selection.select_node(button);ui::set_control(&mut app.ctx,Some(Control::default())).unwrap();ui::set_locale_switch(&mut app.ctx,Some("vi")).unwrap();
+    app.ctx.selection.select_node(field);ui::set_text(&mut app.ctx,Some(TextSpec{kind:TextKind::Input,value:String::new(),placeholder:"Type here".into(),..Default::default()})).unwrap();
+    ui::set_control(&mut app.ctx,Some(Control{kind:ControlKind::TextInput,tab_order:1,..Default::default()})).unwrap();
+    app.ctx.save_scene();let authored=app.ctx.scene.clone();let saved=fs::read(&path).unwrap();
+    let label_uuid=crate::domain::asset::runtime_scene_node_uuid("db://assets/scenes/text.scene",label);let field_uuid=crate::domain::asset::runtime_scene_node_uuid("db://assets/scenes/text.scene",field);
+    app.play_managed_debug(gui.clone(),false).unwrap();let session=app.game.session().unwrap();
+    let wait=|app:&mut EditorApp,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(120);loop{assert!(app.poll_managed_game(),"Game ended {:?}",app.game.last_terminal());if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r;}assert!(Instant::now()<deadline,"Text report timeout");thread::sleep(Duration::from_millis(20));}
+    };
+    let first=wait(&mut app,&|r|r.texts.len()==2&&r.language.as_deref()==Some("en"));assert!(first.texts.iter().any(|t|t.target==label_uuid&&t.value=="HELLO"));
+    let patch=|app:&EditorApp|->Vec<u8>{let f=app.ctx.camera_frame.as_ref().unwrap();let [w,h]=f.size;let mut pix=vec![];for y in h/8..h*3/8{let a=(y*w+w/4)*4;let b=(y*w+w*3/4)*4;pix.extend_from_slice(&f.rgba[a..b]);}pix};
+    let initial=patch(&app);let white=|p:&[u8]|p.chunks_exact(4).filter(|v|v[0]>220&&v[1]>220&&v[2]>220).count();assert!(white(&initial)>20&&white(&initial)<initial.len()/8,"Text raster not visible or whole carrier rendered");
+    let input=app.ctx.camera_input.as_ref().unwrap().clone();
+    let key=|code|{input.submit(session,CameraEvent::Key{code,down:true});input.submit(session,CameraEvent::Key{code,down:false});};
+    let text=|s:&str,composing:bool|{let end=if composing{s.encode_utf16().count() as u16}else{0};input.submit(session,CameraEvent::Text{text:s.to_owned(),composing,selection_start:end,selection_end:end});};
+    for down in [true,false]{input.submit(session,CameraEvent::Button{x:32768,y:5000,down});}
+    key(CameraKey::Tab);wait(&mut app,&|r|r.controls.iter().any(|c|c.kind==ControlKind::Button&&c.focused));key(CameraKey::Enter);
+    wait(&mut app,&|r|r.language.as_deref()==Some("vi")&&r.texts.iter().any(|t|t.target==label_uuid&&t.value=="Xin chào"));
+    let deadline=Instant::now()+Duration::from_secs(10);loop{let p=patch(&app);if p!=initial&&white(&p)>20{break;}assert!(Instant::now()<deadline,"locale glyph raster unchanged");assert!(app.poll_managed_game());thread::sleep(Duration::from_millis(20));}
+    key(CameraKey::Tab);wait(&mut app,&|r|r.texts.iter().any(|t|t.target==field_uuid&&t.focused));
+    text("Vi",true);wait(&mut app,&|r|r.texts.iter().any(|t|t.target==field_uuid&&t.composing&&t.value.is_empty()));
+    text("Việt",false);wait(&mut app,&|r|r.texts.iter().any(|t|t.target==field_uuid&&!t.composing&&t.value=="Việt"));
+    text(" Nam",false);wait(&mut app,&|r|r.texts.iter().any(|t|t.target==field_uuid&&t.value=="Việt Nam"));
+    key(CameraKey::Backspace);wait(&mut app,&|r|r.texts.iter().any(|t|t.target==field_uuid&&t.value=="Việt Na"));
+    key(CameraKey::Enter);wait(&mut app,&|r|r.texts.iter().any(|t|t.target==field_uuid&&t.submits==1));
+    text("draft",true);wait(&mut app,&|r|r.texts.iter().any(|t|t.target==field_uuid&&t.composing));
+    input.submit(session,CameraEvent::Reset);let reset=wait(&mut app,&|r|r.texts.iter().any(|t|t.target==field_uuid&&!t.composing&&!t.focused&&t.value=="Việt Na"));
+    text("blocked",false);let after=wait(&mut app,&|r|r.serial>=reset.serial+2);assert!(after.texts.iter().any(|t|t.target==field_uuid&&t.value=="Việt Na"));
+    assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&path).unwrap(),saved);
+    println!("GD11F localized glyph raster, native text/IME commit, edit, submit and reset verified");
+    assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+}

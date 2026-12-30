@@ -218,3 +218,37 @@ pub fn set_panel(ctx:&mut EditorContext,panel:Option<crate::domain::runtime_ui::
     if after==before{return Ok(0)}
     commit(ctx,"Set managed scroll panel",vec![Box::new(EditRuntimeUi{before,after})])
 }
+
+pub fn set_text(ctx:&mut EditorContext,text:Option<crate::domain::runtime_ui::TextSpec>)->Result<usize,String>{
+    use crate::domain::runtime_ui::{Control,ControlKind,TextKind};
+    let ids=selected(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();
+    for id in ids {
+        if let Some(t)=&text{
+            t.validate()?;after.texts.insert(id,t.clone());
+            if t.kind==TextKind::Input{let mut c=after.controls.get(&id).copied().unwrap_or_else(Control::default);c.kind=ControlKind::TextInput;after.controls.insert(id,c);}
+            else if after.controls.get(&id).is_some_and(|c|c.kind==ControlKind::TextInput){after.controls.remove(&id);}
+        }else{after.texts.remove(&id);if after.controls.get(&id).is_some_and(|c|c.kind==ControlKind::TextInput){after.controls.remove(&id);}}
+    }
+    if after.texts.is_empty(){after.language=None;after.locale_switches.clear();}
+    after.validate(&ctx.scene)?;
+    if after==before{return Ok(0)}
+    commit(ctx,"Set managed text",vec![Box::new(EditRuntimeUi{before,after})])
+}
+pub fn text_translations(ctx:&EditorContext,locale:&Locale,source:Option<&Source>,key:&str)->Result<std::collections::BTreeMap<String,String>,String>{
+    locale.validate()?;if let Some(source)=source{if source.kind!="uilocale"{return Err("Wrong locale source".into())}source.fresh(ctx,RESOURCE_LIMIT)?;}
+    let values:std::collections::BTreeMap<_,_>=locale.entries.iter().filter_map(|(lang,entries)|entries.get(key).map(|value|(lang.clone(),value.clone()))).collect();
+    if values.is_empty()||values.len()>16||values.iter().any(|(lang,value)|!crate::domain::runtime_ui::language_valid(lang)||!crate::domain::runtime_ui::text_valid(value,true,1024)){return Err("Locale key missing or exceeds text translation budget".into())}Ok(values)
+}
+pub fn set_language(ctx:&mut EditorContext,language:&str)->Result<usize,String>{
+    idle(ctx)?;if !crate::domain::runtime_ui::language_valid(language)||ctx.scene.runtime_ui.texts.is_empty(){return Err("Add text and enter a valid locale language".into())}
+    let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();after.language=Some(language.to_owned());
+    if after==before{return Ok(0)}after.validate(&ctx.scene)?;
+    commit(ctx,"Set default UI language",vec![Box::new(EditRuntimeUi{before,after})])
+}
+pub fn set_locale_switch(ctx:&mut EditorContext,language:Option<&str>)->Result<usize,String>{
+    let ids=selected(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();
+    for id in ids{if let Some(lang)=language{after.locale_switches.insert(id,lang.to_owned());}else{after.locale_switches.remove(&id);}}
+    after.validate(&ctx.scene)?;
+    if after==before{return Ok(0)}
+    commit(ctx,"Set locale switch Button",vec![Box::new(EditRuntimeUi{before,after})])
+}

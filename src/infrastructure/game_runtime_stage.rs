@@ -164,11 +164,15 @@ impl GameSceneBinding {
             let clips:Vec<_>=snapshot.scene.runtime_ui.clips.iter().map(|(&id,rect)|serde_json::json!({"target":uuid(id),"rect":rect})).collect();
             let controls:Vec<_>=snapshot.scene.runtime_ui.controls.iter().map(|(&id,control)|serde_json::json!({"target":uuid(id),"control":control})).collect();
             let panels:Vec<_>=snapshot.scene.runtime_ui.panels.iter().map(|(&id,panel)|serde_json::json!({"target":uuid(id),"panel":panel})).collect();
+            let texts:Vec<_>=snapshot.scene.runtime_ui.texts.iter().map(|(&id,text)|serde_json::json!({"target":uuid(id),"text":text})).collect();
+            let switches:Vec<_>=snapshot.scene.runtime_ui.locale_switches.iter().map(|(&id,language)|serde_json::json!({"target":uuid(id),"language":language})).collect();
             let mut packet=serde_json::json!({"version":1,"groups":groups,"slices":slices});
             if !flipbooks.is_empty(){packet["flipbooks"]=serde_json::json!(flipbooks);}
             if !clips.is_empty(){packet["clips"]=serde_json::json!(clips);}
             if !controls.is_empty(){packet["controls"]=serde_json::json!(controls);}
             if !panels.is_empty(){packet["panels"]=serde_json::json!(panels);}
+            if !texts.is_empty(){packet["texts"]=serde_json::json!(texts);packet["language"]=serde_json::json!(snapshot.scene.runtime_ui.language.as_deref().unwrap_or("en"));}
+            if !switches.is_empty(){packet["locale_switches"]=serde_json::json!(switches);}
             exported.table[0]["uiV1"]=packet;
         }
         if !exported.warnings.is_empty() {
@@ -408,7 +412,7 @@ impl TrustedGameStage {
         use super::game_live_qualification::LeasePolicy;
         use crate::application::managed_game_lifecycle::{GameFailure, GameShutdownOutcome};
         if worker.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
-        if mode==super::game_live_qualification::CameraQualification::SceneCamera{snapshot.scene.animation=Default::default();snapshot.scene.runtime_ui.groups.clear();snapshot.scene.runtime_ui.flipbooks.clear();snapshot.scene.runtime_ui.controls.clear();}
+        if mode==super::game_live_qualification::CameraQualification::SceneCamera{snapshot.scene.animation=Default::default();snapshot.scene.runtime_ui.groups.clear();snapshot.scene.runtime_ui.flipbooks.clear();snapshot.scene.runtime_ui.controls.clear();snapshot.scene.runtime_ui.texts.clear();snapshot.scene.runtime_ui.locale_switches.clear();snapshot.scene.runtime_ui.language=None;}
         if let Some((root, assets)) = self.renderer_project.take() {
             snapshot.scene = super::game_renderer_asset::lower(&snapshot.scene, &root, &assets)
                 .map_err(|_| GameFailure::RendererAsset)?;

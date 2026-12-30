@@ -7,7 +7,7 @@ const MAX_EVENTS: usize = 16;
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 pub(crate) enum CameraKey {
-    KeyW, KeyA, KeyS, KeyD, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space, Tab, Enter, ShiftLeft,
+    KeyW, KeyA, KeyS, KeyD, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space, Tab, Enter, ShiftLeft, Backspace, Delete, Home, End,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
@@ -22,12 +22,13 @@ impl ScenePose{
             &&self.near.is_finite()&&self.near>0.&&self.far.is_finite()&&self.far>self.near&&self.far<=2e6
     }
 }
-#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub(crate) enum CameraEvent {
     Move { x: u16, y: u16 },
     Button { x: u16, y: u16, down: bool },
     Wheel { x:u16,y:u16,delta:i16 },
+    Text { text:String, composing:bool, selection_start:u16, selection_end:u16 },
     Key { code: CameraKey, down: bool },
     Pilot { enabled: bool },
     Reset,
@@ -59,6 +60,9 @@ impl CameraInput {
     }
 
     pub(crate) fn submit(&self, session: GameSessionId, event: CameraEvent) {
+        if let CameraEvent::Text{text,composing,selection_start,selection_end}=&event{
+            if text.len()>1024||!crate::domain::runtime_ui::text_valid(text,false,256)||selection_start>selection_end||usize::from(*selection_end)>text.encode_utf16().count()||(!*composing&&(*selection_start!=0||*selection_end!=0)){return}
+        }
         if matches!(event,CameraEvent::Wheel{delta,..} if delta==0||!(-1200..=1200).contains(&delta)){return}
         if session != self.session||matches!(event,CameraEvent::ScenePose{..}|CameraEvent::SceneTransform{..}|CameraEvent::SceneBindingTransform{..}) { return; }
         let mut events = self.pending.lock().expect("camera input queue");
@@ -72,7 +76,7 @@ impl CameraInput {
             // A toggle is persistent session state. Preserve its latest value
             // even when the transient movement queue has to be discarded.
             let pilot = std::iter::once(&event).chain(events.iter().rev())
-                .find(|item| matches!(item, CameraEvent::Pilot { .. })).copied();
+                .find(|item| matches!(item, CameraEvent::Pilot { .. })).cloned();
             events.clear();
             events.push(CameraEvent::Reset);
             events.extend(pilot);
@@ -156,7 +160,7 @@ mod tests {
         assert!(matches!(input.take().as_slice(),[CameraEvent::ScenePose{revision:49,..}]));
         assert!(!input.submit_scene_pose(id,48,pose));assert!(!input.submit_scene_pose(id,50,ScenePose{position:[f64::NAN,0.,0.],..pose}));
         assert!(input.submit_scene_pose(id,50,pose));
-        let event=input.take()[0];input.submit(id,event);assert!(input.is_empty());
+        let event=input.take()[0].clone();input.submit(id,event);assert!(input.is_empty());
     }
 
     #[test]
@@ -171,7 +175,7 @@ mod tests {
         assert!(matches!(input.take().as_slice(),[CameraEvent::SceneTransform{revision:2,child:3,..}]));
         assert!(!input.submit_scene_transform(id,2,3,t));assert!(input.submit_scene_transform(id,3,3,t));
         let pose=ScenePose{position:[1.,2.,3.],euler:[0.,10.,0.],projection:1,ortho_height:2.,near:0.1,far:100.};
-        assert!(!input.submit_scene_pose(id,4,pose));let e=input.take()[0];input.submit(id,e);assert!(input.is_empty());
+        assert!(!input.submit_scene_pose(id,4,pose));let e=input.take()[0].clone();input.submit(id,e);assert!(input.is_empty());
         assert!(input.submit_scene_pose(id,4,pose));assert!(!input.submit_scene_transform(id,5,3,t));
     }
 
@@ -186,7 +190,7 @@ mod tests {
         assert!(!queue.submit_scene_binding_transform(id,2,3,t));
         assert!(queue.submit_scene_binding_transform(id,2,2,t));
         let events=queue.take();assert!(matches!(events.as_slice(),[CameraEvent::SceneBindingTransform{binding:2,revision:2,..}]));
-        queue.submit(id,events[0]);assert!(queue.is_empty());
+        queue.submit(id,events[0].clone());assert!(queue.is_empty());
     }
 
     #[test]

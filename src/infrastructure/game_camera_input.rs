@@ -28,7 +28,8 @@ impl InputWriter {
         let temp = dir.join("editor-input.tmp");
         let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)
             .map_err(|_| GameFailure::Protocol)?;
-        file.write_all(packet.to_string().as_bytes()).map_err(|_| GameFailure::Protocol)?;
+        let bytes=serde_json::to_vec(&packet).map_err(|_|GameFailure::Protocol)?;if bytes.len()>48*1024{return Err(GameFailure::Protocol)}
+        file.write_all(&bytes).map_err(|_| GameFailure::Protocol)?;
         drop(file);
         fs::rename(temp, slot).map_err(|_| GameFailure::Protocol)
     }

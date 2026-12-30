@@ -18,6 +18,7 @@ fn key_code(key: Key) -> Option<CameraKey> {
         Key::Space => CameraKey::Space,
         Key::Tab => CameraKey::Tab,
         Key::Enter => CameraKey::Enter,
+        Key::Backspace=>CameraKey::Backspace,Key::Delete=>CameraKey::Delete,Key::Home=>CameraKey::Home,Key::End=>CameraKey::End,
         _ => return None,
     })
 }
@@ -36,6 +37,8 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
     ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-target"), target));
     let send = |event| input.submit(frame.session, event);
     let hit = response.hovered() || response.dragged();
+    let has_input=ctx.scene.runtime_ui.texts.values().any(|t|t.kind==crate::domain::runtime_ui::TextKind::Input);
+    let text_focus=ctx.game_debug.as_ref().and_then(|p|p.report()).map_or(has_input,|r|r.texts.iter().any(|t|t.focused&&t.kind==crate::domain::runtime_ui::TextKind::Input));
     let captured = &mut ctx.camera_captured;
     if *captured && response.has_focus(){ui.ctx().memory_mut(|m|m.set_focus_lock_filter(response.id,egui::EventFilter{tab:true,horizontal_arrows:true,vertical_arrows:true,..Default::default()}));}
     ctx.camera_visible = true;
@@ -47,6 +50,23 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
             return;
         }
         for event in &state.events {
+            if text_focus&&*captured{
+                let text_event=|value:&str,composing:bool,range:Option<(usize,usize)>|{
+                    let text:String=value.chars().filter(|c|!c.is_control()).take(256).collect();
+                    let utf16=|n:usize|text.chars().take(n).map(char::len_utf16).sum::<usize>().min(512) as u16;
+                    let (start,end)=if composing{range.map_or_else(||{let n=utf16(256);(n,n)},|(a,b)|(utf16(a),utf16(b)))}else{(0,0)};
+                    send(CameraEvent::Text{text,composing,selection_start:start.min(end),selection_end:end});
+                };
+                match event{
+                    Event::Text(s)|Event::Paste(s)=>{
+                        if !state.events.iter().any(|e|matches!(e,Event::Ime(egui::ImeEvent::Commit(t)) if t==s)){text_event(s,false,None);}continue;
+                    },
+                    Event::Ime(egui::ImeEvent::Preedit{text,active_range_chars})=>{text_event(text,true,active_range_chars.as_ref().map(|r|(r.start,r.end)));continue;},
+                    Event::Ime(egui::ImeEvent::Commit(text))=>{text_event(text,false,None);continue;},
+                    Event::Ime(egui::ImeEvent::Disabled)=>{text_event("",true,None);continue;},
+                    _=>{}
+                }
+            }
             match *event {
                 Event::PointerButton { pos, button, pressed, .. } => {
                     let inside = hit && target.contains(pos);
@@ -73,6 +93,7 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
                 }
                 Event::Key { key, pressed, repeat: false, modifiers, .. } if *captured => {
                     if pressed && (modifiers.command || modifiers.ctrl || modifiers.alt) { continue; }
+                    if text_focus&&matches!(key,Key::W|Key::A|Key::S|Key::D|Key::Space){continue;}
                     if let Some(code) = key_code(key) {
                         // egui delivers Tab with modifiers, not a separate Shift Key.
                         if code==CameraKey::Tab&&pressed&&modifiers.shift{send(CameraEvent::Key{code:CameraKey::ShiftLeft,down:true});}
@@ -90,6 +111,7 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
     });
     if *captured {
         if !response.has_focus(){response.request_focus();}
+        if text_focus{ui.output_mut(|o|o.ime=Some(egui::output::IMEOutput{purpose:egui::IMEPurpose::Normal,rect:target,cursor_rect:Rect::from_min_size(target.center(),egui::vec2(1.,20.)),should_interrupt_composition:false}));}
         ui.painter().rect_stroke(target, 0., egui::Stroke::new(2., egui::Color32::from_rgb(71, 220, 174)),
             egui::StrokeKind::Inside);
     }else if response.has_focus(){response.surrender_focus();}

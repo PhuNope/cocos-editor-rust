@@ -41,6 +41,7 @@ impl Panel for RemoteInspectorPanel{
                 ui.label(format!("Checked: {} · Value: {}% · Activations: {}",c.checked,c.value,c.activations));
             }
             if let Some(p)=report.panels.iter().find(|p|p.target==n.id){ui.separator();ui.strong("Managed Scroll Panel (runtime only)");ui.label(format!("Offset Y: {:.1} / {:.1}",p.offset,p.maximum));}
+            if let Some(t)=report.texts.iter().find(|t|t.target==n.id){ui.separator();ui.strong("Managed Text (runtime only)");ui.label(format!("{:?} · {}",t.kind,if t.focused{"Focused"}else{"Unfocused"}));ui.label(&t.value);ui.label(format!("Locale: {} · Submits: {}",report.language.as_deref().unwrap_or("en"),t.submits));}
             ui.checkbox(&mut self.enabled,"Enable scoped runtime edits (paused only; Step to redraw)");
             let editable=self.enabled&&report.paused&&n.editable&&!port.pending();
             if self.enabled&&!n.editable{ui.weak("Read-only: root or Camera-critical ancestor.");}

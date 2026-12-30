@@ -43,12 +43,16 @@ pub(crate) struct ControlReport{pub target:String,pub kind:crate::domain::runtim
 pub(crate) struct PanelReport{pub target:String,pub offset:f64,pub maximum:f64}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct TextReport{pub target:String,pub kind:crate::domain::runtime_ui::TextKind,pub value:String,pub focused:bool,pub composing:bool,pub submits:u64,pub selection_start:u16,pub selection_end:u16}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Report{
     pub version:u8,pub session:String,pub serial:u64,pub ack:u64,pub ok:bool,pub message:String,
     pub paused:bool,pub frame:u64,pub breakpoint:Option<u64>,pub break_hit:Option<u64>,
     pub nodes:Vec<RemoteNode>,pub metrics:Metrics,pub errors:Vec<String>,
     #[serde(default)]pub controls:Vec<ControlReport>,
     #[serde(default)]pub panels:Vec<PanelReport>,
+    #[serde(default)]pub texts:Vec<TextReport>,#[serde(default)]pub language:Option<String>,
 }
 const SAFE:u64=(1<<53)-1;
 fn bounded(s:&str,n:usize)->bool{s.len()<=n&&!s.contains('\0')}
@@ -73,7 +77,12 @@ impl Report{
         for c in &self.controls{if !ids.insert(c.target.as_str())||!self.nodes.iter().any(|n|n.id==c.target&&n.authored&&!n.editable)||c.value>100||c.activations>SAFE||(!c.enabled&&(c.focused||c.pressed)){return false}}
         if self.panels.len()>32{return false}
         for p in &self.panels{if !ids.insert(p.target.as_str())||!self.nodes.iter().any(|n|n.id==p.target&&n.authored&&!n.editable)||!p.maximum.is_finite()||!(0. ..=8192.).contains(&p.maximum)||!p.offset.is_finite()||!(0. ..=p.maximum).contains(&p.offset){return false}}
-        true
+        if self.texts.len()>16||self.language.as_ref().is_some_and(|s|!crate::domain::runtime_ui::language_valid(s))||self.texts.iter().filter(|t|t.focused).count()>1{return false}
+        let mut text_ids=BTreeSet::new();
+        for t in &self.texts{
+            let input=t.kind==crate::domain::runtime_ui::TextKind::Input;
+            if !text_ids.insert(t.target.as_str())||!self.nodes.iter().any(|n|n.id==t.target&&n.authored&&!n.editable)||!crate::domain::runtime_ui::text_valid(&t.value,!input,if input{256}else{1024})||t.submits>SAFE||t.selection_start>t.selection_end||usize::from(t.selection_end)>t.value.encode_utf16().count()||(!input&&(t.focused||t.composing)){return false}
+        }true
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
@@ -188,7 +197,7 @@ fn field_value(f:Field,v:RemoteValue)->Result<NodeField,String>{
         Report{version:1,session:id.get().to_string(),serial,ack,ok:true,message:String::new(),paused:true,frame:10,breakpoint:None,break_hit:None,
             nodes:vec![RemoteNode{id:"root".into(),parent:None,name:"Scene".into(),authored:true,editable:false,active:true,position:[0.;3],rotation:[0.;3],scale:[1.;3],components:vec![]},
                 RemoteNode{id:node.into(),parent:Some("root".into()),name:"Mesh".into(),authored:true,editable:true,active:true,position,rotation:[0.;3],scale:[1.;3],components:vec!["cc.MeshRenderer".into()]}],
-            metrics:Metrics::default(),errors:vec![],controls:vec![],panels:vec![]}
+            metrics:Metrics::default(),errors:vec![],controls:vec![],panels:vec![],texts:vec![],language:None}
     }
     #[test]fn strict_report_ack_and_runtime_apply_conflict_one_undo(){
         let fixture=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();let mut ctx=fixture.open();let before=fixture.bytes();

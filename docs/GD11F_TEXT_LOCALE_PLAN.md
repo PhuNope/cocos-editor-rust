@@ -1,0 +1,9 @@
+# GD11F — finish managed UI text, input, IME, localization and fallback
+
+Windows-first; implement entire phase before testing. GD11 managed Sprite Canvas scope, no arbitrary native Canvas or embedded Script Editor.
+
+- Managed Label / single-line Text Input on an existing SIMPLE Sprite carrier. Author value, placeholder, max Unicode scalars, font size, align, wrap (label), explicit system font stack (sans/serif/mono with fallback), detached preview, Apply/Undo/Redo/Save. Text content uses bounded separate native Texture2D raster from browser 2D canvas, white glyphs tinted by authored Sprite; retained geometry/clip/scroll. One texture per text node, capped dimensions/count. No external font fetch or claim of every glyph/custom font support.
+- Text Input uses actual focused browser input in the owned Chromium target, caret/selection, native editing keys, bounded text/paste and IME preedit/commit transport. Editor enables OS IME for captured text UI; cancellation, Pause/Stop/blur and focus navigation clear composition, no arbitrary eval/data entry outside the owned text input. Runtime submit/change and read-only debug report, no source write.
+- Locale resource selection + checked copy of a key for all languages, scene-owned default language, fallback to explicit authored fallback, opt-in language-switch Button bound by UUID. Runtime language changes rerasterize labels not user input; read-only language report. Unknown/ambiguous keys reject.
+- Independent strict packet validation, real Windows Game View gate: runtime text raster visible, switch language, text+composition commit, editing, submit, clean Stop/Join, source unchanged. Full prior GD11 regression.
+- General native Cocos Label/EditBox components, project-font shaping parity, multiline input and arbitrary script binding remain outside supported managed V2 profile; no unsupported feature claim.

@@ -96,3 +96,15 @@ fn nested_panel_scroll_and_baked_content_layout_validate(){
     let saved:Scene=serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();assert_eq!(saved.runtime_ui,data);
     scene.node_mut(panel).unwrap().scale.x=2.;assert!(data.validate(&scene).is_err());
 }
+
+#[test]
+fn managed_text_locale_input_validation_round_trip(){
+    use cocos_editor_rs::domain::runtime_ui::{RuntimeUi,TextSpec,TextKind,Control,ControlKind};
+    let mut scene:Scene=serde_json::from_str(include_str!("../sample-project/assets/scenes/runtime-sprite.scene")).unwrap();
+    let id=NodeId(4);let mut data=RuntimeUi::default();let label=TextSpec{value:"Hello".into(),translations:BTreeMap::from([("vi".into(),"Xin chào".into())]),..Default::default()};
+    label.validate().unwrap();data.texts.insert(id,label);data.language=Some("vi".into());data.validate(&scene).unwrap();
+    scene.runtime_ui=data.clone();let saved:Scene=serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();assert_eq!(saved.runtime_ui,data);
+    let input=TextSpec{kind:TextKind::Input,value:"Việt".into(),..Default::default()};input.validate().unwrap();data.texts.insert(id,input);assert!(data.validate(&scene).is_err());
+    data.controls.insert(id,Control{kind:ControlKind::TextInput,..Default::default()});data.validate(&scene).unwrap();
+    assert!(TextSpec{kind:TextKind::Input,value:"a\nb".into(),..Default::default()}.validate().is_err());
+}
