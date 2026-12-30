@@ -62,6 +62,7 @@ pub fn export_scene_with_policy(scene: &Scene, namespace: &str, resolver: &dyn E
 }
 
 fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, kind: AssetKind, links: LinkPolicy) -> Result<SceneExport, Diagnostic> {
+    if !scene.runtime_ui.is_empty(){return Err(error("scene.runtime_ui","Managed runtime UI metadata requires supported V2 playback; native export not qualified"));}
     if !scene.animation.is_empty(){return Err(error("scene.animation","Timeline requires managed V2 animation playback; native export is not qualified"));}
     let mut mapping: Mapping = serde_json::from_str(MAPPING).map_err(|e| error("mapping", e.to_string()))?;
     let physics: Mapping = serde_json::from_str(PHYSICS_MAPPING).map_err(|e| error("physics mapping", e.to_string()))?;

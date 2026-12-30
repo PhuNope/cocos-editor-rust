@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD11B: managed UI metadata is scene-owned, exact NodeId groups/slices, native export rejects. Root active Sprite only, one orthographic Camera, no animation conflicts, native responsive geometry and distinct UV nine-patch with true SpriteFrame insets. Source PNG checked twice. See docs/GD11B_RUNTIME_UI_PLAN.md.
+
 GD11: UI Authoring operates on checked detached selected sibling layout, one Undo, explicit Save. Sprite crops are new bounded PNG assets, identity/source checked, source unchanged, pivot mapped to UITransform. Theme/locale typed snapshot bake; dynamic runtime UI, focus/clipping, native atlas and font fallback not qualified. See docs/GD11_UI_AUTHORING_PLAN.md.
 
 GD10B: reusable clip asset import binds every source slot explicitly to distinct authored NodeId, never resolve native hierarchy paths. Source UUID/URL and bytes rechecked; copy only to detached draft, explicit Apply/Save. Managed runtime native AnimationClip/VectorTrack consumes only trusted fixed scratch property; no fallback. Native audio and skinned skeletal/quaternion unqualified. See docs/GD10B_REUSABLE_CLIPS_PLAN.md.

@@ -2,9 +2,11 @@
 use super::{Scene,NodeId,Vec2,Vec3,Color,Value};
 use serde::{Serialize,Deserialize};
 use std::collections::{BTreeSet,BTreeMap};
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
 pub enum Mode{Anchor,Horizontal,Vertical,Grid}
-#[derive(Clone,Copy,Debug,PartialEq)]
+#[derive(Clone,Copy,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Layout{
     pub size:Vec2,pub mode:Mode,pub anchor:Vec2,pub stretch:[bool;2],pub margin:Vec2,pub gap:f64,pub columns:u32,pub resize_parent:bool,
 }

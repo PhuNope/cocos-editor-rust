@@ -60,11 +60,12 @@ impl Panel for AssetsPanel {
             if ui.small_button("Bundles").on_hover_text("Bundle definitions and dependency report").clicked(){
                 env.ctx.post("open-panel",serde_json::json!({"panel":"asset-bundles"}));
             }
-            ui.add(
+            let search=ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text("Name / path / UUID / t:type")
                     .desired_width(f32::INFINITY),
             );
+            let visible=search.rect.intersect(ui.clip_rect());ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("cocos.assets.search.rect"),visible));
         });
         ui.horizontal_wrapped(|ui|{
             ui.selectable_value(&mut self.mode,BrowserMode::All,"All");

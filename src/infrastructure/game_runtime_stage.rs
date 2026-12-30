@@ -46,6 +46,8 @@ impl ManagedGameProfile {
     }
 
     pub(crate) fn validate_scene(self, snapshot: &BuildSnapshot) -> Result<(), String> {
+        snapshot.scene.runtime_ui.validate(&snapshot.scene)?;
+        if !self.uses_sprites()&&!snapshot.scene.runtime_ui.is_empty(){return Err("Managed UI requires Sprite profile".into())}
         if self.uses_sprites() {
             super::game_sprite::validate(&snapshot.scene)?;
             if self != Self::camera_profile(&snapshot.scene) {
@@ -142,6 +144,7 @@ impl GameSceneBinding {
         snapshot.scene.animation.validate_targets(&snapshot.scene)?;
         let mut native=snapshot.scene.clone();
         native.animation=Default::default();
+        native.runtime_ui=Default::default();
         let mut exported = super::game_mesh::export(&native, &namespace, &registry, mesh)?;
         if !snapshot.scene.animation.is_empty(){
             let mut packet=serde_json::to_value(&snapshot.scene.animation).map_err(|e|e.to_string())?;
@@ -152,6 +155,12 @@ impl GameSceneBinding {
                 }
             }
             exported.table[0]["animationV1"]=packet;
+        }
+        if !snapshot.scene.runtime_ui.is_empty(){
+            let uuid=|id|crate::domain::asset::runtime_scene_node_uuid(&namespace,id);
+            let groups:Vec<_>=snapshot.scene.runtime_ui.groups.iter().map(|g|serde_json::json!({"layout":g.layout,"targets":g.targets.iter().copied().map(uuid).collect::<Vec<_>>()})).collect();
+            let slices:Vec<_>=snapshot.scene.runtime_ui.slices.iter().map(|(&id,insets)|serde_json::json!({"target":uuid(id),"insets":insets})).collect();
+            exported.table[0]["uiV1"]=serde_json::json!({"version":1,"groups":groups,"slices":slices});
         }
         if !exported.warnings.is_empty() {
             return Err("Managed game native export would lose authored data".into());
@@ -257,6 +266,7 @@ impl TrustedGameStage {
         control.advance(BuildStage::NativePreflight)?;
         let binding = GameSceneBinding::capture_bound(snapshot, profile, self.mesh.as_ref())?;
         let script = self.check_tools(profile)?;
+        if !snapshot.scene.runtime_ui.is_empty(){self.check_contract("managed-game-ui-v1.md",include_str!("../../docs/contracts/managed-game-ui-v1.md"))?;}
         if !snapshot.scene.animation.is_empty(){self.check_contract("managed-game-animation-v1.md",include_str!("../../docs/contracts/managed-game-animation-v1.md"))?;self.check_contract("managed-game-animation-v2.md",include_str!("../../docs/contracts/managed-game-animation-v2.md"))?;}
         control.checkpoint()?;
         let run = RunDirectory::create()?;
@@ -389,7 +399,7 @@ impl TrustedGameStage {
         use super::game_live_qualification::LeasePolicy;
         use crate::application::managed_game_lifecycle::{GameFailure, GameShutdownOutcome};
         if worker.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
-        if mode==super::game_live_qualification::CameraQualification::SceneCamera{snapshot.scene.animation=Default::default();}
+        if mode==super::game_live_qualification::CameraQualification::SceneCamera{snapshot.scene.animation=Default::default();snapshot.scene.runtime_ui.groups.clear();}
         if let Some((root, assets)) = self.renderer_project.take() {
             snapshot.scene = super::game_renderer_asset::lower(&snapshot.scene, &root, &assets)
                 .map_err(|_| GameFailure::RendererAsset)?;

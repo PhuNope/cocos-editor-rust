@@ -127,3 +127,52 @@ pub fn audit(scene:&Scene)->Vec<String>{
         if let Some(c)=n.component("cc.Label"){if !matches!(c.get("string"),Some(Value::String(s)) if !s.trim().is_empty()){out.push(format!("{} #{}: empty text",n.name,n.id.0));}}
     }out
 }
+
+// Live UI metadata edits use one undoable command, including Sprite type conversion.
+struct EditRuntimeUi{before:crate::domain::runtime_ui::RuntimeUi,after:crate::domain::runtime_ui::RuntimeUi}
+impl Command for EditRuntimeUi{
+    fn label(&self)->String{"Edit Managed UI".into()}
+    fn apply(&mut self,scene:&mut Scene)->Result<(),String>{if scene.runtime_ui!=self.before{return Err("Managed UI changed".into())}self.after.validate(scene)?;scene.runtime_ui=self.after.clone();Ok(())}
+    fn revert(&mut self,scene:&mut Scene){scene.runtime_ui=self.before.clone();}
+    fn check_editor_lock(&self,_:&Scene,locked:&dyn Fn(NodeId)->bool)->Result<(),String>{let a=self.before.targets();let b=self.after.targets();if a.union(&b).any(|id|locked(*id)){Err("Unlock managed UI targets first".into())}else{Ok(())}}
+    fn as_any(&self)->&dyn std::any::Any{self}
+}
+pub fn save_responsive(ctx:&mut EditorContext,review:&Review,draft:&Layout)->Result<(),String>{
+    let current=preview(ctx,draft)?;if current.epoch!=review.epoch||current.history!=review.history||current.graph!=review.graph||current.selected!=review.selected||current.plan!=review.plan{return Err("Layout changed; refresh preview".into())}
+    let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();
+    let ids:Vec<_>=review.plan.placements.iter().map(|p|p.node).collect();
+    if after.groups.iter().any(|g|g.targets.iter().any(|id|ids.contains(id))&&g.targets!=ids){return Err("Clear existing overlapping responsive group first".into())}
+    after.groups.retain(|g|g.targets!=ids);
+    after.groups.push(crate::domain::runtime_ui::Group{layout:*draft,targets:ids});after.validate(&ctx.scene)?;
+    if !ctx.execute(Box::new(EditRuntimeUi{before,after})){return Err("Responsive group rejected".into())}Ok(())
+}
+pub fn clear_responsive(ctx:&mut EditorContext)->Result<(),String>{
+    let ids=selected(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();after.groups.retain(|g|!g.targets.iter().any(|id|ids.contains(id)));
+    if after==before{return Ok(())}if !ctx.execute(Box::new(EditRuntimeUi{before,after})){return Err("Clear responsive group rejected".into())}Ok(())
+}
+pub fn set_slice(ctx:&mut EditorContext,insets:Option<crate::domain::runtime_ui::Insets>)->Result<usize,String>{
+    let ids=selected(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();let mut commands:Vec<Box<dyn Command>>=vec![];
+    for id in ids{
+        let n=ctx.scene.node(id).ok_or("Missing target")?;let c=n.component("cc.Sprite").ok_or("Select Sprite nodes")?;
+        if !matches!(c.get("type"),Some(Value::Enum(0|1))){return Err("Only SIMPLE or SLICED Sprite supported".into())}
+        if let Some(i)=insets{
+            let Some(Value::Asset(Some(uuid)))=c.get("spriteFrame")else{return Err("Assign PNG texture first".into())};
+            let candidates:Vec<_>=ctx.assets_repo().scan()?.into_iter().filter(|a|a.uuid==*uuid).collect();
+            if candidates.len()!=1{return Err("Texture missing or duplicate identity".into())}let a=&candidates[0];
+            if !a.url.to_ascii_lowercase().ends_with(".png"){return Err("Nine-slice requires project PNG".into())}
+            let source=load_image(ctx,&a.uuid,&a.url)?;
+            if image::guess_format(&source.source.bytes).ok()!=Some(image::ImageFormat::Png)||source.image.width()>1024||source.image.height()>1024{return Err("Nine-slice requires bounded PNG".into())}
+            i.validate(source.image.width(),source.image.height())?;after.slices.insert(id,i);
+        }else{after.slices.remove(&id);}
+        field(&mut commands,id,c,"type",Value::Enum(if insets.is_some(){1}else{0}));
+        field(&mut commands,id,c,"sizeMode",Value::Enum(0));
+    }
+    if after!=before{commands.push(Box::new(EditRuntimeUi{before,after}));}
+    commit(ctx,"Set Sprite nine-slice",commands)
+}
+pub fn clear_all_runtime_ui(ctx:&mut EditorContext)->Result<usize,String>{
+    idle(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut commands:Vec<Box<dyn Command>>=vec![];
+    for id in before.slices.keys().copied(){if let Some(c)=ctx.scene.node(id).and_then(|n|n.component("cc.Sprite")){if c.get("type")==Some(&Value::Enum(1)){field(&mut commands,id,c,"type",Value::Enum(0));}}}
+    if !before.is_empty(){commands.push(Box::new(EditRuntimeUi{before,after:Default::default()}));}
+    commit(ctx,"Clear managed UI metadata",commands)
+}

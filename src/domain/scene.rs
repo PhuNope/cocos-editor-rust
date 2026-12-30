@@ -106,6 +106,8 @@ pub struct Scene {
     next_id: u64,
     #[serde(default, skip_serializing_if="super::animation::Animation::is_empty")]
     pub animation: super::animation::Animation,
+    #[serde(default,skip_serializing_if="super::runtime_ui::RuntimeUi::is_empty")]
+    pub runtime_ui:super::runtime_ui::RuntimeUi,
 }
 
 impl Scene {
@@ -119,6 +121,7 @@ impl Scene {
             nodes,
             next_id: 2,
             animation: Default::default(),
+            runtime_ui:Default::default(),
         }
     }
 
@@ -144,6 +147,7 @@ impl Scene {
             nodes: map,
             next_id: next,
             animation: Default::default(),
+            runtime_ui:Default::default(),
         })
     }
 

@@ -5,12 +5,12 @@ use egui::{Ui,Color32,Stroke,Rect,Pos2,pos2,vec2,Sense};
 #[derive(Clone,Copy,Default,PartialEq,Eq)]
 enum Tab{#[default] Layout,Sprite,Theme,Locale,Audit}
 pub struct UiAuthoringPanel{
-    tab:Tab,layout:Layout,review:Option<tools::Review>,status:String,
+    tab:Tab,layout:Layout,review:Option<tools::Review>,status:String,insets:crate::domain::runtime_ui::Insets,
     texture:Option<egui::TextureHandle>,image:Option<tools::CropSource>,crop:Option<tools::CropAsset>,region:Region,pivot:Vec2,grid:[u32;4],drag:Option<Pos2>,name:String,output_size:Vec2,
     theme:Theme,theme_source:Option<tools::Source>,locale:Locale,locale_source:Option<tools::Source>,language:String,key:String,translation:String,search:String,
 }
 impl Default for UiAuthoringPanel{
-    fn default()->Self{Self{tab:Default::default(),layout:Default::default(),review:None,status:String::new(),texture:None,image:None,crop:None,region:Region{x:0,y:0,w:1,h:1},pivot:Vec2::new(0.5,0.5),grid:[2,2,0,0],drag:None,name:String::new(),output_size:Vec2::new(100.,100.),theme:Default::default(),theme_source:None,locale:Default::default(),locale_source:None,language:"en".into(),key:String::new(),translation:String::new(),search:String::new()}}
+    fn default()->Self{Self{tab:Default::default(),layout:Default::default(),review:None,status:String::new(),insets:crate::domain::runtime_ui::Insets{left:4,right:4,bottom:4,top:4},texture:None,image:None,crop:None,region:Region{x:0,y:0,w:1,h:1},pivot:Vec2::new(0.5,0.5),grid:[2,2,0,0],drag:None,name:String::new(),output_size:Vec2::new(100.,100.),theme:Default::default(),theme_source:None,locale:Default::default(),locale_source:None,language:"en".into(),key:String::new(),translation:String::new(),search:String::new()}}
 }
 fn color(ui:&mut Ui,label:&str,c:&mut Color){ui.label(label);let mut val=Color32::from_rgba_unmultiplied(c.r,c.g,c.b,c.a);if egui::color_picker::color_edit_button_srgba(ui,&mut val,egui::color_picker::Alpha::OnlyBlend).changed(){let [r,g,b,a]=val.to_srgba_unmultiplied();*c=Color::rgba(r,g,b,a);}}
 fn number2(ui:&mut Ui,label:&str,value:&mut Vec2,speed:f64){ui.label(label);ui.add(egui::DragValue::new(&mut value.x).speed(speed));ui.add(egui::DragValue::new(&mut value.y).speed(speed));}
@@ -32,6 +32,12 @@ impl UiAuthoringPanel{
             if ui.button("Preview Layout").clicked(){match tools::preview(env.ctx,&self.layout){Ok(r)=>{self.review=Some(r);self.status="Review detached UI geometry".into();},Err(e)=>{self.review=None;self.status=e;}}}
             if ui.add_enabled(self.review.is_some(),egui::Button::new("Apply (one Undo)")).clicked(){if let Some(r)=&self.review{self.status=match tools::apply(env.ctx,r,&self.layout){Ok(n)=>format!("Applied {n} property edits; Save Scene"),Err(e)=>e};self.review=None;}}
             if ui.button("Cancel").clicked(){self.review=None;}
+        });
+        ui.horizontal_wrapped(|ui|{
+            if ui.add_enabled(self.review.is_some(),egui::Button::new("Save responsive group")).clicked(){if let Some(review)=&self.review{self.status=tools::save_responsive(env.ctx,review,&self.layout).map(|_|"Saved managed group; Save Scene".into()).unwrap_or_else(|e|e);self.review=None;}}
+            if ui.button("Clear selected responsive group").clicked(){self.status=tools::clear_responsive(env.ctx).map(|_|"Cleared selected group".into()).unwrap_or_else(|e|e);self.review=None;}
+            ui.label(format!("{} responsive groups",env.ctx.scene.runtime_ui.groups.len()));
+            if ui.button("Reset all managed UI metadata").clicked(){self.status=tools::clear_all_runtime_ui(env.ctx).map(|n|format!("Cleared {n} metadata/type edits")).unwrap_or_else(|e|e);self.review=None;}
         });
         if let Some(r)=&self.review{
             let p=&r.plan;let (area,_)=ui.allocate_exact_size(vec2(ui.available_width().max(120.),260.),Sense::hover());let painter=ui.painter_at(area);
@@ -58,6 +64,9 @@ impl UiAuthoringPanel{
                 self.region=Region{x:0,y:0,w:w.min(1024),h:h.min(1024)};self.image=Some(src);self.crop=None;self.drag=None;self.status="Select crop using mouse or pixel fields".into();
             },Err(e)=>self.status=e}
         }
+        ui.separator();ui.label("Native SpriteFrame nine-slice (selected root Sprites)");
+        ui.horizontal_wrapped(|ui|{for (label,n) in [("Left",&mut self.insets.left),("Right",&mut self.insets.right),("Bottom",&mut self.insets.bottom),("Top",&mut self.insets.top)]{ui.label(label);ui.add(egui::DragValue::new(n).range(0..=1024));}});
+        ui.horizontal(|ui|{if ui.button("Apply nine-slice").clicked(){self.status=tools::set_slice(env.ctx,Some(self.insets)).map(|n|format!("Applied {n} edits")).unwrap_or_else(|e|e);}if ui.button("Reset SIMPLE").clicked(){self.status=tools::set_slice(env.ctx,None).map(|n|format!("Applied {n} edits")).unwrap_or_else(|e|e);}});
         let Some(src)=&self.image else{return};let (w,h)=src.image.dimensions();
         ui.label(format!("{} · {w} × {h} px",src.source.url));
         if let Some(texture)=&self.texture{

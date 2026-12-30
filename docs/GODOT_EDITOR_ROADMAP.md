@@ -1,5 +1,10 @@
 # Godot-inspired Editor roadmap — Windows first
 
+## 2026-12-30 · GD11B · Managed responsive groups and nine-slice (source implemented; Windows qualification pending)
+
+Save/clear root Sprite responsive groups from Layout Lab (managed orthographic Camera visible world rect, clamp small viewport, preserve authored graph, native UITransform/local position on Director update). Native SpriteFrame insets from bounded PNG, SLICED type/metadata one Undo; existing Sprite pass renders nine distinct UV patches, collapses center on small destination, keeps batching/order/tint/stencil. Exact UUID packet validation and native export refusal. Actual Windows two-aspect cropped nine-color pixel/position gate. GD11 test fix: locate visible Assets search field/row before real prefab drag/double-click, preserve assertions. Control Canvas, focus/clipping and flipbook still unqualified. [Plan](GD11B_RUNTIME_UI_PLAN.md).
+
+
 ## 2026-12-30 · GD11 · Canvas UI authoring (source implemented; Windows qualification pending)
 
 UI Authoring panel: selected sibling anchor/stretch/offset margins, horizontal/vertical/grid container and aspect previews, detached reviewed geometry and one Undo Bake to UITransform/local position; explicit Save. Sprite Editor crops PNG/JPEG, grid cell, pivot, exclusive PNG export + one Undo assignment to SIMPLE Sprite. Typed .uitheme and .uilocale resources, validated explicit apply to Sprite/Label/RichText properties and basic authoring audit. Native Camera V2 actual cropped Sprite/anchor pixel gate. No runtime dynamic Widget/Canvas/container, nine-slicing/flipbook/atlas metadata, locale switching/font fallback/focus/clipping qualification; remain tracked. Fixed GD10B missing no-thumbnail catalog type. [Plan](GD11_UI_AUTHORING_PLAN.md).

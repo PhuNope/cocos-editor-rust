@@ -42,3 +42,16 @@ fn checked_layout_resource_crop_theme_and_locale_undo(){
     ctx.selection.select_node(b);let locale=Locale{version:1,entries:BTreeMap::from([("vi".into(),BTreeMap::from([("start".into(),"Bắt đầu".into())]))])};ui::apply_locale(&mut ctx,&locale,None,"vi","start").unwrap();assert_eq!(ctx.scene.node(b).unwrap().component("cc.Label").unwrap().get("string"),Some(&Value::String("Bắt đầu".into())));ctx.undo();assert_eq!(ctx.scene,original);
     fs::write(f.0.join("assets/source.png"),b"changed").unwrap();assert!(ui::export_crop(&mut ctx,&image,range,Vec2::new(0.,1.),"Stale").is_err());
 }
+
+#[test]
+fn runtime_ui_metadata_is_versionless_default_and_explicit_undo(){
+    use cocos_editor_rs::domain::runtime_ui::Insets;
+    let mut scene=Scene::new("Managed");let root=scene.root;let camera=scene.create_node(root,"Camera",None).unwrap();
+    visual(&mut scene,camera,"cc.Camera",BTreeMap::from([("projection".into(),Value::Enum(0))]));
+    let id=ui_node(&mut scene,root,"S",Vec2::new(80.,60.),Vec2::new(0.5,0.5));visual(&mut scene,id,"cc.Sprite",BTreeMap::from([("type".into(),Value::Enum(1))]));
+    let mut metadata=cocos_editor_rs::domain::runtime_ui::RuntimeUi::default();metadata.slices.insert(id,Insets{left:4,right:4,bottom:2,top:2});metadata.validate(&scene).unwrap();
+    metadata.groups.push(cocos_editor_rs::domain::runtime_ui::Group{layout:Layout::default(),targets:vec![id]});metadata.validate(&scene).unwrap();scene.runtime_ui=metadata.clone();
+    let saved:Scene=serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();assert_eq!(saved.runtime_ui,metadata);
+    metadata.groups[0].targets.push(id);assert!(metadata.validate(&scene).is_err());
+    assert!(Insets{left:4,right:4,bottom:1,top:1}.validate(8,8).is_err());
+}

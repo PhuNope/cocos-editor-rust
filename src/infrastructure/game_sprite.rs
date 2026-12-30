@@ -37,14 +37,14 @@ pub(crate) fn validate(scene: &Scene) -> Result<BTreeSet<String>, String> {
                 return Err("Use Background, Default or Foreground and a signed 16-bit sorting order".into());
             }
         }
-        uuids.insert(texture_id(node, *mask)?.to_owned());
+        uuids.insert(texture_id(node, *mask,scene.runtime_ui.slices.contains_key(&node.id))?.to_owned());
         if uuids.len() > MAX_TEXTURES { return Err("Camera V2 supports up to 16 distinct PNGs".into()); }
     }
     if count == 0 { return Err("Missing Sprite".into()); }
     Ok(uuids)
 }
 
-fn texture_id(node: &Node, visibility: i64) -> Result<&str, String> {
+fn texture_id(node: &Node, visibility: i64,sliced:bool) -> Result<&str, String> {
     let ui = node.component("cc.UITransform").ok_or("Sprite needs UITransform")?;
     let sprite = node.component("cc.Sprite").unwrap();
     if !matches!(ui.get("contentSize"), Some(Value::Vec2(v))
@@ -53,11 +53,11 @@ fn texture_id(node: &Node, visibility: i64) -> Result<&str, String> {
             if (0. ..=1.).contains(&v.x) && (0. ..=1.).contains(&v.y)) {
         return Err("Sprite needs a positive size up to 4096 and an anchor in 0..1".into());
     }
-    if !matches!(sprite.get("type"), Some(Value::Enum(0)))
+    if sprite.get("type")!=Some(&Value::Enum(if sliced{1}else{0}))
         || !matches!(sprite.get("sizeMode"), Some(Value::Enum(0)))
         || !matches!(sprite.get("color"), Some(Value::Color(_)))
         || !matches!(sprite.get("grayscale"), None | Some(Value::Bool(false))) {
-        return Err("Sprite V2 requires SIMPLE, CUSTOM size, tint and no grayscale".into());
+        return Err("Sprite V2 requires SIMPLE or explicit SLICED metadata, CUSTOM size, tint and no grayscale".into());
     }
     if visibility & node.layer == 0 {
         return Err("Camera visibility excludes the Sprite layer".into());
@@ -116,7 +116,7 @@ impl SpriteSource {
 
     pub(super) fn packet(&self, scene: &Scene, control: &BuildControl) -> Result<Vec<u8>, String> {
         if !validate(scene)?.iter().eq(self.textures.keys()) { return Err("Sprite snapshot changed".into()); }
-        self.pack(&self.textures, control)
+        self.pack(&self.textures, scene,control)
     }
 
     pub(super) fn with_samplers(&self, scene: &Scene, ids: &[String], control: &BuildControl) -> Result<Vec<u8>, String> {
@@ -126,16 +126,17 @@ impl SpriteSource {
             textures.insert(id.clone(), Self::relative_path(self.root.parent().ok_or("Missing project root")?,id, &self.candidates)?);
         }
         if textures.len() > MAX_TEXTURES { return Err("Material exceeds Camera texture budget".into()); }
-        self.pack(&textures, control)
+        self.pack(&textures,scene,control)
     }
 
-    fn pack(&self, textures: &BTreeMap<String, String>, control: &BuildControl) -> Result<Vec<u8>, String> {
+    fn pack(&self, textures: &BTreeMap<String, String>,scene:&Scene, control: &BuildControl) -> Result<Vec<u8>, String> {
         let mut packet = Vec::new();
         let index=super::asset_identity::Index::load(self.root.parent().ok_or("Missing project root")?)?;
         for (uuid, relative) in textures {
             control.checkpoint()?;
             if index.resolve(&format!("db://assets/{relative}"))?!=*uuid{return Err("Sprite asset identity changed after capture".into())}
             let image = self.decode(relative)?;
+            for (&id,insets) in &scene.runtime_ui.slices{if scene.node(id).and_then(|n|n.component("cc.Sprite")).and_then(|c|c.get("spriteFrame"))==Some(&Value::Asset(Some(uuid.clone()))){insets.validate(image.width(),image.height())?;}}
             if packet.len() + 44 + image.as_raw().len() > MAX_PACKET {
                 return Err("Decoded Sprite packet exceeds 16 MiB".into());
             }

@@ -110,6 +110,7 @@ fn prefab_really_dragged_from_assets_onto_scene() {
     let mut h = Harness::new("real");
     let before = h.app.context().scene.len();
     let target=h.scene_drop_target();
+    h.search_asset("Coin.prefab");
     let start = h.label_pos("Coin.prefab");
     h.move_to(start);
     h.frame(vec![Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
@@ -149,12 +150,15 @@ fn sample_prefabs_and_variant_drop_into_the_scene() {
 
 impl Harness {
     /// Locate the painted label, so the test follows the actual tree layout.
+    fn search_asset(&mut self,label:&str){
+        self.frame(vec![]);let search=self.ctx.data(|d|d.get_temp::<Rect>(egui::Id::new("cocos.assets.search.rect"))).expect("Assets search field");assert!(search.width()>10.&&search.height()>10.);self.click(search.center());self.frame(vec![Event::Text(label.to_owned())]);self.frame(vec![]);
+    }
     fn label_pos(&mut self, label: &str) -> Pos2 {
-        fn locate(shape: &egui::epaint::Shape, label: &str) -> Option<Pos2> {
+        fn locate(shape: &egui::epaint::Shape, label: &str,clip:Rect) -> Option<Pos2> {
             match shape {
                 egui::epaint::Shape::Text(t) if t.galley.job.text == label =>
-                    Some(t.pos + t.galley.size() * 0.5),
-                egui::epaint::Shape::Vec(items) => items.iter().find_map(|s| locate(s, label)),
+                    {let visible=Rect::from_min_size(t.pos,t.galley.size()).intersect(clip);(visible.width()>1.&&visible.height()>1.).then(||visible.center())},
+                egui::epaint::Shape::Vec(items) => items.iter().find_map(|s| locate(s, label,clip)),
                 _ => None,
             }
         }
@@ -164,7 +168,7 @@ impl Harness {
         };
         let mut out = self.ctx.run_ui(input, |ui| self.app.draw(ui));
         out.textures_delta.clear();
-        out.shapes.iter().find_map(|s| locate(&s.shape, label))
+        out.shapes.iter().find_map(|s| locate(&s.shape, label,s.clip_rect))
             .unwrap_or_else(|| panic!("Missing painted label {label}"))
     }
 
@@ -186,6 +190,7 @@ fn double_click_prefab_and_variant_edit_without_instantiating() {
         let scene_url = h.app.context().scene_url.clone();
         let history = h.app.context().history.labels();
         let url = format!("db://assets/prefabs/{name}.prefab");
+        h.search_asset(&format!("{name}.prefab"));
         let row = h.label_pos(&format!("{name}.prefab"));
         h.click(row);
         assert_eq!(h.app.context().scene, scene);

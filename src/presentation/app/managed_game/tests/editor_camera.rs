@@ -1307,3 +1307,40 @@ fn actual_gd11_baked_ui_crop_game_view(){
     while app.poll_managed_game(){assert!(Instant::now()<stop);thread::sleep(Duration::from_millis(20));}
     assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
 }
+
+#[test]
+#[ignore="requires paired Engine, Chromium and Windows Job"]
+fn actual_gd11b_responsive_nine_slice_two_aspects(){
+    use crate::{application::{ui_authoring as ui,game_debug::{Operation,Report}},domain::{NodeId,Vec2,runtime_ui::Insets,ui_authoring::{Layout,Region}}};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    let src=image::RgbaImage::from_fn(48,48,|x,y|if x<12&&y<12{image::Rgba([235,57,160,255])}else if x>=36&&y<12{image::Rgba([250,208,20,255])}else if x<12&&y>=36{image::Rgba([45,211,240,255])}else if x>=36&&y>=36{image::Rgba([228,100,20,255])}else{image::Rgba([18,230,105,255])});
+    src.save(root.0.join("assets/source.png")).unwrap();
+    fs::create_dir_all(root.0.join("assets/scenes")).unwrap();let path=root.0.join("assets/scenes/responsive.scene");
+    fs::write(&path,include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
+    app.ctx.refresh_assets();assert!(app.ctx.open_scene_document("db://assets/scenes/responsive.scene"));
+    let id=NodeId(4);app.ctx.selection.select_node(id);let uuid=app.ctx.assets_repo().identity_for_url("db://assets/source.png").unwrap();
+    let source=ui::load_image(&app.ctx,&uuid,"db://assets/source.png").unwrap();let crop=ui::export_crop(&mut app.ctx,&source,Region{x:0,y:0,w:48,h:48},Vec2::new(0.5,0.5),"Sliced").unwrap();
+    ui::assign_crop(&mut app.ctx,&crop,Some(Vec2::new(120.,90.))).unwrap();
+    ui::set_slice(&mut app.ctx,Some(Insets{left:12,right:12,bottom:12,top:12})).unwrap();
+    let d=Layout{size:Vec2::new(480.,360.),anchor:Vec2::new(1.,1.),margin:Vec2::new(15.,15.),..Default::default()};let review=ui::preview(&app.ctx,&d).unwrap();ui::save_responsive(&mut app.ctx,&review,&d).unwrap();app.ctx.save_scene();
+    let authored=app.ctx.scene.clone();let saved=fs::read(&path).unwrap();let runtime_uuid=crate::domain::asset::runtime_scene_node_uuid("db://assets/scenes/responsive.scene",id);
+    let wait=|app:&mut EditorApp,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(390);loop{assert!(app.poll_managed_game(),"Game ended {:?}",app.game.last_terminal());if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r;}assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    };
+    let mut xs=vec![];
+    for (width,height) in [(640.,480.),(480.,640.)]{
+        app.ctx.profile.project.design_width=width;app.ctx.profile.project.design_height=height;
+        app.play_managed_debug(gui.clone(),false).unwrap();let session=app.game.session().unwrap();
+        let report=wait(&mut app,&|r|r.nodes.iter().any(|n|n.id==runtime_uuid&&!n.editable&&n.position[0]>10.));
+        xs.push(report.nodes.iter().find(|n|n.id==runtime_uuid).unwrap().position[0]);
+        let f=app.ctx.camera_frame.as_ref().unwrap();
+        for color in [[235u8,57,160],[250,208,20],[45,211,240],[228,100,20],[18,230,105]]{
+            let count=f.rgba.chunks_exact(4).filter(|p|color.iter().zip(*p).all(|(a,b)|a.abs_diff(*b)<=5)).count();assert!(count>5,"Missing sliced palette {color:?}: {count}");
+        }
+        let port=app.ctx.game_debug.as_ref().unwrap().clone();assert!(port.submit(Operation::Pause));wait(&mut app,&|r|r.paused&&r.ack==1);
+        assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&path).unwrap(),saved);
+        assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+        assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+    }
+    assert!(xs[0]-xs[1]>30.,"Responsive native positions {xs:?}");println!("GD11B native nine slice two aspect positions {xs:?}");
+}
