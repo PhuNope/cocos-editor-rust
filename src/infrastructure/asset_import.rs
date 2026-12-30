@@ -105,7 +105,7 @@ impl ImportService{
                 }
                 "gltf-catalog-v2"
             },
-            "model"=>"mesh-preview-v2","audio"=>"wav-preview-v2","font"=>"font-catalog-v2","animation"=>"animation-catalog-v2",
+            "model"=>"mesh-preview-v2","audio"=>"wav-preview-v2","font"=>"font-catalog-v2","animation"=>"animation-catalog-v2","animation-clip"=>"reusable-animation-v1",
             "texture"=>"texture-thumbnail-v2",_=>return Err("Unsupported importer".into())
         };
         if ids.len()+deps.len()>128{return Err("Import dependency count exceeds 128".into())}
@@ -155,6 +155,7 @@ impl ImportService{
             "wav-preview-v2"=>{let(c,p)=formats::wav(&snap.source,&job.uuid,edge)?;(c,Some(p))},
             "font-catalog-v2"=>(formats::font(&snap.source,&job.uuid)?,None),
             "animation-catalog-v2"=>(formats::animation(&snap.source,&job.uuid)?,None),
+            "reusable-animation-v1"=>(formats::reusable_animation(&snap.source,&job.uuid)?,None),
             "gltf-catalog-v2"=>(formats::gltf(&snap.source,&job.uuid,snap.input.format=="glb")?.catalog,None),
             _=>return Err("Unknown importer".into())
         };

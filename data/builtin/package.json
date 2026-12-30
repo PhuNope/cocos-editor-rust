@@ -186,6 +186,13 @@
         ]
       },
       {
+        "id": "animation-clip",
+        "label": "Reusable Animation Clip",
+        "extensions": ["animclip"],
+        "icon": "▶",
+        "color": [130, 210, 170]
+      },
+      {
         "id": "animation",
         "label": "Animation Clip",
         "extensions": ["anim"],

@@ -1,0 +1,119 @@
+{
+  "__type__": "cc.AnimationClip",
+  "_name": "Native Move",
+  "_duration": 2,
+  "wrapMode": 2,
+  "_tracks": [
+    {
+      "__type__": "cc.animation.VectorTrack",
+      "_nComponents": 3,
+      "_binding": {
+        "__type__": "cc.animation.TrackBinding",
+        "path": {
+          "__type__": "cc.animation.TrackPath",
+          "_paths": [
+            {
+              "__type__": "cc.animation.HierarchyPath",
+              "path": "Rig/Joint"
+            },
+            "position"
+          ]
+        }
+      },
+      "_channels": [
+        {
+          "__type__": "cc.animation.Channel",
+          "_curve": {
+            "__type__": "cc.RealCurve",
+            "_times": [
+              0,
+              1,
+              2
+            ],
+            "_values": [
+              {
+                "__type__": "cc.RealKeyframeValue",
+                "value": 0,
+                "interpolationMode": 0
+              },
+              {
+                "__type__": "cc.RealKeyframeValue",
+                "value": 4,
+                "interpolationMode": 0
+              },
+              {
+                "__type__": "cc.RealKeyframeValue",
+                "value": 0,
+                "interpolationMode": 0
+              }
+            ]
+          }
+        },
+        {
+          "__type__": "cc.animation.Channel",
+          "_curve": {
+            "__type__": "cc.RealCurve",
+            "_times": [
+              0,
+              1,
+              2
+            ],
+            "_values": [
+              {
+                "__type__": "cc.RealKeyframeValue",
+                "value": 0,
+                "interpolationMode": 0
+              },
+              {
+                "__type__": "cc.RealKeyframeValue",
+                "value": 0,
+                "interpolationMode": 0
+              },
+              {
+                "__type__": "cc.RealKeyframeValue",
+                "value": 0,
+                "interpolationMode": 0
+              }
+            ]
+          }
+        },
+        {
+          "__type__": "cc.animation.Channel",
+          "_curve": {
+            "__type__": "cc.RealCurve",
+            "_times": [
+              0,
+              1,
+              2
+            ],
+            "_values": [
+              {
+                "__type__": "cc.RealKeyframeValue",
+                "value": 0,
+                "interpolationMode": 0
+              },
+              {
+                "__type__": "cc.RealKeyframeValue",
+                "value": 0,
+                "interpolationMode": 0
+              },
+              {
+                "__type__": "cc.RealKeyframeValue",
+                "value": 0,
+                "interpolationMode": 0
+              }
+            ]
+          }
+        },
+        {
+          "__type__": "cc.animation.Channel",
+          "_curve": {
+            "__type__": "cc.RealCurve",
+            "_times": [],
+            "_values": []
+          }
+        }
+      ]
+    }
+  ]
+}

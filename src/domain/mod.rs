@@ -31,3 +31,4 @@ pub mod tile_authoring;
 pub mod scene_helpers2d;
 
 pub mod animation;
+pub mod animation_asset;

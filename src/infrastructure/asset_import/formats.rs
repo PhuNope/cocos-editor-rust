@@ -173,3 +173,13 @@ pub(super) fn animation(bytes:&[u8],uuid:&str)->Result<ImportCatalog,String>{
         catalog.add(uuid,&format!("track/{i}"),"animation-track",&format!("{kind} {}",i+1))?;
     }}Ok(catalog)
 }
+
+pub(super) fn reusable_animation(bytes:&[u8],uuid:&str)->Result<ImportCatalog,String>{
+    let text=std::str::from_utf8(bytes).map_err(|_|"Invalid UTF-8 animation asset")?;
+    let clip=crate::domain::animation_asset::ClipAsset::parse(text)?;
+    let mut catalog=cat("animation-clip",vec![format!("{:.3}s · {} tracks · {} explicit slots",clip.clip.duration,clip.clip.tracks.len(),clip.slots.len()),"Detached reusable clip; explicit retarget required".into()]);
+    catalog.add(uuid,"clip","animation-clip",&clip.clip.name)?;
+    // Only one slot per source node; leave catalog capacity for clip descriptor.
+    for (id,label) in clip.slots.iter().take(127){catalog.add(uuid,&format!("slot/{}",id.0),"animation-target",label)?;}
+    Ok(catalog)
+}

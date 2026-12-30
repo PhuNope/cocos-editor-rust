@@ -257,7 +257,7 @@ impl TrustedGameStage {
         control.advance(BuildStage::NativePreflight)?;
         let binding = GameSceneBinding::capture_bound(snapshot, profile, self.mesh.as_ref())?;
         let script = self.check_tools(profile)?;
-        if !snapshot.scene.animation.is_empty(){self.check_contract("managed-game-animation-v1.md",include_str!("../../docs/contracts/managed-game-animation-v1.md"))?;}
+        if !snapshot.scene.animation.is_empty(){self.check_contract("managed-game-animation-v1.md",include_str!("../../docs/contracts/managed-game-animation-v1.md"))?;self.check_contract("managed-game-animation-v2.md",include_str!("../../docs/contracts/managed-game-animation-v2.md"))?;}
         control.checkpoint()?;
         let run = RunDirectory::create()?;
         let root = run.0.canonicalize().map_err(|e| e.to_string())?;

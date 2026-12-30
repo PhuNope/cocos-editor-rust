@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "slots": {
+    "1": "Rig/Joint"
+  },
+  "clip": {
+    "name": "Reusable Move",
+    "duration": 2,
+    "looping": true,
+    "tracks": [
+      {
+        "target": 1,
+        "property": "position",
+        "keys": [
+          {
+            "time": 0,
+            "value": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "interpolation": "smooth"
+          },
+          {
+            "time": 1,
+            "value": {
+              "x": 4,
+              "y": 0,
+              "z": 0
+            },
+            "interpolation": "smooth"
+          },
+          {
+            "time": 2,
+            "value": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "interpolation": "smooth"
+          }
+        ]
+      }
+    ],
+    "markers": []
+  }
+}

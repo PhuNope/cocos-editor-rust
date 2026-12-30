@@ -7,11 +7,55 @@ pub struct AnimationPanel {
     epoch:Option<u64>, base:Animation, draft:Animation, clip:usize, cursor:f64,
     playing:bool, track:usize, key:usize, status:String, name:String, parameter:String,
     marker:String, auto_key:bool, record_value:Vec3,
+    clip_import:Option<animation::ClipImport>, bindings:std::collections::BTreeMap<crate::domain::NodeId,crate::domain::NodeId>, import_name:String, asset_name:String, asset_search:String,
 }
 impl AnimationPanel {
     fn reload(&mut self,env:&PanelEnv){
         self.epoch=Some(env.ctx.scene_document_epoch()); self.base=env.ctx.scene.animation.clone();self.draft=self.base.clone();
-        self.clip=0;self.cursor=0.;self.track=0;self.key=0;self.playing=false;
+        self.clip=0;self.cursor=0.;self.track=0;self.key=0;self.playing=false;self.clip_import=None;self.bindings.clear();
+    }
+    fn resources(&mut self,ui:&mut Ui,env:&mut PanelEnv){
+        egui::CollapsingHeader::new("Reusable clips / explicit retarget").default_open(true).show(ui,|ui|{
+            if let Some(clip)=self.draft.clips.get(self.clip){
+                ui.horizontal(|ui|{ui.label("New asset filename");ui.text_edit_singleline(&mut self.asset_name);
+                    if ui.button("Save selected clip asset").clicked(){self.status=match animation::save_clip(env.ctx,clip,&self.asset_name){Ok(url)=>format!("Saved {url}; scene unchanged"),Err(e)=>e};}});
+            }
+            if let crate::application::Selection::Asset(url)=env.ctx.selection.current(){
+                let selected=env.ctx.assets.iter().find(|a|&a.url==url&&!a.editor_only&&matches!(a.asset_type.as_str(),"animation"|"animation-clip")).map(|a|(a.url.clone(),a.uuid.clone()));
+                if let Some((url,uuid))=selected && ui.button("Preview selected asset").clicked(){
+                    match animation::load_clip(env.ctx,&url,&uuid){Ok(p)=>{self.import_name=p.source.clip.name.clone();self.clip_import=Some(p);self.bindings.clear();self.status="Bind each source slot explicitly".into();},Err(e)=>self.status=e}
+                }
+            }
+            ui.horizontal(|ui|{ui.label("Find .animclip / native .anim");ui.text_edit_singleline(&mut self.asset_search);});
+            let filter=self.asset_search.to_lowercase();
+            let assets:Vec<_>=env.ctx.assets.iter().filter(|a|!a.is_dir&&!a.editor_only&&matches!(a.asset_type.as_str(),"animation"|"animation-clip")&&a.url.to_lowercase().contains(&filter)).map(|a|(a.url.clone(),a.uuid.clone())).collect();
+            egui::ScrollArea::vertical().id_salt("clip_asset_list").max_height(130.).show(ui,|ui|{
+                for (url,uuid) in assets{if ui.selectable_label(self.clip_import.as_ref().is_some_and(|p|p.url==url),&url).clicked(){
+                    match animation::load_clip(env.ctx,&url,&uuid){Ok(p)=>{self.import_name=p.source.clip.name.clone();self.clip_import=Some(p);self.bindings.clear();self.status="Bind each source slot explicitly".into();},Err(e)=>{self.clip_import=None;self.status=e;}}
+                }}
+            });
+            if let Some(review)=self.clip_import.as_ref(){
+                ui.label(format!("{} · {:.2}s · {} tracks",review.url,review.source.clip.duration,review.source.clip.tracks.len()));
+                ui.horizontal(|ui|{ui.label("Imported clip name");ui.text_edit_singleline(&mut self.import_name);});
+                for (&slot,label) in &review.source.slots {
+                    ui.horizontal(|ui|{
+                        ui.label(label);
+                        let selected=self.bindings.get(&slot).and_then(|id|env.ctx.scene.node(*id)).map(|n|format!("{} #{}",n.name,n.id.0)).unwrap_or_else(||"Choose target".into());
+                        egui::ComboBox::from_id_salt(("clip-bind",slot.0)).selected_text(selected).show_ui(ui,|ui|{
+                            for n in env.ctx.scene.nodes().filter(|n|n.id!=env.ctx.scene.root&&n.prefab.is_none()&&!env.ctx.editor_node_locked(n.id)){
+                                if ui.selectable_label(self.bindings.get(&slot)==Some(&n.id),format!("{} #{}",n.name,n.id.0)).clicked(){self.bindings.insert(slot,n.id);}
+                            }
+                        });
+                    });
+                }
+                if ui.button("Copy bound clip into draft").clicked(){
+                    match animation::bind_clip(env.ctx,review,&self.bindings,&self.import_name,&self.draft){
+                        Ok(next)=>{self.draft=next;self.clip=self.draft.clips.len()-1;self.cursor=0.;self.track=0;self.key=0;self.playing=false;self.status="Copied clip; Apply then Save Scene".into();},
+                        Err(e)=>self.status=e,
+                    }
+                }
+            }
+        });
     }
     fn preview(ui:&mut Ui,draft:&Animation,scene:&crate::domain::Scene,c:&Clip,t:f64){
         let Ok(pose)=draft.preview(scene,&c.name,t)else{ui.label("Invalid or missing targets; fix draft to preview.");return};
@@ -62,6 +106,7 @@ impl Panel for AnimationPanel {
         egui::ScrollArea::vertical().id_salt("animation-timeline").show(ui,|ui|{
             ui.horizontal_wrapped(|ui|{for (i,c) in self.draft.clips.iter().enumerate(){if ui.selectable_label(self.clip==i,&c.name).clicked(){self.clip=i;self.cursor=0.;self.track=0;self.key=0;self.playing=false;}}});
             ui.horizontal(|ui|{ui.text_edit_singleline(&mut self.name);if ui.button("Add clip").clicked(){let name=self.name.trim().to_owned();if !name.is_empty()&&!self.draft.clips.iter().any(|c|c.name==name){self.draft.clips.push(Clip{name:name.clone(),duration:2.,looping:true,tracks:vec![],markers:vec![]});if self.draft.start.is_empty(){self.draft.start=name;}self.clip=self.draft.clips.len()-1;self.cursor=0.;self.track=0;self.key=0;}}});
+            self.resources(ui,env);
             if self.clip>=self.draft.clips.len(){return}
             if ui.button("Delete selected clip").clicked(){let name=self.draft.clips.remove(self.clip).name;self.draft.transitions.retain(|t|t.from!=name&&t.to!=name);if self.draft.start==name{self.draft.start=self.draft.clips.first().map_or(String::new(),|c|c.name.clone())}self.clip=0;self.cursor=0.;self.playing=false;return}
             let name=self.draft.clips[self.clip].name.clone();
@@ -104,7 +149,7 @@ impl Panel for AnimationPanel {
             for (i,t) in self.draft.transitions.iter_mut().enumerate(){ui.push_id(i,|ui|{ui.horizontal_wrapped(|ui|{ui.label(&t.from);ui.label("→");egui::ComboBox::from_id_salt("to").selected_text(&t.to).show_ui(ui,|ui|{for n in &names{if n!=&t.from{ui.selectable_value(&mut t.to,n.clone(),n);}}});ui.label("Exit s");ui.add(egui::DragValue::new(&mut t.exit_time).speed(0.05));ui.label("Blend s");ui.add(egui::DragValue::new(&mut t.blend).speed(0.05).range(0.0..=10.));egui::ComboBox::from_id_salt("parameter").selected_text(if t.parameter.is_empty(){"Always"}else{&t.parameter}).show_ui(ui,|ui|{ui.selectable_value(&mut t.parameter,String::new(),"Always");for n in &parameters{ui.selectable_value(&mut t.parameter,n.clone(),n);}});ui.label("≥");ui.add(egui::DragValue::new(&mut t.threshold));if ui.small_button("Remove").clicked(){remove=Some(i);}});});}
             if let Some(i)=remove{self.draft.transitions.remove(i);}
             if let Err(e)=self.draft.validate_targets(&env.ctx.scene){ui.colored_label(Color32::LIGHT_RED,e);}
-            ui.label("Events are runtime notifications. Native audio, skeletal import/retarget and Cocos .anim conversion are not qualified.");
+            ui.label("Events are runtime notifications. Native Vector3 clip import supports explicit slots; audio, quaternion and skinned skeletal clips are not qualified.");
         });
     }
 }

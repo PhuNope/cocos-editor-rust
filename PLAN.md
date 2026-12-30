@@ -1,5 +1,10 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-30 · GD10B · Reusable clips and native Curve evaluation (source implemented; Windows qualification pending)
+
+Create exclusive .animclip resources from a draft, exact source UUID/bytes preview, explicit one-to-one slot → NodeId retarget, copy to detached scene draft then one Undo and explicit Save. Import lossless Creator VectorTrack subset for local XYZ Position/Euler/Scale from inline/native object tables, synchronized channels and supported interpolation; reject quaternion, weighted/asynchronous/unsupported curves, native events, proxies, external or exotic data. Managed animation feature uses real AnimationClip/VectorTrack/RealCurve evaluate into detached Vec3; no custom curve fallback, fixed property only, runtime UUID-bound local TRS, transition/crossfade preserved. Sample NativeMove.anim / ReusableMove.animclip. Audio tracks require GD14 audio playback and skinned skeletal/Quaternion import and retarget remain unqualified. [Plan](docs/GD10B_REUSABLE_CLIPS_PLAN.md).
+
+
 ## 2026-12-30 · GD10 · Animation Timeline (source implemented; Windows qualification pending)
 
 Owner removed GD9 embedded Script Editor and standalone debugger; external IDE and TS semantic/module tooling remain. GD10 Scene-owned clips, timeline key CRUD/capture/auto-key values, XYZ curves, step/linear/smooth, detached scrub/preview, event markers, numeric-conditioned transitions with crossfade, and checked one Undo/explicit Scene Save. Managed V2 exact native UUID packet plays through Director System on actual Cocos Nodes, pause/step follows native dt; Remote Inspector animated nodes read-only. Native .anim asset conversion, audio tracks and skeletal import/retarget are not qualified and remain outstanding (no fake fallback). Sample scene runtime-animation.scene. [Plan](docs/GD10_ANIMATION_PLAN.md).

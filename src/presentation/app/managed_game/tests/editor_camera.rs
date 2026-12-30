@@ -1232,16 +1232,27 @@ fn actual_game_debug_full_pause_step_remote_apply_profiler(){
 #[ignore="requires paired Engine, Chromium and Windows Job"]
 fn actual_gd10_animation_saved_clip_and_exact_step(){
     use crate::application::game_debug::{Operation,Report};
-    use crate::domain::{animation::{Animation,Clip,Track,Key,Property,Interpolation},NodeId,Vec3};
+    use crate::domain::{animation::Animation,NodeId};
     use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture,SCENE_URL};
     let fixture=LayoutSaveFixture::new();let gui=egui::Context::default();
     let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
         LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
     app.screenshot=None;let id=NodeId(6);let initial=app.ctx.scene.node(id).unwrap().position;
-    let mut a=Animation::default();a.start="Move".into();a.clips.push(Clip{name:"Move".into(),duration:600.,looping:false,markers:vec![],
-        tracks:vec![Track{target:id,property:Property::Position,keys:vec![Key{time:0.,value:initial,interpolation:Interpolation::Linear},Key{time:600.,value:Vec3::new(initial.x+600.,initial.y,initial.z),interpolation:Interpolation::Linear}]}]});
+    let mut source:serde_json::Value=serde_json::from_str(include_str!("../../../../../sample-project/assets/Animation/NativeMove.anim")).unwrap();
+    source["_duration"]=serde_json::json!(600.);source["wrapMode"]=serde_json::json!(1);
+    for (axis,(from,to)) in [(initial.x,initial.x+600.),(initial.y,initial.y),(initial.z,initial.z)].into_iter().enumerate(){
+        let curve=&mut source["_tracks"][0]["_channels"][axis]["_curve"];
+        curve["_times"]=serde_json::json!([0.,600.]);
+        curve["_values"]=serde_json::json!([{"__type__":"cc.RealKeyframeValue","value":from},{"__type__":"cc.RealKeyframeValue","value":to}]);
+    }
+    let source_text=serde_json::to_string(&source).unwrap();
+    let url=app.ctx.assets_repo().create_file("db://assets","NativeMove.anim",source_text.as_bytes()).unwrap();app.ctx.refresh_assets();
+    let uuid=app.ctx.assets_repo().identity_for_url(&url).unwrap();
+    let review=crate::application::animation::load_clip(&app.ctx,&url,&uuid).unwrap();
+    let a=crate::application::animation::bind_clip(&app.ctx,&review,&std::collections::BTreeMap::from([(NodeId(1),id)]),"Move",&Animation::default()).unwrap();
     let epoch=app.ctx.scene_document_epoch();let before=app.ctx.scene.animation.clone();
     crate::application::animation::apply(&mut app.ctx,epoch,&before,a).unwrap();app.ctx.save_scene();
+    assert_eq!(std::fs::read_to_string(fixture.root().join("assets/NativeMove.anim")).unwrap(),source_text);
     let authored=app.ctx.scene.clone();let saved=fixture.bytes();
     let reopened=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
     assert_eq!(reopened.ctx.scene.animation,authored.animation);drop(reopened);

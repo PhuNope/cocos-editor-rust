@@ -45,7 +45,7 @@ pub fn supported(a:&crate::domain::asset::AssetInfo)->bool{
     !a.is_dir && match a.asset_type.as_str(){
         "renderer"=>ext=="renderer","material"=>ext=="mtl",
         "texture"=>matches!(ext.as_str(),"png"|"jpg"|"jpeg"),
-        "audio"=>ext=="wav","animation"=>ext=="anim","font"=>matches!(ext.as_str(),"ttf"|"otf"),
+        "audio"=>ext=="wav","animation"=>ext=="anim","animation-clip"=>ext=="animclip","font"=>matches!(ext.as_str(),"ttf"|"otf"),
         "model"=>matches!(ext.as_str(),"mesh"|"gltf"|"glb"),_=>false
     }
 }

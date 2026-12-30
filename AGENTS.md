@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+GD10B: reusable clip asset import binds every source slot explicitly to distinct authored NodeId, never resolve native hierarchy paths. Source UUID/URL and bytes rechecked; copy only to detached draft, explicit Apply/Save. Managed runtime native AnimationClip/VectorTrack consumes only trusted fixed scratch property; no fallback. Native audio and skinned skeletal/quaternion unqualified. See docs/GD10B_REUSABLE_CLIPS_PLAN.md.
+
 GD10: Owner removed integrated Script Editor; retain external IDE and semantic compiler. Animation drafts are scene-owned, exact NodeId, explicitly applied as one command, explicit Save; detached preview never edits scene. Managed V2 animation packet uses exact native UUID and Director dt; native audio/skeletal/.anim conversion not qualified. Complete phase source before running tests/build. See docs/GD10_ANIMATION_PLAN.md.
 
 GD3c: Reusable Content actions bind exact UUID/URL/activation; reject dependency cycles (variant base/nested prefab) before stage entry, nesting or writing prospective candidate. Structural Group/Ungroup preserves authored identities/local TRS via one Batch; no runtime groups. Scene insertion is detached copy, not linked runtime scene. Prefab typed refs map file/instance spaces; draft inherited override revert must be representable, isolated, and Undo-able without writing base. See docs/GD3C_REUSABLE_CONTENT_PLAN.md.
