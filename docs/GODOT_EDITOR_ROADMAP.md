@@ -218,3 +218,12 @@ PNG and background, private side-by-side real V2 Sprite override preview,
 explicit inline Camera Render Objects assignment as one checked Undo. [Plan](GD12A_MATERIAL_PREVIEW_PLAN.md).
 Paired Windows native pixel qualification required; GD12b graph, GD12c particle
 and GD12d advanced frame/warmup diagnostics remain.
+
+GD12b–d implementation scope: [Full GD12 remaining plan](GD12_COMPLETE_RENDERING_PLAN.md).
+Visual typed graph with Color/Float connections and reusable local subgraphs,
+exclusive managed Cocos Effect/Material artifact export; CPU Sprite particles
+with seed/budget/shape and linear lifetime size/color, V2 Game Debug native
+Director clock; actual managed pass report with layer filter, stencil, override,
+draw/instance counts and measured compile+link/cache evidence, freeze/export.
+Qualification required; native PBR/Light2D, GPU compute, full Godot Shader
+Language parity and other backend GPU gates remain explicitly deferred.

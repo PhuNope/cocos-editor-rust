@@ -173,7 +173,7 @@ pub fn set_slice(ctx:&mut EditorContext,insets:Option<crate::domain::runtime_ui:
 pub fn clear_all_runtime_ui(ctx:&mut EditorContext)->Result<usize,String>{
     idle(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut commands:Vec<Box<dyn Command>>=vec![];
     for id in before.slices.keys().copied(){if let Some(c)=ctx.scene.node(id).and_then(|n|n.component("cc.Sprite")){if c.get("type")==Some(&Value::Enum(1)){field(&mut commands,id,c,"type",Value::Enum(0));}}}
-    if !before.is_empty(){commands.push(Box::new(EditRuntimeUi{before,after:Default::default()}));}
+    let mut after=crate::domain::runtime_ui::RuntimeUi::default();after.particles=before.particles.clone();if before!=after{commands.push(Box::new(EditRuntimeUi{before,after}));}
     commit(ctx,"Clear managed UI metadata",commands)
 }
 
@@ -251,4 +251,12 @@ pub fn set_locale_switch(ctx:&mut EditorContext,language:Option<&str>)->Result<u
     after.validate(&ctx.scene)?;
     if after==before{return Ok(0)}
     commit(ctx,"Set locale switch Button",vec![Box::new(EditRuntimeUi{before,after})])
+}
+
+
+pub fn set_particles(ctx:&mut EditorContext,emitter:Option<crate::domain::particles::Emitter>)->Result<usize,String>{
+    let ids=selected(ctx)?;let before=ctx.scene.runtime_ui.clone();let mut after=before.clone();
+    for id in ids{if let Some(p)=&emitter{p.validate()?;after.particles.insert(id,p.clone());}else{after.particles.remove(&id);}}
+    if before==after{return Ok(0)}
+    after.validate(&ctx.scene)?;commit(ctx,"Set Sprite Particle emitter",vec![Box::new(EditRuntimeUi{before,after})])
 }

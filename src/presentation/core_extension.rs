@@ -83,6 +83,7 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
             Rc::new(|| Box::new(crate::presentation::panels::physics_group_names::PhysicsGroupNamesPanel::default())));
         h.register_panel("scene-3d", "Scene 3D", DockHint::Center, Rc::new(|| Box::new(crate::presentation::panels::scene3d::Scene3dPanel::default())));
         h.register_panel("game", "Game", DockHint::Center, Rc::new(|| Box::new(GamePanel::default())));
+        h.register_panel("rendering-authoring","Rendering Authoring",DockHint::Float,Rc::new(||Box::new(crate::presentation::panels::rendering_authoring::RenderingAuthoringPanel::default())));
         h.register_panel("ui-authoring","UI Authoring",DockHint::Float,Rc::new(||Box::new(crate::presentation::panels::ui_authoring::UiAuthoringPanel::default())));
         h.register_panel("animation","Animation",DockHint::Bottom,Rc::new(||Box::new(crate::presentation::panels::animation::AnimationPanel::default())));
         h.register_panel("remote-inspector","Remote Inspector",DockHint::Right,Rc::new(||Box::new(crate::presentation::panels::game_debug::RemoteInspectorPanel::default())));

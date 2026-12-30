@@ -1660,3 +1660,70 @@ fn actual_gd12a_material_pass_preview(){
         assert!(app.ctx.material_preview.is_none()&&!app.ctx.runtime_reserved());
     }
 }
+
+#[test]
+fn gd12_graph_compile_and_particle_metadata_roundtrip(){
+    use crate::{application::{rendering_authoring as r,ui_authoring as ui},domain::{NodeId,shader_graph::Graph,particles::Emitter,Value}};
+    let (root,_,mut app)=editor();
+    app.ctx.scene=serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
+    let g=Graph::default();
+    let url=r::export(&mut app.ctx,"TestGraph",&g).unwrap();
+    let bytes=app.ctx.assets_repo().read_text(&url).unwrap();
+    assert!(r::export(&mut app.ctx,"TestGraph",&g).is_err());
+    assert_eq!(app.ctx.assets_repo().read_text(&url).unwrap(),bytes);
+    assert!(app.ctx.inspect_material(&bytes).is_ok());
+    let source=fs::read(root.0.join("assets/TestGraph_Generated/graph.effect")).unwrap();
+    let mut invalid=g.clone();invalid.body.output=99;assert!(r::export(&mut app.ctx,"Bad",&invalid).is_err());
+    assert_eq!(fs::read(root.0.join("assets/TestGraph_Generated/graph.effect")).unwrap(),source);
+    app.ctx.selection.select_node(NodeId(4));let before=app.ctx.scene.clone();
+    assert_eq!(app.ctx.scene.node(NodeId(4)).unwrap().component("cc.Sprite").unwrap().get("type"),Some(&Value::Enum(0)));
+    ui::set_particles(&mut app.ctx,Some(Emitter::default())).unwrap();
+    let after=app.ctx.scene.clone();assert!(after.runtime_ui.particles.contains_key(&NodeId(4)));
+    let encoded=serde_json::to_string(&after).unwrap();assert_eq!(serde_json::from_str::<crate::domain::Scene>(&encoded).unwrap(),after);
+    app.ctx.undo();assert_eq!(app.ctx.scene,before);app.ctx.redo();assert_eq!(app.ctx.scene,after);
+    let mut invalid=Emitter::default();invalid.capacity=65;assert!(ui::set_particles(&mut app.ctx,Some(invalid)).is_err());
+    assert_eq!(app.ctx.scene,after);
+}
+
+#[test]
+#[ignore = "requires Engine, Chromium and Windows Job"]
+fn actual_gd12_full_shader_particles_frame_debugger(){
+    use crate::{application::{rendering_authoring as r,ui_authoring as ui,material_preview as mp,scene3d::Stamp,game_debug::{Operation,Report}},domain::{NodeId,Color,Vec3,shader_graph::{Graph,Kind,Node},particles::Emitter}};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    let req=gd12a_fixture(&mut app,&root);
+    let mut g=Graph::default();let mut color=Node::new(4,Kind::Color);color.color=Color::rgba(30,230,100,255);g.body.nodes.push(color);g.body.output=4;
+    let url=r::export(&mut app.ctx,"NativeGraph",&g).unwrap();
+    let mut req=mp::Request{url:url.clone(),material:app.ctx.assets_repo().identity_for_url(&url).unwrap(),source:app.ctx.assets_repo().read_text(&url).unwrap(),pass:0,stamp:Stamp::capture(&app.ctx),..req};
+    req.background=Color::rgba(36,42,51,255);
+    let snapshot=mp::prepare(&app.ctx,&req).unwrap();let mut scene=snapshot.scene;
+    let owner:NodeId=scene.nodes().find(|n|n.name=="Material").unwrap().id;
+    scene.node_mut(owner).unwrap().position=Vec3::new(30.,0.,0.);
+    let path=root.0.join("assets/particles.scene");fs::write(&path,serde_json::to_vec_pretty(&scene).unwrap()).unwrap();
+    app.ctx.refresh_assets();assert!(app.ctx.open_scene_document("db://assets/particles.scene"));
+    app.ctx.profile.project.design_width=640.;app.ctx.profile.project.design_height=360.;
+    app.ctx.selection.select_node(owner);
+    let emitter=Emitter{seed:42,capacity:8,rate:0.,burst:1,lifetime:10.,looped:false,radius:0.,direction:0.,spread:0.,speed_min:30.,speed_max:30.,gravity:0.,size_start:40.,size_end:40.,color_start:Color::WHITE,color_end:Color::WHITE};
+    ui::set_particles(&mut app.ctx,Some(emitter)).unwrap();app.ctx.save_scene();let saved=fs::read(&path).unwrap();let authored=app.ctx.scene.clone();
+    app.play_managed_debug(gui.clone(),false).unwrap();let id=app.game.session().unwrap();
+    let wait=|app:&mut EditorApp,p:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(390);loop{assert!(app.poll_managed_game(),"GD12 native ended {:?}",app.game.last_terminal());if let Some(port)=&app.ctx.game_debug&&let Some(report)=port.report()&&p(&report){return report;}assert!(Instant::now()<deadline,"GD12 report timeout");thread::sleep(Duration::from_millis(20));}
+    };
+    let first=wait(&mut app,&|r|r.rendering.as_ref().is_some_and(|d|d.passes.iter().any(|p|p.override_mode==3&&p.instances==1))&&r.particles.iter().any(|p|p.alive==1));
+    assert!(first.rendering.as_ref().unwrap().cache_misses>0);
+    let port=app.ctx.game_debug.as_ref().unwrap().clone();assert!(port.submit(Operation::Pause));
+    let paused=wait(&mut app,&|r|r.paused&&r.ack>first.ack);
+    let frame_wait=|app:&mut EditorApp,frame:u64|{
+        let deadline=Instant::now()+Duration::from_secs(30);loop{if app.ctx.camera_frame.as_ref().is_some_and(|f|f.director_frame>=frame){break;}assert!(app.poll_managed_game()&&Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    };
+    frame_wait(&mut app,paused.frame);
+    let centroid=|app:&EditorApp|{let f=app.ctx.camera_frame.as_ref().unwrap();let mut n=0;let mut x=0;for (i,p) in f.rgba.chunks_exact(4).enumerate(){if p[0].abs_diff(30)<6&&p[1].abs_diff(230)<6&&p[2].abs_diff(100)<6{n+=1;x+=i%f.size[0];}}assert!(n>30,"Generated graph green particle absent");x as f64/n as f64};
+    let x=centroid(&app);let mut report=paused;
+    for _ in 0..12{let old=report.frame;let ack=report.ack;assert!(port.submit(Operation::Step));report=wait(&mut app,&|r|r.frame==old+1&&r.ack>ack&&r.paused);}
+    frame_wait(&mut app,report.frame);let x2=centroid(&app);
+    assert!(x2>x+3.,"Native particle did not move {x} to {x2}");
+    assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&path).unwrap(),saved);
+    let d=report.rendering.as_ref().unwrap();assert!(d.passes.iter().any(|p|p.override_mode==3&&p.draws==1&&p.instances==1&&p.depth=="none"&&p.material_uuid.as_deref()==Some(req.material.as_str())));
+    println!("GD12 generated graph actual green pixel centroid {x:.1} -> {x2:.1}; pass report {d:?}");
+    assert!(app.stop_managed_game(id).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((id,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+}

@@ -185,6 +185,8 @@
           210
         ]
       },
+      {"id":"shadergraph","label":"Visual Shader Graph","extensions":["shadergraph"],"icon":"G","color":[105,209,195]},
+      {"id":"particle","label":"Particle Recipe","extensions":["particle"],"icon":"P","color":[255,184,105]},
       {"id":"uitheme","label":"UI Theme","extensions":["uitheme"],"icon":"T","color":[217,174,247]},
       {"id":"uilocale","label":"UI Locale","extensions":["uilocale"],"icon":"L","color":[130,205,249]},
       {

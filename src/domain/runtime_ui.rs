@@ -69,9 +69,10 @@ pub struct RuntimeUi{pub groups:Vec<Group>,pub slices:BTreeMap<NodeId,Insets>,
     #[serde(default,skip_serializing_if="BTreeMap::is_empty")]pub texts:BTreeMap<NodeId,TextSpec>,
     #[serde(default,skip_serializing_if="Option::is_none")]pub language:Option<String>,
     #[serde(default,skip_serializing_if="BTreeMap::is_empty")]pub locale_switches:BTreeMap<NodeId,String>,
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]pub particles:BTreeMap<NodeId,super::particles::Emitter>,
 }
 impl RuntimeUi{
-    pub fn is_empty(&self)->bool{self.groups.is_empty()&&self.slices.is_empty()&&self.flipbooks.is_empty()&&self.clips.is_empty()&&self.controls.is_empty()&&self.panels.is_empty()&&self.texts.is_empty()&&self.language.is_none()&&self.locale_switches.is_empty()}
+    pub fn is_empty(&self)->bool{self.groups.is_empty()&&self.slices.is_empty()&&self.flipbooks.is_empty()&&self.clips.is_empty()&&self.controls.is_empty()&&self.panels.is_empty()&&self.texts.is_empty()&&self.language.is_none()&&self.locale_switches.is_empty()&&self.particles.is_empty()}
     pub fn panel_parent(&self,scene:&Scene,id:NodeId)->bool{
         let mut parent=scene.node(id).and_then(|n|n.parent);
         for _ in 0..=8{match parent{Some(p) if p==scene.root=>return true,Some(p) if self.panels.contains_key(&p)=>{parent=scene.node(p).and_then(|n|n.parent);},_=>return false}}
@@ -139,7 +140,13 @@ impl RuntimeUi{
             if !language_valid(lang)||!self.controls.get(&id).is_some_and(|c|c.kind==ControlKind::Button)||!self.texts.values().any(|t|t.translations.contains_key(lang)){return Err("Language switch requires Button and existing translation".into())}
         }
         if (!self.controls.is_empty()||!self.panels.is_empty()||!self.texts.is_empty())&&scene.nodes().any(|n|n.components.iter().any(|c|c.type_id==super::render_objects::TYPE)){return Err("Controls require base Sprite pass without Render Objects".into())}
+        if self.particles.len()>8||self.particles.values().map(|p|usize::from(p.capacity)).sum::<usize>()>256{return Err("Particle emitter budget".into())}
+        for (&id,p) in &self.particles{
+            let n=scene.node(id).ok_or("Missing Particle carrier")?;
+            if n.parent!=Some(scene.root)||!n.active||n.prefab.is_some()||n.component("cc.Sprite").and_then(|c|c.get("type"))!=Some(&Value::Enum(0))||n.component("cc.UITransform").is_none()||used.contains(&id)||self.slices.contains_key(&id)||self.flipbooks.contains_key(&id)||self.clips.contains_key(&id)||self.controls.contains_key(&id)||self.texts.contains_key(&id){return Err("Particles need a distinct root SIMPLE Sprite without UI metadata".into())}
+            p.validate()?;
+        }
         Ok(())
     }
-    pub fn targets(&self)->BTreeSet<NodeId>{self.groups.iter().flat_map(|g|g.targets.iter().copied()).chain(self.slices.keys().copied()).chain(self.flipbooks.keys().copied()).chain(self.clips.keys().copied()).chain(self.controls.keys().copied()).chain(self.panels.keys().copied()).chain(self.texts.keys().copied()).chain(self.locale_switches.keys().copied()).collect()}
+    pub fn targets(&self)->BTreeSet<NodeId>{self.groups.iter().flat_map(|g|g.targets.iter().copied()).chain(self.slices.keys().copied()).chain(self.flipbooks.keys().copied()).chain(self.clips.keys().copied()).chain(self.controls.keys().copied()).chain(self.panels.keys().copied()).chain(self.texts.keys().copied()).chain(self.locale_switches.keys().copied()).chain(self.particles.keys().copied()).collect()}
 }

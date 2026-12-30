@@ -166,7 +166,9 @@ impl GameSceneBinding {
             let panels:Vec<_>=snapshot.scene.runtime_ui.panels.iter().map(|(&id,panel)|serde_json::json!({"target":uuid(id),"panel":panel})).collect();
             let texts:Vec<_>=snapshot.scene.runtime_ui.texts.iter().map(|(&id,text)|serde_json::json!({"target":uuid(id),"text":text})).collect();
             let switches:Vec<_>=snapshot.scene.runtime_ui.locale_switches.iter().map(|(&id,language)|serde_json::json!({"target":uuid(id),"language":language})).collect();
+            let particles:Vec<_>=snapshot.scene.runtime_ui.particles.iter().map(|(&id,p)|serde_json::json!({"target":uuid(id),"emitter":p})).collect();
             let mut packet=serde_json::json!({"version":1,"groups":groups,"slices":slices});
+            if !particles.is_empty(){packet["particles"]=serde_json::json!(particles);}
             if !flipbooks.is_empty(){packet["flipbooks"]=serde_json::json!(flipbooks);}
             if !clips.is_empty(){packet["clips"]=serde_json::json!(clips);}
             if !controls.is_empty(){packet["controls"]=serde_json::json!(controls);}
@@ -412,7 +414,7 @@ impl TrustedGameStage {
         use super::game_live_qualification::LeasePolicy;
         use crate::application::managed_game_lifecycle::{GameFailure, GameShutdownOutcome};
         if worker.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
-        if mode==super::game_live_qualification::CameraQualification::SceneCamera{snapshot.scene.animation=Default::default();snapshot.scene.runtime_ui.groups.clear();snapshot.scene.runtime_ui.flipbooks.clear();snapshot.scene.runtime_ui.controls.clear();snapshot.scene.runtime_ui.texts.clear();snapshot.scene.runtime_ui.locale_switches.clear();snapshot.scene.runtime_ui.language=None;}
+        if mode==super::game_live_qualification::CameraQualification::SceneCamera{snapshot.scene.animation=Default::default();snapshot.scene.runtime_ui.groups.clear();snapshot.scene.runtime_ui.flipbooks.clear();snapshot.scene.runtime_ui.controls.clear();snapshot.scene.runtime_ui.texts.clear();snapshot.scene.runtime_ui.locale_switches.clear();snapshot.scene.runtime_ui.language=None;snapshot.scene.runtime_ui.particles.clear();}
         if let Some((root, assets)) = self.renderer_project.take() {
             snapshot.scene = super::game_renderer_asset::lower(&snapshot.scene, &root, &assets)
                 .map_err(|_| GameFailure::RendererAsset)?;

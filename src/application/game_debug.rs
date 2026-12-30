@@ -46,6 +46,29 @@ pub(crate) struct PanelReport{pub target:String,pub offset:f64,pub maximum:f64}
 pub(crate) struct TextReport{pub target:String,pub kind:crate::domain::runtime_ui::TextKind,pub value:String,pub focused:bool,pub composing:bool,pub submits:u64,pub selection_start:u16,pub selection_end:u16}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct ParticleReport{pub target:String,pub alive:u16,pub capacity:u16,pub emitted:u64,pub dropped:u64,pub steps:u64}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PassReport{
+    pub name:String,pub event:String,pub kind:String,pub draws:u64,pub instances:u64,pub reason:String,
+    pub filter:u32,pub writer:u32,pub override_mode:u8,pub material_uuid:Option<String>,pub material_pass:Option<u8>,
+    pub stencil:String,pub color:String,pub depth:String,
+}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RenderingReport{pub frame:u64,pub cache_hits:u64,pub cache_misses:u64,pub link_ms:f64,pub passes:Vec<PassReport>}
+impl RenderingReport{fn valid(&self,frame:u64)->bool{
+    self.frame<=frame&&self.cache_hits<=SAFE&&self.cache_misses<=SAFE&&self.link_ms.is_finite()&&(0. ..=1e6).contains(&self.link_ms)&&self.passes.len()<=144&&self.passes.iter().all(|p|{
+        bounded(&p.name,256)&&matches!(p.event.as_str(),"base"|"beforeOpaque"|"afterOpaque"|"beforeTransparent"|"afterTransparent")&&matches!(p.kind.as_str(),"base"|"writer"|"redraw"|"skipped")&&
+        p.draws<=p.instances&&p.instances<=32768&&p.override_mode<=3&&p.material_uuid.as_ref().is_none_or(|u|bounded(u,36)&&u.len()==36)&&p.material_pass.is_none_or(|p|p<16)&&
+        (p.override_mode==3)==(p.material_uuid.is_some()&&p.material_pass.is_some())&&
+        matches!(p.reason.as_str(),"submitted"|"no visible instance"|"no matching Sprite"|"disabled")&&
+        matches!(p.stencil.as_str(),"none"|"clear-write-bit0"|"equal-bit0"|"not-equal-bit0")&&matches!(p.color.as_str(),"blend"|"none")&&p.depth=="none"&&
+        (p.instances>0)==(p.reason=="submitted")&&(p.kind!="skipped"||p.draws==0)
+    })
+}}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Report{
     pub version:u8,pub session:String,pub serial:u64,pub ack:u64,pub ok:bool,pub message:String,
     pub paused:bool,pub frame:u64,pub breakpoint:Option<u64>,pub break_hit:Option<u64>,
@@ -53,6 +76,7 @@ pub(crate) struct Report{
     #[serde(default)]pub controls:Vec<ControlReport>,
     #[serde(default)]pub panels:Vec<PanelReport>,
     #[serde(default)]pub texts:Vec<TextReport>,#[serde(default)]pub language:Option<String>,
+    #[serde(default)]pub particles:Vec<ParticleReport>,#[serde(default)]pub rendering:Option<RenderingReport>,
 }
 const SAFE:u64=(1<<53)-1;
 fn bounded(s:&str,n:usize)->bool{s.len()<=n&&!s.contains('\0')}
@@ -82,7 +106,10 @@ impl Report{
         for t in &self.texts{
             let input=t.kind==crate::domain::runtime_ui::TextKind::Input;
             if !text_ids.insert(t.target.as_str())||!self.nodes.iter().any(|n|n.id==t.target&&n.authored&&!n.editable)||!crate::domain::runtime_ui::text_valid(&t.value,!input,if input{256}else{1024})||t.submits>SAFE||t.selection_start>t.selection_end||usize::from(t.selection_end)>t.value.encode_utf16().count()||(!input&&(t.focused||t.composing)){return false}
-        }true
+        }
+        if self.particles.len()>8||self.particles.iter().map(|p|usize::from(p.capacity)).sum::<usize>()>256||self.rendering.as_ref().is_some_and(|r|!r.valid(self.frame)){return false}
+        let mut particle_ids=BTreeSet::new();for p in &self.particles{if !particle_ids.insert(p.target.as_str())||!self.nodes.iter().any(|n|n.id==p.target&&n.authored&&!n.editable)||!(1..=64).contains(&p.capacity)||p.alive>p.capacity||p.emitted>SAFE||p.dropped>SAFE||p.steps>SAFE{return false}}
+        true
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
@@ -197,7 +224,7 @@ fn field_value(f:Field,v:RemoteValue)->Result<NodeField,String>{
         Report{version:1,session:id.get().to_string(),serial,ack,ok:true,message:String::new(),paused:true,frame:10,breakpoint:None,break_hit:None,
             nodes:vec![RemoteNode{id:"root".into(),parent:None,name:"Scene".into(),authored:true,editable:false,active:true,position:[0.;3],rotation:[0.;3],scale:[1.;3],components:vec![]},
                 RemoteNode{id:node.into(),parent:Some("root".into()),name:"Mesh".into(),authored:true,editable:true,active:true,position,rotation:[0.;3],scale:[1.;3],components:vec!["cc.MeshRenderer".into()]}],
-            metrics:Metrics::default(),errors:vec![],controls:vec![],panels:vec![],texts:vec![],language:None}
+            metrics:Metrics::default(),errors:vec![],controls:vec![],panels:vec![],texts:vec![],language:None,particles:vec![],rendering:None}
     }
     #[test]fn strict_report_ack_and_runtime_apply_conflict_one_undo(){
         let fixture=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();let mut ctx=fixture.open();let before=fixture.bytes();

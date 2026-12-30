@@ -188,6 +188,8 @@ pub fn prepare(ctx:&EditorContext,projection:Projection)->Result<(BuildSnapshot,
     // Reference viewport uses the real Camera V2 producer; scripts/interfaces
     // are not included in the private geometry snapshot.
     snapshot.interfaces.clear();snapshot.implementations.clear();
+    // Sprite/UI/particle metadata belongs to omitted Sprite carriers, not static mesh preview.
+    snapshot.scene.runtime_ui=Default::default();
     let capture=Capture{stamp,authored,source_url:ctx.scene_url.clone(),projection,camera:cam,owners:spheres.len(),omitted,initial,owner_bounds,geometry};
     if !capture.current(ctx){return Err("Scene changed during capture".into())}
     Ok((snapshot,capture))

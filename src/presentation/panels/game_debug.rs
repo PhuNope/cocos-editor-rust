@@ -1,7 +1,7 @@
 //! Managed Game remote tools. Selection stays separate from authored hierarchy.
 use std::collections::{BTreeMap,BTreeSet};
 use egui::{Color32,Ui,Stroke,pos2};
-use crate::{application::game_debug::{DebugSource,Field,Operation,RemoteValue,Metrics},extension::api::{Panel,PanelEnv}};
+use crate::{application::game_debug::{DebugSource,Field,Operation,RemoteValue,Metrics,RenderingReport},extension::api::{Panel,PanelEnv}};
 
 #[derive(Default)]
 pub struct RemoteInspectorPanel{
@@ -41,6 +41,7 @@ impl Panel for RemoteInspectorPanel{
                 ui.label(format!("Checked: {} · Value: {}% · Activations: {}",c.checked,c.value,c.activations));
             }
             if let Some(p)=report.panels.iter().find(|p|p.target==n.id){ui.separator();ui.strong("Managed Scroll Panel (runtime only)");ui.label(format!("Offset Y: {:.1} / {:.1}",p.offset,p.maximum));}
+            if let Some(p)=report.particles.iter().find(|p|p.target==n.id){ui.separator();ui.strong("CPU Sprite Particles (runtime only)");ui.label(format!("Alive {}/{} · Emitted {} · Dropped {} · Fixed steps {}",p.alive,p.capacity,p.emitted,p.dropped,p.steps));}
             if let Some(t)=report.texts.iter().find(|t|t.target==n.id){ui.separator();ui.strong("Managed Text (runtime only)");ui.label(format!("{:?} · {}",t.kind,if t.focused{"Focused"}else{"Unfocused"}));ui.label(&t.value);ui.label(format!("Locale: {} · Submits: {}",report.language.as_deref().unwrap_or("en"),t.submits));}
             ui.checkbox(&mut self.enabled,"Enable scoped runtime edits (paused only; Step to redraw)");
             let editable=self.enabled&&report.paused&&n.editable&&!port.pending();
@@ -91,7 +92,7 @@ impl Panel for RemoteInspectorPanel{
 }
 
 #[derive(Default)]
-pub struct GameProfilerPanel{session:String,break_frame:u64,trace:bool}
+pub struct GameProfilerPanel{session:String,break_frame:u64,trace:bool,frozen:Option<RenderingReport>,selected_pass:usize}
 fn time(v:Option<f64>)->String{v.map_or("Unavailable".into(),|n|format!("{n:.2} ms"))}
 fn count(v:Option<u64>)->String{v.map_or("Unavailable".into(),|n|n.to_string())}
 fn memory(v:Option<u64>)->String{v.map_or("Unavailable".into(),|n|format!("{:.2} MiB",n as f64/1048576.))}
@@ -114,7 +115,7 @@ impl Panel for GameProfilerPanel{
         ui.heading("Native Profiler / Frame Debugger");
         let Some(port)=env.ctx.game_debug.clone()else{self.session.clear();ui.weak("Launch managed Game via F5/F6.");return};
         let Some(r)=port.report()else{ui.spinner();return};
-        if self.session!=r.session{self.session=r.session.clone();self.break_frame=r.frame.saturating_add(60);self.trace=false;}
+        if self.session!=r.session{self.session=r.session.clone();self.break_frame=r.frame.saturating_add(60);self.trace=false;self.frozen=None;self.selected_pass=0;}
         let m=&r.metrics;ui.label(format!("Director #{} · {} · sample #{}",r.frame,if r.paused{"Paused"}else{"Running"},m.sample_frame));
         egui::Grid::new("game-native-metrics").striped(true).show(ui,|ui|{
             for (label,value) in [("FPS (observed)",m.interval_ms.filter(|n|*n>0.).map_or("Unavailable".into(),|n|format!("{:.1}",1000./n))),
@@ -142,6 +143,26 @@ impl Panel for GameProfilerPanel{
                 if m.trace_truncated{ui.weak("Trace limited to 128 operations.");}
             });
         }
+        ui.separator();ui.strong("Managed V2 Render Pass Debugger · actual submissions");
+        ui.horizontal_wrapped(|ui|{
+            if ui.add_enabled(r.rendering.is_some(),egui::Button::new("Freeze render report")).clicked(){self.frozen=r.rendering.clone();self.selected_pass=0;}
+            if ui.add_enabled(self.frozen.is_some(),egui::Button::new("Resume live report")).clicked(){self.frozen=None;self.selected_pass=0;}
+            if let Some(report)=self.frozen.as_ref().or(r.rendering.as_ref()){if ui.button("Copy report JSON").clicked(){if let Ok(s)=serde_json::to_string_pretty(report){ui.ctx().copy_text(s);}}}
+        });
+        if let Some(report)=self.frozen.as_ref().or(r.rendering.as_ref()){
+            ui.label(format!("{} frame #{} · Sprite program cache {} hits / {} misses · compile+link {:.2} ms (session)",if self.frozen.is_some(){"Frozen"}else{"Live"},report.frame,report.cache_hits,report.cache_misses,report.link_ms));
+            ui.weak("Managed WebGL2 submissions only; device-wide native metrics remain above. Depth disabled for Sprite pass.");
+            self.selected_pass=self.selected_pass.min(report.passes.len().saturating_sub(1));
+            egui::ScrollArea::vertical().id_salt("managed-v2-passes").max_height(180.).show(ui,|ui|{
+                for (i,p) in report.passes.iter().enumerate(){if ui.selectable_label(i==self.selected_pass,format!("{:02} {} · {} / {} · {} draws / {} quads",i+1,p.name,p.event,p.kind,p.draws,p.instances)).clicked(){self.selected_pass=i;}}
+            });
+            if let Some(p)=report.passes.get(self.selected_pass){
+                ui.label(format!("Reason: {} · layer filter 0x{:08X} · writer mask 0x{:08X}",p.reason,p.filter,p.writer));
+                ui.label(format!("Color: {} · Depth: {} · Stencil: {}",p.color,p.depth,p.stencil));
+                ui.label(format!("Override mode: {} · Material: {} · Pass {}",p.override_mode,p.material_uuid.as_deref().unwrap_or("none"),p.material_pass.map_or("-".into(),|n|n.to_string())));
+            }
+        }else{ui.weak("No managed Sprite pass report for this scene.");}
+        if !r.particles.is_empty(){ui.separator();ui.strong("CPU Particle counters");for p in &r.particles{ui.label(format!("{}: {}/{} alive, {} emitted, {} dropped, {} steps",p.target,p.alive,p.capacity,p.emitted,p.dropped,p.steps));}}
         ui.separator();ui.strong("Runtime errors (bounded)");
         if r.errors.is_empty(){ui.weak("No observed page runtime errors.");}
         for e in &r.errors{ui.colored_label(Color32::LIGHT_RED,e);}
