@@ -44,6 +44,18 @@ impl Panel for GamePanel {
         }
         self.camera_texture = None;
         let pal = theme::palette(ui);
+        ui.horizontal_wrapped(|ui|{
+            let can_play=!env.ctx.runtime_reserved()&&!env.ctx.playing;
+            if ui.add_enabled(can_play,egui::Button::new("▶ Play Project (F5)")).clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::PlayGameDebug(true));ui.ctx().request_repaint();}
+            if ui.add_enabled(can_play,egui::Button::new("▶ Play Current (F6)")).clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::PlayGameDebug(false));ui.ctx().request_repaint();}
+            let scenes=env.ctx.assets.iter().filter(|a|a.asset_type=="scene"&&!a.is_dir&&!a.editor_only).map(|a|(a.uuid.clone(),a.url.clone())).collect::<Vec<_>>();
+            let mut chosen=env.ctx.profile.project.game_start_scene.clone();
+            let label=scenes.iter().find(|(id,_)|Some(id)==chosen.as_ref()).map_or("Choose startup scene",|(_,url)|url.as_str());
+            ui.add_enabled_ui(can_play,|ui|{egui::ComboBox::from_id_salt("game-start-scene").selected_text(label).show_ui(ui,|ui|{
+                for (id,url) in scenes.iter().take(256){ui.selectable_value(&mut chosen,Some(id.clone()),url);}
+            });});
+            if chosen!=env.ctx.profile.project.game_start_scene{env.ctx.profile.project.game_start_scene=chosen;env.ctx.save_settings(crate::application::settings::SettingsScope::Project);}
+        });
         let project = &env.ctx.profile.project;
         let preview = env.ctx.visual_preview();
         let (dw, dh) = preview.map(|p| p.design())
@@ -196,10 +208,36 @@ impl GamePanel {
         phase: GameRuntimePhase,
         env: &mut PanelEnv,
     ) {
+        use crate::application::game_debug::Operation;
+        let debug=env.ctx.game_debug.clone();
+        let report=debug.as_ref().and_then(|d|d.report());
+        let debug_pending=debug.as_ref().is_some_and(|d|d.pending());
+        let is_debug=env.ctx.debug_source.is_some();
+        let paused=report.as_ref().is_some_and(|r|r.paused);
+        let mut op=None;
+        ui.horizontal_wrapped(|ui|{
+            if is_debug{
+                ui.strong("Managed Game Debug");
+                if ui.add_enabled(phase!=GameRuntimePhase::Stopping,egui::Button::new("■ Stop (F8)")).clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::StopGameDebug);ui.ctx().request_repaint();}
+                let ready=report.is_some()&&!debug_pending;
+                if ui.add_enabled(ready,egui::Button::new(if paused{"▶ Resume"}else{"⏸ Pause"})).clicked(){op=Some(if paused{Operation::Resume}else{Operation::Pause});}
+                let frame_ready=report.as_ref().is_some_and(|r|env.ctx.camera_frame.as_ref().is_some_and(|f|f.director_frame>=r.frame));
+                if ui.add_enabled(ready&&paused&&frame_ready,egui::Button::new("Step +1")).clicked(){op=Some(Operation::Step);}
+                if ui.button("Remote Inspector").clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("remote-inspector".into()));}
+                if ui.button("Profiler / Frame Debugger").clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("game-profiler".into()));}
+                if debug_pending{ui.spinner();}else if paused{ui.label("Paused · native frame");}
+            }
+        });
+        if let (Some(d),Some(op))=(&debug,op){
+            if d.submit(op){
+                if let (Some(f),Some(input))=(&env.ctx.camera_frame,&env.ctx.camera_input){input.submit(f.session,crate::application::camera_input::CameraEvent::Reset);}
+                env.ctx.camera_captured=false;
+            }
+        }
         let frame = env.ctx.camera_frame.as_deref();
         ui.horizontal_wrapped(|ui| {
             ui.strong("Camera V2");
-            if let (Some(frame), Some(input)) = (frame, &env.ctx.camera_input) {
+            if !paused&&!debug_pending&&let (Some(frame), Some(input)) = (frame, &env.ctx.camera_input) {
                 let toggle = ui.checkbox(&mut env.ctx.camera_pilot, "Pilot demo")
                     .on_hover_text("Temporary ship in this session only. Drag or use WASD / arrows. Space centers it.");
                 #[cfg(test)]
@@ -213,6 +251,7 @@ impl GamePanel {
             ui.label(match phase {
                 GameRuntimePhase::Building => "Compiling scene…",
                 GameRuntimePhase::Starting => "Starting Chromium…",
+                GameRuntimePhase::Running if paused => "Paused · Game input released",
                 GameRuntimePhase::Running if env.ctx.camera_captured => "Live · Esc to release",
                 GameRuntimePhase::Running => "Live · click image for input",
                 GameRuntimePhase::Stopping => "Stopping…",
@@ -256,6 +295,7 @@ impl GamePanel {
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-painted"),
             (frame.session.get(), frame.director_frame, texture.id(), texture.size(), target.is_positive())));
-        input::capture(ui, env.ctx, env.focused, target);
+        if !is_debug||report.is_some()&&!paused&&!debug_pending{input::capture(ui, env.ctx, env.focused, target);}
+        else{env.ctx.camera_visible=true;env.ctx.camera_captured=false;}
     }
 }

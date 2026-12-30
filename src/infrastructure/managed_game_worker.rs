@@ -7,7 +7,7 @@ use std::{
 };
 use crate::application::{
     build::BuildControl,
-    camera_input::CameraInput,
+    camera_input::CameraInput,game_debug::{DebugPort,Report},
     managed_game_lifecycle::{CameraFrame, GameArtifactIdentity, GameCleanupQuarantine, GameFailure, GameRuntimePhase,
         GameSessionError, GameSessionId, GameShutdownOutcome, GameTerminal, ManagedGameLifecycle},
 };
@@ -44,6 +44,7 @@ enum Event {
 /// returning. A panic is not a successful cleanup acknowledgement.
 pub(crate) struct GameWorkerContext {
     pub(super) input: CameraInput,
+    pub(super) debug:DebugPort,
     repaint: Option<Box<dyn Fn() + Send + Sync>>,
     frame: FrameSlot,
     session: GameSessionId,
@@ -102,6 +103,13 @@ impl GameWorkerContext {
         Ok(())
     }
 
+    pub(crate) fn publish_debug(&self,report:Report)->Result<(),GameFailure>{
+        if !self.ready||self.failed{return Err(GameFailure::Protocol)}
+        if self.cancelled(){return Ok(())}
+        if !self.debug.publish(report){return Err(GameFailure::Protocol)}
+        if let Some(repaint)=&self.repaint{repaint();}Ok(())
+    }
+
     /// Adapter must perform its independent live transport check first.
     /// The admission token cannot be constructed from a raw hash or page marker.
     pub(crate) fn runtime_ready(&mut self, evidence: AdmittedGameReadiness) -> Result<bool, GameFailure> {
@@ -116,6 +124,7 @@ impl GameWorkerContext {
 
 struct ActiveWorker {
     input: CameraInput,
+    debug:DebugPort,
     frame: FrameSlot,
     session: GameSessionId,
     cancel: Arc<Cancellation>,
@@ -144,6 +153,7 @@ impl ManagedGameWorkerOwner {
         self.ready_artifact()?;
         Some(self.worker.as_ref()?.input.clone())
     }
+    pub(crate) fn ready_debug(&self)->Option<DebugPort>{self.ready_artifact()?;Some(self.worker.as_ref()?.debug.clone())}
     pub(crate) fn ready_frame(&self) -> Option<Arc<CameraFrame>> {
         self.ready_artifact()?;
         self.worker.as_ref()?.frame.lock().ok()?.clone()
@@ -158,8 +168,8 @@ impl ManagedGameWorkerOwner {
         // At most one stage, one readiness, and one failure event.
         let (tx, events) = mpsc::sync_channel(3);
         let frame = FrameSlot::default();
-        let input = CameraInput::new(session);
-        let context = GameWorkerContext { repaint: None, input: input.clone(), frame: frame.clone(), session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false, failed: false };
+        let input = CameraInput::new(session);let debug=DebugPort::new(session);
+        let context = GameWorkerContext { repaint: None, input: input.clone(),debug:debug.clone(), frame: frame.clone(), session, cancel: Arc::clone(&cancel), events: tx, staged: None, ready: false, failed: false };
         let thread = match thread::Builder::new().name("managed-game-runtime".into()).spawn(move || {
             if context.cancelled() { return Ok(GameShutdownOutcome::CancelledBeforeLaunch); }
             run(context)
@@ -171,8 +181,9 @@ impl ManagedGameWorkerOwner {
             }
         };
         let sleeper = thread.thread().clone();
-        let input = input.with_notify(move || sleeper.unpark());
-        self.worker = Some(ActiveWorker { input, frame, session, cancel, events, thread });
+        let input = input.with_notify({let sleeper=sleeper.clone();move || sleeper.unpark()});
+        let debug=debug.with_notify(move||sleeper.unpark());
+        self.worker = Some(ActiveWorker { input,debug, frame, session, cancel, events, thread });
         Ok(session)
     }
 

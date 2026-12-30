@@ -3037,6 +3037,24 @@
         "order": 1
       },
       {
+        "path": "Panel",
+        "label": "Remote Inspector",
+        "message": "open-panel",
+        "args": {
+          "panel": "remote-inspector"
+        },
+        "order": 2
+      },
+      {
+        "path": "Panel",
+        "label": "Game Profiler",
+        "message": "open-panel",
+        "args": {
+          "panel": "game-profiler"
+        },
+        "order": 3
+      },
+      {
         "path": "Project",
         "label": "Open Project",
         "message": "open-project-in-ide",

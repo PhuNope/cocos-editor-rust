@@ -83,6 +83,8 @@ pub enum UiRequest {
     RenameNode(NodeId),
     FrameSelection,
     FrameLayoutImportPreview,
+    PlayGameDebug(bool),
+    StopGameDebug,
     StartScene3d(super::scene3d::Projection, super::scene3d::Stamp),
     RestartScene3d(super::scene3d::Projection, super::scene3d::Stamp),
     StopScene3d(super::managed_game_lifecycle::GameSessionId),
@@ -159,6 +161,8 @@ pub struct EditorContext {
     pub(crate) camera_captured: bool,
     pub(crate) camera_visible: bool,
     pub(crate) camera_frame: Option<std::sync::Arc<super::managed_game_lifecycle::CameraFrame>>,
+    pub(crate) game_debug: Option<super::game_debug::DebugPort>,
+    pub(crate) debug_source: Option<super::game_debug::DebugSource>,
     pub(crate) scene3d: Option<super::scene3d::ViewSession>,
     pub(crate) scene3d_status: Option<String>,
     engine_tools: Option<Box<dyn super::engine::EngineTools>>,
@@ -278,6 +282,7 @@ impl EditorContext {
             camera_captured: false,
             camera_visible: false,
             camera_frame: None,
+            game_debug:None,debug_source:None,
             scene3d: None,
             scene3d_status: None,
             engine_tools: None,
@@ -2333,6 +2338,21 @@ impl EditorContext {
             design: (self.profile.project.design_width, self.profile.project.design_height),
             interfaces, implementations,
         }
+    }
+
+    /// Play Project resolves the explicit stable startup asset without opening
+    /// or saving any document. Current unsaved changes are used only if the
+    /// startup scene is the active document.
+    pub(crate) fn game_snapshot(&self,project:bool)->Result<(super::build::BuildSnapshot,bool),String>{
+        if self.prefab_edit_url().is_some(){return Err("Exit Prefab Stage before Game".into())}
+        let mut snapshot=self.capture_build_snapshot();
+        if !project{return Ok((snapshot,true))}
+        let uuid=self.profile.project.game_start_scene.as_deref().ok_or("Choose a startup scene for Play Project (F5)")?;
+        let entries=self.asset_repo.scan()?;let mut found=entries.iter().filter(|a|a.uuid==uuid);
+        let a=found.next().ok_or("Startup scene missing")?;
+        if found.next().is_some()||a.is_dir||a.editor_only||a.asset_type!="scene"||!a.url.ends_with(".scene"){return Err("Invalid startup scene identity".into())}
+        if snapshot.scene_url.as_deref()==Some(a.url.as_str()){return Ok((snapshot,true))}
+        snapshot.scene=self.scenes.load(&a.url)?;snapshot.scene_url=Some(a.url.clone());Ok((snapshot,false))
     }
 
     /// Called by the UI frame pump; browser launching and console writes stay on the UI thread.

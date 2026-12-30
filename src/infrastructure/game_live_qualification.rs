@@ -297,6 +297,7 @@ impl Drop for Host {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CameraQualification {
     EditorCamera,
+    GameDebug,
     SceneCamera,
     Fixture,
     Authored,
@@ -311,7 +312,7 @@ pub(super) enum CameraQualification {
 }
 
 impl CameraQualification {
-    fn editor_stream(self)->bool{matches!(self,Self::EditorCamera|Self::SceneCamera)}
+    fn editor_stream(self)->bool{matches!(self,Self::EditorCamera|Self::SceneCamera|Self::GameDebug)}
     fn persistent(self) -> bool { self == Self::PersistentAuthored || self.crash_probe() || self.outer_scope() || self.windows_job() }
     fn outer_scope(self) -> bool { (self.editor_stream() && cfg!(target_os = "linux")) || matches!(self, Self::OuterScopePersistent | Self::OuterScopeHostDeath) }
     fn windows_job(self) -> bool { (self.editor_stream() && cfg!(windows)) || matches!(self, Self::WindowsJobPersistent | Self::WindowsJobHostDeath) }
@@ -321,7 +322,7 @@ impl CameraQualification {
     fn check_extension(self, engine: &Path) -> Result<(), String> {
         match self {
             Self::Fixture => Ok(()),
-            Self::EditorCamera | Self::SceneCamera | Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopePersistent | Self::OuterScopeHostDeath | Self::WindowsJobPersistent | Self::WindowsJobHostDeath => {
+            Self::EditorCamera | Self::SceneCamera | Self::GameDebug | Self::Authored | Self::CancellableAuthored | Self::PersistentAuthored | Self::CrashProbeAuthored | Self::ScopedCrashProbeAuthored | Self::OuterScopePersistent | Self::OuterScopeHostDeath | Self::WindowsJobPersistent | Self::WindowsJobHostDeath => {
                 check_contract(engine, "managed-game-generic-camera-v1.md",
                     include_str!("../../docs/contracts/managed-game-generic-camera-v1.md"))?;
                 if self == Self::CancellableAuthored || self.persistent() {
@@ -371,7 +372,7 @@ impl CameraQualification {
         if self.editor_stream() {
             command.arg(if self==Self::SceneCamera{
                 if cfg!(test){"--scene-camera-ci"}else{"--scene-camera"}
-            }else if cfg!(test){"--editor-input-ci"}else{"--editor-camera"});
+            }else if self==Self::GameDebug{"--game-debug"}else if cfg!(test){"--editor-input-ci"}else{"--editor-camera"});
         }
         if self.crash_probe() { command.arg("--crash-probe"); }
         if self == Self::ScopedCrashProbeAuthored { command.arg("--linux-scope"); }
@@ -669,7 +670,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
     if !(mode == CameraQualification::CancellableAuthored || mode.persistent())
         || mode.crash_probe() != matches!(&lease_policy, LeasePolicy::CrashOnRequest(_))
         || mode.host_death_probe() != matches!(&lease_policy, LeasePolicy::HostDeathOnRequest(_))
-        || (matches!(mode, CameraQualification::EditorCamera | CameraQualification::SceneCamera | CameraQualification::WindowsJobPersistent | CameraQualification::OuterScopePersistent)
+        || (matches!(mode, CameraQualification::EditorCamera | CameraQualification::SceneCamera | CameraQualification::GameDebug | CameraQualification::WindowsJobPersistent | CameraQualification::OuterScopePersistent)
             && !matches!(&lease_policy, LeasePolicy::Maintain))
     {
         return Err(GameFailure::Protocol);
@@ -732,6 +733,7 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                         super::game_camera_frame::LiveFrames::subscribe_scene(&host.control,context.session())?
                     }else{super::game_camera_frame::LiveFrames::subscribe(&host.control,context.session())?})
                 } else { None };
+                let mut debug=(mode==CameraQualification::GameDebug).then(super::game_debug_io::DebugIo::new);
                 shutdown = binding;
                 scope_binding = scoped;
                 let mut crash_requested: Option<Instant> = None;
@@ -765,8 +767,10 @@ pub(super) fn run_worker_host(node: &Path, engine: &Path, artifacts: &VerifiedGa
                         }
                     }
                     if let Some(stream) = &mut stream {
+                        if let Some(debug)=&mut debug{debug.pump(&host.control,context)?;}
                         input.flush(&host.control, context)?;
-                        if let Some(frame) = stream.poll(&host.control)? {
+                        let paused=debug.is_some()&&context.debug.report().is_some_and(|r|r.paused);
+                        if let Some(frame) = stream.poll_idle(&host.control,paused)? {
                             context.publish_frame(frame)?;
                         }
                     }

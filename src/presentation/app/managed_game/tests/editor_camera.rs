@@ -1175,3 +1175,55 @@ fn actual_scene3d_empty_place_mesh_restarts_owned_snapshot(){
     assert_eq!(app.game.last_terminal(),Some((second,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
     fixture.assert_unchanged(&saved);
 }
+
+#[test]
+#[ignore = "requires Engine, Chromium and Windows Job"]
+fn actual_game_debug_full_pause_step_remote_apply_profiler(){
+    use crate::application::game_debug::{Operation,Field,RemoteValue,DebugSource,Report};
+    use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture,SCENE_URL};
+    let fixture=LayoutSaveFixture::new();let saved=fixture.bytes();let gui=egui::Context::default();
+    let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+        LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+    app.screenshot=None;let original=app.ctx.scene.clone();
+    app.play_managed_debug(gui.clone(),false).unwrap();let session=app.game.session().unwrap();
+    let wait=|app:&mut EditorApp,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(390);
+        loop{
+            assert!(app.poll_managed_game(),"Debug session ended: {:?}",app.game.last_terminal());
+            if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r}
+            assert!(Instant::now()<deadline,"Native debug acknowledgement deadline");thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let first=wait(&mut app,&|r|r.metrics.sample_frame>0&&!r.metrics.trace.is_empty());
+    assert!(!first.paused);assert!(first.metrics.draws.is_some_and(|d|d>0));assert!(first.metrics.cpu_ms.is_some());
+    assert!(first.metrics.trace.iter().any(|s|s=="draw"));
+    let port=app.ctx.game_debug.as_ref().unwrap().clone();
+    let node=crate::domain::NodeId(6);let uuid=crate::domain::asset::runtime_scene_node_uuid(SCENE_URL,node);
+    assert!(first.nodes.iter().any(|n|n.id==uuid&&n.authored&&n.editable&&n.components.iter().any(|c|c.contains("MeshRenderer"))));
+    assert!(port.submit(Operation::Pause));
+    let frozen=wait(&mut app,&|r|r.paused&&r.ack==1);
+    let deadline=Instant::now()+Duration::from_millis(500);while Instant::now()<deadline{assert!(app.poll_managed_game());thread::sleep(Duration::from_millis(20));}
+    assert_eq!(port.report().unwrap().frame,frozen.frame);
+    assert!(port.submit(Operation::Step));let stepped=wait(&mut app,&|r|r.ack==2);
+    assert!(stepped.paused&&stepped.frame==frozen.frame+1);
+    let deadline=Instant::now()+Duration::from_secs(10);while app.ctx.camera_frame.as_ref().is_none_or(|f|f.director_frame<stepped.frame){assert!(Instant::now()<deadline);assert!(app.poll_managed_game());thread::sleep(Duration::from_millis(20));}
+    let pixels=app.ctx.camera_frame.as_ref().unwrap().rgba.clone();
+    let old=stepped.nodes.iter().find(|n|n.id==uuid).unwrap().value(Field::Position);
+    let RemoteValue::Vec(old_xyz)=old else{panic!("position type")};let target=[old_xyz[0]+3.,old_xyz[1],old_xyz[2]];
+    assert!(port.submit(Operation::Set{node:uuid.clone(),field:Field::Position,expected:old,value:RemoteValue::Vec(target)}));
+    let edited=wait(&mut app,&|r|r.ack==3);assert!(edited.ok&&edited.paused&&edited.frame==stepped.frame);
+    assert_eq!(edited.nodes.iter().find(|n|n.id==uuid).unwrap().position,target);assert_eq!(app.ctx.scene,original);
+    assert!(port.submit(Operation::Step));let redrawn=wait(&mut app,&|r|r.ack==4);assert_eq!(redrawn.frame,stepped.frame+1);
+    let deadline=Instant::now()+Duration::from_secs(10);while app.ctx.camera_frame.as_ref().is_none_or(|f|f.director_frame<redrawn.frame){assert!(Instant::now()<deadline);assert!(app.poll_managed_game());thread::sleep(Duration::from_millis(20));}
+    assert_ne!(app.ctx.camera_frame.as_ref().unwrap().rgba.as_slice(),pixels.as_slice());
+    let changes=port.edits();assert_eq!(changes.len(),1);assert_eq!(DebugSource::apply(&mut app.ctx,&changes).unwrap(),1);
+    assert_eq!(app.ctx.history.len(),1);fixture.assert_unchanged(&saved);app.ctx.undo();assert_eq!(app.ctx.scene,original);
+    assert!(port.submit(Operation::BreakFrame{frame:Some(redrawn.frame+6)}));wait(&mut app,&|r|r.ack==5);
+    assert!(port.submit(Operation::Resume));let hit=wait(&mut app,&|r|r.ack==6&&r.paused&&r.break_hit==Some(redrawn.frame+6));
+    assert_eq!(hit.frame,redrawn.frame+6);
+    println!("GD8 native debug: paused #{}, exact step #{}, remote edit/Apply/Undo, breakpoint #{}, draws {:?}, GPU {:?}",frozen.frame,stepped.frame,hit.frame,hit.metrics.draws,hit.metrics.gpu_ms);
+    assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);
+    while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+    assert!(app.ctx.game_debug.is_none()&&app.ctx.debug_source.is_none());fixture.assert_unchanged(&saved);
+}

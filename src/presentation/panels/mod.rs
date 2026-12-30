@@ -6,6 +6,7 @@ pub mod build;
 pub mod console;
 pub mod extensions;
 pub mod game;
+pub(crate) mod game_debug;
 pub mod hierarchy;
 pub mod hierarchy_batch;
 pub mod reusable_content;

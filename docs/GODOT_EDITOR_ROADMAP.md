@@ -1,5 +1,10 @@
 # Godot-inspired Editor roadmap — Windows first
 
+## 2026-12-30 · GD8 · Full managed Game Debug
+
+GD7d Windows ZIP 52677016074 artifact 18211170490 / 563 Rust passed, actual placement paired pending at source launch. GD8 one phase: F5 configured stable startup scene, F6 current snapshot, F8 Stop; explicit managed GameDebug host with bounded private request/report and owned lifecycle. True native Pause and exact Director.tick(1/60) step with after-render PNG; paused report heartbeat and release/discard input. Remote hierarchy+component read-only default, opt-in paused typed local TRS/active on non-camera-critical nodes, explicit authored diff/checked one Undo batch and conflict validation. Native CPU frame/update/render timings, draw/triangles/instances/GFX memory, optional JS heap/GPU elapsed query, bounded actual command trace, frame breakpoint/errors. No arbitrary script debugging or unsupported GPU statistics; managed static profile still scoped. [Plan](GD8_COMPLETE_GAME_DEBUG_PLAN.md); Windows actual full native gate pending. Next GD9 TypeScript editor and debugger.
+
+
 ## 2026-12-30 · GD7d · Scene 3D gizmos and mesh placement
 
 GD7c.3 Windows 559 Rust, ZIP 52673080513 artifact 18207928410, actual camera/root live/nested live all passed. GD7d editor-only extensible SceneDrawer3d registry, camera frustum, directional light, authored 2D collider and Line/vector-path overlays, Off/Selected/All, independent indexed x-ray selection silhouette, acknowledged-pose projection/depth clip. Empty camera-only scene supported. Mesh asset drop on actual surface or XZ plane, optional snap, explicit opaque Material, raw indexed ghost, exact source/ACK/lock/budget revalidation, one subtree command; topology restart iff confirmed Stop/Join and post-edit stamp current/panel open, no disk writes before Save. Existing transform live protocol unchanged. [Plan](GD7D_SCENE_GIZMOS_PLAN.md); Windows native empty/drop/restart qualification pending. Next GD8 Game View pause/step/remote Inspector/profiler.

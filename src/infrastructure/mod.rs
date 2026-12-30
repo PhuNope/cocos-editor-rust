@@ -66,6 +66,8 @@ mod game_live_qualification;
 mod game_camera_frame;
 #[cfg(any(test, windows, target_os = "linux"))]
 mod game_camera_input;
+#[cfg(any(target_os="linux",windows))]
+mod game_debug_io;
 
 pub(crate) mod managed_game_worker;
 

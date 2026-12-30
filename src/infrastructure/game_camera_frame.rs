@@ -55,6 +55,10 @@ impl LiveFrames {
     }
 
     pub(super) fn poll(&mut self, control: &Path) -> Result<Option<CameraFrame>, GameFailure> {
+        self.poll_idle(control,false)
+    }
+    pub(super) fn poll_idle(&mut self,control:&Path,paused:bool)->Result<Option<CameraFrame>,GameFailure>{
+        if paused{self.received=Instant::now();}
         let path = control.join("editor-live.frame");
         match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == ErrorKind::NotFound && self.received.elapsed() < MAX_GAP => return Ok(None),

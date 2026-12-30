@@ -571,11 +571,16 @@ impl EditorApp {
             return;
         }
         self.ctx.normalize_editor_selection();
+        if !self.ctx.runtime_reserved()&&!ectx.egui_wants_keyboard_input()&&!self.palette.is_open(){
+            let play=ectx.input(|i|if i.modifiers.is_none()&&i.key_pressed(egui::Key::F5){Some(true)}else if i.modifiers.is_none()&&i.key_pressed(egui::Key::F6){Some(false)}else{None});
+            if let Some(project)=play{self.ctx.ui_requests.push(crate::application::UiRequest::PlayGameDebug(project));}
+        }
+        if self.ctx.debug_source.is_some()&&ectx.input(|i|i.modifiers.is_none()&&i.key_pressed(egui::Key::F8)){self.ctx.ui_requests.push(crate::application::UiRequest::StopGameDebug);}
         self.process_scene3d_requests(&ectx);
         self.palette.capture_keys(&ectx);
         self.drive_screenshot(&ectx);
         let gaming = self.poll_managed_game();
-        if self.poll_physics_debug_session() || gaming || self.ctx.ui_requests.iter().any(|r|matches!(r,crate::application::UiRequest::RestartScene3d(..))) {
+        if self.poll_physics_debug_session() || gaming || self.ctx.ui_requests.iter().any(|r|matches!(r,crate::application::UiRequest::RestartScene3d(..)|crate::application::UiRequest::PlayGameDebug(..)|crate::application::UiRequest::StopGameDebug)) {
             ectx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         let dirty = if self.ctx.history.is_dirty() { " *" } else { "" };

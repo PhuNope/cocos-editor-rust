@@ -356,6 +356,11 @@ impl TrustedGameStage {
         self.run_editor_camera_mode(snapshot,worker,super::game_live_qualification::CameraQualification::EditorCamera)
     }
     #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn run_debug_game(self,snapshot:BuildSnapshot,worker:super::managed_game_worker::GameWorkerContext)
+        ->Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,crate::application::managed_game_lifecycle::GameFailure>{
+        self.run_editor_camera_mode(snapshot,worker,super::game_live_qualification::CameraQualification::GameDebug)
+    }
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn run_scene_camera(self, snapshot: BuildSnapshot,worker:super::managed_game_worker::GameWorkerContext)
         ->Result<crate::application::managed_game_lifecycle::GameShutdownOutcome,crate::application::managed_game_lifecycle::GameFailure>{
         self.run_editor_camera_mode(snapshot,worker,super::game_live_qualification::CameraQualification::SceneCamera)
@@ -391,6 +396,9 @@ impl TrustedGameStage {
         self.check_contract("managed-game-camera-pilot-v1.md",
             include_str!("../../docs/contracts/managed-game-camera-pilot-v1.md"))
             .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
+        if mode==super::game_live_qualification::CameraQualification::GameDebug{
+            self.check_contract("managed-game-debug-v1.md",include_str!("../../docs/contracts/managed-game-debug-v1.md")).map_err(|_|GameFailure::Protocol)?;
+        }
         if mode==super::game_live_qualification::CameraQualification::SceneCamera{
             self.check_contract("managed-game-scene-navigation-v1.md",include_str!("../../docs/contracts/managed-game-scene-navigation-v1.md"))
                 .map_err(|_| GameFailure::Protocol)?;

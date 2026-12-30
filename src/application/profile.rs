@@ -110,6 +110,8 @@ pub struct ProjectProfile {
     /// Folder of the custom Cocos engine (TypeScript), absolute or relative to the project;
     /// empty = an `engine` folder beside the project or editor, else the installed Creator's engine.
     pub engine_path: String,
+    /// Stable scene asset UUID for explicit F5 managed Game launch.
+    pub game_start_scene: Option<String>,
     pub design_width: f64,
     pub design_height: f64,
     pub fit_width: bool,
@@ -206,6 +208,7 @@ impl Default for ProjectProfile {
         Self {
             name: "sample-project".into(),
             engine_path: String::new(),
+            game_start_scene: None,
             design_width: 1280.0,
             design_height: 720.0,
             fit_width: true,
