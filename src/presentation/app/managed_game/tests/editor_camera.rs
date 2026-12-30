@@ -1303,6 +1303,8 @@ fn actual_gd11_baked_ui_crop_game_view(){
     assert!(sx/count<width/2&&sy/count<height/2,"baked anchor must move Sprite to upper left");
     assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&scene_path).unwrap(),saved);assert_eq!(fs::read(&source).unwrap(),original_source);
     println!("GD11 actual crop pixels {count} centroid {},{}",sx/count,sy/count);
+    // Editor Camera qualification includes native mouse/W press and focus-loss release before Stop.
+    exercise_live_input(&gui,&mut app);
     assert!(app.stop_managed_game(session).unwrap());let stop=Instant::now()+Duration::from_secs(25);
     while app.poll_managed_game(){assert!(Instant::now()<stop);thread::sleep(Duration::from_millis(20));}
     assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
@@ -1334,6 +1336,7 @@ fn actual_gd11b_responsive_nine_slice_two_aspects(){
         let report=wait(&mut app,&|r|r.nodes.iter().any(|n|n.id==runtime_uuid&&!n.editable&&n.position[0]>10.));
         xs.push(report.nodes.iter().find(|n|n.id==runtime_uuid).unwrap().position[0]);
         let f=app.ctx.camera_frame.as_ref().unwrap();
+        let ratio=f.size[0] as f64/f.size[1] as f64;assert!((ratio-width as f64/height as f64).abs()<0.03,"actual responsive viewport {:?} vs {width}x{height}",f.size);
         for color in [[235u8,57,160],[250,208,20],[45,211,240],[228,100,20],[18,230,105]]{
             let count=f.rgba.chunks_exact(4).filter(|p|color.iter().zip(*p).all(|(a,b)|a.abs_diff(*b)<=5)).count();assert!(count>5,"Missing sliced palette {color:?}: {count}");
         }
