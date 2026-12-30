@@ -104,7 +104,6 @@ pub(crate) enum RuntimeReservation { Physics, Game, GameQuarantined }
 pub struct EditorContext {
     pub scene: Scene,
     pub scene_url: Option<String>,
-    pub(crate) script_workspace: super::script_workspace::ScriptWorkspace,
     pub history: History,
     documents: scene_documents::SceneDocuments,
     editor_nodes: editor_node_state::EditorNodeState,
@@ -238,7 +237,6 @@ impl EditorContext {
         Self {
             scene: Scene::new("New Scene"),
             scene_url: None,
-            script_workspace: Default::default(),
             history,
             documents: Default::default(),
             editor_nodes: Default::default(),
@@ -2468,11 +2466,6 @@ impl EditorContext {
         self.engine_job.as_ref().map(|(j, _)| *j)
     }
 
-    pub fn open_script_document(&mut self,url:&str,uuid:&str)->Result<(),String>{
-        self.script_workspace.open(self.asset_repo.as_ref(),url,uuid)?;
-        self.ui_requests.push(UiRequest::OpenPanel("script-editor".into()));Ok(())
-    }
-    pub(crate) fn script_repo(&self)->std::rc::Rc<dyn AssetRepository>{self.asset_repo.clone()}
     /// Open the project in the code editor (VS Code / WebStorm / custom), optionally at a file.
     /// The IDE files are written first so the editor suggests the engine API.
     pub fn open_in_ide(&mut self, file_url: Option<&str>) -> bool {

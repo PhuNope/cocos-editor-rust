@@ -211,6 +211,7 @@ impl Workbench {
         self.apply_ops();
         if !self.is_open("layout-import") { ctx.discard_layout_import_preview(); }
         if !self.is_open("hierarchy-batch"){self.instances.remove("hierarchy-batch");}
+        if !self.is_open("animation"){self.instances.remove("animation");}
         if !self.is_open("scene-3d"){self.instances.remove("scene-3d");}
     }
 
@@ -276,6 +277,7 @@ impl Workbench {
         self.apply_ops();
         if !self.is_open("layout-import") && ctx.discard_layout_import_preview() { ui.ctx().request_repaint(); }
         if !self.is_open("hierarchy-batch"){self.instances.remove("hierarchy-batch");}
+        if !self.is_open("animation"){self.instances.remove("animation");}
     }
 
     fn apply_ops(&mut self) {

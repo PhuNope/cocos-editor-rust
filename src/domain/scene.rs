@@ -104,6 +104,8 @@ pub struct Scene {
     pub root: NodeId,
     nodes: BTreeMap<NodeId, Node>,
     next_id: u64,
+    #[serde(default, skip_serializing_if="super::animation::Animation::is_empty")]
+    pub animation: super::animation::Animation,
 }
 
 impl Scene {
@@ -116,6 +118,7 @@ impl Scene {
             root,
             nodes,
             next_id: 2,
+            animation: Default::default(),
         }
     }
 
@@ -140,11 +143,13 @@ impl Scene {
             root,
             nodes: map,
             next_id: next,
+            animation: Default::default(),
         })
     }
 
     /// Guard deserialized scene graphs before reload/recovery enters editor UI.
     pub fn validate_loaded_graph(&self)->Result<(),String>{
+        self.animation.validate()?;
         use std::collections::BTreeSet;
         let root=self.nodes.get(&self.root).ok_or("Scene root missing")?;
         if root.parent.is_some(){return Err("Scene root has a parent".into());}

@@ -98,7 +98,7 @@ export async function packageWindowsPreview({repo,exe,out,sha}) {
         'The sample project, assets, data, extensions, engine-features and host tooling are included.',
         'For a different project, open a terminal and use cocos_editor_rs.exe --project "D:\\MyProject".',
         'Managed Camera Play V2 requires the matching Engine checkout, Node and Chrome configured explicitly.',
-        'For the Script Editor language service and standalone debugger, configure Node 22.16+ on PATH or COCOS_SEMANTIC_NODE. No source executes during analysis.',
+        'Open scripts in your configured external IDE. The Animation panel edits scene-owned clips.',
         'For TS compilation, install the pinned dependencies in tools/semantic-index with npm install --ignore-scripts --no-audit --no-fund --package-lock=false.',
         'This is a debug preview artifact, not a tagged release, installer, account setup or a complete Engine package.',
         'BuildInfo.json lists exact SHA-256 and size for every packaged file.'

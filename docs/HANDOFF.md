@@ -1,5 +1,10 @@
 # Handoff
 
+## 2026-12-30 · GD10 · Animation Timeline (source implemented; Windows qualification pending)
+
+Owner removed GD9 embedded Script Editor and standalone debugger; external IDE and TS semantic/module tooling remain. GD10 Scene-owned clips, timeline key CRUD/capture/auto-key values, XYZ curves, step/linear/smooth, detached scrub/preview, event markers, numeric-conditioned transitions with crossfade, and checked one Undo/explicit Scene Save. Managed V2 exact native UUID packet plays through Director System on actual Cocos Nodes, pause/step follows native dt; Remote Inspector animated nodes read-only. Native .anim asset conversion, audio tracks and skeletal import/retarget are not qualified and remain outstanding (no fake fallback). Sample scene runtime-animation.scene. [Plan](GD10_ANIMATION_PLAN.md).
+
+
 ## 2026-12-30 · GD9 · Script Editor
 
 GD9 integrated Script Editor: exact asset UUID/URL tabs with unsaved buffers, conflict-checked Save/reload/close, quit guard, gutter and TS-like highlighting, go-to-line, outline/diagnostics, literal replace and pinned TypeScript completion/hover/definitions/references/rename; detached checked draft transaction, undo, explicit save, no automatic npm or code evaluation. Real standalone TS source-map debugger (owned Node Inspector worker, breakpoint/step/continue/locals) only; Cocos game component debugging awaits module runtime/source-map activation. Generated Cocos declarations read-only. Windows actual UI/adapter and packaging gates pending. Next GD10 Animation. [Plan](GD9_COMPLETE_SCRIPT_EDITOR_PLAN.md)

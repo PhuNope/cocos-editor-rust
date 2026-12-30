@@ -398,12 +398,6 @@ impl EditorApp {
         let ctx = ui.ctx().clone();
         let requested = ctx.input(|input| input.viewport().close_requested());
         if requested {
-            if !self.closing_after_cleanup && self.ctx.script_workspace.dirty(){
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.ctx.console.warn("Save or discard script drafts before closing Editor");
-                self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("script-editor".into()));
-                ctx.request_repaint();return false;
-            }
             if !self.closing_after_cleanup && (self.ctx.pending_scene_close().is_some() || self.ctx.pending_prefab_close().is_some()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 return false;
@@ -589,7 +583,7 @@ impl EditorApp {
         if self.poll_physics_debug_session() || gaming || self.ctx.ui_requests.iter().any(|r|matches!(r,crate::application::UiRequest::RestartScene3d(..)|crate::application::UiRequest::PlayGameDebug(..)|crate::application::UiRequest::StopGameDebug)) {
             ectx.request_repaint_after(std::time::Duration::from_millis(50));
         }
-        let dirty = if self.ctx.history.is_dirty()||self.ctx.script_workspace.dirty() { " *" } else { "" };
+        let dirty = if self.ctx.history.is_dirty() { " *" } else { "" };
         ectx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{}{dirty}", self.title)));
 
         let pal = theme::palette(ui);
@@ -1600,17 +1594,12 @@ mod startup_scene_tests {
     impl Drop for Project { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 
     #[test]
-    fn script_asset_opens_editor_tab_and_preserves_scene_and_disk(){
-        let p=Project::new();let path=p.0.join("assets/example.ts");fs::write(&path,"const test = 1;").unwrap();
-        let gui=egui::Context::default();let mut app=EditorApp::new(&gui,Some(p.0.join("unused.png")),None,None,LaunchOptions{project:Some(p.0.clone()),..Default::default()});
-        let a=app.ctx.assets_repo().scan().unwrap().into_iter().find(|a|a.url.ends_with("/example.ts")).unwrap();
-        let graph=app.ctx.scene.clone();let history=app.ctx.history.len();
-        app.ctx.post("quick-open-asset",serde_json::json!({"url":a.url,"uuid":a.uuid}));app.router.pump(&mut app.ctx);
-        assert_eq!(app.ctx.script_workspace.active.as_deref(),Some("db://assets/example.ts"));
-        assert!(app.ctx.ui_requests.iter().any(|r|*r==crate::application::UiRequest::OpenPanel("script-editor".into())));
+    fn gd10_animation_panel_replaces_integrated_script_workspace(){
+        let p=Project::new();let gui=egui::Context::default();let mut app=EditorApp::new(&gui,Some(p.0.join("unused.png")),None,None,LaunchOptions{project:Some(p.0.clone()),..Default::default()});
+        assert!(app.reg.panel("script-editor").is_none());assert!(app.reg.panel("animation").is_some());
+        let original=app.ctx.scene.clone();app.ctx.post("open-panel",serde_json::json!({"panel":"animation"}));app.router.pump(&mut app.ctx);
         for _ in 0..3 {let mut out=gui.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.,900.))),focused:true,..Default::default()},|ui|app.draw(ui));out.textures_delta.clear();}
-        assert!(app.workbench.is_open("script-editor"));
-        assert_eq!(app.ctx.scene,graph);assert_eq!(app.ctx.history.len(),history);assert_eq!(fs::read_to_string(path).unwrap(),"const test = 1;");
+        assert!(app.workbench.is_open("animation"));assert_eq!(app.ctx.scene,original);
     }
 
     #[test]

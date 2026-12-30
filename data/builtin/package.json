@@ -3038,9 +3038,9 @@
       },
       {
         "path": "Panel",
-        "label": "Script Editor",
+        "label": "Animation",
         "message": "open-panel",
-        "args": {"panel": "script-editor"}
+        "args": {"panel": "animation"}
       },
       {
         "path": "Panel",

@@ -1227,3 +1227,37 @@ fn actual_game_debug_full_pause_step_remote_apply_profiler(){
     assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
     assert!(app.ctx.game_debug.is_none()&&app.ctx.debug_source.is_none());fixture.assert_unchanged(&saved);
 }
+
+#[test]
+#[ignore="requires paired Engine, Chromium and Windows Job"]
+fn actual_gd10_animation_saved_clip_and_exact_step(){
+    use crate::application::game_debug::{Operation,Report};
+    use crate::domain::{animation::{Animation,Clip,Track,Key,Property,Interpolation},NodeId,Vec3};
+    use crate::infrastructure::layout_save_fixture::{LayoutSaveFixture,SCENE_URL};
+    let fixture=LayoutSaveFixture::new();let gui=egui::Context::default();
+    let mut app=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,
+        LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+    app.screenshot=None;let id=NodeId(6);let initial=app.ctx.scene.node(id).unwrap().position;
+    let mut a=Animation::default();a.start="Move".into();a.clips.push(Clip{name:"Move".into(),duration:600.,looping:false,markers:vec![],
+        tracks:vec![Track{target:id,property:Property::Position,keys:vec![Key{time:0.,value:initial,interpolation:Interpolation::Linear},Key{time:600.,value:Vec3::new(initial.x+600.,initial.y,initial.z),interpolation:Interpolation::Linear}]}]});
+    let epoch=app.ctx.scene_document_epoch();let before=app.ctx.scene.animation.clone();
+    crate::application::animation::apply(&mut app.ctx,epoch,&before,a).unwrap();app.ctx.save_scene();
+    let authored=app.ctx.scene.clone();let saved=fixture.bytes();
+    let reopened=EditorApp::new(&gui,Some(fixture.root().join("unused.png")),None,None,LaunchOptions{project:Some(fixture.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+    assert_eq!(reopened.ctx.scene.animation,authored.animation);drop(reopened);
+    app.play_managed_debug(gui.clone(),false).unwrap();let session=app.game.session().unwrap();
+    let wait=|app:&mut EditorApp,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(390);
+        loop{assert!(app.poll_managed_game(),"Animation game ended: {:?}",app.game.last_terminal());if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r;}assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    };
+    let uuid=crate::domain::asset::runtime_scene_node_uuid(SCENE_URL,id);
+    let first=wait(&mut app,&|r|r.nodes.iter().any(|n|n.id==uuid&&n.position[0]>initial.x+0.01));
+    assert!(first.nodes.iter().any(|n|n.id==uuid&&!n.editable));let port=app.ctx.game_debug.as_ref().unwrap().clone();
+    assert!(port.submit(Operation::Pause));let frozen=wait(&mut app,&|r|r.paused&&r.ack==1);let x=frozen.nodes.iter().find(|n|n.id==uuid).unwrap().position[0];
+    assert!(port.submit(Operation::Step));let stepped=wait(&mut app,&|r|r.ack==2);let next=stepped.nodes.iter().find(|n|n.id==uuid).unwrap().position[0];
+    assert_eq!(stepped.frame,frozen.frame+1);assert!((next-x-1./60.).abs()<0.003,"native animation dt {}",next-x);
+    assert_eq!(app.ctx.scene,authored);fixture.assert_unchanged(&saved);
+    println!("GD10 saved animation: native x {x} -> {next} on exact Director tick; authored graph unchanged");
+    assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+}

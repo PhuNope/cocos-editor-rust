@@ -1766,3 +1766,29 @@ fn quick_open_recent_history_persists_per_project_without_project_writes() {
     fresh.set_settings_store(Box::new(make(sample)));fresh.load_settings();
     assert!(fresh.recent_assets().is_empty());
 }
+
+#[test]
+fn animation_draft_undo_roundtrip_and_detached_preview() {
+    use cocos_editor_rs::{domain::{animation::{Animation,Clip,Track,Key,Interpolation,Property},Vec3},application::animation};
+    let (mut ctx,_,_)=editor(MemScenes::default());
+    let id=ctx.scene.create_node(ctx.scene.root,"Animated",None).unwrap();
+    let before=ctx.scene.clone();
+    let mut set=Animation::default();set.start="Move".into();
+    set.clips.push(Clip{name:"Move".into(),duration:2.,looping:true,markers:vec![],
+      tracks:vec![Track{target:id,property:Property::Position,keys:vec![
+        Key{time:0.,value:Vec3::ZERO,interpolation:Interpolation::Linear},
+        Key{time:2.,value:Vec3::new(8.,4.,2.),interpolation:Interpolation::Smooth}]}]});
+    let pose=set.preview(&ctx.scene,"Move",1.).unwrap();
+    assert_eq!(pose.node(id).unwrap().position,Vec3::new(4.,2.,1.));assert_eq!(ctx.scene,before);
+    let epoch=ctx.scene_document_epoch();
+    assert!(animation::apply(&mut ctx,epoch+1,&before.animation,set.clone()).is_err());
+    animation::apply(&mut ctx,epoch,&before.animation,set.clone()).unwrap();
+    assert_eq!(ctx.history.len(),1);assert_eq!(ctx.scene.animation,set);
+    let text=serde_json::to_string(&ctx.scene).unwrap();
+    let saved:Scene=serde_json::from_str(&text).unwrap();assert_eq!(saved,ctx.scene);saved.validate_loaded_graph().unwrap();
+    ctx.undo();assert_eq!(ctx.scene,before);ctx.redo();assert_eq!(ctx.scene,saved);
+    let mut invalid=set.clone();invalid.clips[0].tracks[0].keys[1].time=0.;
+    assert!(animation::apply(&mut ctx,epoch,&set,invalid).is_err());assert_eq!(ctx.scene,saved);
+    let mut missing=set.clone();missing.clips[0].tracks[0].target=cocos_editor_rs::domain::NodeId(999);
+    assert!(missing.preview(&ctx.scene,"Move",1.).is_err());
+}

@@ -86,4 +86,4 @@ pub(crate) mod scene3d_edit;
 
 pub mod scene_navigation;
 
-pub mod script_workspace;
+pub mod animation;

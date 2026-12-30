@@ -95,7 +95,7 @@ pub fn open_asset(ctx:&mut EditorContext,args:&Json)->Result<(),String> {
     let opened=match a.asset_type.as_str() {
         "scene"=>ctx.open_scene_document(&a.url),
         "prefab"=>ctx.enter_prefab_edit(&a.url),
-        "script"=>{ctx.open_script_document(&a.url,&a.uuid)?;true},
+        "script"=>ctx.open_in_ide(Some(&a.url)),
         _=>{
             ctx.selection.set(Selection::Asset(a.url.clone()));
             ctx.ui_requests.push(UiRequest::OpenPanel("inspector".into()));
