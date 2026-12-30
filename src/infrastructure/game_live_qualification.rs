@@ -52,7 +52,10 @@ fn failure_tokens(bytes: &[u8]) -> Option<[&str; 4]> {
     let ["v1", phase, pipe, child, cleanup] = fields.as_slice() else { return None; };
     if !matches!(*phase, "stage" | "authored-snapshot" | "chromium-launch" | "create-target"
         | "navigate" | "await-scene" | "director-oracle" | "render-submission-oracle"
-        | "live-qualification" | "host-preflight" | "unknown")
+        | "live-qualification"
+        | "live-debug" | "live-probe" | "live-lease" | "live-input" | "live-stream"
+        | "stop-input-release" | "stop-pause-evaluate" | "stop-pause-state" | "stop-pause-probe" | "stop-paused-frame" | "stop-paused-scene"
+        | "host-preflight" | "unknown")
         || !matches!(*pipe, "none" | "input-error" | "output-error" | "input-close"
             | "output-close" | "output-eof" | "invalid-chunk" | "message-budget"
             | "invalid-json" | "invalid-message" | "reply-mismatch" | "command-deadline"
@@ -867,6 +870,8 @@ mod tests {
     fn qualification_failure_diagnostics_accept_only_bounded_fixed_tokens() {
         assert_eq!(super::failure_tokens(b"v1 create-target output-eof exit-nonzero cleanup-failed\n"),
             Some(["create-target", "output-eof", "exit-nonzero", "cleanup-failed"]));
+        assert_eq!(super::failure_tokens(b"v1 stop-paused-frame none live cleanup-not-failed\n"),
+            Some(["stop-paused-frame", "none", "live", "cleanup-not-failed"]));
         for bad in [
             &b"v1 /private/path output-eof live cleanup-failed\n"[..],
             &b"v1 create-target output-eof live cleanup-failed extra\n"[..],
