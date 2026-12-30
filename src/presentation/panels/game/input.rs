@@ -5,7 +5,7 @@ use crate::application::{
     EditorContext,
 };
 
-fn key_code(key: Key) -> Option<CameraKey> {
+fn key_code(key: Key, text_focus:bool) -> Option<CameraKey> {
     Some(match key {
         Key::W => CameraKey::KeyW,
         Key::A => CameraKey::KeyA,
@@ -18,7 +18,7 @@ fn key_code(key: Key) -> Option<CameraKey> {
         Key::Space => CameraKey::Space,
         Key::Tab => CameraKey::Tab,
         Key::Enter => CameraKey::Enter,
-        Key::Backspace=>CameraKey::Backspace,Key::Delete=>CameraKey::Delete,Key::Home=>CameraKey::Home,Key::End=>CameraKey::End,
+        Key::Backspace if text_focus=>CameraKey::Backspace,Key::Delete if text_focus=>CameraKey::Delete,Key::Home if text_focus=>CameraKey::Home,Key::End if text_focus=>CameraKey::End,
         _ => return None,
     })
 }
@@ -94,7 +94,7 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
                 Event::Key { key, pressed, repeat: false, modifiers, .. } if *captured => {
                     if pressed && (modifiers.command || modifiers.ctrl || modifiers.alt) { continue; }
                     if text_focus&&matches!(key,Key::W|Key::A|Key::S|Key::D|Key::Space){continue;}
-                    if let Some(code) = key_code(key) {
+                    if let Some(code) = key_code(key,text_focus) {
                         // egui delivers Tab with modifiers, not a separate Shift Key.
                         if code==CameraKey::Tab&&pressed&&modifiers.shift{send(CameraEvent::Key{code:CameraKey::ShiftLeft,down:true});}
                         send(CameraEvent::Key { code, down: pressed });
@@ -128,8 +128,13 @@ mod tests {
         assert_eq!(normalized(image, egui::pos2(0., 600.)), (0, 65535));
         assert_eq!(normalized(image, image.min), (0, 0));
         assert_eq!(normalized(image, image.max), (65535, 65535));
-        assert_eq!(key_code(Key::Space), Some(CameraKey::Space));
-        assert_eq!(key_code(Key::Tab),Some(CameraKey::Tab));assert_eq!(key_code(Key::Enter),Some(CameraKey::Enter));
-        assert_eq!(key_code(Key::Delete), None);
+        assert_eq!(key_code(Key::Space,false), Some(CameraKey::Space));
+        assert_eq!(key_code(Key::Tab,false),Some(CameraKey::Tab));assert_eq!(key_code(Key::Enter,false),Some(CameraKey::Enter));
+        assert_eq!(key_code(Key::Delete,false), None);
+        assert_eq!(key_code(Key::Delete,true), Some(CameraKey::Delete));
+        assert_eq!(key_code(Key::Backspace,true), Some(CameraKey::Backspace));
+        assert_eq!(key_code(Key::Home,true), Some(CameraKey::Home));
+        assert_eq!(key_code(Key::End,true), Some(CameraKey::End));
+        assert_eq!(key_code(Key::Backspace,false), None);
     }
 }

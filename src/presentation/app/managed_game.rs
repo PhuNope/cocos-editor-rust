@@ -26,7 +26,7 @@ impl EditorApp {
         if let Some(id) = self.game.session() {
             let stopping = self.game.phase() == Some(GameRuntimePhase::Stopping);
             let stop = ui.add_enabled(!stopping, egui::Button::new(
-                if self.ctx.scene3d.is_some(){if stopping{"Stopping Scene 3D…"}else{"Stop Scene 3D"}}else if self.ctx.debug_source.is_some(){if stopping{"Stopping Game…"}else{"Stop Game (F8)"}}else if stopping { "Stopping Camera…" } else { "Stop Camera" }));
+                if self.ctx.material_preview.is_some(){if stopping{"Stopping Material Preview…"}else{"Stop Material Preview (F8)"}}else if self.ctx.scene3d.is_some(){if stopping{"Stopping Scene 3D…"}else{"Stop Scene 3D"}}else if self.ctx.debug_source.is_some(){if stopping{"Stopping Game…"}else{"Stop Game (F8)"}}else if stopping { "Stopping Camera…" } else { "Stop Camera" }));
             #[cfg(test)]
             ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-stop"), stop.rect));
             if stop.clicked() {
@@ -88,6 +88,22 @@ impl EditorApp {
         self.sync_camera_view();Ok(())
     }
 
+    #[cfg(any(windows,target_os="linux"))]
+    fn play_material_preview(&mut self,gui:egui::Context,req:crate::application::material_preview::Request)->Result<GameSessionId,String>{
+        use crate::{application::material_preview,infrastructure::game_runtime_stage::TrustedGameStage};
+        self.check_runtime_admission().map_err(|e|format!("Material preview unavailable: {e:?}"))?;
+        let snapshot=material_preview::prepare(&self.ctx,&req)?;
+        let assets=self.ctx.assets_repo().scan()?;
+        let stage=TrustedGameStage::editor_tools(&snapshot,&self.project_root,&assets)?;
+        let name=format!("{} · Pass {}",req.url,req.pass);
+        let id=self.start_with_snapshot(snapshot,move|snapshot,mut worker|{
+            worker.on_frame(move||gui.request_repaint());stage.run_editor_camera(snapshot,worker)
+        }).map_err(|e|format!("Material preview start: {e:?}"))?;
+        self.ctx.material_preview=Some(name);self.sync_camera_view();
+        self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("game".into()));
+        Ok(id)
+    }
+
     /// Local Scene 3D panel request; use the existing owned host but never
     /// expose the snapshot camera through Game View or its input channel.
     #[cfg(any(windows,target_os="linux"))]
@@ -115,7 +131,14 @@ impl EditorApp {
         for r in std::mem::take(&mut self.ctx.ui_requests){
             match r{
                 UiRequest::StopGameDebug=>{
-                    if self.ctx.debug_source.is_some()&&let Some(id)=self.game.session(){let _=self.stop_managed_game(id);}
+                    if (self.ctx.debug_source.is_some()||self.ctx.material_preview.is_some())&&let Some(id)=self.game.session(){let _=self.stop_managed_game(id);}
+                }
+                UiRequest::PreviewMaterial(req)=>{
+                    #[cfg(any(windows,target_os="linux"))]
+                    let result=self.play_material_preview(gui.clone(),req).map(|_|());
+                    #[cfg(not(any(windows,target_os="linux")))]
+                    let result:Result<(),String>=Err("Material Preview requires a supported host".into());
+                    if let Err(e)=result{self.ctx.console.warn(e);self.ctx.ui_requests.push(UiRequest::OpenPanel("console".into()));}
                 }
                 UiRequest::PlayGameDebug(project)=>{
                     #[cfg(any(windows,target_os="linux"))]
@@ -186,7 +209,7 @@ impl EditorApp {
         }else{
             self.ctx.game_phase = self.game.phase();
             self.ctx.camera_frame = self.game.ready_frame();
-            self.ctx.camera_input = self.game.ready_input();
+            self.ctx.camera_input = if self.ctx.material_preview.is_some(){None}else{self.game.ready_input()};
             self.ctx.game_debug=if self.ctx.debug_source.is_some(){self.game.ready_debug()}else{None};
         }
         if self.ctx.camera_frame.is_none() {
@@ -213,7 +236,7 @@ impl EditorApp {
             let _=self.stop_managed_game(id);
         }
         if let Some(terminal) = self.game.poll() {
-            self.ctx.game_debug=None;self.ctx.debug_source=None;
+            self.ctx.game_debug=None;self.ctx.debug_source=None;self.ctx.material_preview=None;
             let restart=self.ctx.scene3d.take().and_then(|s|{
                 if !s.stale{self.ctx.scene3d_status=Some(format!("Scene 3D: {terminal:?}"));}
                 s.restart

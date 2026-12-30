@@ -1578,3 +1578,85 @@ fn actual_gd11f_text_ime_locale_native(){
     assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
     assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
 }
+
+fn gd12a_fixture(app:&mut EditorApp,root:&Root)->crate::application::material_preview::Request{
+    use crate::{application::{material_preview::Request,scene3d::Stamp},domain::Color};
+    copy_camera_assets(&root.0,AURORA_ASSETS);
+    image::RgbaImage::from_pixel(8,8,image::Rgba([255,255,255,255])).save(root.0.join("assets/preview-white.png")).unwrap();
+    app.ctx.refresh_assets();
+    let url="db://assets/aurora.mtl";
+    Request{url:url.into(),material:app.ctx.assets_repo().identity_for_url(url).unwrap(),
+        source:app.ctx.assets_repo().read_text(url).unwrap(),pass:0,
+        texture:app.ctx.assets_repo().identity_for_url("db://assets/preview-white.png").unwrap(),
+        background:Color::rgba(36,42,51,255),stamp:Stamp::capture(&app.ctx)}
+}
+
+#[test]
+fn gd12a_material_preview_and_assign_preserve_scene_and_undo(){
+    use crate::{application::{material_preview as m,scene3d::Stamp},domain::{NodeId,ComponentId,Value}};
+    let (root,_,mut app)=editor();
+    app.ctx.scene=serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/sample-project/assets/scenes/runtime-sprite-material.scene"))).unwrap();
+    let mut req=gd12a_fixture(&mut app,&root);
+    let original=app.ctx.scene.clone();
+    let s=m::prepare(&app.ctx,&req).unwrap();
+    assert_eq!(s.scene.len(),4);assert!(s.scene_url.is_none()&&s.interfaces.is_empty()&&s.implementations.is_empty());
+    assert_eq!(s.design,(640.,360.));ManagedGameProfile::SpriteStack.validate_scene(&s).unwrap();
+    assert_eq!(app.ctx.scene,original);assert!(app.ctx.history.is_empty());
+    let mut invalid=req.clone();invalid.pass=16;assert!(m::prepare(&app.ctx,&invalid).is_err());
+    invalid=req.clone();invalid.source.push(' ');assert!(m::prepare(&app.ctx,&invalid).is_err());
+    invalid=req.clone();invalid.texture=req.material.clone();assert!(m::prepare(&app.ctx,&invalid).is_err());
+    let target=(NodeId(2),ComponentId(20));
+    assert!(m::targets(&app.ctx).iter().any(|(n,c,_)|(*n,*c)==target));
+    m::assign(&mut app.ctx,&req.url,&req.material,&req.source,0,target).unwrap();
+    let f=app.ctx.scene.node(target.0).unwrap().component_by_id(target.1).unwrap();
+    assert_eq!(f.get("passIndex"),Some(&Value::Int(0)));
+    assert_eq!(f.get("materialAsset"),Some(&Value::Asset(Some(req.material.clone()))));
+    let was=original.node(target.0).unwrap().component_by_id(target.1).unwrap();
+    for k in ["filterLayers","stencilLayers","stencil","featureName","injectionPoint"]{assert_eq!(f.get(k),was.get(k));}
+    assert_eq!(f.enabled,was.enabled);assert!(m::prepare(&app.ctx,&req).is_err());
+    app.ctx.undo();assert_eq!(app.ctx.scene,original);app.ctx.redo();
+    assert_eq!(app.ctx.scene.node(target.0).unwrap().component_by_id(target.1).unwrap().get("passIndex"),Some(&Value::Int(0)));
+    app.ctx.undo();
+    assert!(app.ctx.set_editor_node_locked(target.0,true));
+    assert!(m::assign(&mut app.ctx,&req.url,&req.material,&req.source,1,target).is_err());
+    assert!(app.ctx.set_editor_node_locked(target.0,false));
+    req.stamp=Stamp::capture(&app.ctx);
+    fs::remove_file(root.0.join("assets/aurora.effect.meta")).unwrap();
+    assert!(m::prepare(&app.ctx,&req).is_err());
+    assert_eq!(app.ctx.scene,original);
+}
+
+#[test]
+#[ignore = "requires Engine, Chromium and Windows Job"]
+fn actual_gd12a_material_pass_preview(){
+    use crate::application::{UiRequest,scene3d::Stamp};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    let mut req=gd12a_fixture(&mut app,&root);
+    let before=app.ctx.scene.clone();
+    let source=fs::read(root.0.join("assets/aurora.mtl")).unwrap();
+    for pass in [0,1]{
+        req.pass=pass;req.stamp=Stamp::capture(&app.ctx);
+        app.ctx.ui_requests.push(UiRequest::PreviewMaterial(req.clone()));app.process_scene3d_requests(&gui);
+        let session=app.game.session().expect("Material preview reserves native host");
+        let deadline=Instant::now()+Duration::from_secs(390);
+        loop{
+            assert!(app.poll_managed_game(),"Material preview ended {:?}",app.game.last_terminal());
+            if app.ctx.camera_frame.as_ref().is_some_and(|f|f.director_frame>0){break;}
+            assert!(Instant::now()<deadline,"Material preview frame deadline");thread::sleep(Duration::from_millis(20));
+        }
+        let f=app.ctx.camera_frame.as_ref().unwrap();assert_eq!(f.session,session);
+        let [w,h]=f.size;
+        let count=|right:bool,color:[u8;3]|f.rgba.chunks_exact(4).enumerate().filter(|(i,p)|((*i%w>=w/2)==right)&&p[..3].iter().zip(color).all(|(a,b)|a.abs_diff(b)<=5)).count();
+        let left=count(false,[255,255,255]);let rose=count(true,[255,75,158]);let cyan=count(true,[45,234,255]);let pink=count(true,[255,45,234]);
+        assert!(left>w*h/30,"original white carrier missing {left}");
+        if pass==0{assert!(rose>w*h/30&&cyan<20&&pink<20,"wrong pass 0: {rose} {cyan} {pink}");}
+        else{assert!(cyan>w*h/60&&pink>w*h/60&&rose<20,"wrong pass 1: {rose} {cyan} {pink}");}
+        assert!(app.ctx.camera_input.is_none()&&app.ctx.debug_source.is_none());
+        assert_eq!(app.ctx.scene,before);assert_eq!(fs::read(root.0.join("assets/aurora.mtl")).unwrap(),source);
+        println!("GD12a selected pass {pass}: original={left} rose={rose} cyan={cyan} pink={pink} ({w}x{h})");
+        assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);
+        while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+        assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+        assert!(app.ctx.material_preview.is_none()&&!app.ctx.runtime_reserved());
+    }
+}

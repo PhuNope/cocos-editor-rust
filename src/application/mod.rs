@@ -21,6 +21,7 @@ pub mod filesystem;
 pub mod ports;
 pub mod profile;
 pub(crate) mod render_features;
+pub mod material_preview;
 pub mod search;
 pub mod selection;
 pub mod settings;

@@ -213,9 +213,16 @@ impl GamePanel {
         let report=debug.as_ref().and_then(|d|d.report());
         let debug_pending=debug.as_ref().is_some_and(|d|d.pending());
         let is_debug=env.ctx.debug_source.is_some();
+        let material_preview=env.ctx.material_preview.is_some();
         let paused=report.as_ref().is_some_and(|r|r.paused);
         let mut op=None;
         ui.horizontal_wrapped(|ui|{
+            if let Some(name)=&env.ctx.material_preview{
+                ui.strong("Material Preview · Engine V2");
+                ui.label(name);
+                if ui.add_enabled(phase!=GameRuntimePhase::Stopping,egui::Button::new("■ Stop (F8)")).clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::StopGameDebug);ui.ctx().request_repaint();}
+                ui.weak("Left: original Sprite · Right: selected Material pass. Private snapshot, no input.");
+            }
             if is_debug{
                 ui.strong("Managed Game Debug");
                 if ui.add_enabled(phase!=GameRuntimePhase::Stopping,egui::Button::new("■ Stop (F8)")).clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::StopGameDebug);ui.ctx().request_repaint();}
@@ -253,6 +260,7 @@ impl GamePanel {
                 GameRuntimePhase::Starting => "Starting Chromium…",
                 GameRuntimePhase::Running if paused => "Paused · Game input released",
                 GameRuntimePhase::Running if env.ctx.camera_captured => "Live · Esc to release",
+                GameRuntimePhase::Running if material_preview => "Live pass comparison · read-only",
                 GameRuntimePhase::Running => "Live · click image for input",
                 GameRuntimePhase::Stopping => "Stopping…",
             });
@@ -295,7 +303,7 @@ impl GamePanel {
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("camera-painted"),
             (frame.session.get(), frame.director_frame, texture.id(), texture.size(), target.is_positive())));
-        if !is_debug||report.is_some()&&!paused&&!debug_pending{input::capture(ui, env.ctx, env.focused, target);}
+        if !material_preview&&(!is_debug||report.is_some()&&!paused&&!debug_pending){input::capture(ui, env.ctx, env.focused, target);}
         else{env.ctx.camera_visible=true;env.ctx.camera_captured=false;}
     }
 }
