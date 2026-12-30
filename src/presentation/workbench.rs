@@ -632,6 +632,7 @@ impl Workbench {
         }
     }
 
+    pub(crate) fn panel_focused(&self,id:&str)->bool{self.focused.as_deref()==Some(id)}
     /// Whether a panel is docked or floating.
     pub fn is_open(&self, id: &str) -> bool {
         self.layout.contains_panel(id) || self.floating.iter().any(|f| f == id)

@@ -661,6 +661,8 @@ impl EditorApp {
         // that pending open as a user closure before it has been handled.
         if !self.workbench.is_open("scene-3d")&&let Some(id)=self.ctx.scene3d.as_ref().map(|s|s.session){
             let _=self.stop_managed_game(id);
+        }else if !self.workbench.panel_focused("scene-3d")&&self.ctx.scene3d.as_ref().is_some_and(|s|s.preview.is_some_and(|p|p.stage==crate::application::scene3d_edit::PreviewStage::Draft)){
+            crate::application::scene3d_edit::cancel(&mut self.ctx);
         }
 
         // Apply live preferences on the next egui pass, including resets.

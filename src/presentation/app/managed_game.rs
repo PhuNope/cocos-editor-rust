@@ -87,7 +87,7 @@ impl EditorApp {
             worker.on_frame(move ||gui.request_repaint());
             stage.run_scene_camera(snapshot,worker)
         }).map_err(|e|format!("Scene 3D start failed: {e:?}"))?;
-        let navigation=capture.initial;self.ctx.scene3d=Some(ViewSession{session:id,capture,phase:crate::application::managed_game_lifecycle::GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None});
+        let navigation=capture.initial;self.ctx.scene3d=Some(ViewSession{session:id,capture,phase:crate::application::managed_game_lifecycle::GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None,preview:None});
         self.ctx.scene3d_status=None;self.sync_camera_view();
         self.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-3d".into()));
         Ok(id)
@@ -208,6 +208,7 @@ impl EditorApp {
             }
         }
         self.sync_camera_view();
+        crate::application::scene3d_edit::finish_live(&mut self.ctx);
         self.game.session().is_some()
     }
 }

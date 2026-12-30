@@ -31,6 +31,7 @@ pub(crate) enum CameraEvent {
     Pilot { enabled: bool },
     Reset,
     ScenePose {revision:u64,position:[f64;3],euler:[f64;3],projection:u8,ortho_height:f64,near:f64,far:f64},
+    SceneTransform{revision:u64,child:u16,position:[f64;3],euler:[f64;3],scale:[f64;3]},
 }
 
 #[derive(Clone)]
@@ -56,7 +57,7 @@ impl CameraInput {
     }
 
     pub(crate) fn submit(&self, session: GameSessionId, event: CameraEvent) {
-        if session != self.session||matches!(event,CameraEvent::ScenePose{..}) { return; }
+        if session != self.session||matches!(event,CameraEvent::ScenePose{..}|CameraEvent::SceneTransform{..}) { return; }
         let mut events = self.pending.lock().expect("camera input queue");
         let wake = events.is_empty();
         if matches!(event, CameraEvent::Move { .. })
@@ -91,6 +92,18 @@ impl CameraInput {
         drop(events);if wake{if let Some(notify)=&self.notify{notify();}}true
     }
 
+    pub(crate) fn submit_scene_transform(&self,session:GameSessionId,revision:u64,child:u16,t:super::scene3d_edit::Transform)->bool{
+        if session!=self.session||revision==0||revision>(1<<53)-1||child>=1024||!t.valid(){return false}
+        let arr=|v:crate::domain::Vec3|[v.x,v.y,v.z];
+        let mut events=self.pending.lock().expect("camera input queue");
+        // Never overwrite another owner's restore or a pending camera pose.
+        if events.iter().any(|e|!matches!(e,CameraEvent::SceneTransform{child:other,..} if *other==child))
+            ||revision<=self.last_scene_revision.load(Ordering::Relaxed){return false}
+        self.last_scene_revision.store(revision,Ordering::Relaxed);
+        let wake=events.is_empty();
+        events.clear();events.push(CameraEvent::SceneTransform{revision,child,position:arr(t.position),euler:arr(t.rotation),scale:arr(t.scale)});
+        drop(events);if wake{if let Some(notify)=&self.notify{notify();}}true
+    }
     pub(crate) fn take(&self) -> Vec<CameraEvent> {
         std::mem::take(&mut *self.pending.lock().expect("camera input queue"))
     }
@@ -130,6 +143,22 @@ mod tests {
         assert!(!input.submit_scene_pose(id,48,pose));assert!(!input.submit_scene_pose(id,50,ScenePose{position:[f64::NAN,0.,0.],..pose}));
         assert!(input.submit_scene_pose(id,50,pose));
         let event=input.take()[0];input.submit(id,event);assert!(input.is_empty());
+    }
+
+    #[test]
+    fn scene_transform_coalesces_same_child_without_erasing_camera_or_restore(){
+        use crate::{domain::Vec3,application::scene3d_edit::Transform};
+        let id=ManagedGameLifecycle::default().begin().unwrap();let input=CameraInput::new(id);
+        let t=Transform{position:Vec3::ZERO,rotation:Vec3::ZERO,scale:Vec3::ONE};
+        assert!(input.submit_scene_transform(id,1,3,t));
+        assert!(!input.submit_scene_transform(id,2,4,t));
+        assert!(!input.submit_scene_transform(id,2,3,Transform{scale:Vec3::ZERO,..t}));
+        assert!(input.submit_scene_transform(id,2,3,Transform{position:Vec3::new(2.,0.,0.),..t}));
+        assert!(matches!(input.take().as_slice(),[CameraEvent::SceneTransform{revision:2,child:3,..}]));
+        assert!(!input.submit_scene_transform(id,2,3,t));assert!(input.submit_scene_transform(id,3,3,t));
+        let pose=ScenePose{position:[1.,2.,3.],euler:[0.,10.,0.],projection:1,ortho_height:2.,near:0.1,far:100.};
+        assert!(!input.submit_scene_pose(id,4,pose));let e=input.take()[0];input.submit(id,e);assert!(input.is_empty());
+        assert!(input.submit_scene_pose(id,4,pose));assert!(!input.submit_scene_transform(id,5,3,t));
     }
 
     #[test]

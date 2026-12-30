@@ -1020,13 +1020,42 @@ fn actual_scene3d_separate_camera_both_projections(){
         }
         assert_eq!(app.ctx.scene,original);fixture.assert_unchanged(&saved);
         if projection==Projection::Orthographic{
-            // A real authoring edit invalidates the session immediately.
+            // Native preview applies only to the contained scene. ACK must
+            // arrive from actual rendering before the authored transaction.
             use crate::application::scene3d_edit::{self as edit,Tool,Space,Transform};
-            let node=crate::domain::NodeId(4);app.ctx.selection.select_node(node);
+            let node=crate::domain::NodeId(6);app.ctx.selection.select_node(node);
+            let wait_ack=|app:&mut EditorApp|{
+                let deadline=Instant::now()+Duration::from_secs(20);
+                loop{
+                    assert!(app.poll_managed_game(),"live transform session ended: {:?}",app.game.last_terminal());
+                    let s=app.ctx.scene3d.as_ref().unwrap();assert_eq!(s.session,id);
+                    if s.acknowledged(&app.ctx){return s.frame.as_ref().unwrap().rgba.clone()}
+                    assert!(Instant::now()<deadline,"native mesh ACK deadline");thread::sleep(Duration::from_millis(20));
+                }
+            };
             let start=Transform::from_node(app.ctx.scene.node(node).unwrap());
-            let next=edit::draft(start,Tool::Move,Space::World,0,2.,true).unwrap();
-            assert!(edit::apply(&mut app.ctx,node,id.get(),2,start,next,Tool::Move));
-            assert_eq!(app.ctx.history.len(),1);fixture.assert_unchanged(&saved);
+            let before=app.ctx.scene3d.as_ref().unwrap().frame.as_ref().unwrap().rgba.clone();
+            let next=edit::draft(start,Tool::Move,Space::World,0,5.,true).unwrap();
+            assert!(edit::preview(&mut app.ctx,node,id.get(),start,next,None));assert!(!app.ctx.scene3d.as_ref().unwrap().pick_ready(&app.ctx));
+            let preview=wait_ack(&mut app);assert_ne!(preview.as_slice(),before.as_slice(),"native preview pixels did not move");
+            assert!(app.ctx.history.is_empty());assert_eq!(app.ctx.scene,original);
+            edit::cancel(&mut app.ctx);let restored=wait_ack(&mut app);
+            assert_eq!(restored.as_slice(),before.as_slice(),"native cancel did not restore pixels");
+            assert!(app.ctx.history.is_empty()&&app.ctx.scene3d.as_ref().unwrap().preview.is_none());
+            for (tool,amount) in [(Tool::Move,5.),(Tool::Rotate,45.),(Tool::Scale,0.5)]{
+                let start=Transform::from_node(app.ctx.scene.node(node).unwrap());
+                let next=edit::draft(start,tool,Space::Local,0,amount,true).unwrap();
+                let before=app.ctx.scene3d.as_ref().unwrap().frame.as_ref().unwrap().rgba.clone();let history=app.ctx.history.len();
+                assert!(edit::preview(&mut app.ctx,node,id.get(),start,next,Some(tool)));
+                assert_eq!(app.ctx.history.len(),history);
+                let after=wait_ack(&mut app);assert_ne!(after.as_slice(),before.as_slice(),"native {tool:?} pixels unchanged");
+                assert_eq!(app.ctx.history.len(),history+1);assert_eq!(Transform::from_node(app.ctx.scene.node(node).unwrap()),next);
+                let s=app.ctx.scene3d.as_ref().unwrap();assert!(s.pick_ready(&app.ctx)&&s.capture.current(&app.ctx));assert_eq!(s.session,id);
+                fixture.assert_unchanged(&saved);
+            }
+            println!("GD7c.2 same-session native Move Rotate Scale, cancel and ACK-guarded history passed");
+            app.ctx.undo();app.ctx.undo();app.ctx.undo();
+            assert_eq!(app.ctx.scene,original);
             assert!(app.ctx.scene3d.as_ref().unwrap().accepted_frame(&app.ctx).is_none());
             app.poll_managed_game();
             if let Some(s)=&app.ctx.scene3d{assert!(s.stale&&s.frame.is_none());}
@@ -1035,7 +1064,6 @@ fn actual_scene3d_separate_camera_both_projections(){
         while app.poll_managed_game(){assert!(Instant::now()<stop,"Scene 3D ownership stop deadline");thread::sleep(Duration::from_millis(20));}
         assert_eq!(app.game.last_terminal(),Some((id,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
         assert!(app.ctx.scene3d.is_none()&&app.ctx.camera_frame.is_none()&&app.ctx.camera_input.is_none());assert!(app.game.quarantine().is_none());
-        if projection==Projection::Orthographic{app.ctx.undo();}
         assert_eq!(app.ctx.scene,original);fixture.assert_unchanged(&saved);
         assert!(valid_initial&&valid_painted,"Scene 3D {projection:?} did not render all visible static mesh colors including game-camera-culled right owner");
         assert!(moved,"Scene 3D {projection:?} latest pose revision did not produce changed Engine pixels");
@@ -1057,7 +1085,7 @@ fn gd7a_pending_scene3d_open_does_not_trigger_early_stop(){
         Ok(GameShutdownOutcome::CancelledBeforeLaunch)
     }).unwrap();
     let navigation=capture.initial;
-    app.ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None});
+    app.ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Building,frame:None,stale:false,navigation,revision:0,input:None,preview:None});
     app.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("scene-3d".into()));
     assert!(!app.workbench.is_open("scene-3d"));
     app.project_checked=Instant::now();app.engine_checked=Instant::now();

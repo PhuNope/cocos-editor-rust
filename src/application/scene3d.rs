@@ -1,6 +1,6 @@
 //! Scene 3D capture policy over the existing verified Camera V2 mesh profile.
 //! This is not a renderer. Never mutate the authored scene or run its scripts.
-use super::{EditorContext,build::BuildSnapshot,camera_input::CameraInput,scene_navigation::{Bounds,Navigation},scene3d_edit::Owner,managed_game_lifecycle::{CameraFrame,GameRuntimePhase,GameSessionId}};
+use super::{EditorContext,build::BuildSnapshot,camera_input::CameraInput,scene_navigation::{Bounds,Navigation},scene3d_edit::{Owner,Transform,Preview},managed_game_lifecycle::{CameraFrame,GameRuntimePhase,GameSessionId}};
 use crate::domain::{Scene,NodeId,Component,ComponentId,Value,Vec3,Color,static_mesh::StaticMesh};
 use std::{collections::BTreeMap,sync::Arc};
 const DEFAULT_LAYER:i64=1<<30;
@@ -25,21 +25,43 @@ impl Capture{
         let found:Vec<_>=self.owner_bounds.iter().filter(|(id,_)|selected.contains(id)).map(|(_,b)|Sphere{center:b.center,radius:b.radius}).collect();
         union(&found).ok().map(|s|Bounds{center:s.center,radius:s.radius})
     }
+    pub(crate) fn all_bounds(&self)->Option<Bounds>{self.selection_bounds(&self.geometry.iter().map(|o|o.id).collect::<Vec<_>>())}
+    pub(crate) fn rebase_transform(&mut self,ctx:&EditorContext,id:NodeId,next:Transform)->bool{
+        let Some(owner)=self.geometry.iter_mut().find(|o|o.id==id)else{return false};
+        let Ok(b)=sphere(&owner.mesh,next.position,next.scale)else{return false};
+        let Some((_,bounds))=self.owner_bounds.iter_mut().find(|(n,_)|*n==id)else{return false};
+        *bounds=Bounds{center:b.center,radius:b.radius};owner.transform=next;
+        self.authored=ctx.scene.clone();self.stamp=Stamp::capture(ctx);true
+    }
     pub fn current(&self,ctx:&EditorContext)->bool{self.stamp.is_current(ctx)&&self.authored==ctx.scene&&self.source_url==ctx.scene_url&&ctx.prefab_edit_url().is_none()}
 }
 pub(crate) struct ViewSession{
     pub session:GameSessionId,pub capture:Capture,pub phase:GameRuntimePhase,
-    pub frame:Option<Arc<CameraFrame>>,pub stale:bool,pub navigation:Navigation,pub revision:u64,pub input:Option<CameraInput>,
+    pub frame:Option<Arc<CameraFrame>>,pub stale:bool,pub navigation:Navigation,pub revision:u64,pub input:Option<CameraInput>,pub preview:Option<Preview>,
 }
 impl ViewSession{
     pub fn accepted_frame(&self,ctx:&EditorContext)->Option<&CameraFrame>{
         self.frame.as_deref().filter(|f|!self.stale&&self.phase==GameRuntimePhase::Running&&f.session==self.session&&f.scene_pose_revision.is_some_and(|r|r<=self.revision)&&self.capture.current(ctx))
     }
-    pub(crate) fn pick_ready(&self,ctx:&EditorContext)->bool{
+    pub(crate) fn acknowledged(&self,ctx:&EditorContext)->bool{
         self.accepted_frame(ctx).is_some_and(|f|f.scene_pose_revision==Some(self.revision))
     }
-    pub fn set_navigation(&mut self,next:Navigation)->bool{
-        if self.stale||self.phase!=GameRuntimePhase::Running||self.navigation==next{return false}
+    pub(crate) fn pick_ready(&self,ctx:&EditorContext)->bool{self.preview.is_none()&&self.acknowledged(ctx)}
+    pub(crate) fn send_transform(&mut self,id:NodeId,next:Transform)->bool{
+        if self.stale||self.phase!=GameRuntimePhase::Running{return false}
+        let Some(owner)=self.capture.geometry.iter().find(|o|o.id==id)else{return false};
+        if !next.valid(){return false}
+        let Ok(b)=sphere(&owner.mesh,next.position,next.scale)else{return false};
+        let spheres:Vec<_>=self.capture.owner_bounds.iter().map(|(n,v)|if *n==id{b}else{Sphere{center:v.center,radius:v.radius}}).collect();
+        if union(&spheres).is_err(){return false}
+        let Some(child)=self.capture.authored.node(self.capture.authored.root).and_then(|root|root.children.iter().position(|n|*n==id)).and_then(|i|u16::try_from(i).ok())else{return false};
+        let Some(input)=&self.input else{return false};let Some(rev)=self.revision.checked_add(1)else{return false};
+        if !input.submit_scene_transform(self.session,rev,child,next){return false}
+        self.revision=rev;true
+    }
+    pub fn set_navigation(&mut self,mut next:Navigation)->bool{
+        if let Some(bounds)=self.capture.all_bounds(){next.scene=bounds;}
+        if self.preview.is_some()||self.stale||self.phase!=GameRuntimePhase::Running||self.navigation==next{return false}
         let Some(pose)=next.pose()else{return false};let Some(input)=&self.input else{return false};let Some(rev)=self.revision.checked_add(1)else{return false};
         if !input.submit_scene_pose(self.session,rev,pose){return false}
         self.revision=rev;self.navigation=next;true

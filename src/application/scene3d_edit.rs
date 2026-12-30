@@ -18,6 +18,7 @@ fn finite(a:Vec3,limit:f64)->bool{[a.x,a.y,a.z].into_iter().all(|v|v.is_finite()
 pub(crate) struct Transform{pub position:Vec3,pub rotation:Vec3,pub scale:Vec3}
 impl Transform{
     pub fn from_node(n:&Node)->Self{Self{position:n.position,rotation:n.rotation,scale:n.scale}}
+    pub(crate) fn valid(self)->bool{finite(self.position,1e5)&&finite(self.rotation,36000.)&&finite(self.scale,1e5)&&[self.scale.x,self.scale.y,self.scale.z].into_iter().all(|s|s.abs()>=1e-5)}
     pub fn point(self,p:Vec3)->Vec3{add(self.position,rotate(self.rotation,Vec3::new(p.x*self.scale.x,p.y*self.scale.y,p.z*self.scale.z)))}
 }
 // Cocos Quat.fromEuler / serializer: Y * Z * X (degrees).
@@ -120,14 +121,108 @@ pub(crate) fn draft(t:Transform,tool:Tool,space:Space,i:usize,amount:f64,snap:bo
     }
     (finite(n.position,1e5)&&finite(n.rotation,36000.)&&finite(n.scale,1e5)&&[n.scale.x,n.scale.y,n.scale.z].into_iter().all(|s|s.abs()>=1e-5)).then_some(n)
 }
+fn matches_field(start:Transform,next:Transform,tool:Tool)->bool{
+    match tool{
+        Tool::Move=>start.rotation==next.rotation&&start.scale==next.scale,
+        Tool::Rotate=>start.position==next.position&&start.scale==next.scale,
+        Tool::Scale=>start.position==next.position&&start.rotation==next.rotation,
+        Tool::Select=>false,
+    }
+}
 pub(crate) fn apply(ctx:&mut EditorContext,id:NodeId,session:u64,revision:u64,start:Transform,next:Transform,tool:Tool)->bool{
-    let valid=ctx.scene3d.as_ref().is_some_and(|s:&ViewSession|s.session.get()==session&&s.revision==revision&&s.pick_ready(ctx)
+    let valid=ctx.scene3d.as_ref().is_some_and(|s:&ViewSession|s.session.get()==session&&s.revision==revision&&s.acknowledged(ctx)&&s.preview.is_none_or(|p|p.id==id&&p.start==start&&p.desired==next&&p.stage==PreviewStage::Commit(tool))
         &&s.capture.geometry.iter().any(|o|o.id==id&&o.transform==start&&o.current(ctx)));
     if !valid||ctx.selection.nodes()!=[id]||!ctx.editor_can_select(id)||ctx.editor_subtree_locked(id)
-        ||ctx.scene.node(id).is_none_or(|n|Transform::from_node(n)!=start)||next==start{return false}
+        ||ctx.scene.node(id).is_none_or(|n|Transform::from_node(n)!=start)||next==start||!matches_field(start,next,tool){return false}
     if !finite(next.position,1e5)||!finite(next.rotation,36000.)||!finite(next.scale,1e5)||[next.scale.x,next.scale.y,next.scale.z].into_iter().any(|s|s.abs()<1e-5){return false}
     let field=match tool{Tool::Move=>NodeField::Position(next.position),Tool::Rotate=>NodeField::Rotation(next.rotation),Tool::Scale=>NodeField::Scale(next.scale),Tool::Select=>return false};
     ctx.execute(Box::new(SetNodeField::new(id,field)))
+}
+/// Only the one selected root mesh can be changed in the isolated host.
+/// A monotonic revision acknowledges both camera and mesh state. The authored
+/// graph stays unchanged until the final requested image is acknowledged.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum PreviewStage{Draft,Restore,Commit(Tool)}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct Preview{pub id:NodeId,pub start:Transform,pub desired:Transform,pub stage:PreviewStage}
+pub(crate) fn preview(ctx:&mut EditorContext,id:NodeId,session:u64,start:Transform,next:Transform,commit:Option<Tool>)->bool{
+    let valid=ctx.scene3d.as_ref().is_some_and(|s|s.session.get()==session&&s.accepted_frame(ctx).is_some()
+        &&s.capture.geometry.iter().any(|o|o.id==id&&o.transform==start)
+        &&match s.preview{None=>s.pick_ready(ctx)&&s.capture.geometry.iter().any(|o|o.id==id&&o.current(ctx)),
+            Some(p)=>p.id==id&&p.start==start&&p.stage==PreviewStage::Draft});
+    if !valid||ctx.selection.nodes()!=[id]||!ctx.editor_can_select(id)||ctx.editor_subtree_locked(id)||!next.valid()||commit.is_some_and(|tool|!matches_field(start,next,tool)){return false}
+    let s=ctx.scene3d.as_mut().unwrap();
+    if s.preview.is_none()&&start==next{return true}
+    if s.preview.is_none_or(|p|p.desired!=next)&&!s.send_transform(id,next){return false}
+    let stage=match commit{Some(_) if next==start=>PreviewStage::Restore,Some(t)=>PreviewStage::Commit(t),None=>PreviewStage::Draft};
+    s.preview=Some(Preview{id,start,desired:next,stage});true
+}
+pub(crate) fn cancel(ctx:&mut EditorContext){
+    let Some(s)=&mut ctx.scene3d else{return};
+    let Some(p)=s.preview else{return};
+    if p.stage==PreviewStage::Restore{return}
+    if p.desired!=p.start&&!s.send_transform(p.id,p.start){
+        // No proof the native preview was restored: hide and stop, never
+        // allow an uncertain frame to become a new editing base.
+        s.stale=true;s.frame=None;
+        ctx.ui_requests.push(super::UiRequest::StopScene3d(s.session));return
+    }
+    s.preview=Some(Preview{desired:p.start,stage:PreviewStage::Restore,..p});
+}
+pub(crate) fn finish_live(ctx:&mut EditorContext){
+    let Some(s)=ctx.scene3d.as_ref()else{return};let Some(p)=s.preview else{return};
+    if !s.capture.current(ctx)||s.stale||s.phase!=super::managed_game_lifecycle::GameRuntimePhase::Running{return}
+    if p.stage!=PreviewStage::Restore&&(ctx.selection.nodes()!=[p.id]||!ctx.editor_can_select(p.id)||ctx.editor_subtree_locked(p.id)){
+        cancel(ctx);return
+    }
+    if !s.acknowledged(ctx){return}
+    match p.stage{
+        PreviewStage::Draft=>{},
+        PreviewStage::Restore=>{ctx.scene3d.as_mut().unwrap().preview=None;ctx.scene3d_status=Some("Native preview restored; no authored changes.".into());},
+        PreviewStage::Commit(tool)=>{
+            let session=s.session.get();let revision=s.revision;
+            if !apply(ctx,p.id,session,revision,p.start,p.desired,tool){cancel(ctx);return}
+            // Exact one-field guarded edit above. Rebase only this admitted
+            // history transition; any external edit or Undo still invalidates.
+            let mut s=ctx.scene3d.take().unwrap();
+            if s.capture.rebase_transform(ctx,p.id,p.desired){
+                s.preview=None;ctx.scene3d_status=Some("Transform committed · live Scene 3D · Undo available".into());
+            }else{s.stale=true;s.frame=None;ctx.ui_requests.push(super::UiRequest::StopScene3d(s.session));}
+            ctx.scene3d=Some(s);
+        }
+    }
+}
+/// Clip polygons against a half-space. Used in both depth and normalized screen
+/// space so corner-only and crossing triangles count without AABB false hits.
+fn clip<T:Copy>(points:&[T],distance:impl Fn(T)->f64,lerp:impl Fn(T,T,f64)->T)->Vec<T>{
+    let mut out=vec![];let Some(mut previous)=points.last().copied()else{return out};
+    let mut a=distance(previous);
+    for &current in points{let b=distance(current);
+        if (a>=0.)!=(b>=0.){out.push(lerp(previous,current,a/(a-b)));}
+        if b>=0.{out.push(current);}previous=current;a=b;
+    }out
+}
+pub(crate) fn marquee(owners:&[Owner],view:Viewport,a:[f64;2],b:[f64;2])->Vec<NodeId>{
+    if !a.into_iter().chain(b).all(|v|v.is_finite()&&(0. ..=1.).contains(&v)){return vec![]}
+    let lo=[a[0].min(b[0]),a[1].min(b[1])];let hi=[a[0].max(b[0]),a[1].max(b[1])];
+    let Some(pose)=view.nav.pose()else{return vec![]};
+    let depth=|p| -dot(sub(p,view.nav.position()),view.nav.basis().2);
+    let lerp=|a,b,t|add(a,mul(sub(b,a),t));
+    let screen_lerp=|a:[f64;2],b:[f64;2],t:f64|[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+    owners.iter().filter(|owner|owner.triangles(owner.transform).any(|tri|{
+        let p=clip(&tri,|p|depth(p)-pose.near,lerp);let p=clip(&p,|p|pose.far-depth(p),lerp);
+        // Numerical clipping points can sit a few ulps beyond near/far. Use
+        // the same projection math at the clipped depth without a second clip.
+        let (right,up,back)=view.nav.basis();
+        let mut p:Vec<[f64;2]>=p.into_iter().map(|p|{
+            let d=sub(p,view.nav.position());let z=-dot(d,back);
+            let h=if view.nav.projection==Projection::Perspective{z*(FOV/2.).to_radians().tan()}else{view.nav.ortho_height};
+            [0.5+dot(d,right)/(2.*h*view.aspect),0.5-dot(d,up)/(2.*h)]
+        }).collect();
+        if p.iter().flatten().any(|v|!v.is_finite()){return false}
+        for axis in 0..2{p=clip(&p,|p|p[axis]-lo[axis],screen_lerp);p=clip(&p,|p|hi[axis]-p[axis],screen_lerp);}
+        p.len()>=3
+    })).map(|o|o.id).collect()
 }
 #[cfg(test)]mod tests{
     use super::*;use crate::application::scene_navigation::{Bounds,Axis};
@@ -150,7 +245,7 @@ pub(crate) fn apply(ctx:&mut EditorContext,id:NodeId,session:u64,revision:u64,st
         let (_,capture)=prepare(&ctx,Projection::Perspective).unwrap();let nav=capture.initial;
         let id=ManagedGameLifecycle::default().begin().unwrap();let owner=NodeId(4);
         let start=capture.geometry.iter().find(|o|o.id==owner).unwrap().transform;
-        ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session:id,director_frame:1,size:[1,1],rgba:Arc::new(vec![0;4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:None});
+        ctx.scene3d=Some(ViewSession{session:id,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session:id,director_frame:1,size:[1,1],rgba:Arc::new(vec![0;4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:None,preview:None});
         ctx.selection.select_node(owner);let next=draft(start,Tool::Move,Space::World,0,0.7,true).unwrap();
         assert!(!apply(&mut ctx,owner,id.get(),1,start,next,Tool::Move));
         ctx.selection.select_node(NodeId(6));assert!(!apply(&mut ctx,owner,id.get(),0,start,next,Tool::Move));ctx.selection.select_node(owner);
@@ -161,6 +256,35 @@ pub(crate) fn apply(ctx:&mut EditorContext,id:NodeId,session:u64,revision:u64,st
         assert_eq!(ctx.history.len(),1);assert_eq!(ctx.scene.node(owner).unwrap().position,next.position);
         assert!(!apply(&mut ctx,owner,id.get(),0,start,next,Tool::Move));
         ctx.undo();assert_eq!(ctx.scene,before);fixture.assert_unchanged(&bytes);
+    }
+    #[test]fn live_cancel_requires_matching_ack_and_preserves_history(){
+        use crate::application::{scene3d::{prepare,ViewSession},camera_input::CameraInput,managed_game_lifecycle::{ManagedGameLifecycle,CameraFrame,GameRuntimePhase}};
+        let f=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();let mut ctx=f.open();let original=ctx.scene.clone();
+        let (_,capture)=prepare(&ctx,Projection::Perspective).unwrap();let nav=capture.initial;
+        let session=ManagedGameLifecycle::default().begin().unwrap();let node=NodeId(4);
+        let start=capture.geometry.iter().find(|o|o.id==node).unwrap().transform;let next=draft(start,Tool::Move,Space::World,0,2.,true).unwrap();
+        ctx.scene3d=Some(ViewSession{session,capture,phase:GameRuntimePhase::Running,frame:Some(Arc::new(CameraFrame{session,director_frame:1,size:[1,1],rgba:Arc::new(vec![0;4]),scene_pose_revision:Some(0),projection:None})),stale:false,navigation:nav,revision:0,input:Some(CameraInput::new(session)),preview:None});
+        ctx.selection.select_node(node);
+        assert!(preview(&mut ctx,node,session.get(),start,next,None));
+        assert!(!ctx.scene3d.as_ref().unwrap().pick_ready(&ctx));assert!(ctx.history.is_empty());
+        assert!(preview(&mut ctx,node,session.get(),start,next,Some(Tool::Move)));
+        finish_live(&mut ctx);assert!(ctx.history.is_empty());
+        cancel(&mut ctx);let s=ctx.scene3d.as_mut().unwrap();assert_eq!(s.revision,2);
+        assert_eq!(s.preview.unwrap().stage,PreviewStage::Restore);
+        let mut frame=(**s.frame.as_ref().unwrap()).clone();frame.scene_pose_revision=Some(1);s.frame=Some(Arc::new(frame.clone()));
+        finish_live(&mut ctx);assert!(ctx.scene3d.as_ref().unwrap().preview.is_some());
+        frame.scene_pose_revision=Some(2);ctx.scene3d.as_mut().unwrap().frame=Some(Arc::new(frame));
+        finish_live(&mut ctx);assert!(ctx.scene3d.as_ref().unwrap().pick_ready(&ctx));
+        assert!(ctx.history.is_empty());assert_eq!(ctx.scene,original);
+    }
+    #[test]fn marquee_uses_triangle_intersection_not_aabb(){
+        let owners=[mesh(1,2.,false),mesh(2,0.,true)];
+        for p in [Projection::Perspective,Projection::Orthographic]{
+            let v=camera(p);let a=v.project(Vec3::new(0.5,0.5,0.)).unwrap();let b=v.project(Vec3::new(0.8,0.8,0.)).unwrap();
+            assert_eq!(marquee(&owners,v,a,b),vec![NodeId(2)]);
+            let a=v.project(Vec3::new(-0.8,-0.8,0.)).unwrap();let b=v.project(Vec3::new(-0.5,-0.5,0.)).unwrap();
+            assert_eq!(marquee(&owners,v,a,b),vec![NodeId(1),NodeId(2)]);
+        }
     }
     #[test]fn local_axis_snap_and_euler_composition(){
         let t=Transform{position:Vec3::ZERO,rotation:Vec3::new(0.,0.,90.),scale:Vec3::ONE};

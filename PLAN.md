@@ -1,5 +1,10 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-30 · GD7c.2 · Live Scene transform and marquee
+
+GD7c.1 qualified 552 Rust, 1092/1092 actual pixel picks, Windows ZIP 52663248066 artifact 18203493905, G0/V2/paired passed. GD7c.2 adds typed native absolute root-mesh TRS / verified child binding, shared state revision (24-byte Scene header unchanged, Game 16-byte unchanged), same-session preview, coalesced samples, cancel restores original; one authored history command only after exact native frame ACK, guarded rebase only that change, Save explicit; Undo/unrelated edits stop stale capture. Marquee selection clips actual triangle projections; Ctrl additive, root constraints remain. [Plan](docs/GD7C2_LIVE_TRANSFORM_PLAN.md); Windows tests pending. GD7c.3 nested mesh binding and hierarchy-space transforms (not this root protocol).
+
+
 ## 2026-12-30 · GD7c.1 · Static mesh picking and transform draft
 
 GD7b qualified: 547 Rust, Windows G0 and exact paired render/Stop passed (rerun); Linux Engine legacy frustum wheel still separate. GD7c.1 complete-source scope: frame-aligned triangle depth picking on full native scene-only surface, pending pose/letterbox blocked, Ctrl selection, indexed root geometry, XYZ Move/Rotate/Scale in local/world, snap, detached wireframe drag, one authored command on release and normal stale Stop/Join; no runtime writeback; restart to refresh. World shear-producing scale and nested roots unsupported. [Plan](docs/GD7C1_SCENE_PICKING_PLAN.md). GD7c.2: actual live mesh pose IPC, hierarchy and marquee. Windows qualification pending.
