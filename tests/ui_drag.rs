@@ -112,6 +112,7 @@ fn prefab_really_dragged_from_assets_onto_scene() {
     let target=h.scene_drop_target();
     h.search_asset("Coin.prefab");
     let start = h.label_pos("Coin.prefab");
+    assert!(!h.ctx.data(|d|d.get_temp::<Rect>(egui::Id::new("cocos.assets.search.rect"))).unwrap().contains(start), "drag must start on asset, not search input");
     h.move_to(start);
     h.frame(vec![Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
     for i in 1..=12 {
@@ -151,7 +152,7 @@ fn sample_prefabs_and_variant_drop_into_the_scene() {
 impl Harness {
     /// Locate the painted label, so the test follows the actual tree layout.
     fn search_asset(&mut self,label:&str){
-        self.frame(vec![]);let search=self.ctx.data(|d|d.get_temp::<Rect>(egui::Id::new("cocos.assets.search.rect"))).expect("Assets search field");assert!(search.width()>10.&&search.height()>10.);self.click(search.center());self.frame(vec![Event::Text(label.to_owned())]);self.frame(vec![]);
+        self.frame(vec![]);let search=self.ctx.data(|d|d.get_temp::<Rect>(egui::Id::new("cocos.assets.search.rect"))).expect("Assets search field");assert!(search.width()>10.&&search.height()>10.);self.click(search.center());self.frame(vec![Event::Text(format!("t:prefab {label}"))]);self.frame(vec![]);
     }
     fn label_pos(&mut self, label: &str) -> Pos2 {
         fn locate(shape: &egui::epaint::Shape, label: &str,clip:Rect) -> Option<Pos2> {
@@ -192,7 +193,9 @@ fn double_click_prefab_and_variant_edit_without_instantiating() {
         let url = format!("db://assets/prefabs/{name}.prefab");
         h.search_asset(&format!("{name}.prefab"));
         let row = h.label_pos(&format!("{name}.prefab"));
+        assert!(!h.ctx.data(|d|d.get_temp::<Rect>(egui::Id::new("cocos.assets.search.rect"))).unwrap().contains(row), "double click must target the asset row, not the search input");
         h.click(row);
+        assert!(matches!(h.app.context().selection.current(), cocos_editor_rs::application::Selection::Asset(u) if u == &url));
         assert_eq!(h.app.context().scene, scene);
         assert!(h.app.context().prefab_edit_url().is_none());
         h.click(row);
