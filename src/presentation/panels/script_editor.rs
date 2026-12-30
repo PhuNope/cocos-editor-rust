@@ -127,7 +127,7 @@ impl ScriptEditorPanel{
     let mut layouter=|ui:&Ui,buf:&dyn egui::TextBuffer,_width:f32|highlight(ui,buf.as_str(),f32::INFINITY);
     let mut out=ui.add_enabled_ui(!busy&&!running,|ui|egui::TextEdit::multiline(&mut doc.text).code_editor().id_salt(("script-draft",&url)).desired_width(ui.available_width().max(450.)).desired_rows(16).char_limit(sw::FILE_LIMIT).layouter(&mut layouter).show(ui)).inner;
     if let Some((line,col))=self.goto.take(){let idx=char_index(&doc.text,line,col);out.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(idx))));out.state.store(ui.ctx(),out.response.id);out.response.request_focus();(doc.line,doc.column)=position(&doc.text,idx);}
-    else if let Some(c)=out.cursor_range{(doc.line,doc.column)=position(&doc.text,c.primary.index);}
+    else if let Some(c)=out.cursor_range{(doc.line,doc.column)=position(&doc.text,c.primary.index.into());}
    });});
   }
   ui.horizontal_wrapped(|ui|{ui.label("Find");ui.text_edit_singleline(&mut self.find);ui.label("Replace");ui.text_edit_singleline(&mut self.replacement);ui.checkbox(&mut self.all,"All text assets");if ui.add_enabled(!busy,egui::Button::new("Preview replace")).clicked(){self.status=match ctx.script_workspace.replace_preview(repo.as_ref(),&self.find,&self.replacement,self.all){Ok(n)=>format!("{n} literal matches"),Err(e)=>e};}
