@@ -80,3 +80,4 @@ pub fn validate(scene:&Scene,list:&[Binding])->Result<(),String>{
 
 /// EV1 standalone typed event persistence DTO (not native scene integration).
 pub mod serializable_event;
+pub mod callable_catalog;

@@ -49,3 +49,7 @@ onDamage = new SerializableEvent<[amount: number, source: Node]>();
 ```
 
 The semantic generator must infer the tuple and field schema; decorator syntax and registry API finalized in EV1. No API or runtime implementation claimed by this roadmap.
+
+## EV2 callable registry checkpoint
+
+[EV2 implementation and qualification](EV2_CALLABLE_REGISTRY_PLAN.md): checked TypeChecker discovery, stable declared IDs and explicit alias recovery, legal generated source overlay bridges, exact target scope registry and cached static/instance invocation, typed explicit scalar conversions and Rust catalogue admission. Native event persistence and production integration remain EV3–EV5 gates.

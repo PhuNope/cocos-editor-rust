@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 /// The feature files, written into a custom engine's `engine-features/` folder.
-pub const FEATURE_FILES: [(&str, &str); 15] = [
+pub const FEATURE_FILES: [(&str, &str); 16] = [
     ("index.ts", include_str!("../engine-features/index.ts")),
     ("InspectorAttributes.ts", include_str!("../engine-features/InspectorAttributes.ts")),
     ("EditorApi.ts", include_str!("../engine-features/EditorApi.ts")),
@@ -22,6 +22,7 @@ pub const FEATURE_FILES: [(&str, &str); 15] = [
     ("ManagedWireGuard.ts", include_str!("../engine-features/ManagedWireGuard.ts")),
     ("ExternalReference.ts", include_str!("../engine-features/ExternalReference.ts")),
     ("SerializableEvent.ts", include_str!("../engine-features/SerializableEvent.ts")),
+    ("CallableRegistry.ts", include_str!("../engine-features/CallableRegistry.ts")),
     ("README.md", include_str!("../engine-features/README.md")),
 ];
 /// The features' API as `declare module 'cc'`, for the IDE before the engine is compiled.

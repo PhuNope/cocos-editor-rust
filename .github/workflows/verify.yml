@@ -41,8 +41,8 @@ jobs:
           cocos-shared/engine-features/ManagedNativeRuntime.ts
       - name: Runtime serialization tests
         run: node --test tools/serialization-runtime/runtime.test.cjs tools/serialization-runtime/native-runtime.test.cjs tools/serialization-runtime/s7-regression.test.cjs
-      - name: EV1 typed SerializableEvent runtime and TypeScript contract
-        run: node --test tools/serialized-events/runtime.test.cjs
+      - name: EV1/EV2 typed SerializableEvent and CallableRegistry runtime
+        run: node --test tools/serialized-events/runtime.test.cjs tools/serialized-events/registry.test.cjs tools/semantic-index/callable-index.test.cjs
       - name: Command Palette and Quick Open menu contract
         run: node --test tools/palette-contract.test.mjs tools/scene-documents-contract.test.mjs
       - name: Static scene-format contract
@@ -82,6 +82,16 @@ jobs:
           "COCOS_SEMANTIC_FIXTURE=$env:COCOS_SEMANTIC_FIXTURE" >> $env:GITHUB_ENV
           "COCOS_SEMANTIC_PROJECT=$env:COCOS_SEMANTIC_PROJECT" >> $env:GITHUB_ENV
           "COCOS_NODE_EXECUTABLE=$env:COCOS_NODE_EXECUTABLE" >> $env:GITHUB_ENV
+      - name: EV2 exact TypeChecker and generated runtime fixture
+        shell: pwsh
+        run: |
+          node --test tools/serialized-events/runtime.test.cjs tools/serialized-events/registry.test.cjs tools/semantic-index/callable-index.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fixture = Join-Path $env:RUNNER_TEMP 'ev2-catalog-fixture'
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          node tools/semantic-index/ev2-native-fixture.cjs $fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "COCOS_EV2_CATALOG=$(Join-Path $fixture 'ev2-catalog.json')" >> $env:GITHUB_ENV
       - name: Shader delivery signature interoperability on Windows
         run: node --test tools/shader-compilation/delivery-signing.test.cjs
       - name: Install Windows MSVC toolchain
@@ -117,6 +127,8 @@ jobs:
           cargo +1.100.1-x86_64-pc-windows-msvc test --locked --test semantic_build real_build_preflight -- --ignored --exact
       - name: Workspace tests
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
+      - name: EV2 generated catalogue exact Rust adapter validation
+        run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib domain::signals::callable_catalog::tests::generated_fixture_catalog_exact_contract -- --ignored --exact
       - name: Actual Windows Job private readiness pipe and live EOF
         shell: pwsh
         run: |

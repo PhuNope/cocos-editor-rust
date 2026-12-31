@@ -66,12 +66,13 @@ pub struct Target {
 pub enum Argument {
     Event { parameter_id: String, event_parameter_id: String },
     Constant { parameter_id: String, value: Scalar },
+    Converted { parameter_id: String, event_parameter_id: String, converter_id: String },
 }
 
 impl Argument {
     fn parameter_id(&self) -> &str {
         match self {
-            Self::Event { parameter_id, .. } | Self::Constant { parameter_id, .. } => parameter_id,
+            Self::Event { parameter_id, .. } | Self::Constant { parameter_id, .. } | Self::Converted { parameter_id, .. } => parameter_id,
         }
     }
 }
@@ -93,7 +94,7 @@ pub struct Document {
     pub bindings: Vec<Binding>,
 }
 
-fn id(value: &str) -> bool {
+pub(crate) fn id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:@/-".contains(&b))
@@ -101,7 +102,7 @@ fn id(value: &str) -> bool {
 fn check_id(value: &str) -> Result<(), String> {
     if id(value) { Ok(()) } else { Err("Invalid stable identity".into()) }
 }
-fn parameters(values: &[Parameter]) -> Result<(), String> {
+pub(crate) fn parameters(values: &[Parameter]) -> Result<(), String> {
     if values.len() > 4 { return Err("Maximum four parameters".into()); }
     let mut seen = BTreeSet::new();
     for p in values {
@@ -148,6 +149,12 @@ impl Document {
                     Argument::Event { event_parameter_id, .. } => {
                         let from = self.declaration.parameters.iter().find(|p| p.id == *event_parameter_id).ok_or("Unknown event parameter")?;
                         if from.scalar_type != to.scalar_type { return Err("Dynamic argument type mismatch".into()); }
+                    }
+                    Argument::Converted { event_parameter_id, converter_id, .. } => {
+                        check_id(converter_id)?;
+                        if !self.declaration.parameters.iter().any(|p| p.id == *event_parameter_id) {
+                            return Err("Unknown converted event parameter".into());
+                        }
                     }
                     Argument::Constant { value, .. } if !to.scalar_type.accepts(value) => {
                         return Err("Constant argument type mismatch".into());

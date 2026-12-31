@@ -181,7 +181,8 @@ declare module 'cc' {
         readonly id: string;
     }
     export type SerializableEventArgument = { readonly parameterId: string; readonly source: 'event'; readonly eventParameterId: string }
-        | { readonly parameterId: string; readonly source: 'constant'; readonly value: SerializableEventScalar };
+        | { readonly parameterId: string; readonly source: 'constant'; readonly value: SerializableEventScalar }
+        | { readonly parameterId: string; readonly source: 'converted'; readonly eventParameterId: string; readonly converterId: string };
     export interface SerializableEventBinding {
         readonly listenerId: string;
         readonly enabled: boolean;
@@ -206,11 +207,15 @@ declare module 'cc' {
     export type SerializableEventResolver = (target: SerializableEventTarget, method: SerializableEventMethod) =>
         ((...args: SerializableEventScalar[]) => void) | undefined;
 
+    export type SerializableEventConversionResolver = (id: string, from: SerializableEventScalarType, to: SerializableEventScalarType) =>
+        ((value: SerializableEventScalar) => SerializableEventScalar) | undefined;
+    export function validateEventMethod(input: unknown): SerializableEventMethod;
+    export function acceptsEventScalar(type: SerializableEventScalarType, input: unknown): input is SerializableEventScalar;
     export function validateEventDocument(input: unknown): SerializableEventDocument;
     export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
         constructor(diagnostic?: (notice: SerializableEventDiagnostic) => void);
         enabled: boolean;
-        configure(input: unknown, resolver: SerializableEventResolver): void;
+        configure(input: unknown, resolver: SerializableEventResolver, conversions?: SerializableEventConversionResolver): void;
         get persistentDocument(): SerializableEventDocument | undefined;
         subscribe(listener: (...args: [...TArgs]) => void): SerializableEventSubscription;
         once(listener: (...args: [...TArgs]) => void): SerializableEventSubscription;
@@ -218,4 +223,41 @@ declare module 'cc' {
         invoke(...args: [...TArgs]): void;
         dispose(): void;
     }
+    export interface EventListenerOptions {
+        readonly id?: string;
+        readonly aliases?: readonly string[];
+        readonly parameterIds?: readonly string[];
+        readonly pure?: boolean;
+    }
+    export function EventListener(options?: EventListenerOptions): MethodDecorator;
+    export function EventConverter(options: { readonly id: string }): MethodDecorator;
+    export interface EventCallableDefinition {
+        readonly method: SerializableEventMethod;
+        readonly kind: SerializableEventTarget['kind'];
+        readonly aliases: readonly string[];
+        readonly matches?: (target: object) => boolean;
+        readonly invoke: (target: object | undefined, args: readonly SerializableEventScalar[]) => void;
+    }
+    export interface EventConverterDefinition {
+        readonly id: string;
+        readonly from: SerializableEventScalarType;
+        readonly to: SerializableEventScalarType;
+        readonly convert: (value: SerializableEventScalar) => SerializableEventScalar;
+    }
+    export interface EventCallableTarget {
+        readonly kind: 'component' | 'scriptable';
+        readonly id: string;
+        readonly value: object;
+        readonly isLive: () => boolean;
+    }
+    export class CallableRegistry {
+        constructor(definitions: readonly EventCallableDefinition[], converters?: readonly EventConverterDefinition[]);
+        repairAlias(id: string): SerializableEventMethod | undefined;
+        attachTarget(input: EventCallableTarget): SerializableEventSubscription;
+        readonly resolve: SerializableEventResolver;
+        readonly resolveConversion: SerializableEventConversionResolver;
+        configureEvent<TArgs extends SerializableEventTuple>(event: SerializableEvent<TArgs>, input: unknown): void;
+        dispose(): void;
+    }
+
 }

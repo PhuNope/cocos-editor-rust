@@ -1,5 +1,5 @@
 // EV1: standalone typed event core; data never names a JavaScript property or
-// invokes a method during validation. The trusted callable registry is EV2.
+// invokes a method during validation. The trusted callable registry lives in CallableRegistry.
 export type SerializableEventTuple = readonly [] | readonly [unknown] | readonly [unknown, unknown]
     | readonly [unknown, unknown, unknown] | readonly [unknown, unknown, unknown, unknown];
 export type SerializableEventScalar = boolean | number | string;
@@ -24,7 +24,8 @@ export interface SerializableEventTarget {
     readonly id: string;
 }
 export type SerializableEventArgument = { readonly parameterId: string; readonly source: 'event'; readonly eventParameterId: string }
-    | { readonly parameterId: string; readonly source: 'constant'; readonly value: SerializableEventScalar };
+    | { readonly parameterId: string; readonly source: 'constant'; readonly value: SerializableEventScalar }
+    | { readonly parameterId: string; readonly source: 'converted'; readonly eventParameterId: string; readonly converterId: string };
 export interface SerializableEventBinding {
     readonly listenerId: string;
     readonly enabled: boolean;
@@ -49,6 +50,8 @@ export interface SerializableEventDiagnostic {
 export type SerializableEventResolver = (target: SerializableEventTarget, method: SerializableEventMethod) =>
     ((...args: SerializableEventScalar[]) => void) | undefined;
 
+export type SerializableEventConversionResolver = (id: string, from: SerializableEventScalarType, to: SerializableEventScalarType) =>
+    ((value: SerializableEventScalar) => SerializableEventScalar) | undefined;
 const MAX_ROWS = 64;
 const MAX_SUBSCRIPTIONS = 256;
 const MAX_DEPTH = 32;
@@ -107,7 +110,7 @@ function validString(input: string): boolean {
     }
     return true;
 }
-function accepts(type: SerializableEventScalarType, input: unknown): input is SerializableEventScalar {
+export function acceptsEventScalar(type: SerializableEventScalarType, input: unknown): input is SerializableEventScalar {
     switch (type) {
     case 'boolean': return typeof input === 'boolean';
     case 'number': return typeof input === 'number' && Number.isFinite(input);
@@ -125,7 +128,7 @@ function declaration(input: unknown): SerializableEventDeclaration {
     if (d.version !== 1) fail('unsupported version');
     return Object.freeze({ version: 1, eventId: id(d.eventId), parameters: parameters(d.parameters) });
 }
-function method(input: unknown): SerializableEventMethod {
+export function validateEventMethod(input: unknown): SerializableEventMethod {
     const m = exact(input, ['id', 'declaringTypeId', 'signatureId', 'parameters']);
     return Object.freeze({
         id: id(m.id), declaringTypeId: id(m.declaringTypeId), signatureId: id(m.signatureId),
@@ -142,7 +145,7 @@ function target(input: unknown, m: SerializableEventMethod): SerializableEventTa
 function binding(input: unknown, event: SerializableEventDeclaration): SerializableEventBinding {
     const b = exact(input, ['listenerId', 'enabled', 'target', 'method', 'arguments']);
     if (typeof b.enabled !== 'boolean') fail('invalid enabled state');
-    const m = method(b.method);
+    const m = validateEventMethod(b.method);
     const args = list(b.arguments, 4);
     if (args.length !== m.parameters.length) fail('argument count mismatch');
     const checked = unique(args.map(raw => {
@@ -158,11 +161,17 @@ function binding(input: unknown, event: SerializableEventDeclaration): Serializa
             if (!from || !to || from.type !== to.type) fail('dynamic source type or identity mismatch');
             return Object.freeze({ parameterId, source: 'event' as const, eventParameterId });
         }
+        if (s === 'converted') {
+            const a = exact(raw, ['parameterId', 'source', 'eventParameterId', 'converterId']);
+            const parameterId = id(a.parameterId), eventParameterId = id(a.eventParameterId), converterId = id(a.converterId);
+            if (!event.parameters.some(p => p.id === eventParameterId) || !m.parameters.some(p => p.id === parameterId)) fail('converted source identity mismatch');
+            return Object.freeze({ parameterId, source: 'converted' as const, eventParameterId, converterId });
+        }
         if (s === 'constant') {
             const a = exact(raw, ['parameterId', 'source', 'value']);
             const parameterId = id(a.parameterId);
             const to = m.parameters.find(p => p.id === parameterId);
-            if (!to || !accepts(to.type, a.value)) fail('constant type mismatch');
+            if (!to || !acceptsEventScalar(to.type, a.value)) fail('constant type mismatch');
             return Object.freeze({ parameterId, source: 'constant' as const, value: a.value });
         }
         return fail('unknown argument source');
@@ -190,6 +199,7 @@ interface Entry<TArgs extends SerializableEventTuple> {
 export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
     private document?: SerializableEventDocument;
     private resolver?: SerializableEventResolver;
+    private conversions = new Map<SerializableEventArgument,(value: SerializableEventScalar) => SerializableEventScalar>();
     private readonly entries = new Set<Entry<TArgs>>();
     private depth = 0;
     private reported = 0;
@@ -200,12 +210,25 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
     constructor(private readonly diagnostic: (notice: SerializableEventDiagnostic) => void = () => {}) {}
 
     /** Explicit detached data replace; validation failure never mutates state. */
-    public configure(input: unknown, resolver: SerializableEventResolver): void {
+    public configure(input: unknown, resolver: SerializableEventResolver, conversions?: SerializableEventConversionResolver): void {
         if (this.disposed) fail('event is disposed');
         if (typeof resolver !== 'function') fail('missing trusted resolver');
         const next = validateEventDocument(input);
+        const prepared = new Map<SerializableEventArgument,(value: SerializableEventScalar) => SerializableEventScalar>();
+        for (const row of next.bindings) for (const arg of row.arguments) if (arg.source === 'converted') {
+            const from = next.declaration.parameters.find(p => p.id === arg.eventParameterId)!.type;
+            const to = row.method.parameters.find(p => p.id === arg.parameterId)!.type;
+            const convert = conversions?.(arg.converterId, from, to);
+            if (typeof convert !== 'function') fail('missing or incompatible converter');
+            prepared.set(arg, value => {
+                const result = convert(value);
+                if (!acceptsEventScalar(to, result)) fail('converter returned incompatible scalar');
+                return result;
+            });
+        }
         this.document = next;
         this.resolver = resolver;
+        this.conversions = prepared;
     }
 
     /** Runtime subscriptions never enter the serialized document. */
@@ -238,8 +261,9 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
         if (this.depth === 0) this.reported = 0;
         const doc = this.document;
         const resolver = this.resolver;
+        const conversions = this.conversions;
         if (doc && (args.length !== doc.declaration.parameters.length
-            || !doc.declaration.parameters.every((p, i) => accepts(p.type, args[i])))) {
+            || !doc.declaration.parameters.every((p, i) => acceptsEventScalar(p.type, args[i])))) {
             this.report('arguments', doc.declaration.eventId);
             return;
         }
@@ -255,8 +279,12 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
                     const call = resolver(row.target, row.method);
                     if (typeof call !== 'function') { this.report('unresolved', row.listenerId); continue; }
                     if (this.disposed) break;
-                    const actual = row.arguments.map(a => a.source === 'constant' ? a.value :
-                        args[doc.declaration.parameters.findIndex(p => p.id === a.eventParameterId)] as SerializableEventScalar);
+                    const actual = row.arguments.map(a => {
+                        if (a.source === 'constant') return a.value;
+                        const value = args[doc.declaration.parameters.findIndex(p => p.id === a.eventParameterId)] as SerializableEventScalar;
+                        return a.source === 'converted' ? conversions.get(a)!(value) : value;
+                    });
+                    if (this.disposed) break;
                     call(...actual);
                 } catch { this.report('listener-failed', row.listenerId); }
             }
@@ -277,5 +305,6 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
         for (const entry of this.entries) this.remove(entry);
         this.document = undefined;
         this.resolver = undefined;
+        this.conversions.clear();
     }
 }

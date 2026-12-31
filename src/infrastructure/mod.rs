@@ -13,6 +13,7 @@ pub mod scene_export;
 pub mod ts_scripts;
 
 pub mod semantic_metadata;
+pub mod callable_metadata;
 
 pub mod semantic_generator;
 

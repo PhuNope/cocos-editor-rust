@@ -37,3 +37,5 @@ ManagedGraphCodec accepts optional ExternalReferenceOptions with a synchronous t
 
 ## Inline object codec (2026-12-03)
 ManagedGraphCodec supports exact-class by-value inline objects sharing nested managed/external refs, including collection values. Asset scope now validates reachable schemas and possible registered managed subtypes, including null/empty fields. 20 standalone tests pass; no generated binding/native loader integration. See editor serialization roadmap.
+
+EV2: callable registry (CallableRegistry.ts), EventListener/EventConverter metadata and explicit converted dynamic arguments. Only a generated checked registry supplies direct callable closures; attach targets by exact scoped identifiers and native liveness port. Native event serialization/automatic lifecycle activation remains EV3, built-in event authoring EV4 and production registry roots EV5.

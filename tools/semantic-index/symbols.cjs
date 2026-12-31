@@ -18,9 +18,9 @@ function resolveEngineSymbols(ts, program, checker) {
     const exports = new Map((module ? checker.getExportsOfModule(module) : []).map(s => [s.getName(), unalias(s)]));
     const decorator = exports.get('_decorator');
     const decoratorType = decorator && checker.getTypeOfSymbolAtLocation(decorator, decorator.valueDeclaration || decorator.declarations[0]);
-    function matchesDecorator(n, name) {
+    function matchingDecorators(n, name) {
         const expected = new Set([exports.get(name), unalias(decoratorType?.getProperty(name))].filter(Boolean));
-        return (ts.canHaveDecorators(n) ? ts.getDecorators(n) || [] : []).find(d => {
+        return (ts.canHaveDecorators(n) ? ts.getDecorators(n) || [] : []).filter(d => {
             const e = ts.isCallExpression(d.expression) ? d.expression.expression : d.expression;
             let actual = unalias(checker.getSymbolAtLocation(ts.isPropertyAccessExpression(e) ? e.name : e));
             // Standard Cocos spelling: const { ccclass } = _decorator.
@@ -37,6 +37,7 @@ function resolveEngineSymbols(ts, program, checker) {
             return !!actual && expected.has(actual);
         });
     }
+    function matchesDecorator(n,name){return matchingDecorators(n,name)[0];}
     function inherits(sym, target, includeImplements = false, seen = new Set()) {
         if (!sym || !target || seen.has(sym)) return false;
         if (sym === target) return true;
@@ -64,6 +65,6 @@ function resolveEngineSymbols(ts, program, checker) {
         }
         return undefined;
     }
-    return { matchesDecorator, category, serializable, builtinReference, isQueryOwner: sym => !!sym && (sym === exports.get('Node') || sym === exports.get('Component')), isEngineClass: sym => !!sym && [...exports.values()].includes(sym), isMap: sym => !!sym && sym === exports.get('SerializableMap') };
+    return { matchesDecorator, matchingDecorators, category, serializable, builtinReference, isQueryOwner: sym => !!sym && (sym === exports.get('Node') || sym === exports.get('Component')), isEngineClass: sym => !!sym && [...exports.values()].includes(sym), isMap: sym => !!sym && sym === exports.get('SerializableMap'), isEvent: sym => !!sym && sym === exports.get('SerializableEvent') };
 }
 module.exports = { resolveEngineSymbols };
