@@ -1193,7 +1193,7 @@ mod tests {
         use crate::infrastructure::{build::stage_authored_preview_solver,
             host_process::RunDirectory, physics_debug_authored_binding::AuthoredPreviewBinding,
             physics_debug_preview_launch::PreviewBrowserMode};
-        let snapshot = BuildSnapshot { runtime_systems:Default::default(),
+        let snapshot = BuildSnapshot { audio_mixer:Default::default(), runtime_systems:Default::default(),
             project_name: "PhysicsPlayerExport".into(), scene: authored_fixture::authored_scene().unwrap(),
             scene_url: None, design: (640.,480.), interfaces: Default::default(), implementations: Default::default(),
         };
@@ -1360,7 +1360,7 @@ mod tests {
         let sentinel = project.join("build/web/previous-output.txt");
         fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
         fs::write(&sentinel, b"previous published output").unwrap();
-        let snapshot = BuildSnapshot { runtime_systems:Default::default(),
+        let snapshot = BuildSnapshot { audio_mixer:Default::default(), runtime_systems:Default::default(),
             project_name: "PhysicsPlayerExport".into(), scene: authored_fixture::authored_scene().unwrap(),
             scene_url: None, design: (640.,480.), interfaces: Default::default(), implementations: Default::default(),
         };
@@ -1553,7 +1553,7 @@ mod tests {
             let actual = std::fs::read_to_string(root.join("docs/contracts").join(path)).unwrap();
             assert_eq!(actual.replace("\r\n", "\n"), expected.replace("\r\n", "\n"), "Contract drift: {path}");
         }
-        let snapshot = BuildSnapshot { runtime_systems:Default::default(),
+        let snapshot = BuildSnapshot { audio_mixer:Default::default(), runtime_systems:Default::default(),
             project_name: "PhysicsPlayerExport".into(),
             scene: authored_fixture::authored_scene().unwrap(),
             scene_url: None, design: (640., 480.),

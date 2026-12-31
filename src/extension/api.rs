@@ -24,6 +24,7 @@ pub struct PanelEnv<'a> {
 }
 
 pub trait Panel {
+    fn on_hidden(&mut self) {}
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv);
 }
 

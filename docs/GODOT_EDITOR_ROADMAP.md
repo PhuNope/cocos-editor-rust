@@ -230,3 +230,6 @@ Language parity and other backend GPU gates remain explicitly deferred.
 
 ### GD13 implementation boundary
 See [GD13 full Runtime Systems plan](GD13_RUNTIME_SYSTEMS_PLAN.md). Managed Windows Game View captures project Input Actions, local user rebindings, ordered Director persistent state roots and a baked 2D grid; actual native keyboard, service lifecycle and grid queries have independent Windows qualification. Reuse existing Box2D authoring and real solver preview. General authored scene transitions/script services, physical gamepad hardware, 3D NavMesh/Recast and production exports of these managed settings remain explicit capability limits.
+
+### GD14 implementation boundary
+[GD14 full Audio Mixer plan](GD14_AUDIO_MIXER_PLAN.md): standalone Windows PCM16 WAV waveform/explicit bounded audition; stable project mixer graph, sends, mute/solo/dB and native Web Audio filter/compressor/delay/meter; exact managed Camera source packet, runtime-only controls. Explicit supported memory clip policy, no physical hardware qualification, production mixer export, streaming/MP3/OGG/spatial or animation audio track claims.

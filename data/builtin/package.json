@@ -2994,6 +2994,13 @@
       },
       {
         "path": "Project",
+        "label": "Audio Mixer...",
+        "message": "open-panel",
+        "args": {"panel": "audio-mixer"},
+        "order": 4
+      },
+      {
+        "path": "Project",
         "label": "Runtime Systems...",
         "message": "open-panel",
         "args": {"panel": "runtime-systems"},

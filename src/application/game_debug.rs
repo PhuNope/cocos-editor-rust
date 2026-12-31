@@ -87,13 +87,32 @@ impl NavigationReport{
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SystemsReport{pub actions:Vec<ActionReport>,pub gamepad:bool,pub services:Vec<ServiceReport>,pub navigation:Option<NavigationReport>}
+pub(crate) struct SystemsReport{pub actions:Vec<ActionReport>,pub gamepad:bool,#[serde(default)]pub captured:bool,#[serde(default)]pub text_focused:bool,#[serde(default)]pub hidden:bool,pub services:Vec<ServiceReport>,pub navigation:Option<NavigationReport>}
 impl SystemsReport{fn valid(&self)->bool{
     let mut actions=BTreeSet::new();let mut services=BTreeSet::new();let mut ids=BTreeSet::new();
     self.actions.len()<=32&&self.services.len()<=16&&self.actions.iter().all(|a|crate::domain::runtime_systems::valid_name(&a.name)&&actions.insert(a.name.as_str())&&
         a.strength.is_finite()&&(0. ..=1.).contains(&a.strength)&&a.presses<=SAFE&&a.releases<=a.presses&&a.presses-a.releases==u64::from(a.strength>0.))&&
     self.services.iter().all(|s|crate::domain::runtime_systems::valid_name(&s.name)&&services.insert(s.name.as_str())&&!s.id.is_empty()&&bounded(&s.id,128)&&ids.insert(s.id.as_str()))&&
     self.navigation.as_ref().is_none_or(NavigationReport::valid)
+}}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AudioBusReport{pub id:String,pub gain_db:f64,pub mute:bool,pub solo:bool,pub peak:Option<f64>,pub rms:Option<f64>}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AudioSourceReport{pub id:String,pub clip:String,pub bus:String,pub owner:Option<String>,pub playing:bool,pub looping:bool,pub duration:f64,pub position:f64}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AudioReport{pub state:String,pub buses:Vec<AudioBusReport>,pub sources:Vec<AudioSourceReport>}
+impl AudioReport{fn valid(&self)->bool{
+    use crate::domain::audio_mixer::{id_valid,uuid_valid,gain_valid};
+    let mut buses=BTreeSet::new();let mut sources=BTreeSet::new();
+    matches!(self.state.as_str(),"locked"|"running"|"unavailable")&&self.buses.len()>=1&&self.buses.len()<=16&&self.sources.len()<=32&&
+    self.buses.iter().all(|b|id_valid(&b.id)&&buses.insert(b.id.as_str())&&gain_valid(b.gain_db)&&!(b.id=="Master"&&b.solo)&&
+        b.peak.is_some()==b.rms.is_some()&&(self.state=="running"||b.peak.is_none())&&
+        b.peak.is_none_or(|v|v.is_finite()&&(0. ..=1e12).contains(&v))&&b.rms.is_none_or(|v|v.is_finite()&&v>=0.&&v<=b.peak.unwrap_or_default()+1e-6))&&buses.contains("Master")&&
+    self.sources.iter().all(|s|uuid_valid(&s.id)&&sources.insert(s.id.as_str())&&uuid_valid(&s.clip)&&s.owner.as_ref().is_none_or(|o|uuid_valid(o))&&buses.contains(s.bus.as_str())&&
+        s.duration.is_finite()&&s.duration>0.&&s.duration<=120.&&s.position.is_finite()&&(0. ..=s.duration+1e-6).contains(&s.position)&&(self.state=="running"||!s.playing))
 }}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -106,6 +125,7 @@ pub(crate) struct Report{
     #[serde(default)]pub texts:Vec<TextReport>,#[serde(default)]pub language:Option<String>,
     #[serde(default)]pub particles:Vec<ParticleReport>,#[serde(default)]pub rendering:Option<RenderingReport>,
     #[serde(default)]pub systems:Option<SystemsReport>,
+    #[serde(default)]pub audio:Option<AudioReport>,
 }
 const SAFE:u64=(1<<53)-1;
 fn bounded(s:&str,n:usize)->bool{s.len()<=n&&!s.contains('\0')}
@@ -138,7 +158,7 @@ impl Report{
         }
         if self.particles.len()>8||self.particles.iter().map(|p|usize::from(p.capacity)).sum::<usize>()>256||self.rendering.as_ref().is_some_and(|r|!r.valid(self.frame)){return false}
         let mut particle_ids=BTreeSet::new();for p in &self.particles{if !particle_ids.insert(p.target.as_str())||!self.nodes.iter().any(|n|n.id==p.target&&n.authored&&!n.editable)||!(1..=64).contains(&p.capacity)||p.alive>p.capacity||p.emitted>SAFE||p.dropped>SAFE||p.steps>SAFE{return false}}
-        self.systems.as_ref().is_none_or(SystemsReport::valid)
+        self.systems.as_ref().is_none_or(SystemsReport::valid)&&self.audio.as_ref().is_none_or(AudioReport::valid)
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
@@ -148,6 +168,9 @@ pub(crate) enum Operation{
     Set{node:String,field:Field,expected:RemoteValue,value:RemoteValue},
     ServiceSet{name:String,expected:i32,value:i32},
     NavigationQuery{start:[u8;2],goal:[u8;2]},
+    AudioPlay{source:String,offset:f64},
+    AudioStop{source:String},
+    AudioBus{bus:String,gain_db:f64,mute:bool,solo:bool},
 }
 #[derive(Clone,Debug,Serialize)]
 pub(crate) struct Request{pub session:String,pub sequence:u64,pub operation:Operation}
@@ -174,6 +197,9 @@ impl DebugPort{
             Operation::BreakFrame{frame}=>frame.is_none_or(|n|n>r.frame&&n<=SAFE),
             Operation::ServiceSet{name,expected,..}=>r.paused&&r.systems.as_ref().is_some_and(|s|s.services.iter().any(|v|v.name==*name&&v.value==*expected&&v.persistent)),
             Operation::NavigationQuery{start,goal}=>r.paused&&r.systems.as_ref().and_then(|s|s.navigation.as_ref()).is_some_and(|n|n.contains(*start)&&n.contains(*goal)),
+            Operation::AudioPlay{source,offset}=>!r.paused&&r.audio.as_ref().is_some_and(|a|a.state=="running"&&a.sources.iter().any(|s|s.id==*source&&offset.is_finite()&&*offset>=0.&&*offset<s.duration)),
+            Operation::AudioStop{source}=>r.audio.as_ref().is_some_and(|a|a.sources.iter().any(|s|s.id==*source&&s.playing)),
+            Operation::AudioBus{bus,gain_db,solo,..}=>crate::domain::audio_mixer::gain_valid(*gain_db)&&!(bus=="Master"&&*solo)&&r.audio.as_ref().is_some_and(|a|a.buses.iter().any(|b|b.id==*bus)),
             Operation::Set{node,field,expected,value}=>r.paused&&value.valid(*field)&&expected.valid(*field)&&r.nodes.iter().any(|n|n.id==*node&&n.editable&&n.value(*field)==*expected)
         };
         if !valid||s.next>=SAFE{return false}
@@ -257,7 +283,7 @@ fn field_value(f:Field,v:RemoteValue)->Result<NodeField,String>{
         Report{version:1,session:id.get().to_string(),serial,ack,ok:true,message:String::new(),paused:true,frame:10,breakpoint:None,break_hit:None,
             nodes:vec![RemoteNode{id:"root".into(),parent:None,name:"Scene".into(),authored:true,editable:false,active:true,position:[0.;3],rotation:[0.;3],scale:[1.;3],components:vec![]},
                 RemoteNode{id:node.into(),parent:Some("root".into()),name:"Mesh".into(),authored:true,editable:true,active:true,position,rotation:[0.;3],scale:[1.;3],components:vec!["cc.MeshRenderer".into()]}],
-            metrics:Metrics::default(),errors:vec![],controls:vec![],panels:vec![],texts:vec![],language:None,particles:vec![],rendering:None,systems:None}
+            metrics:Metrics::default(),errors:vec![],controls:vec![],panels:vec![],texts:vec![],language:None,particles:vec![],rendering:None,systems:None,audio:None}
     }
     #[test]fn strict_report_ack_and_runtime_apply_conflict_one_undo(){
         let fixture=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();let mut ctx=fixture.open();let before=fixture.bytes();

@@ -52,6 +52,7 @@ pub mod game_runtime_artifacts;
 
 pub mod game_runtime_stage;
 pub(crate) mod game_sprite;
+mod game_audio;
 pub(crate) mod game_render_objects;
 pub(crate) mod game_renderer_asset;
 mod game_material;
@@ -94,3 +95,4 @@ pub(crate) mod asset_identity;
 pub mod asset_import;
 
 pub mod asset_bundles;
+pub(crate) mod audio_preview;

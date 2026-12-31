@@ -1758,45 +1758,51 @@ fn actual_gd13_runtime_systems(){
     app.ctx.load_settings();assert_eq!(app.ctx.profile.project.runtime_systems,config);assert_eq!(app.ctx.action_overrides,local);
     assert_eq!(app.ctx.game_snapshot(true).unwrap().0.runtime_systems.actions[0].bindings,vec!["KeyJ"]);
     assert_eq!(app.ctx.game_snapshot(false).unwrap().0.runtime_systems.actions[0].bindings,vec!["KeyJ"]);
-    let wait=|app:&mut EditorApp,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+    let wait=|app:&mut EditorApp,label:&str,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
         let deadline=Instant::now()+Duration::from_secs(180);
         loop{assert!(app.poll_managed_game(),"GD13 ended: {:?}",app.game.last_terminal());
             if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r}
-            assert!(Instant::now()<deadline,"GD13 report timeout");thread::sleep(Duration::from_millis(20));}
+            assert!(Instant::now()<deadline,"GD13 {label} timeout: {:?}",app.ctx.game_debug.as_ref().and_then(|p|p.report()).map(|r|(r.serial,r.ack,r.frame,r.systems.clone(),r.texts.iter().map(|t|(t.focused,t.composing,t.value.clone())).collect::<Vec<_>>())));thread::sleep(Duration::from_millis(20));}
     };
     let check=|r:&Report|{let s=r.systems.as_ref().unwrap();assert_eq!(s.services.iter().map(|v|v.name.as_str()).collect::<Vec<_>>(),vec!["Score","Clock"]);
         assert!(s.services.iter().all(|v|v.persistent&&v.in_scene));assert_eq!(s.services[0].value,7);assert_eq!(s.services[1].value,3);
         assert_eq!(s.navigation.as_ref().unwrap().path,config.navigation.as_ref().unwrap().path([0,1],[4,1]));assert_eq!(s.actions[0].presses,0);};
     for project in [true,false]{
         app.play_managed_debug(gui.clone(),project).unwrap();let session=app.game.session().unwrap();
-        let first=wait(&mut app,&|r|r.systems.as_ref().is_some_and(|s|s.services.len()==2));check(&first);
+        let first=wait(&mut app,"initial startup",&|r|r.systems.as_ref().is_some_and(|s|s.services.len()==2));check(&first);
         let state=first.systems.as_ref().unwrap();let ids=state.services.iter().map(|s|s.id.clone()).collect::<Vec<_>>();
         if project{
             let input=app.ctx.camera_input.as_ref().unwrap().clone();
             let key=|code,down|input.submit(session,CameraEvent::Key{code,down});
             let click=||{for down in [true,false]{input.submit(session,CameraEvent::Button{x:32768,y:5000,down});}};
             click();key(CameraKey::Space,true);key(CameraKey::Space,false);
-            let isolated=wait(&mut app,&|r|r.serial>=first.serial+2);assert_eq!(isolated.systems.as_ref().unwrap().actions[0].presses,0);
+            let isolated=wait(&mut app,"old Space ignored",&|r|r.serial>=first.serial+2&&r.systems.as_ref().is_some_and(|s|s.captured&&!s.text_focused));assert_eq!(isolated.systems.as_ref().unwrap().actions[0].presses,0);
             key(CameraKey::KeyJ,true);
-            let down=wait(&mut app,&|r|r.systems.as_ref().is_some_and(|s|s.actions[0].strength==1.&&s.actions[0].presses==1));
+            let down=wait(&mut app,"J pressed",&|r|r.systems.as_ref().is_some_and(|s|s.actions[0].strength==1.&&s.actions[0].presses==1));
             input.submit(session,CameraEvent::Reset);
-            let released=wait(&mut app,&|r|r.serial>down.serial&&r.systems.as_ref().is_some_and(|s|s.actions[0].strength==0.&&s.actions[0].releases==1));
+            let released=wait(&mut app,"J released on reset",&|r|r.serial>down.serial&&r.systems.as_ref().is_some_and(|s|s.actions[0].strength==0.&&s.actions[0].releases==1));
             key(CameraKey::KeyJ,true);key(CameraKey::KeyJ,false);
-            let blurred=wait(&mut app,&|r|r.serial>=released.serial+2);assert_eq!(blurred.systems.as_ref().unwrap().actions[0].presses,1);
+            let blurred=wait(&mut app,"blurred key ignored",&|r|r.serial>=released.serial+2);assert_eq!(blurred.systems.as_ref().unwrap().actions[0].presses,1);
             click();key(CameraKey::Tab,true);key(CameraKey::Tab,false);
-            let focused=wait(&mut app,&|r|r.texts.iter().any(|t|t.focused&&t.kind==TextKind::Input));
-            input.submit(session,CameraEvent::Text{text:"Vi".into(),composing:true,selection_start:2,selection_end:2});
-            wait(&mut app,&|r|r.serial>focused.serial&&r.texts.iter().any(|t|t.composing));
+            let focused=wait(&mut app,"text focus",&|r|r.texts.iter().any(|t|t.focused&&t.kind==TextKind::Input));
             key(CameraKey::KeyJ,true);key(CameraKey::KeyJ,false);
+            let mut focused_key=wait(&mut app,"text key isolated",&|r|r.serial>=focused.serial+2);
+            assert_eq!(focused_key.systems.as_ref().unwrap().actions[0].presses,1);
+            if focused_key.texts.iter().any(|t|t.focused&&!t.value.is_empty()){
+                key(CameraKey::Backspace,true);key(CameraKey::Backspace,false);
+                focused_key=wait(&mut app,"clear focused native key",&|r|r.texts.iter().any(|t|t.focused&&t.value.is_empty()));
+            }
+            input.submit(session,CameraEvent::Text{text:"Vi".into(),composing:true,selection_start:2,selection_end:2});
+            wait(&mut app,"IME preedit",&|r|r.serial>focused_key.serial&&r.texts.iter().any(|t|t.composing));
             input.submit(session,CameraEvent::Text{text:"Việt".into(),composing:false,selection_start:0,selection_end:0});
-            let ime=wait(&mut app,&|r|r.texts.iter().any(|t|!t.composing&&t.value=="Việt"));assert_eq!(ime.systems.as_ref().unwrap().actions[0].presses,1);
+            let ime=wait(&mut app,"IME commit",&|r|r.texts.iter().any(|t|!t.composing&&t.value=="Việt"));assert_eq!(ime.systems.as_ref().unwrap().actions[0].presses,1);
             let port=app.ctx.game_debug.as_ref().unwrap().clone();assert!(port.submit(Operation::Pause));
-            wait(&mut app,&|r|r.paused&&r.ack==1);
+            wait(&mut app,"pause",&|r|r.paused&&r.ack==1);
             assert!(port.submit(Operation::ServiceSet{name:"Score".into(),expected:7,value:19}));
-            let changed=wait(&mut app,&|r|r.ack==2);assert!(changed.ok);assert_eq!(changed.systems.as_ref().unwrap().services[0].value,19);
+            let changed=wait(&mut app,"service set",&|r|r.ack==2);assert!(changed.ok);assert_eq!(changed.systems.as_ref().unwrap().services[0].value,19);
             assert_eq!(changed.systems.as_ref().unwrap().services.iter().map(|s|s.id.clone()).collect::<Vec<_>>(),ids);
             assert!(port.submit(Operation::NavigationQuery{start:[0,1],goal:[5,0]}));
-            let blocked=wait(&mut app,&|r|r.ack==3);assert!(blocked.ok);assert!(blocked.systems.as_ref().unwrap().navigation.as_ref().unwrap().path.is_none());
+            let blocked=wait(&mut app,"no path",&|r|r.ack==3);assert!(blocked.ok);assert!(blocked.systems.as_ref().unwrap().navigation.as_ref().unwrap().path.is_none());
             println!("GD13 verified Space→J, native press/release, focus reset/IME isolation, ordered roots and live blocked route");
         }
         assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);
@@ -1807,4 +1813,89 @@ fn actual_gd13_runtime_systems(){
     assert_eq!(app.ctx.profile.project.runtime_systems,config);
     assert_eq!(app.ctx.action_overrides,local);
     println!("GD13 native startup state fresh after verified Stop/Play Current; authored settings and scene unchanged");
+}
+
+#[test]
+#[ignore="requires paired Engine, Chromium and Windows Job"]
+fn actual_gd14_audio_mixer_pcm_native_meters(){
+    use crate::{application::{game_debug::{Operation,Report},camera_input::CameraEvent},domain::{Component,ComponentId,Value,audio_mixer::{Bus,Effect,Mixer,Send}}};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    // A single nonmusical 4 kHz signal, not a soundtrack or recording.
+    let rate=48000u32;
+    let pcm=(0..rate*2).map(|i|((f64::from(i)*4000.*std::f64::consts::TAU/f64::from(rate)).sin()*16000.) as i16).flat_map(i16::to_le_bytes).collect::<Vec<_>>();
+    let wav=crate::domain::audio_mixer::Wav{channels:1,rate,frames:(rate*2) as usize,pcm:&pcm}.trimmed(0.,2.).unwrap();
+    for name in ["dry.wav","filtered.wav","comp.wav","high.wav","delay.wav"]{fs::write(root.0.join("assets").join(name),&wav).unwrap();}
+    app.ctx.refresh_assets();
+    let dry=app.ctx.assets_repo().identity_for_url("db://assets/dry.wav").unwrap();
+    let filtered=app.ctx.assets_repo().identity_for_url("db://assets/filtered.wav").unwrap();
+    let comp=app.ctx.assets_repo().identity_for_url("db://assets/comp.wav").unwrap();
+    let high=app.ctx.assets_repo().identity_for_url("db://assets/high.wav").unwrap();
+    let delayed=app.ctx.assets_repo().identity_for_url("db://assets/delay.wav").unwrap();
+    let snapshot=generic_camera_snapshot();app.ctx.scene=snapshot.scene;app.ctx.scene_url=None;
+    app.ctx.profile.project.design_width=640.;app.ctx.profile.project.design_height=480.;
+    for (name,clip,auto,looping) in [("Dry",&dry,true,true),("Filtered",&filtered,false,true),("Comp",&comp,false,true),("High",&high,false,true),("Delay",&delayed,false,false)]{
+        let n=app.ctx.scene.create_node(app.ctx.scene.root,name,None).unwrap();let id=ComponentId(app.ctx.scene.alloc_id());
+        app.ctx.scene.node_mut(n).unwrap().components.push(Component{id,type_id:"cc.AudioSource".into(),enabled:true,props:[
+            ("clip".into(),Value::Asset(Some(clip.clone()))),("volume".into(),Value::Float(1.)),
+            ("loop".into(),Value::Bool(looping)),("playOnAwake".into(),Value::Bool(auto))
+        ].into_iter().collect()});
+    }
+    let mut mixer=Mixer::default();let mut a=Bus::new("Dry");a.sends.push(Send{target:"SendBus".into(),gain_db:-6.});
+    let mut b=Bus::new("Filtered");b.effects.push(Effect::LowPass{frequency:300.,q:0.707});
+    let mut c=Bus::new("Comp");c.effects.push(Effect::Compressor{threshold:-36.,ratio:20.,attack:0.003,release:0.05});
+    let mut h=Bus::new("High");h.effects.push(Effect::HighPass{frequency:12000.,q:0.707});
+    let mut d=Bus::new("Delay");d.effects.push(Effect::Delay{seconds:1.4,wet:1.});
+    mixer.buses.extend([a,b,Bus::new("SendBus"),c,h,d]);
+    for (clip,id) in [(&dry,"Dry"),(&filtered,"Filtered"),(&comp,"Comp"),(&high,"High"),(&delayed,"Delay")]{mixer.routes.insert(clip.clone(),id.into());}
+    let before=app.ctx.profile.project.audio_mixer.clone();app.ctx.save_audio_mixer(&before,mixer.clone()).unwrap();let project=fs::read(root.0.join("settings/project.json")).unwrap();let authored=app.ctx.scene.clone();
+    app.ctx.load_settings();assert_eq!(app.ctx.profile.project.audio_mixer,mixer);
+    app.play_managed_debug(gui.clone(),false).unwrap();let session=app.game.session().unwrap();
+    let wait=|app:&mut EditorApp,label:&str,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(180);loop{
+            assert!(app.poll_managed_game(),"GD14 game ended {:?}",app.game.last_terminal());
+            if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r}
+            assert!(Instant::now()<deadline,"GD14 {label} report deadline: {:?}",app.ctx.game_debug.as_ref().and_then(|p|p.report()).map(|r|(r.serial,r.ack,r.paused,r.audio.clone())));thread::sleep(Duration::from_millis(20));}
+    };
+    let first=wait(&mut app,"locked startup",&|r|r.audio.is_some());let audio=first.audio.as_ref().unwrap();
+    assert_eq!(audio.state,"locked");assert!(audio.sources.iter().all(|s|!s.playing));assert!(audio.buses.iter().all(|b|b.peak.is_none()));
+    let dry_source=audio.sources.iter().find(|s|s.owner.is_some()&&s.clip==dry).unwrap().id.clone();
+    let wet_source=audio.sources.iter().find(|s|s.owner.is_some()&&s.clip==filtered).unwrap().id.clone();
+    let source_for=|clip:&str|audio.sources.iter().find(|s|s.owner.is_some()&&s.clip==clip).unwrap().id.clone();
+    let comp_source=source_for(&comp);let high_source=source_for(&high);let delay_source=source_for(&delayed);
+    let input=app.ctx.camera_input.as_ref().unwrap().clone();for down in [true,false]{input.submit(session,CameraEvent::Button{x:32768,y:32768,down});}
+    let rms=|r:&Report,id:&str|r.audio.as_ref().and_then(|a|a.buses.iter().find(|b|b.id==id)).and_then(|b|b.rms).unwrap_or(-1.);
+    let playing=wait(&mut app,"native click and autoplay",&|r|r.audio.as_ref().is_some_and(|a|a.state=="running"&&a.sources.iter().any(|s|s.id==dry_source&&s.playing))&&rms(r,"Dry")>0.15&&rms(r,"SendBus")>0.07);
+    let original=rms(&playing,"Dry");let send=rms(&playing,"SendBus");assert!((send/original-10f64.powf(-6./20.)).abs()<0.11,"Actual send attenuation {original} {send}");
+    let port=app.ctx.game_debug.as_ref().unwrap().clone();
+    let bus=|id:&str,db:f64,mute:bool,solo:bool|Operation::AudioBus{bus:id.into(),gain_db:db,mute,solo};
+    assert!(port.submit(bus("Dry",-12.,false,false)));
+    let reduced=wait(&mut app,"-12dB",&|r|r.ack==1&&rms(r,"Dry")>0.03&&rms(r,"Dry")<original*0.4);assert!(reduced.ok);assert!((rms(&reduced,"Dry")/original-10f64.powf(-12./20.)).abs()<0.08);
+    assert!(port.submit(bus("Dry",0.,true,false)));
+    let muted=wait(&mut app,"mute and send",&|r|r.ack==2&&rms(r,"Dry")>=0.&&rms(r,"Dry")<0.005&&rms(r,"SendBus")>=0.&&rms(r,"SendBus")<0.005);assert!(muted.ok);
+    assert!(port.submit(bus("Dry",0.,false,false)));wait(&mut app,"restore dry",&|r|r.ack==3&&rms(r,"Dry")>0.15);
+    assert!(port.submit(Operation::AudioPlay{source:wet_source.clone(),offset:0.125}));
+    let filtered_report=wait(&mut app,"lowpass",&|r|r.ack==4&&r.audio.as_ref().unwrap().sources.iter().any(|s|s.id==wet_source&&s.playing)&&rms(r,"Filtered")>0.00005&&rms(r,"Filtered")<0.035);
+    assert!(filtered_report.ok);
+    assert!(port.submit(bus("Filtered",0.,false,true)));
+    let solo=wait(&mut app,"solo",&|r|r.ack==5&&rms(r,"Dry")>=0.&&rms(r,"Dry")<0.005&&rms(r,"SendBus")<0.005&&rms(r,"Filtered")>0.00005);assert!(solo.ok);
+    println!("GD14 actual Web Audio analyser original RMS {original}, send {send}, -12dB {}, lowpass {}, mute/solo verified",rms(&reduced,"Dry"),rms(&solo,"Filtered"));
+    assert!(port.submit(Operation::AudioStop{source:wet_source}));let stopped=wait(&mut app,"stop filtered",&|r|r.ack==6&&r.audio.as_ref().unwrap().sources.iter().filter(|s|s.playing).count()==1);assert!(stopped.ok);
+    assert!(port.submit(bus("Filtered",0.,false,false)));wait(&mut app,"clear solo",&|r|r.ack==7&&rms(r,"Dry")>0.15);
+    assert!(port.submit(Operation::AudioPlay{source:comp_source,offset:0.}));
+    let compressed=wait(&mut app,"compressor",&|r|r.ack==8&&rms(r,"Comp")>0.001&&rms(r,"Comp")<0.13);assert!(compressed.ok);
+    assert!(port.submit(Operation::AudioPlay{source:high_source,offset:0.}));
+    let hp=wait(&mut app,"highpass",&|r|r.ack==9&&rms(r,"High")>0.001&&rms(r,"High")<0.13);assert!(hp.ok);
+    assert!(port.submit(Operation::AudioPlay{source:delay_source.clone(),offset:0.}));
+    let early=wait(&mut app,"delay early",&|r|r.ack==10);assert!(early.ok);let v=early.audio.as_ref().unwrap().sources.iter().find(|s|s.id==delay_source).unwrap();
+    assert!(v.playing&&v.position<1.2&&rms(&early,"Delay")>=0.&&rms(&early,"Delay")<0.005,"Delay emitted before its native offset");
+    let late=wait(&mut app,"delay late",&|r|r.ack==10&&rms(r,"Delay")>0.15);
+    println!("GD14 actual compressor RMS {}, highpass {}, delay early {} late {}",rms(&compressed,"Comp"),rms(&hp,"High"),rms(&early,"Delay"),rms(&late,"Delay"));
+    assert!(port.submit(Operation::Pause));let paused=wait(&mut app,"pause",&|r|r.ack==11&&r.paused&&r.audio.as_ref().unwrap().sources.iter().all(|s|!s.playing));assert!(paused.ok);
+    assert!(port.submit(Operation::Step));let stepped=wait(&mut app,"step",&|r|r.ack==12&&r.paused);assert_eq!(stepped.frame,paused.frame+1);assert!(stepped.audio.as_ref().unwrap().sources.iter().all(|s|!s.playing));
+    assert!(port.submit(Operation::Resume));let resumed=wait(&mut app,"resume",&|r|r.ack==13&&!r.paused);assert!(resumed.audio.as_ref().unwrap().sources.iter().all(|s|!s.playing));
+    assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);
+    while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+    assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(root.0.join("settings/project.json")).unwrap(),project);assert_eq!(app.ctx.profile.project.audio_mixer,mixer);
+    assert_eq!(fs::read(root.0.join("assets/dry.wav")).unwrap(),wav);
 }

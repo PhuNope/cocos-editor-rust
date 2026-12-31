@@ -65,6 +65,7 @@ pub struct Workbench {
     pub dirty: bool,
     center: egui::Pos2,
     document_epoch: Option<u64>,
+    audio_drawn:bool,
 }
 
 impl Workbench {
@@ -82,6 +83,7 @@ impl Workbench {
             dirty: false,
             center: pos2(700.0, 450.0),
             document_epoch: None,
+            audio_drawn:false,
         }
     }
 
@@ -213,9 +215,11 @@ impl Workbench {
         if !self.is_open("hierarchy-batch"){self.instances.remove("hierarchy-batch");}
         if !self.is_open("animation"){self.instances.remove("animation");}
         if !self.is_open("scene-3d"){self.instances.remove("scene-3d");}
+        if !self.is_open("audio-mixer"){if let Some(panel)=self.instances.get_mut("audio-mixer"){panel.on_hidden();}}
     }
 
     pub fn show(&mut self, ui: &mut Ui, ctx: &mut EditorContext, reg: &Registries) {
+        self.audio_drawn=false;
         let epoch = ctx.scene_document_epoch();
         if self.document_epoch.replace(epoch).is_some_and(|old| old != epoch) {
             // Local NodeIds can repeat across documents. Recreate panels
@@ -232,6 +236,7 @@ impl Workbench {
         ctx.refresh_layout_import_preview();
         if !self.is_open("layout-import") { ctx.discard_layout_import_preview(); }
         if self.scene_focused() {
+            if let Some(panel)=self.instances.get_mut("audio-mixer"){panel.on_hidden();}
             let restore = ui.horizontal(|ui| {
                 ui.label("Scene Focus");
                 ui.button("Restore Workspace").clicked()
@@ -278,6 +283,7 @@ impl Workbench {
         if !self.is_open("layout-import") && ctx.discard_layout_import_preview() { ui.ctx().request_repaint(); }
         if !self.is_open("hierarchy-batch"){self.instances.remove("hierarchy-batch");}
         if !self.is_open("animation"){self.instances.remove("animation");}
+        if !self.audio_drawn||!self.is_open("audio-mixer"){if let Some(panel)=self.instances.get_mut("audio-mixer"){panel.on_hidden();}}
     }
 
     fn apply_ops(&mut self) {
@@ -400,6 +406,7 @@ impl Workbench {
     }
 
     fn show_panel(&mut self, ui: &mut Ui, id: &str, ctx: &mut EditorContext, reg: &Registries) {
+        if id=="audio-mixer"{self.audio_drawn=true;}
         let panel = match self.instances.entry(id.to_owned()) {
             std::collections::btree_map::Entry::Occupied(o) => o.into_mut(),
             std::collections::btree_map::Entry::Vacant(v) => match reg.panel(id) {

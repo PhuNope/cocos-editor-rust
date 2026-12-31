@@ -147,7 +147,7 @@ impl Panel for RuntimeSystemsPanel{
                         if ui.add_enabled(paused,egui::Button::new("Query live")).clicked(){port.submit(Operation::NavigationQuery{start:self.live_start,goal:self.live_goal});}
                     });
                 }
-                ui.label(format!("Browser gamepad connected: {}",report.gamepad));
+                ui.label(format!("Browser gamepad connected: {} · capture {} · text focus {} · hidden {}",report.gamepad,report.captured,report.text_focused,report.hidden));
             }
         });
     }

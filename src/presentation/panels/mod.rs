@@ -53,3 +53,4 @@ pub(crate) mod animation;
 pub(crate) mod ui_authoring;
 pub mod rendering_authoring;
 pub mod runtime_systems;
+pub mod audio_mixer;

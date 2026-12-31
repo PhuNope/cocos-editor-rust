@@ -65,7 +65,7 @@ mod tests {
             id, type_id: "cc.RigidBody2D".into(), enabled: true,
             props: [("type".into(), Value::Enum(2))].into_iter().collect(),
         });
-        BuildSnapshot { runtime_systems:Default::default(), project_name: "game".into(), scene,
+        BuildSnapshot { audio_mixer:Default::default(), runtime_systems:Default::default(), project_name: "game".into(), scene,
             scene_url: Some("db://assets/physics.scene".into()), design: (640., 480.),
             interfaces: Default::default(), implementations: Default::default() }
     }

@@ -2336,7 +2336,7 @@ impl EditorContext {
         let mut interfaces = self.script_interfaces.clone();
         interfaces.extend(implementations.keys().cloned());
         let (scene,url)=self.prefab_edit.as_ref().map(|s|(&s.scene,&s.scene_url)).unwrap_or((&self.scene,&self.scene_url));
-        super::build::BuildSnapshot { runtime_systems:Default::default(),
+        super::build::BuildSnapshot { audio_mixer:Default::default(), runtime_systems:Default::default(),
             project_name: self.profile.project.name.clone(), scene: scene.clone(),
             scene_url: url.clone(),
             design: (self.profile.project.design_width, self.profile.project.design_height),
@@ -2351,6 +2351,7 @@ impl EditorContext {
         if self.prefab_edit_url().is_some(){return Err("Exit Prefab Stage before Game".into())}
         let mut snapshot=self.capture_build_snapshot();
         snapshot.runtime_systems=self.profile.project.runtime_systems.effective(&self.action_overrides)?;
+        snapshot.audio_mixer=self.profile.project.audio_mixer.clone();snapshot.audio_mixer.validate()?;
         if !project{return Ok((snapshot,true))}
         let uuid=self.profile.project.game_start_scene.as_deref().ok_or("Choose a startup scene for Play Project (F5)")?;
         let entries=self.asset_repo.scan()?;let mut found=entries.iter().filter(|a|a.uuid==uuid);
@@ -2775,6 +2776,25 @@ impl EditorContext {
         Ok(saved)
     }
 
+    pub(crate) fn save_audio_mixer(&mut self,base:&crate::domain::audio_mixer::Mixer,next:crate::domain::audio_mixer::Mixer)->Result<(),String>{
+        if self.runtime_reserved()||self.playing||self.build_busy()||self.packages_busy(){return Err("Stop runtime and build work before changing audio mixer".into())}
+        if &self.profile.project.audio_mixer!=base{return Err("Mixer settings changed; reload draft".into())}
+        next.validate()?;
+        let entries=self.asset_repo.scan()?;
+        let mut total=0usize;
+        for uuid in next.routes.keys(){
+            let mut matches=entries.iter().filter(|a|&a.uuid==uuid);
+            let a=matches.next().ok_or("Clip route has no asset")?;
+            if matches.next().is_some()||a.asset_type!="audio"||a.is_dir||a.editor_only||!a.url.to_ascii_lowercase().ends_with(".wav")||a.size>crate::domain::audio_mixer::MAX_WAV{return Err("Clip routes require an unambiguous runtime PCM WAV".into())}
+            if self.asset_repo.identity_for_url(&a.url)?!=*uuid{return Err("Audio asset identity changed".into())}
+            let b=self.asset_repo.read_resource_bytes(&a.url,crate::domain::audio_mixer::MAX_WAV)?;
+            total=total.saturating_add(b.len()+40);if total>crate::domain::audio_mixer::MAX_PACKET-6{return Err("Audio routes exceed 16 MiB managed packet".into())}
+            crate::domain::audio_mixer::Wav::parse(&b)?.managed()?;
+        }
+        let mut project=self.profile.project.clone();project.audio_mixer=next;
+        self.settings.as_ref().ok_or("Settings store unavailable")?.save(SettingsScope::Project,&serde_json::to_value(&project).map_err(|e|e.to_string())?)?;
+        self.profile.project=project;Ok(())
+    }
     pub(crate) fn save_runtime_systems(&mut self, base:&crate::domain::runtime_systems::Config, next:crate::domain::runtime_systems::Config)->Result<(),String>{
         if self.runtime_reserved()||self.playing||self.build_busy()||self.packages_busy(){return Err("Stop runtime and build work before changing project settings".into())}
         if &self.profile.project.runtime_systems!=base{return Err("Project settings changed; reload draft".into())}

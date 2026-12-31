@@ -47,19 +47,22 @@ impl ManagedGameProfile {
 
     pub(crate) fn validate_scene(self, snapshot: &BuildSnapshot) -> Result<(), String> {
         snapshot.runtime_systems.validate()?;
+        let audio=super::game_audio::describe(snapshot,"validate")?;
+        if self==Self::ComponentFree&&(audio.is_some()||super::game_audio::present(&snapshot.scene)){return Err("Audio requires managed Camera profile".into())}
+        let render_scene=super::game_audio::strip(&snapshot.scene);
         if !snapshot.runtime_systems.is_empty()&&self==Self::ComponentFree{return Err("Runtime systems require managed Camera profile".into())}
         snapshot.scene.runtime_ui.validate(&snapshot.scene)?;
         if !self.uses_sprites()&&!snapshot.scene.runtime_ui.is_empty(){return Err("Managed UI requires Sprite profile".into())}
         if self.uses_sprites() {
-            super::game_sprite::validate(&snapshot.scene)?;
+            super::game_sprite::validate(&render_scene)?;
             if self != Self::camera_profile(&snapshot.scene) {
                 return Err("Sprite count or sorting does not match the selected profile".into());
             }
         }
         if self == Self::SpriteStack { game_render_objects::validate(&snapshot.scene)?; if !snapshot.scene.runtime_ui.controls.is_empty()&&!game_render_objects::selection(&snapshot.scene)?.is_empty(){return Err("Managed UI controls require base Sprite pass".into())} }
-        super::game_mesh::selection(&snapshot.scene)?;
+        super::game_mesh::selection(&render_scene)?;
         let mut cameras = 0;
-        for node in snapshot.scene.nodes() {
+        for node in render_scene.nodes() {
             if node.prefab.is_some() {
                 return Err("Managed game profiles do not support prefab links".into());
             }
@@ -140,11 +143,11 @@ impl GameSceneBinding {
         let design = Design { width: dimension(snapshot.design.0)?, height: dimension(snapshot.design.1)? };
         profile.validate_scene(snapshot)?;
         let namespace = snapshot.scene_url.clone().unwrap_or_else(|| format!("unsaved:{}", snapshot.scene.name));
+        let mut native=super::game_audio::strip(&snapshot.scene);
         let registry = if profile.uses_sprites() {
-            super::game_sprite::registry(super::game_sprite::validate(&snapshot.scene)?)
+            super::game_sprite::registry(super::game_sprite::validate(&native)?)
         } else { ProjectRegistry::default() };
         snapshot.scene.animation.validate_targets(&snapshot.scene)?;
-        let mut native=snapshot.scene.clone();
         native.animation=Default::default();
         native.runtime_ui=Default::default();
         let mut exported = super::game_mesh::export(&native, &namespace, &registry, mesh)?;
@@ -180,6 +183,7 @@ impl GameSceneBinding {
             exported.table[0]["uiV1"]=packet;
         }
         if !snapshot.runtime_systems.is_empty(){exported.table[0]["systemsV1"]=serde_json::to_value(&snapshot.runtime_systems).map_err(|e|e.to_string())?;}
+        if let Some(audio)=super::game_audio::describe(snapshot,&namespace)?{exported.table[0]["audioV1"]=serde_json::to_value(audio).map_err(|e|e.to_string())?;}
         if !exported.warnings.is_empty() {
             return Err("Managed game native export would lose authored data".into());
         }
@@ -226,6 +230,7 @@ pub struct TrustedGameStage {
     mesh: Option<super::game_mesh::Source>,
     sprite: Option<super::game_sprite::SpriteSource>,
     material: Option<super::game_material::MaterialSource>,
+    audio:Option<super::game_audio::AudioPacket>,
     renderer_project: Option<(PathBuf, Vec<crate::domain::asset::AssetInfo>)>,
 }
 
@@ -234,7 +239,7 @@ impl TrustedGameStage {
         if !node.is_absolute() || !engine.is_absolute() {
             return Err("Managed game stage requires absolute trusted Node and Engine paths".into());
         }
-        Ok(Self { node, engine, mesh: None, sprite: None, material: None, renderer_project: None })
+        Ok(Self { node, engine, mesh: None, sprite: None, material: None, audio:None, renderer_project: None })
     }
 
     pub fn from_host_environment() -> Result<Self, String> {
@@ -284,6 +289,7 @@ impl TrustedGameStage {
         control.advance(BuildStage::NativePreflight)?;
         let binding = GameSceneBinding::capture_bound(snapshot, profile, self.mesh.as_ref())?;
         let script = self.check_tools(profile)?;
+        if self.audio.is_some(){self.check_contract("managed-game-audio-v1.md",include_str!("../../docs/contracts/managed-game-audio-v1.md"))?;}
         if !snapshot.scene.runtime_ui.is_empty(){self.check_contract("managed-game-ui-v1.md",include_str!("../../docs/contracts/managed-game-ui-v1.md"))?;}
         if !snapshot.scene.animation.is_empty(){self.check_contract("managed-game-animation-v1.md",include_str!("../../docs/contracts/managed-game-animation-v1.md"))?;self.check_contract("managed-game-animation-v2.md",include_str!("../../docs/contracts/managed-game-animation-v2.md"))?;}
         control.checkpoint()?;
@@ -291,9 +297,14 @@ impl TrustedGameStage {
         let root = run.0.canonicalize().map_err(|e| e.to_string())?;
         let scene_path = root.join("native-scene.json");
         fs::write(&scene_path, &binding.bytes).map_err(|e| e.to_string())?;
+        let render_scene=super::game_audio::strip(&snapshot.scene);
+        let audio_path=root.join("audio.wavpack");
+        let audio=self.audio.as_ref().map(|a|a.packet(snapshot,control)).transpose()?;
+        if audio.is_some()!=super::game_audio::describe(snapshot,"validate")?.is_some(){return Err("Missing managed audio binding".into())}
+        if let Some(bytes)=&audio{fs::write(&audio_path,bytes).map_err(|e|e.to_string())?;}
         let material_path = root.join("sprite-material.json");
         let material = self.material.as_ref()
-            .map(|source| source.packet(&snapshot.scene, control)).transpose()?;
+            .map(|source| source.packet(&render_scene, control)).transpose()?;
         if material.is_none() != game_render_objects::selection(&snapshot.scene)?.is_empty() {
             return Err("Render Objects Material binding mismatch".into());
         }
@@ -304,8 +315,8 @@ impl TrustedGameStage {
         let sprite = if profile.uses_sprites() {
             let source = self.sprite.as_ref().ok_or("Missing Sprite asset binding")?;
             let packet = match material.as_deref() {
-                Some(data) => source.with_samplers(&snapshot.scene, &super::game_material::texture_ids(data)?, control)?,
-                None => source.packet(&snapshot.scene, control)?,
+                Some(data) => source.with_samplers(&render_scene, &super::game_material::texture_ids(data)?, control)?,
+                None => source.packet(&render_scene, control)?,
             };
             fs::write(&sprite_path, &packet).map_err(|e| e.to_string())?;
             Some(packet)
@@ -326,6 +337,7 @@ impl TrustedGameStage {
             } else if profile == ManagedGameProfile::SingleCamera {
                 command.arg("--camera");
             }
+            if audio.is_some(){command.arg("--audio").arg(&audio_path);}
             let mut child = command.current_dir(&self.engine).stdin(Stdio::null())
                 .stdout(File::create(&stdout).map_err(|e| e.to_string())?)
                 .stderr(File::create(&stderr).map_err(|e| e.to_string())?)
@@ -343,6 +355,7 @@ impl TrustedGameStage {
             control.checkpoint()
         })?;
         verify_profile(&artifacts, binding.design, profile)?;
+        if artifacts.asset("audio.wavpack")!=audio.as_deref()||artifacts.asset("runtime-audio.mjs").is_some()!=audio.is_some(){return Err("Staged audio packet/module mismatch".into())}
         if artifacts.asset("runtime-systems.mjs").is_some()!=!snapshot.runtime_systems.is_empty(){return Err("Staged runtime systems module mismatch".into())}
         if artifacts.asset("animation.mjs").is_some()!=!snapshot.scene.animation.is_empty(){return Err("Staged animation runtime mismatch".into())}
         if artifacts.asset("sprite-material.json") != material.as_deref()
@@ -386,10 +399,12 @@ impl TrustedGameStage {
 
     fn capture_inputs(&mut self, snapshot: &BuildSnapshot, profile: ManagedGameProfile,
         root: &Path, assets: &[crate::domain::asset::AssetInfo]) -> Result<(), String> {
-        self.mesh = super::game_mesh::Source::resolve(&snapshot.scene, root, assets)?;
+        let render_scene=super::game_audio::strip(&snapshot.scene);
+        self.audio=super::game_audio::AudioPacket::resolve(snapshot,root,assets)?;
+        self.mesh = super::game_mesh::Source::resolve(&render_scene, root, assets)?;
         if profile.uses_sprites() {
-            self.material = super::game_material::MaterialSource::resolve(&snapshot.scene, root, assets)?;
-            self.sprite = Some(super::game_sprite::SpriteSource::resolve(&snapshot.scene, root, assets)?);
+            self.material = super::game_material::MaterialSource::resolve(&render_scene, root, assets)?;
+            self.sprite = Some(super::game_sprite::SpriteSource::resolve(&render_scene, root, assets)?);
         }
         Ok(())
     }
@@ -489,7 +504,7 @@ mod tests {
     fn snapshot() -> BuildSnapshot {
         let mut scene = Scene::new("Managed Game");
         scene.create_node(scene.root, "Player", None).unwrap();
-        BuildSnapshot { runtime_systems:Default::default(),
+        BuildSnapshot { audio_mixer:Default::default(), runtime_systems:Default::default(),
             project_name: "game".into(), scene, scene_url: Some("db://assets/main.scene".into()),
             design: (640., 480.), interfaces: Default::default(), implementations: Default::default(),
         }

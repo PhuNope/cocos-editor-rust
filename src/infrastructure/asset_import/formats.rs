@@ -5,7 +5,6 @@ use serde_json::Value as J;
 use std::collections::BTreeMap;
 const INK:Rgba<u8>=Rgba([90,220,192,255]);
 const BG:Rgba<u8>=Rgba([18,28,42,255]);
-fn u16le(b:&[u8],p:usize)->Result<u16,String>{Ok(u16::from_le_bytes(b.get(p..p+2).ok_or("Truncated source")?.try_into().unwrap()))}
 fn u32le(b:&[u8],p:usize)->Result<u32,String>{Ok(u32::from_le_bytes(b.get(p..p+4).ok_or("Truncated source")?.try_into().unwrap()))}
 fn u16be(b:&[u8],p:usize)->Result<u16,String>{Ok(u16::from_be_bytes(b.get(p..p+2).ok_or("Truncated font")?.try_into().unwrap()))}
 fn u32be(b:&[u8],p:usize)->Result<u32,String>{Ok(u32::from_be_bytes(b.get(p..p+4).ok_or("Truncated font")?.try_into().unwrap()))}
@@ -45,17 +44,8 @@ pub(super) fn material(bytes:&[u8],uuid:&str,edge:u32)->Result<(ImportCatalog,Rg
     }Ok((c,img))
 }
 pub(super) fn wav(bytes:&[u8],uuid:&str,edge:u32)->Result<(ImportCatalog,RgbaImage),String>{
-    if bytes.get(..4)!=Some(b"RIFF")||bytes.get(8..12)!=Some(b"WAVE")||u32le(bytes,4)? as usize!=bytes.len().saturating_sub(8){return Err("Expected complete RIFF/WAVE".into())}
-    let mut pos=12;let mut fmt=None;let mut data=None;
-    while pos<bytes.len(){
-        let tag=bytes.get(pos..pos+4).ok_or("Truncated WAV chunk")?;let len=u32le(bytes,pos+4)? as usize;let start=pos+8;
-        let end=start.checked_add(len).ok_or("WAV chunk overflow")?;let chunk=bytes.get(start..end).ok_or("Truncated WAV payload")?;
-        match tag{b"fmt "=>{if fmt.replace(chunk).is_some(){return Err("Duplicate WAV format".into())}},b"data"=>{if data.replace(chunk).is_some(){return Err("Duplicate WAV data".into())}},_=>{}}
-        pos=end.checked_add(len&1).ok_or("WAV offset overflow")?;if pos>bytes.len(){return Err("Missing WAV pad byte".into())}
-    }
-    let f=fmt.ok_or("Missing WAV format")?;let data=data.ok_or("Missing WAV samples")?;
-    let channels=u16le(f,2)?;let rate=u32le(f,4)?;let align=u16le(f,12)?;
-    if u16le(f,0)?!=1||u16le(f,14)?!=16||!(1..=8).contains(&channels)||!(8000..=192000).contains(&rate)||align!=channels*2||u32le(f,8)?!=rate*u32::from(align)||data.is_empty()||data.len()%usize::from(align)!=0{return Err("Only complete PCM16 WAV, 1–8 channels, 8–192 kHz, supported".into())}
+    let w=crate::domain::audio_mixer::Wav::parse(bytes)?;
+    let (channels,rate,align,data)=(w.channels,w.rate,w.channels*2,w.pcm);
     let frames=data.len()/usize::from(align);let h=edge/2;let mut img=RgbaImage::from_pixel(edge,h,BG);
     for x in 0..edge{
         let start=(x as usize*frames/edge as usize).min(frames-1);let end=((x as usize+1)*frames/edge as usize).max(start+1).min(frames);

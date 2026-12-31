@@ -113,6 +113,7 @@ pub struct ProjectProfile {
     /// Stable scene asset UUID for explicit F5 managed Game launch.
     pub game_start_scene: Option<String>,
     pub runtime_systems: crate::domain::runtime_systems::Config,
+    pub audio_mixer:crate::domain::audio_mixer::Mixer,
     pub design_width: f64,
     pub design_height: f64,
     pub fit_width: bool,
@@ -211,6 +212,7 @@ impl Default for ProjectProfile {
             engine_path: String::new(),
             game_start_scene: None,
             runtime_systems: Default::default(),
+            audio_mixer:Default::default(),
             design_width: 1280.0,
             design_height: 720.0,
             fit_width: true,

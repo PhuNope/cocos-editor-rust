@@ -1170,7 +1170,7 @@ mod physics_debugger_ui_tests {
         app.ctx.profile.project.name = "PhysicsPlayerExport".into();
         app.ctx.profile.project.design_width = 640.;
         app.ctx.profile.project.design_height = 480.;
-        let snapshot = BuildSnapshot { runtime_systems:Default::default(),
+        let snapshot = BuildSnapshot { audio_mixer:Default::default(), runtime_systems:Default::default(),
             project_name: app.ctx.profile.project.name.clone(), scene: app.ctx.scene.clone(),
             scene_url: None, design: (640., 480.),
             interfaces: Default::default(), implementations: Default::default(),
