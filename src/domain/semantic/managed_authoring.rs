@@ -135,7 +135,7 @@ pub fn reject_scene(scene:&crate::domain::Scene)->Result<(),String>{if scene.nod
 /// if they are extra raw bundle resources. Inspect exact JSON keys only.
 pub fn reject_payload(bytes:&[u8])->Result<(),String>{
     let value:serde_json::Value=match serde_json::from_slice(bytes){Ok(v)=>v,Err(e) if bytes.windows(SLOT.len()).any(|b|b==SLOT.as_bytes())=>return Err(format!("Invalid managed authored document: {e}")),Err(_)=>return Ok(())};
-    let mut stack=vec![&value];while let Some(v)=stack.pop(){match v{serde_json::Value::Object(o)=>{if o.contains_key(SLOT){return Err("S4 managed Inspector data requires S6 native hydration".into())}stack.extend(o.values());},serde_json::Value::Array(a)=>stack.extend(a),_=>{}}}Ok(())
+    let mut stack=vec![&value];while let Some(v)=stack.pop(){match v{serde_json::Value::Object(o)=>{if o.contains_key(SLOT)||o.contains_key("managed_component_overrides"){return Err("Managed Inspector/Variant data requires S6 native hydration".into())}stack.extend(o.values());},serde_json::Value::Array(a)=>stack.extend(a),_=>{}}}Ok(())
 }
 
 /// Saved dependency discovery does not infer runtime availability or class
@@ -174,4 +174,39 @@ mod tests{
         assert!(GraphDraft::parse(props[SLOT].as_str().unwrap(),"Other","assets/host.ts").is_err());
         let malformed="not a graph".to_string();props.insert(SLOT.into(),Value::String(malformed.clone()));assert!(external_assets(&props).is_err());assert_eq!(props[SLOT],Value::String(malformed));
     }
+}
+
+/// S5 explicit schema migration. Never infer field renames or discard
+/// obsolete data: each rename/removal is a separate reviewed draft action.
+pub fn migration_fields(d:&GraphDraft,index:&SemanticIndex)->Vec<(Option<String>,String)>{
+    let mut rows=vec![];
+    let mut collect=|id:Option<String>,class:&str,fields:&BTreeMap<String,W>|{
+        if let Some(c)=index.class(class){for key in fields.keys(){if !c.fields.iter().any(|f|f.name==*key){rows.push((id.clone(),key.clone()));}}}
+    };
+    collect(None,&d.host,&d.document.props);
+    for (id,o) in &d.document.managed_objects{collect(Some(id.clone()),&o.type_id,&o.fields);}rows
+}
+pub fn migrate_field(d:&mut GraphDraft,index:&SemanticIndex,owner:Option<&str>,old:&str,new:Option<&str>)->Result<(),String>{
+    let mut draft=d.clone();
+    let (class,fields)=match owner{None=>(draft.host.clone(),&mut draft.document.props),Some(id)=>{let o=draft.document.managed_objects.get_mut(id).ok_or("Missing owner ID")?;(o.type_id.clone(),&mut o.fields)}};
+    let schema=index.class(&class).ok_or("Missing class; restore metadata first")?;
+    if schema.fields.iter().any(|f|f.name==old){return Err("Only obsolete fields can be explicitly migrated".into())}
+    let value=fields.remove(old).ok_or("Obsolete field missing")?;
+    if let Some(new)=new{
+        if !schema.fields.iter().any(|f|f.name==new)||fields.contains_key(new){return Err("Target field must be an unoccupied current schema field".into())}
+        fields.insert(new.into(),value);
+    }
+    *d=draft;Ok(())
+}
+pub fn add_missing_fields(d:&mut GraphDraft,index:&SemanticIndex)->Result<usize,String>{
+    let mut draft=d.clone();let mut count=0;
+    let mut add=|class:&str,fields:&mut BTreeMap<String,W>|->Result<(),String>{
+        let c=index.class(class).ok_or("Missing class; no automatic type migration")?;
+        for f in &c.fields{if !fields.contains_key(&f.name){fields.insert(f.name.clone(),draft_value(&f.schema,index,0));count+=1;}}
+        Ok(())
+    };
+    add(&draft.host,&mut draft.document.props)?;
+    for o in draft.document.managed_objects.values_mut(){add(&o.type_id,&mut o.fields)?;}
+    if serde_json::to_vec(&draft).map_err(|e|e.to_string())?.len()>MAX_OWNER_BYTES{return Err("Migrated draft exceeds owner byte budget".into())}
+    *d=draft;Ok(count)
 }

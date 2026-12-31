@@ -268,3 +268,6 @@ See [managed editor document model](S2_S3_MANAGED_DOCUMENT_EDITOR_MODEL.md). Ver
 
 ### S4 Managed Inspector
 Implemented editor owner-local graph draft, explicit schema refresh/verification, typed reference and collection UI, checked scene/SO history, recovery and S5/S6 admission guards. [Plan](S4_MANAGED_INSPECTOR_PLAN.md). Native Windows qualification pending.
+
+### S5 Managed prefab / variant authoring
+[Phase S5](S5_MANAGED_PREFAB_PLAN.md): checked owner-local clone/remap, stable component file identities, typed variant deltas, prefab-stage editing and explicit schema recovery. Runtime hydration remains blocked until S6. Windows qualification pending.

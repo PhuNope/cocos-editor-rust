@@ -11,7 +11,7 @@ pub enum Request{Components(Vec<(NodeId,ComponentId)>),Scriptable(String)}
 #[derive(Clone,Debug,PartialEq)]
 enum Basis{Components(Vec<(NodeId,ComponentId,BTreeMap<String,Value>)>),Asset{url:String,uuid:String,raw:String,props:BTreeMap<String,Value>}}
 #[derive(Clone,Debug,PartialEq)]
-pub struct Capture{pub request:Request,pub root:PathBuf,pub host:String,pub source:String,pub scope:OwnerScope,epoch:u64,history:u64,basis:Basis}
+pub struct Capture{pub request:Request,pub root:PathBuf,pub host:String,pub source:String,pub scope:OwnerScope,epoch:u64,stage:crate::application::context::AuthoringStageId,history:u64,basis:Basis}
 fn owner_source(ctx:&EditorContext,host:&str,scope:OwnerScope,props:&BTreeMap<String,Value>)->Result<String,String>{
     if let Some(schema)=ctx.schemas.get(host){
         if schema.scriptable!=(scope==OwnerScope::Asset)||schema.serializable&&scope==OwnerScope::Scene{return Err("Script schema does not match owner scope".into())}
@@ -24,7 +24,7 @@ fn owner_source(ctx:&EditorContext,host:&str,scope:OwnerScope,props:&BTreeMap<St
 }
 impl Capture{
     pub fn begin(ctx:&EditorContext,request:Request)->Result<Self,String>{
-        if ctx.asset_identity_busy()||ctx.prefab_edit_url().is_some(){return Err("Stop runtime/build and exit Prefab Stage (S5 pending)".into())}
+        if ctx.asset_identity_busy(){return Err("Stop runtime/build before managed authoring".into())}
         let root=ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned())).ok_or("Project filesystem unavailable")?;
         let (host,scope,basis)=match &request{
             Request::Components(targets)=>{
@@ -32,7 +32,7 @@ impl Capture{
                 let mut out=Vec::new();let mut host=None::<String>;
                 for &(node,component) in targets{
                     let n=ctx.scene.node(node).ok_or("Stale node owner")?;
-                    if n.prefab.is_some()||node==ctx.scene.root||ctx.editor_node_locked(node){return Err("Locked, root or prefab owner unsupported in S4".into())}
+                    if (node==ctx.scene.root&&ctx.prefab_edit_url().is_none())||ctx.editor_node_locked(node){return Err("Locked or scene shell owner cannot be edited".into())}
                     let c=n.component_by_id(component).ok_or("Stale component owner")?;
                     if host.as_ref().is_some_and(|h|h!=&c.type_id){return Err("Multi-edit requires identical host type".into())}
                     host=Some(c.type_id.clone());
@@ -42,6 +42,7 @@ impl Capture{
                 (host.unwrap(),OwnerScope::Scene,Basis::Components(out))
             },
             Request::Scriptable(url)=>{
+                if ctx.prefab_edit_url().is_some(){return Err("Edit shared ScriptableObject from the scene stage so asset Undo is retained".into())}
                 let entries=ctx.assets_repo().scan()?;
                 let mut found=entries.iter().filter(|a|a.url==*url);
                 let a=found.next().ok_or("Missing ScriptableObject asset")?;
@@ -53,7 +54,7 @@ impl Capture{
         };
         let props=match &basis{Basis::Components(c)=>&c[0].2,Basis::Asset{props,..}=>props};
         let source=owner_source(ctx,&host,scope,props)?;
-        Ok(Self{request,root,host,source,scope,epoch:ctx.scene_document_epoch(),history:ctx.history.version(),basis})
+        Ok(Self{request,root,host,source,scope,epoch:ctx.scene_document_epoch(),stage:ctx.authoring_stage_id(),history:ctx.history.version(),basis})
     }
     pub fn props(&self)->&BTreeMap<String,Value>{match &self.basis{Basis::Components(c)=>&c[0].2,Basis::Asset{props,..}=>props}}
     pub fn raw(&self)->Option<&str>{self.props().get(SLOT).and_then(Value::as_str)}
@@ -186,5 +187,33 @@ pub(crate) mod tests{
         let c2=Capture::begin(&ctx,request).unwrap();assert_eq!(c2.draft(&i).unwrap(),d);
         ctx.assets_repo().write_text(url,&format!("{after}\n")).unwrap();
         assert!(c2.apply(&mut ctx,&i,&d).is_err());assert_eq!(ctx.assets_repo().read_text(url).unwrap(),format!("{after}\n"));
+    }
+}
+
+#[cfg(test)]
+mod s5_tests{
+    use super::*;
+    use super::tests::{setup,index,owner,populated};
+    use crate::{infrastructure::layout_save_fixture::LayoutSaveFixture,domain::semantic::managed_document::WireValue as W};
+    #[test]fn s5_create_prefab_edit_variant_clone_and_revert_one_history(){
+        let f=LayoutSaveFixture::new();let mut ctx=f.open();setup(&mut ctx,false);let i=index(false);
+        let n=NodeId(4);let id=owner(&mut ctx,n);let c=Capture::begin(&ctx,Request::Components(vec![(n,id)])).unwrap();
+        assert!(c.apply(&mut ctx,&i,&populated(&c,&i)).unwrap());
+        let url=ctx.create_prefab(n,"db://assets").expect("managed prefab created");
+        let a=ctx.instantiate_prefab(&url,Some(ctx.scene.root),None).expect("instance a");
+        let b=ctx.instantiate_prefab(&url,Some(ctx.scene.root),None).expect("instance b");
+        let comp=ctx.scene.node(a).unwrap().components.iter().find(|c|c.type_id=="Host").unwrap().id;
+        let c=Capture::begin(&ctx,Request::Components(vec![(a,comp)])).unwrap();let mut d=c.draft(&i).unwrap();
+        d.document.managed_objects.get_mut("r1").unwrap().fields.insert("damage".into(),W::Int(37.));
+        assert!(c.apply(&mut ctx,&i,&d).unwrap());assert_eq!(ctx.prefab_overrides(a),Some(1));assert_eq!(ctx.prefab_overrides(b),Some(0));
+        let variant=ctx.create_variant_from_instance(a,"db://assets").expect("variant saved");
+        assert!(ctx.enter_prefab_edit(&variant));
+        let root=ctx.scene.root;let comp=ctx.scene.node(root).unwrap().components.iter().find(|c|c.type_id=="Host").unwrap().id;
+        assert!(Capture::begin(&ctx,Request::Components(vec![(root,comp)])).is_ok());
+        let rows=ctx.stage_override_rows().unwrap();
+        let row=rows.iter().find(|r|r.field.contains("damage")).unwrap();
+        let history=ctx.history.len();assert!(ctx.revert_stage_override(&row.target));assert_eq!(ctx.history.len(),history+1);
+        assert!(ctx.stage_override_rows().unwrap().is_empty());ctx.undo();assert!(!ctx.stage_override_rows().unwrap().is_empty());ctx.redo();
+        ctx.save_prefab_edit();assert!(!ctx.history.is_dirty());
     }
 }

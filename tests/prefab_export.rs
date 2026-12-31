@@ -18,7 +18,7 @@ fn plain(name: &str) -> PrefabAsset {
 }
 fn reference(v:&Json)->usize { v["__id__"].as_u64().unwrap() as usize }
 fn node<'a>(table:&'a [Json],name:&str)->&'a Json { table.iter().find(|r|r["__type__"]=="cc.Node"&&r["_name"]==name).unwrap() }
-fn link(url:&str)->PrefabLink { PrefabLink{asset:uuid_for_url(url),url:url.into(),file_id:1,root:true} }
+fn link(url:&str)->PrefabLink { PrefabLink{asset:uuid_for_url(url),url:url.into(),file_id:1,root:true,file_components:Default::default(),outer_scopes:Default::default()} }
 fn variant(base:&str,overrides:VariantOverrides)->PrefabFile { PrefabFile::Variant(PrefabVariant::new(&uuid_for_url(base),base,overrides)) }
 
 #[test]

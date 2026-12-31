@@ -317,3 +317,6 @@ impl SemanticIndex {
 pub mod managed_document;
 
 pub mod managed_authoring;
+pub mod managed_prefab;
+pub mod managed_delta;
+pub mod managed_variant;

@@ -59,7 +59,7 @@ impl ManagedDialog{
         let mut opened=true;let gui=ui.ctx().clone();
         egui::Window::new("Managed Graph · SerializeReference / Record / Map").id(egui::Id::new("s4-managed-inspector")).open(&mut opened).resizable(true).default_width(680.).default_height(610.).show(&gui,|ui|{
             if let Some(c)=&self.capture{ui.strong(format!("{} · {:?}",c.host,c.scope));ui.weak(&c.source);}
-            ui.label("Owner-local graph · explicit Apply (one Undo). Runtime hydration and prefab remap require S5/S6.");
+            ui.label("Owner-local graph · explicit Apply (one Undo). Prefab/Variant authoring · runtime hydration requires S6.");
             ui.horizontal_wrapped(|ui|{
                 if self.pending.is_none()&&ui.button("Refresh schema / discard draft").clicked(){self.refresh(ctx);}
                 if ui.button("Copy stored raw").clicked(){if let Some(c)=&self.capture{ui.ctx().copy_text(c.raw().unwrap_or("").to_owned());}}
@@ -80,11 +80,26 @@ impl ManagedDialog{
             }
             if let (Some(c),Some(s),Some(d))=(&self.capture,&self.snapshot,&mut self.draft){
                 let scope=c.scope;let index=&s.index;
+                ui.collapsing("Schema migration (detached review)",|ui|{
+                    if ui.button("Add missing schema defaults").clicked(){match model::add_missing_fields(d,index){Ok(n)=>self.status=format!("Prepared {n} missing field(s); review before Apply"),Err(e)=>self.status=e}}
+                    for (owner,old) in model::migration_fields(d,index){
+                        ui.push_id((&owner,&old),|ui|{
+                            ui.label(format!("Obsolete: {} / {old}",owner.as_deref().unwrap_or("host")));
+                            let (class,fields)=if let Some(id)=&owner{let o=&d.document.managed_objects[id];(&o.type_id,&o.fields)}else{(&d.host,&d.document.props)};
+                            let candidates=index.class(class).map(|c|c.fields.iter().filter(|f|!fields.contains_key(&f.name)).map(|f|f.name.clone()).collect::<Vec<_>>()).unwrap_or_default();
+                            ui.horizontal_wrapped(|ui|{
+                                egui::ComboBox::from_id_salt("rename-obsolete").selected_text("Rename into missing field").show_ui(ui,|ui|{for new in candidates{if ui.selectable_label(false,&new).clicked(){if let Err(e)=model::migrate_field(d,index,owner.as_deref(),&old,Some(&new)){self.status=e}}}});
+                                if ui.small_button("Explicitly discard obsolete field").clicked(){if let Err(e)=model::migrate_field(d,index,owner.as_deref(),&old,None){self.status=e}}
+                            });
+                        });
+                    }
+                    ui.weak("Old bytes remain in owner until validated Apply; Undo restores them. Unknown classes require recovery.");
+                });
                 ui.separator();let mut error=None;
                 egui::ScrollArea::vertical().id_salt("s4-owner-fields").max_height(425.).show(ui,|ui|{
                     if let Some(host)=index.class(&d.host){
                         ui.heading("Owner fields");for f in &host.fields{
-                            let mut v=d.document.props.get(&f.name).cloned().unwrap_or(W::Null);
+                            let Some(mut v)=d.document.props.get(&f.name).cloned()else{ui.colored_label(egui::Color32::YELLOW,format!("Missing field {} — use schema migration",f.name));continue;};
                             ui.push_id(("host",&f.name),|ui|{draw(ui,&f.name,&f.schema,&mut v,d,index,ctx,scope,&mut error,0);});
                             d.document.props.insert(f.name.clone(),v);
                         }
@@ -97,7 +112,7 @@ impl ManagedDialog{
                     });
                     if let Some(id)=self.selected.clone(){if let Some(mut object)=d.document.managed_objects.get(&id).cloned(){
                         if let Some(class)=index.class(&object.type_id){ui.strong(format!("{id} · {}",object.type_id));for f in &class.fields{
-                            let mut v=object.fields.get(&f.name).cloned().unwrap_or(W::Null);
+                            let Some(mut v)=object.fields.get(&f.name).cloned()else{ui.colored_label(egui::Color32::YELLOW,format!("Missing field {} — use schema migration",f.name));continue;};
                             ui.push_id((&id,&f.name),|ui|draw(ui,&f.name,&f.schema,&mut v,d,index,ctx,scope,&mut error,0));object.fields.insert(f.name.clone(),v);
                         }d.document.managed_objects.insert(id,object);}else{ui.colored_label(egui::Color32::RED,format!("Missing type {} — object preserved; restore class or explicitly clear unreachable",object.type_id));}
                     }}

@@ -66,6 +66,7 @@ impl PrefabCatalog {
         let resolved = match file {
             PrefabFile::Prefab(asset) => ResolvedPrefab { asset: asset.clone(), variant_depth: 0 },
             PrefabFile::Variant(variant) => {
+                if !variant.overrides.managed_component_overrides.is_empty(){return Err(error(url,"Managed variant requires S6 native hydration"))}
                 let base_url = self.url(&variant.base, &variant.base_url)?;
                 let base = self.resolve(&base_url, visiting, cache)?;
                 validate_overrides(&base.asset, &variant.overrides, url)?;

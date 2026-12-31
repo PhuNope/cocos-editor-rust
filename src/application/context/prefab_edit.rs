@@ -22,7 +22,7 @@ pub struct PrefabClosePrompt {
     revision: SceneRevision,
     dirty: bool,
 }
-use crate::domain::prefab::{PrefabAsset, PrefabFile, PrefabVariant, apply_overrides, diff_prefabs};
+use crate::domain::prefab::{PrefabAsset, PrefabFile, PrefabVariant, apply_overrides_checked, diff_prefabs_checked};
 
 impl EditorContext {
     pub fn authoring_stage_id(&self) -> AuthoringStageId {
@@ -65,14 +65,14 @@ impl EditorContext {
             PrefabFile::Prefab(asset) => (asset, None),
             PrefabFile::Variant(variant) => {
                 let base = self.variant_base(&variant)?;
-                (apply_overrides(&base, &variant.overrides), Some(base))
+                (apply_overrides_checked(&base, &variant.overrides)?, Some(base))
             }
         };
         // Validate before parking anything. No instantiation or id remapping.
         let scene = Scene::from_prefab(&info.name, asset.root, asset.nodes)?;
         scene.validate_loaded_graph()?;
         let history = History::new(self.profile.history.limit, self.profile.history.merge_window_ms);
-        self.history.end_gesture();
+        self.history.end_gesture();self.clipboard.clear();
         let view = self.enter_prefab_view();
         let stage=AuthoringStageId::Prefab{owner:self.active_scene_document_id(),activation:self.scene_document_epoch()};
         self.prefab_edit = Some(PrefabEditSession {
@@ -96,6 +96,7 @@ impl EditorContext {
         self.scene.validate_loaded_graph()?;
         let (root, nodes) = self.scene.prefab_parts();
         let asset = PrefabAsset { kind: "prefab".into(), root, nodes };
+        crate::domain::semantic::managed_prefab::validate_scope(&asset.nodes)?;
         let Some(base) = &session.base else {
             let text=serde_json::to_string_pretty(&asset).map_err(|e|e.to_string())?;
             self.validate_prefab_candidate(&session.url,&text)?;
@@ -107,12 +108,12 @@ impl EditorContext {
         if &self.variant_base(&variant)? != base {
             return Err("The base prefab changed. Reopen the variant before saving".into());
         }
-        variant.overrides = diff_prefabs(base, &asset);
+        variant.overrides = diff_prefabs_checked(base, &asset)?;
         // The override format cannot represent every graph operation, e.g.
         // reparenting inherited nodes. Never silently lose edits on Save.
         let text = serde_json::to_string_pretty(&variant).map_err(|e| e.to_string())?;
         let saved: PrefabVariant = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let mut restored = apply_overrides(base, &saved.overrides);
+        let mut restored = apply_overrides_checked(base, &saved.overrides)?;
         restored.nodes.sort_by_key(|node| node.id.0);
         if restored != asset {
             return Err("These edits cannot be represented as variant overrides. Undo them before saving".into());
@@ -132,8 +133,8 @@ impl EditorContext {
         self.scene.validate_loaded_graph()?;
         let (root,nodes)=self.scene.prefab_parts();
         let draft=PrefabAsset{kind:"prefab".into(),root,nodes};
-        let diff=diff_prefabs(base,&draft);
-        let mut restored=apply_overrides(base,&diff);
+        let diff=diff_prefabs_checked(base,&draft)?;
+        let mut restored=apply_overrides_checked(base,&diff)?;
         restored.nodes.sort_by_key(|n|n.id.0);
         if restored!=draft{return Err("Current draft contains unsupported inherited structure. Undo it before reverting overrides.".into());}
         Ok((base,diff))
@@ -154,9 +155,10 @@ impl EditorContext {
             if &self.variant_base(&v)?!=base{return Err("Base changed; reopen variant stage".into());}
             if !crate::domain::prefab::list_overrides(base,&diff).iter().any(|row|&row.target==target)
                 ||!crate::domain::prefab::drop_override(&mut diff,target){return Err("Override no longer exists".into());}
-            let restored=apply_overrides(base,&diff);
+            let restored=apply_overrides_checked(base,&diff)?;
             let next=Scene::from_prefab(&self.scene.name,restored.root,restored.nodes)?;
             next.validate_loaded_graph()?;
+            crate::domain::semantic::managed_prefab::validate_scope(&next.nodes().cloned().collect::<Vec<_>>())?;
             for removed in self.scene.nodes().filter(|n|!next.contains(n.id)){
                 if next.nodes().any(|n|n.components.iter().any(|c|c.props.values().any(|v|v.references_node(removed.id)))){
                     return Err("Revert would remove a referenced node; clear its references first".into());
@@ -246,7 +248,7 @@ impl EditorContext {
             if self.history.is_dirty() { return; }
         }
         let Some(session) = self.prefab_edit.take() else { return };
-        self.history.end_gesture();
+        self.history.end_gesture();self.clipboard.clear();
         self.scene = session.scene;
         self.editor_nodes=session.editor_nodes;
         self.scene_url = session.scene_url;

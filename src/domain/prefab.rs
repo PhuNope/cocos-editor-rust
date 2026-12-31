@@ -19,6 +19,27 @@ pub struct PrefabLink {
     pub file_id: u64,
     /// The instance's root node.
     pub root: bool,
+    /// Instance component ID -> stable prefab component file ID.
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    pub file_components:BTreeMap<super::scene::ComponentId,super::scene::ComponentId>,
+    /// Outer prefab file identities for nodes belonging to nested instances.
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    pub outer_scopes:BTreeMap<String,PrefabScope>,
+}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
+pub struct PrefabScope{
+    pub file_id:u64,
+    pub file_components:BTreeMap<super::scene::ComponentId,super::scene::ComponentId>,
+}
+impl PrefabLink{
+    pub fn scope(&self,asset:&str)->Option<PrefabScope>{
+        if self.asset==asset{Some(PrefabScope{file_id:self.file_id,file_components:self.file_components.clone()})}
+        else{self.outer_scopes.get(asset).cloned()}
+    }
+    pub fn remap_components(&mut self,ids:&super::semantic::managed_prefab::ComponentMap){
+        let rewrite=|map:&mut super::semantic::managed_prefab::ComponentMap|{*map=map.iter().filter_map(|(id,file)|ids.get(id).map(|new|(*new,*file))).collect();};
+        rewrite(&mut self.file_components);for scope in self.outer_scopes.values_mut(){rewrite(&mut scope.file_components);}
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -116,7 +137,9 @@ impl PrefabAsset {
         let mut copy = scene.clone_with_new_ids(&as_tree);
         // clone_with_new_ids keeps the order of nodes, so file ids line up with copies by position.
         for (n, original) in copy.nodes.iter_mut().zip(self.nodes.iter()) {
-            if let Some(inner) = original.prefab.clone() {
+            if let Some(mut inner) = original.prefab.clone() {
+                inner.remap_components(&original.components.iter().zip(&n.components).map(|(a,b)|(a.id,b.id)).collect());
+                inner.outer_scopes.insert(asset.into(),PrefabScope{file_id:original.id.0,file_components:super::semantic::managed_prefab::link_component_ids(n,original)});
                 n.prefab = Some(inner);
             } else {
                 n.prefab = Some(PrefabLink {
@@ -124,6 +147,8 @@ impl PrefabAsset {
                     url: url.to_owned(),
                     file_id: original.id.0,
                     root: original.id == self.root,
+                    file_components:super::semantic::managed_prefab::link_component_ids(n,original),
+                    outer_scopes:Default::default(),
                 });
             }
         }
@@ -136,6 +161,9 @@ impl PrefabAsset {
     /// component IDs are not overrides, unlike node hierarchy and property refs.
     pub fn equivalent_variant_graph(&self,other:&Self)->bool{
         if self.root!=other.root{return false;}
+        if super::semantic::managed_prefab::has_graph(&self.nodes)||super::semantic::managed_prefab::has_graph(&other.nodes){
+            let mut a=self.nodes.clone();let mut b=other.nodes.clone();a.sort_by_key(|n|n.id);b.sort_by_key(|n|n.id);return a==b;
+        }
         let normalize=|asset:&Self|{
             let mut nodes=asset.nodes.clone();
             nodes.sort_by_key(|n|n.id.0);
@@ -184,11 +212,13 @@ pub struct VariantOverrides {
     /// Base nodes the variant removes (with their children).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<u64>,
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    pub managed_component_overrides:BTreeMap<u64,super::semantic::managed_variant::ComponentDelta>,
 }
 
 impl VariantOverrides {
     pub fn count(&self) -> usize {
-        self.nodes.len() + self.added.len() + self.removed.len()
+        self.nodes.len() + self.added.len() + self.removed.len() + self.managed_component_overrides.len()
     }
 }
 
@@ -635,6 +665,10 @@ pub fn write_variant_field(
 /// One stored difference of a prefab variant, addressed so it can be listed or dropped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OverrideTarget {
+    ManagedComponents{node:u64},
+    ManagedOwner{node:u64,component:u64},
+    ManagedPath{node:u64,component:u64,path:String},
+
     NodeField {
         node: u64,
         field: OverrideField,
@@ -863,12 +897,53 @@ pub fn list_overrides(base: &PrefabAsset, o: &VariantOverrides) -> Vec<OverrideR
             });
         }
     }
+    for (id,delta) in &o.managed_component_overrides{
+        let node=node_label(base,*id);
+        if !delta.added.is_empty()||!delta.removed.is_empty()||delta.order.is_some(){
+            rows.push(OverrideRow{target:OverrideTarget::ManagedComponents{node:*id},node:node.clone(),component:"Stable components".into(),field:"Add/remove/order".into(),detail:format!("{} added, {} removed",delta.added.len(),delta.removed.len())});
+        }
+        for (idc,edit) in &delta.edits{
+            if edit.enabled.is_some()||!edit.props.is_empty(){
+                rows.push(OverrideRow{target:OverrideTarget::ManagedOwner{node:*id,component:idc.0},node:node.clone(),component:format!("{} #{}",edit.type_id,idc.0),field:"Owner properties".into(),detail:"Stable component identity".into()});
+            }
+            if let Some(graph)=&edit.graph{
+                for c in &graph.changes{
+                    if let Ok(path)=serde_json::to_string(&(&c.path,matches!(c.after,Some(super::semantic::managed_delta::Atom::Order(_))))){
+                        rows.push(OverrideRow{target:OverrideTarget::ManagedPath{node:*id,component:idc.0,path},node:node.clone(),component:format!("{} #{}",edit.type_id,idc.0),field:c.label(),detail:"Typed managed override".into()});
+                    }
+                }
+                if graph.changes.is_empty(){rows.push(OverrideRow{target:OverrideTarget::ManagedOwner{node:*id,component:idc.0},node:node.clone(),component:format!("{} #{}",edit.type_id,idc.0),field:"ID counter".into(),detail:"Owner identity allocation".into()});}
+            }
+        }
+    }
     rows
 }
 
 /// Drop one override. Empty node entries are removed. Returns false when it was not there.
 pub fn drop_override(o: &mut VariantOverrides, target: &OverrideTarget) -> bool {
     match target {
+        OverrideTarget::ManagedComponents{node}=>{
+            let Some(d)=o.managed_component_overrides.get_mut(node)else{return false};
+            d.added.clear();d.removed.clear();d.order=None;
+            if d.is_empty(){o.managed_component_overrides.remove(node);}true
+        },
+        OverrideTarget::ManagedOwner{node,component}=>{
+            let Some(d)=o.managed_component_overrides.get_mut(node)else{return false};
+            let id=super::scene::ComponentId(*component);let Some(edit)=d.edits.get_mut(&id)else{return false};
+            edit.enabled=None;edit.props.clear();if edit.graph.as_ref().is_none_or(|g|g.changes.is_empty()){d.edits.remove(&id);}
+            if d.is_empty(){o.managed_component_overrides.remove(node);}true
+        },
+        OverrideTarget::ManagedPath{node,component,path}=>{
+            let Some(d)=o.managed_component_overrides.get_mut(node)else{return false};
+            let id=super::scene::ComponentId(*component);let Some(e)=d.edits.get_mut(&id)else{return false};
+            let Some(g)=e.graph.as_mut()else{return false};
+            let before=g.changes.len();
+            g.changes.retain(|c|serde_json::to_string(&(&c.path,matches!(c.after,Some(super::semantic::managed_delta::Atom::Order(_))))).as_ref().ok()!=Some(path));
+            if g.changes.len()==before{return false}
+            if g.changes.is_empty(){e.graph=None;}
+            if e.graph.is_none()&&e.enabled.is_none()&&e.props.is_empty(){d.edits.remove(&id);}
+            if d.is_empty(){o.managed_component_overrides.remove(node);}true
+        },
         OverrideTarget::NodeField { node, field } => {
             let Some(entry) = o.nodes.get_mut(node) else {
                 return false;
@@ -1047,10 +1122,10 @@ pub fn refresh_nested(
             let mut copy=v.clone();let mut external=false;
             copy.map_node_references(&mut |id|{if !remove.contains(&id){external=true;}Some(id)});external
         }))){return None;}
-        let nested=PrefabAsset::from_subtree(&Subtree{root,parent,index,nodes:prior_nodes.clone()});
+        let nested=PrefabAsset::from_subtree_checked(&Subtree{root,parent,index,nodes:prior_nodes.clone()},Some(old_inner)).ok()?;
         let old_host:BTreeMap<_,_>=nested.nodes.iter().zip(&prior_nodes).map(|(file,host)|(file.id,host.id)).collect();
-        let overrides = diff_prefabs(old_inner, &nested);
-        let updated = apply_overrides(new_inner, &overrides);
+        let overrides=diff_prefabs_checked(old_inner,&nested).ok()?;
+        let updated=apply_overrides_checked(new_inner,&overrides).ok()?;
         let retained:std::collections::BTreeSet<_>=updated.nodes.iter().filter_map(|n|old_host.get(&n.id).copied()).collect();
         if remove.difference(&retained).any(|id|nodes.iter().filter(|n|!remove.contains(&n.id)).any(|n|
             n.components.iter().any(|c|c.props.values().any(|v|v.references_node(*id))))){return None;}
@@ -1073,6 +1148,20 @@ pub fn refresh_nested(
             }
         }
         let new_root = remap[&updated.root];
+        let mut component_map=super::semantic::managed_prefab::ComponentMap::new();
+        for n in &updated.nodes{
+            let prior=old_host.get(&n.id).and_then(|id|prior_nodes.iter().find(|node|node.id==*id));
+            let scope=prior.and_then(|n|n.prefab.as_ref()?.scope(inner_uuid));
+            for (index,component) in n.components.iter().enumerate(){
+                let stable=scope.as_ref().and_then(|s|s.file_components.iter().find(|(_,id)|**id==component.id).map(|(id,_)|*id))
+                    .filter(|id|prior.is_some_and(|n|n.component_by_id(*id).is_some_and(|c|c.type_id==component.type_id)));
+                let legacy=prior.and_then(|n|n.components.get(index)).filter(|c|c.type_id==component.type_id).map(|c|c.id);
+                let chosen=stable.or_else(||if scope.as_ref().is_none_or(|s|s.file_components.is_empty())&&!super::semantic::managed_prefab::has_graph(&updated.nodes){legacy}else{None});
+                let id=chosen.map(|c|c.0).filter(|id|!used.contains(id)).unwrap_or_else(||{let id=next;next=next.saturating_add(1);id});
+                if !used.insert(id){return None;}
+                component_map.insert(component.id,super::scene::ComponentId(id));
+            }
+        }
         let inner_ids: BTreeMap<u64, Option<PrefabLink>> = new_inner
             .nodes
             .iter()
@@ -1093,14 +1182,9 @@ pub fn refresh_nested(
                 .iter()
                 .filter_map(|ch| remap.get(ch).copied())
                 .collect();
-            for (index,component) in c.components.iter_mut().enumerate(){
-                let old=old_host.get(&n.id).and_then(|id|prior_nodes.iter().find(|node|node.id==*id))
-                    .and_then(|node|node.components.get(index)).filter(|old|old.type_id==component.type_id);
-                let id=old.map(|old|old.id.0).filter(|id|!used.contains(id)).unwrap_or_else(||{
-                    let id=next;next=next.saturating_add(1);id
-                });
-                if !used.insert(id){return None;}
-                component.id=super::scene::ComponentId(id);
+            for component in &mut c.components{
+                super::semantic::managed_prefab::remap(&mut component.props,&remap,&component_map).ok()?;
+                component.id=component_map[&component.id];
                 for value in component.props.values_mut(){value.map_node_references(&mut |id|remap.get(&id).copied());}
             }
             c.prefab = match inner_ids.get(&file_id) {
@@ -1110,10 +1194,19 @@ pub fn refresh_nested(
                     url: inner_url.to_owned(),
                     file_id,
                     root: is_root,
+                    file_components:super::semantic::managed_prefab::link_component_ids(&c,n),
+                    outer_scopes:Default::default(),
                 }),
                 None => n.prefab.clone().or_else(||old_host.get(&n.id).and_then(|id|prior_links.get(id).cloned()))
                     .filter(|l| l.asset != inner_uuid),
             };
+            let link_map=super::semantic::managed_prefab::link_component_ids(&c,n);
+            if let Some(link)=c.prefab.as_mut(){
+                if link.asset!=inner_uuid{
+                    link.remap_components(&component_map);
+                    link.outer_scopes.insert(inner_uuid.into(),PrefabScope{file_id,file_components:link_map});
+                }
+            }
             nodes.push(c);
         }
         if let Some(p) = parent
@@ -1123,6 +1216,7 @@ pub fn refresh_nested(
             p.children.insert(at, new_root);
         }
     }
+    super::semantic::managed_prefab::validate_scope(&nodes).ok()?;
     Some(PrefabAsset {
         kind: host.kind.clone(),
         root: host.root,
@@ -1214,7 +1308,7 @@ mod tests {
         let base=PrefabAsset{kind:"prefab".into(),root:r,nodes};
         let mut a=base.nodes[0].clone();a.id=NodeId(component.0);a.parent=Some(base.root);a.name="Added A".into();a.children.clear();
         a.components[0].id=ComponentId(101);a.components[0].props.insert("peer".into(),Value::Node(Some(NodeId(77))));
-        a.prefab=Some(PrefabLink{asset:"nested".into(),url:"db://assets/nested.prefab".into(),file_id:1,root:true});
+        a.prefab=Some(PrefabLink{asset:"nested".into(),url:"db://assets/nested.prefab".into(),file_id:1,root:true,file_components:Default::default(),outer_scopes:Default::default()});
         let mut b=a.clone();b.id=NodeId(77);b.name="Added B".into();b.prefab=None;
         b.components[0].id=ComponentId(102);b.components[0].props.insert("peer".into(),Value::Node(Some(a.id)));
         let diff=VariantOverrides{added:vec![AddedSubtree{parent:r.0,index:0,nodes:vec![a]},AddedSubtree{parent:r.0,index:1,nodes:vec![b]}],..Default::default()};
@@ -1610,4 +1704,115 @@ mod tests {
         assert!(again.iter().any(|r| r.field == "removed"));
         let _ = (eye, tail);
     }
+}
+
+/// S5 checked authoring APIs. Legacy read/export paths keep their previous
+/// format; no managed owner may enter runtime materialization before S6.
+impl PrefabAsset{
+    pub fn from_subtree_checked(tree:&Subtree,base:Option<&PrefabAsset>)->Result<Self,String>{
+        use super::{scene::ComponentId,semantic::managed_prefab as m};
+        let mut asset=Self::from_subtree(tree);
+        if !m::has_graph(&tree.nodes)&&!base.is_some_and(|b|m::has_graph(&b.nodes))&&!(base.is_some()&&tree.nodes.iter().any(|n|n.prefab.as_ref().is_some_and(|l|!l.file_components.is_empty()))){return Ok(asset)}
+        // Two-pass allocation: first all nodes, then all components, then
+        // rewrite typed references (including keys) in a detached asset.
+        let outer=tree.nodes.iter().find(|n|n.id==tree.root).and_then(|n|n.prefab.as_ref()).map(|l|l.asset.clone());
+        let mut ns=m::NodeMap::new();
+        let mut used=std::collections::BTreeSet::new();
+        let reserved:std::collections::BTreeSet<_>=base.into_iter().flat_map(|b|b.nodes.iter().flat_map(|n|std::iter::once(n.id.0).chain(n.components.iter().map(|c|c.id.0)))).collect();
+        let mut next=reserved.iter().copied().chain(tree.nodes.iter().flat_map(|n|std::iter::once(n.id.0).chain(n.components.iter().map(|c|c.id.0)))).max().unwrap_or(0).checked_add(1).ok_or("Prefab ID exhausted")?;
+        for n in &tree.nodes{
+            let stable=outer.as_ref().and_then(|a|n.prefab.as_ref()?.scope(a)).map(|s|s.file_id).filter(|id|base.is_some_and(|b|b.nodes.iter().any(|n|n.id.0==*id)));
+            let id=if let Some(id)=stable{if !used.insert(id){return Err("Duplicate stable node identity".into())}id}else{
+                while used.contains(&next)||reserved.contains(&next){next=next.checked_add(1).ok_or("Prefab IDs exhausted")?}
+                let id=next;used.insert(id);next=next.checked_add(1).ok_or("Prefab IDs exhausted")?;id
+            };
+            ns.insert(n.id,NodeId(id));
+        }
+        asset.root=ns[&tree.root];
+        for (old,new) in tree.nodes.iter().zip(&mut asset.nodes){
+            new.id=ns[&old.id];new.parent=if old.id==tree.root{None}else{old.parent.and_then(|id|ns.get(&id).copied())};new.children=old.children.iter().map(|id|ns[id]).collect();
+            // Rebuild ordinary legacy node references from the unmodified source.
+            new.components=old.components.clone();
+        }
+        let mut cs=m::ComponentMap::new();
+        for (old,new) in tree.nodes.iter().zip(&mut asset.nodes){
+            let file_node=base.and_then(|b|b.nodes.iter().find(|n|n.id==new.id));
+            for (a,b) in old.components.iter().zip(&mut new.components){
+                let stable=outer.as_ref().and_then(|asset|old.prefab.as_ref()?.scope(asset)).and_then(|scope|scope.file_components.get(&a.id).copied()).filter(|id|file_node.is_some_and(|n|n.component_by_id(*id).is_some_and(|c|c.type_id==a.type_id)));
+                if file_node.is_some()&&outer.as_ref().and_then(|asset|old.prefab.as_ref()?.scope(asset)).is_none_or(|s|s.file_components.is_empty())&&file_node.is_some_and(|n|n.components.iter().any(|c|c.type_id==a.type_id)){
+                    return Err("Legacy prefab component identities are ambiguous; recreate or relink before managed Apply".into())
+                }
+                let id=if let Some(id)=stable{if !used.insert(id.0){return Err("Duplicate stable component identity".into())}id}else{
+                    while used.contains(&next)||reserved.contains(&next){next=next.checked_add(1).ok_or("Prefab IDs exhausted")?}
+                    let id=ComponentId(next);used.insert(next);next=next.checked_add(1).ok_or("Prefab IDs exhausted")?;id
+                };
+                cs.insert(a.id,id);b.id=id;for v in b.props.values_mut(){v.map_node_references(&mut |id|ns.get(&id).copied());}
+            }
+            if let Some(link)=new.prefab.as_mut(){link.remap_components(&cs);if let Some(outer)=&outer{link.outer_scopes.remove(outer);}
+                link.outer_scopes.retain(|asset,_|tree.nodes.iter().any(|n|n.id!=tree.root&&n.prefab.as_ref().is_some_and(|l|l.root&&l.asset==*asset)));
+            }
+        }
+        m::remap_nodes(&mut asset.nodes,&ns,&cs)?;m::validate_scope(&asset.nodes)?;Ok(asset)
+    }
+    pub fn instantiate_checked(&self,scene:&mut Scene,parent:NodeId,index:usize,asset:&str,url:&str)->Result<Subtree,String>{
+        use super::semantic::managed_prefab as m;
+        m::validate_scope(&self.nodes)?;
+        let mut scratch=scene.clone();let tree=self.instantiate(&mut scratch,parent,index,asset,url);
+        let ns:m::NodeMap=self.nodes.iter().zip(&tree.nodes).map(|(a,b)|(a.id,b.id)).collect();
+        let cs:m::ComponentMap=self.nodes.iter().zip(&tree.nodes).flat_map(|(a,b)|a.components.iter().zip(&b.components).map(|(a,b)|(a.id,b.id))).collect();
+        let mut tree=tree;m::remap_nodes(&mut tree.nodes,&ns,&cs)?;
+        // Reserve IDs only after successful remap.
+        scene.replace_graph_preserving_allocator(scratch);Ok(tree)
+    }
+}
+
+pub fn diff_prefabs_checked(base:&PrefabAsset,target:&PrefabAsset)->Result<VariantOverrides,String>{
+    use super::semantic::{managed_prefab as m,managed_variant::ComponentDelta};
+    let mut out=diff_prefabs(base,target);
+    if !m::has_graph(&base.nodes)&&!m::has_graph(&target.nodes){return Ok(out)}
+    m::validate_scope(&base.nodes)?;m::validate_scope(&target.nodes)?;
+    for n in &base.nodes{if let Some(t)=target.nodes.iter().find(|t|t.id==n.id){
+        let delta=ComponentDelta::between(n,t)?;
+        if let Some(d)=out.nodes.get_mut(&n.id.0){d.components.clear();d.added_components.clear();d.removed_components.clear();}
+        if !delta.is_empty(){out.managed_component_overrides.insert(n.id.0,delta);}
+    }}
+    out.nodes.retain(|_,d|!d.is_empty());Ok(out)
+}
+pub fn apply_overrides_checked(base:&PrefabAsset,o:&VariantOverrides)->Result<PrefabAsset,String>{
+    use super::semantic::managed_prefab as m;
+    let managed=m::has_graph(&base.nodes)||!o.managed_component_overrides.is_empty()||o.added.iter().any(|a|m::has_graph(&a.nodes))
+        ||o.nodes.values().any(|n|n.components.iter().any(|c|c.props.contains_key(super::semantic::managed_authoring::SLOT))||n.added_components.iter().any(|c|c.props.contains_key(super::semantic::managed_authoring::SLOT)));
+    if managed{
+        // Never guess what an added ID refers to after a base allocation
+        // collision. Preserve original variant and show conflict instead.
+        let mut ids:std::collections::BTreeSet<_>=base.nodes.iter().flat_map(|n|std::iter::once(n.id.0).chain(n.components.iter().map(|c|c.id.0))).collect();
+        for id in o.added.iter().flat_map(|a|a.nodes.iter().flat_map(|n|std::iter::once(n.id.0).chain(n.components.iter().map(|c|c.id.0))))
+            .chain(o.nodes.values().flat_map(|n|n.added_components.iter().map(|c|c.id.0)))
+            .chain(o.managed_component_overrides.values().flat_map(|n|n.added.iter().map(|c|c.id.0))){
+            if !ids.insert(id){return Err("Managed variant added file identity collides with base; resolve explicitly".into())}
+        }
+    }
+    let mut result=apply_overrides(base,o);
+    for (id,delta) in &o.managed_component_overrides{
+        let node=result.nodes.iter_mut().find(|n|n.id.0==*id).ok_or("Stale managed variant owner node")?;
+        if o.nodes.get(id).is_some_and(|n|!n.components.is_empty()||!n.added_components.is_empty()||!n.removed_components.is_empty()){return Err("Conflicting legacy and stable variant component overrides".into())}
+        delta.apply(node)?;
+    }
+    if managed{m::validate_scope(&result.nodes)?}
+    Scene::from_prefab("variant",result.root,result.nodes.clone())?.validate_loaded_graph()?;
+    Ok(result)
+}
+
+/// Link a scene subtree to a checked saved file, keeping nested inner links
+/// and recording the outer identity independently on each node.
+pub fn links_for_instance(tree:&Subtree,file:&PrefabAsset,asset:&str,url:&str)->Vec<(NodeId,Option<PrefabLink>)>{
+    use super::semantic::managed_prefab::link_component_ids;
+    tree.nodes.iter().zip(&file.nodes).map(|(n,p)|{
+        let components=link_component_ids(n,p);
+        let link=if let Some(mut inner)=p.prefab.clone(){
+            inner.remap_components(&p.components.iter().zip(&n.components).map(|(a,b)|(a.id,b.id)).collect());
+            inner.outer_scopes.insert(asset.into(),PrefabScope{file_id:p.id.0,file_components:components});inner
+        }else{PrefabLink{asset:asset.into(),url:url.into(),file_id:p.id.0,root:p.id==file.root,file_components:components,outer_scopes:Default::default()}};
+        (n.id,Some(link))
+    }).collect()
 }

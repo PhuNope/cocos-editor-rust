@@ -151,7 +151,7 @@ fn rewrite_reference(value:&mut Value,map:&BTreeMap<NodeId,NodeId>,source:&Scene
 /// used for prefab asset instantiation, whose external/global identity rules
 /// differ. Existing stage-bound Copy/Paste supplies snapshots from this graph.
 pub(super) fn clone_forest(source:&Scene,allocator:&mut Scene,trees:&[Subtree])->Result<(Vec<Subtree>,ReferenceStats),String>{
-    if trees.iter().flat_map(|t|&t.nodes).any(crate::domain::semantic::managed_authoring::node_has_slot){return Err("Managed graph clone/remap requires S5; original nodes unchanged".into())}
+    use crate::domain::semantic::managed_prefab as managed;
     let mut originals=BTreeMap::new();
     let mut ids=BTreeSet::new();
     let mut count=0usize;
@@ -168,6 +168,9 @@ pub(super) fn clone_forest(source:&Scene,allocator:&mut Scene,trees:&[Subtree])-
     if originals.len()>MAX_COPY_NODES||!allocator.can_allocate_ids(count){return Err("Copied forest exceeds limits or node IDs exhausted".into());}
     let mut map=BTreeMap::new();
     for tree in trees{for node in &tree.nodes{map.insert(node.id,NodeId(allocator.alloc_id()));}}
+    let component_map:managed::ComponentMap=trees.iter().flat_map(|t|&t.nodes).flat_map(|n|&n.components).map(|c|(c.id,ComponentId(allocator.alloc_id()))).collect();
+    let (mut scoped_nodes,mut scoped_components)=managed::identity_maps(&source.nodes().cloned().collect::<Vec<_>>());
+    scoped_nodes.extend(map.iter().map(|(a,b)|(*a,*b)));scoped_components.extend(component_map.iter().map(|(a,b)|(*a,*b)));
     let mut stats=ReferenceStats::default();
     let mut result=Vec::new();
     for tree in trees{
@@ -180,7 +183,8 @@ pub(super) fn clone_forest(source:&Scene,allocator:&mut Scene,trees:&[Subtree])-
             };
             copy.children=node.children.iter().map(|id|map.get(id).copied().ok_or("Copied child missing")).collect::<Result<_,_>>()?;
             for component in &mut copy.components{
-                component.id=ComponentId(allocator.alloc_id());
+                component.id=component_map[&component.id];
+                stats.remapped+=managed::remap(&mut component.props,&scoped_nodes,&scoped_components)?;
                 for value in component.props.values_mut(){rewrite_reference(value,&map,source,&mut stats);}
             }
             // Preserve complete instance identity but detach links from any
@@ -197,7 +201,8 @@ pub(super) fn clone_forest(source:&Scene,allocator:&mut Scene,trees:&[Subtree])-
                     }
                     owner=parent.parent;
                 }
-                if !complete{copy.prefab=None;stats.detached_prefab_links+=1;}
+                if !complete{copy.prefab=None;stats.detached_prefab_links+=1;}else if let Some(link)=copy.prefab.as_mut(){link.remap_components(&component_map);
+                    link.outer_scopes.retain(|asset,_|originals.values().any(|n|n.prefab.as_ref().is_some_and(|l|l.root&&l.asset==*asset)));}
             }
             nodes.push(copy);
         }

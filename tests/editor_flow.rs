@@ -191,7 +191,7 @@ fn hierarchy_copy_partial_prefab_detaches_only_incomplete_instance_links(){
     let partial=ctx.scene.create_node(outer,"Part",None).unwrap();
     let nested=ctx.scene.create_node(partial,"Nested",None).unwrap();
     let leaf=ctx.scene.create_node(nested,"Leaf",None).unwrap();
-    let link=|asset:&str,file_id:u64,is_root:bool|PrefabLink{asset:asset.into(),url:format!("db://assets/{asset}.prefab"),file_id,root:is_root};
+    let link=|asset:&str,file_id:u64,is_root:bool|PrefabLink{asset:asset.into(),url:format!("db://assets/{asset}.prefab"),file_id,root:is_root,file_components:Default::default(),outer_scopes:Default::default()};
     ctx.scene.node_mut(outer).unwrap().prefab=Some(link("outer",1,true));
     ctx.scene.node_mut(partial).unwrap().prefab=Some(link("outer",2,false));
     ctx.scene.node_mut(nested).unwrap().prefab=Some(link("nested",1,true));
@@ -881,7 +881,7 @@ fn reusable_prefab_dependency_cycles_and_stage_override_revert_are_guarded(){
     let mut base:PrefabAsset=serde_json::from_str(&files.read_text(BASE).unwrap()).unwrap();
     let saved_base=base.to_json();
     // Prospective dependency cycle: base -> its variant -> base.
-    base.nodes[0].prefab=Some(PrefabLink{asset:VARIANT.into(),url:VARIANT.into(),file_id:1,root:true});
+    base.nodes[0].prefab=Some(PrefabLink{asset:VARIANT.into(),url:VARIANT.into(),file_id:1,root:true,file_components:Default::default(),outer_scopes:Default::default()});
     files.write_text(BASE,&base.to_json()).unwrap();
     ctx.refresh_assets();
     let error=ctx.reusable_content_report(BASE).unwrap_err();
@@ -890,7 +890,7 @@ fn reusable_prefab_dependency_cycles_and_stage_override_revert_are_guarded(){
     assert!(ctx.instantiate_prefab(VARIANT,None,None).is_none());
     assert!(!ctx.enter_prefab_edit(BASE));
     assert_eq!(ctx.scene,graph);
-    base.nodes[0].prefab=Some(PrefabLink{asset:"unknown".into(),url:"db://assets/missing.prefab".into(),file_id:1,root:true});
+    base.nodes[0].prefab=Some(PrefabLink{asset:"unknown".into(),url:"db://assets/missing.prefab".into(),file_id:1,root:true,file_components:Default::default(),outer_scopes:Default::default()});
     files.write_text(BASE,&base.to_json()).unwrap();
     assert!(ctx.reusable_content_report(BASE).unwrap_err().contains("Missing"));
     files.write_text(BASE,&saved_base).unwrap();

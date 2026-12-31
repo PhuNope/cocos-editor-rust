@@ -79,6 +79,14 @@ pub(crate) fn source_references(kind:&str,text:&str)->Result<Vec<SourceRef>,Stri
                     for c in &n.added_components{collect_component(c,&mut out)?;}
                 }
                 for n in o.added.iter().flat_map(|a|a.nodes.iter()){collect_node(n,&mut out)?;}
+                for delta in o.managed_component_overrides.values(){
+                    for c in &delta.added{collect_component(c,&mut out)?;}
+                    for e in delta.edits.values(){
+                        let props=e.props.iter().filter_map(|(k,v)|v.as_ref().map(|v|(k.clone(),v.clone()))).collect();
+                        collect_props(&props,&mut out)?;
+                        if let Some(g)=&e.graph{out.extend(crate::domain::semantic::managed_delta::external_assets(g).into_iter().map(SourceRef::Asset));}
+                    }
+                }
             }
         },
         "scriptable"=>{let s=ScriptableAsset::from_json(text)?;collect_props(&s.props,&mut out)?;},
