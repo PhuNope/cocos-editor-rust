@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use crate::domain::{NodeId, Scene};
 use crate::domain::asset::uuid_for_url;
-use crate::domain::prefab::{PrefabAsset, PrefabFile, PrefabLink, VariantOverrides, apply_overrides, nth_component};
+use crate::domain::prefab::{PrefabAsset, PrefabFile, PrefabLink, VariantOverrides, nth_component};
 use super::{AssetKind, Diagnostic, LinkPolicy, SceneExport, error, export_graph, graph::Graph, registry::ExportResolver};
 
 /// All entries come from the runtime build walk; editor-only files are not available.
@@ -66,11 +66,10 @@ impl PrefabCatalog {
         let resolved = match file {
             PrefabFile::Prefab(asset) => ResolvedPrefab { asset: asset.clone(), variant_depth: 0 },
             PrefabFile::Variant(variant) => {
-                if !variant.overrides.managed_component_overrides.is_empty(){return Err(error(url,"Managed variant requires S6 native hydration"))}
                 let base_url = self.url(&variant.base, &variant.base_url)?;
                 let base = self.resolve(&base_url, visiting, cache)?;
                 validate_overrides(&base.asset, &variant.overrides, url)?;
-                let mut asset = apply_overrides(&base.asset, &variant.overrides);
+                let mut asset = crate::domain::prefab::apply_overrides_checked(&base.asset,&variant.overrides).map_err(|e|error(url,e))?;
                 // Domain apply clears links on newly added nodes. With collision-free
                 // IDs, restore the authored nested links in this export-only copy.
                 for added in &variant.overrides.added {

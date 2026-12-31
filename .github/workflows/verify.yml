@@ -38,8 +38,9 @@ jobs:
           cocos-shared/engine-features/SerializableMap.ts
           cocos-shared/engine-features/SerializationMetadata.ts
           cocos-shared/engine-features/ManagedGraph.ts
+          cocos-shared/engine-features/ManagedNativeRuntime.ts
       - name: Runtime serialization tests
-        run: node --test tools/serialization-runtime/runtime.test.cjs
+        run: node --test tools/serialization-runtime/runtime.test.cjs tools/serialization-runtime/native-runtime.test.cjs
       - name: EV1 typed SerializableEvent runtime and TypeScript contract
         run: node --test tools/serialized-events/runtime.test.cjs
       - name: Command Palette and Quick Open menu contract

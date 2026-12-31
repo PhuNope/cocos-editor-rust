@@ -277,8 +277,21 @@ export class ManagedGraphCodec {
             return {serialization_version:1,props,managed_objects:objects};
         });
     }
+    /** Validate all wire values and scoped external identities without constructors or callbacks. */
+    validate(document: unknown, schema: ManagedFields): void {
+        this.decodeInternal(document, () => ({}), schema, true);
+    }
     /** Decode into a newly constructed host, never mutate a live host on malformed input. */
     decode<T extends object>(document: unknown, createHost: () => T, schema: ManagedFields): T {
+        return this.decodeInternal(document, createHost, schema, false)!;
+    }
+    /** S6: live native host is already constructed by Cocos; callbacks are
+     * queued until every owner in the native transaction has been linked. */
+    hydrate<T extends object>(document: unknown, host: T, schema: ManagedFields, callbacks: (() => void)[]): T {
+        return this.decodeInternal(document, () => host, schema, false, callbacks)!;
+    }
+    private decodeInternal<T extends object>(document: unknown, createHost: () => T, schema: ManagedFields,
+        validateOnly: boolean, callbackQueue?: (() => void)[]): T | undefined {
         return this.run(() => {
             this.validateHostSchema(schema);
             const doc=plain(document,'document');
@@ -373,9 +386,11 @@ export class ManagedGraphCodec {
             };
             readFields(doc.props,schema,'host');
             for(const id of ids)readFields(plain(table[id],id).fields,bindings.get(id)!.fields,id);
-            const reachable=new Set<string>(), pending=[...(edges.get('host')||[])];
+            // Cocos ccbuild uses Babel loose spread (Set -> concat(Set), not iteration).
+            const reachable=new Set<string>(), pending=Array.from(edges.get('host')||[]);
             while(pending.length){const id=pending.pop()!;if(reachable.has(id))continue;reachable.add(id);for(const child of edges.get(id)||[])pending.push(child);}
             if(reachable.size!==ids.length)fail('managed_objects','Unreachable object');
+            if(validateOnly)return undefined;
             // All wire data validated before calling any factory or constructor.
             const instances=new Map<string,object>();
             for(const id of ids)instances.set(id,allocate(bindings.get(id)!,id));
@@ -385,9 +400,12 @@ export class ManagedGraphCodec {
             count=0;inlineCount=0;
             readFields(doc.props,schema,'host',instances,host);
             for(const id of ids)readFields(plain(table[id],id).fields,bindings.get(id)!.fields,id,instances,instances.get(id));
-            for(const value of inlineInstances)callback(value,'onAfterDeserialize');
-            for(const id of ids)callback(instances.get(id)!,'onAfterDeserialize');
-            callback(host,'onAfterDeserialize');
+            const notify=()=>{
+                for(const value of inlineInstances)callback(value,'onAfterDeserialize');
+                for(const id of ids)callback(instances.get(id)!,'onAfterDeserialize');
+                callback(host,'onAfterDeserialize');
+            };
+            if(callbackQueue)callbackQueue.push(notify);else notify();
             // A successful decode starts a new host identity scope.
             this.ids=new WeakMap();for(const [id,value] of instances)this.ids.set(value,id);
             this.nextId=nextId;

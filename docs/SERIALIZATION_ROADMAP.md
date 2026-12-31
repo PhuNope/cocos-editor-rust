@@ -271,3 +271,6 @@ Implemented editor owner-local graph draft, explicit schema refresh/verification
 
 ### S5 Managed prefab / variant authoring
 [Phase S5](S5_MANAGED_PREFAB_PLAN.md): checked owner-local clone/remap, stable component file identities, typed variant deltas, prefab-stage editing and explicit schema recovery. Runtime hydration remains blocked until S6. Windows qualification pending.
+
+### S6 Native managed carrier and runtime hydration
+[Phase S6](S6_NATIVE_MANAGED_PLAN.md): native dynamic tables + actual references, shared ScriptableObject carrier, generated startup, native clone and lifecycle gate. Separate native artifact-only export; GD15 arbitrary-script integration is not claimed. Windows native qualification pending.

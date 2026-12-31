@@ -130,12 +130,12 @@ pub fn compatible(index:&SemanticIndex,actual:&str,rule:&S)->bool{rule.constrain
 pub fn class_assignable(index:&SemanticIndex,actual:&str,required:&str)->bool{actual==required||index.class(actual).is_some_and(|c|c.base_class_ids.iter().any(|b|b==required))}
 pub fn has_slot(props:&BTreeMap<String,Value>)->bool{props.contains_key(SLOT)}
 pub fn node_has_slot(n:&crate::domain::Node)->bool{n.components.iter().any(|c|has_slot(&c.props))}
-pub fn reject_scene(scene:&crate::domain::Scene)->Result<(),String>{if scene.nodes().any(node_has_slot){Err("S4 managed Inspector data requires S6 native hydration; Play/Build cannot silently discard it".into())}else{Ok(())}}
+pub fn reject_scene(scene:&crate::domain::Scene)->Result<(),String>{if scene.nodes().any(node_has_slot){Err("Managed graph requires S6 Native export and initialized hydration runtime; legacy Play/Build cannot silently discard it".into())}else{Ok(())}}
 /// Runtime packaging of saved authoring documents is not allowed yet even
 /// if they are extra raw bundle resources. Inspect exact JSON keys only.
 pub fn reject_payload(bytes:&[u8])->Result<(),String>{
     let value:serde_json::Value=match serde_json::from_slice(bytes){Ok(v)=>v,Err(e) if bytes.windows(SLOT.len()).any(|b|b==SLOT.as_bytes())=>return Err(format!("Invalid managed authored document: {e}")),Err(_)=>return Ok(())};
-    let mut stack=vec![&value];while let Some(v)=stack.pop(){match v{serde_json::Value::Object(o)=>{if o.contains_key(SLOT)||o.contains_key("managed_component_overrides"){return Err("Managed Inspector/Variant data requires S6 native hydration".into())}stack.extend(o.values());},serde_json::Value::Array(a)=>stack.extend(a),_=>{}}}Ok(())
+    let mut stack=vec![&value];while let Some(v)=stack.pop(){match v{serde_json::Value::Object(o)=>{if o.contains_key(SLOT)||o.contains_key("managed_component_overrides"){return Err("Managed Inspector/Variant data requires S6 Native export; raw resource packing cannot hydrate it".into())}stack.extend(o.values());},serde_json::Value::Array(a)=>stack.extend(a),_=>{}}}Ok(())
 }
 
 /// Saved dependency discovery does not infer runtime availability or class

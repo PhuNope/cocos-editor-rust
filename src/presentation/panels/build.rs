@@ -129,7 +129,7 @@ impl Panel for BuildPanel {
             ui.end_row();
             ui.label("Semantic preflight");
             ui.checkbox(&mut o.semantic_preflight, "Validate project TypeScript (experimental)")
-                .on_hover_text("Build and Browser Preview only. Requires strict TS project and trusted host tool paths. Runs on a background worker. Cancellation waits for the current operation. Does not compile target scripts or activate managed serialization.");
+                .on_hover_text("Build and Browser Preview only. Requires strict TS project and trusted host tool paths. Runs on a background worker. Cancellation waits for the current operation. For S6 managed graph native artifacts, enable Native scene/prefabs as applicable. Generates exact registry startup; use compiled native host, not legacy Preview.");
             ui.end_row();
             ui.label("Extra defines").on_hover_text("For // #if NAME ... // #endif in scripts. EDITOR is always off in builds.");
             if ui.text_edit_singleline(defines_text).changed() {
@@ -352,6 +352,7 @@ impl Panel for BuildPanel {
                 if let Some(path) = &r.native_scene {
                     ui.label(format!("Native scene: {}",path.display()));
                 }
+                if !r.native_scriptables.is_empty(){ui.label(format!("Native managed ScriptableObjects: {} (native-scriptables/)",r.native_scriptables.len()));}
                 if !r.native_prefabs.is_empty() {
                     ui.label(format!("Native prefabs: {} (flattened; see native-prefabs/)",r.native_prefabs.len()));
                 }

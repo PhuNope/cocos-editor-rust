@@ -3,8 +3,8 @@
 Run from editor repository root after installing pinned TypeScript in tools/semantic-index (npm install --ignore-scripts in that tool directory). No runtime Node dependency.
 
 ```sh
-node tools/semantic-index/node_modules/typescript/bin/tsc --strict --target ES2015 --module commonjs --experimentalDecorators --declaration --outDir tools/serialization-runtime/dist cocos-shared/engine-features/SerializableMap.ts cocos-shared/engine-features/SerializationMetadata.ts cocos-shared/engine-features/ManagedGraph.ts
-node --test tools/serialization-runtime/runtime.test.cjs
+node tools/semantic-index/node_modules/typescript/bin/tsc --strict --target ES2015 --module commonjs --experimentalDecorators --declaration --outDir tools/serialization-runtime/dist cocos-shared/engine-features/SerializableMap.ts cocos-shared/engine-features/SerializationMetadata.ts cocos-shared/engine-features/ManagedGraph.ts cocos-shared/engine-features/ManagedNativeRuntime.ts
+node --test tools/serialization-runtime/runtime.test.cjs tools/serialization-runtime/native-runtime.test.cjs
 ```
 
 Use an installed TypeScript 5.8.3 compiler path instead if available. Seven tests passed on Node22.16.0/TS5.8.3 with the same source/test blobs. Generated dist is disposable, do not commit. Test is independent of Cocos and does not prove native load.

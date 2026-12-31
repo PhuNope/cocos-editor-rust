@@ -11,8 +11,11 @@ import { deserializeValue, ISerializationCallbackReceiver } from './Serializatio
 export abstract class ScriptableObject {
     /** Build an instance from a `.asset` file's JSON. Nested ISerializable fields become instances. */
     static fromJson<T extends ScriptableObject>(type: new () => T, json: any): T {
-        const obj = new type();
         const props = (json && json.props) || {};
+        if (Object.prototype.hasOwnProperty.call(props, '__editor_managed_document_v1')) {
+            throw Error('Managed ScriptableObject requires a loaded native carrier and generated hydration registry');
+        }
+        const obj = new type();
         for (const key of Object.keys(props)) {
             (obj as any)[key] = deserializeValue(props[key]);
         }

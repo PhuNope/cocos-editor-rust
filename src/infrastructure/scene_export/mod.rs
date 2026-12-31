@@ -2,6 +2,7 @@
 mod graph;
 pub mod prefab;
 mod values;
+pub mod managed;
 pub mod registry;
 
 use std::collections::BTreeMap;
@@ -62,7 +63,7 @@ pub fn export_scene_with_policy(scene: &Scene, namespace: &str, resolver: &dyn E
 }
 
 fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, kind: AssetKind, links: LinkPolicy) -> Result<SceneExport, Diagnostic> {
-    crate::domain::semantic::managed_authoring::reject_scene(scene).map_err(|e|error("scene.managed_graph",e))?;
+    if resolver.semantic().is_none(){crate::domain::semantic::managed_authoring::reject_scene(scene).map_err(|e|error("scene.managed_graph",e))?;}
     if !scene.runtime_ui.is_empty(){return Err(error("scene.runtime_ui","Managed runtime UI metadata requires supported V2 playback; native export not qualified"));}
     if !scene.animation.is_empty(){return Err(error("scene.animation","Timeline requires managed V2 animation playback; native export is not qualified"));}
     let mut mapping: Mapping = serde_json::from_str(MAPPING).map_err(|e| error("mapping", e.to_string()))?;
@@ -116,13 +117,16 @@ fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, k
             "_euler":vec3(node.rotation,&path)?,"_layer":layer,"_id":if kind == AssetKind::Prefab { String::new() } else { crate::domain::asset::runtime_scene_node_uuid(namespace,*id) }});
         for component in &node.components {
             let cpath = format!("{path}.component[{}:{}]", component.id.0, component.type_id);
-            let (class_id, fields) = if let Some(fields) = mapping.components.get(&component.type_id) {
-                (component.type_id.clone(), fields)
+            let managed=component.props.contains_key(crate::domain::semantic::managed_authoring::SLOT);
+            let (class_id, fields) = if managed {
+                (managed::runtime_class(resolver,&component.type_id),None)
+            } else if let Some(fields) = mapping.components.get(&component.type_id) {
+                (component.type_id.clone(), Some(fields))
             } else if component.type_id.starts_with("cc.") {
                 return Err(error(&cpath, "unsupported built-in component"));
             } else {
                 let class = resolver.class(&component.type_id).ok_or_else(|| error(&cpath,"unregistered script class; configure runtime class ID and field map"))?;
-                (class.class_id.clone(), &class.fields)
+                (class.class_id.clone(), Some(&class.fields))
             };
             if class_id.trim().is_empty() { return Err(error(&cpath,"empty runtime class ID")); }
             let component_info = if kind == AssetKind::Prefab {
@@ -133,7 +137,10 @@ fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, k
             let mut record = json!({"__type__":class_id,"_name":"","_objFlags":0,"node":reference(index),
                 "_enabled":component.enabled,"__prefab":component_info,"_id":if kind == AssetKind::Prefab { String::new() } else { stable_id(namespace,"component",component.id.0) }});
             let encoder = Encoder { scene, graph: &graph, resolver };
-            let props = encoder.fields(&component.props, fields, &cpath)?;
+            // S4 graph is authoritative; legacy props are editor recovery
+            // data and are never also applied by native deserialization.
+            let props=if managed{managed::fields(&component.props,&component.type_id,crate::domain::semantic::managed_document::OwnerScope::Scene,Some(component.id),None,Some((scene,&graph)),resolver,&cpath)?}
+                else{encoder.fields(&component.props,fields.expect("ordinary mapping"),&cpath)?};
             let obj = record.as_object_mut().expect("component record");
             for (key,value) in props {
                 if obj.contains_key(&key) { return Err(error(&cpath,format!("field mapping overwrites reserved key {key}"))); }

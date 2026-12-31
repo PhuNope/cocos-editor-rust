@@ -23,7 +23,7 @@ function setup(fail = false) {
     const generated = generateRuntimeBootstrap(metadata(),[A]);
     const events = [], bindings = [], hostSchemas = new Map();
     class ManagedGraphCodec { constructor(b,external) { assert.equal(b,bindings);this.external=external;events.push('codec'); } }
-    const cc = {ManagedGraphCodec,registerInterfaces(map){assert.equal(map[A][0],'Z');events.push('register');}};
+    const cc = {ManagedGraphCodec,installNativeManagedRuntime(b,s){assert.equal(b,bindings);assert.equal(s,hostSchemas);events.push('native-install');},registerInterfaces(map){assert.equal(map[A][0],'Z');events.push('register');}};
     const registry = load(generated.files[0].source,()=>cc);
     const runtime = load(generated.files[1].source,spec=>{
         if(spec==='cc') return cc;
@@ -61,4 +61,11 @@ test('failure is sticky and prevents loading later modules or exposing a codec',
     assert.equal(runtime.initializeGeneratedRuntime(),a);
     await assert.rejects(runtime.initializeGeneratedRuntime(),/class load failed/);
     assert.deepEqual(events,['register','../../assets/a']);
+});
+
+test('S6 explicitly activates generated bindings once after readiness',async()=>{
+    const {runtime,events}=setup();
+    const first=runtime.initializeNativeManagedRuntime();assert.equal(first,runtime.initializeNativeManagedRuntime());
+    await first;assert.equal(events.filter(e=>e==='native-install').length,1);
+    assert.ok(events.indexOf('native-install')>events.indexOf('codec'));
 });

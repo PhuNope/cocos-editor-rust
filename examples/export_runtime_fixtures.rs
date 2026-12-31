@@ -5,6 +5,7 @@ use cocos_editor_rs::domain::asset::uuid_for_url;
 use cocos_editor_rs::domain::prefab::{PrefabAsset, PrefabFile, PrefabLink, PrefabVariant, NodeOverride, VariantOverrides, ComponentOverride, ComponentKey};
 use cocos_editor_rs::infrastructure::scene_export::{export_scene_with_policy, LinkPolicy, SceneExport, prefab::{PrefabCatalog, export_prefab}, registry::ProjectRegistry};
 use serde_json::json;
+#[path="support/s6_native_fixtures.rs"] mod s6_native_fixtures;
 
 const BASE: &str = "db://assets/Base.prefab";
 const VARIANT: &str = "db://assets/Variant.prefab";
@@ -107,12 +108,13 @@ fn main()->Result<(),Box<dyn Error>> {
         ("spawnPrefab",Value::Asset(Some("test-prefab".into())))
     ]);
     let snapshot=scene.create_node(scene.root,"Nested snapshot",None).map_err(|e|e.to_string())?;
-    scene.node_mut(snapshot).unwrap().prefab=Some(PrefabLink{asset:uuid_for_url(VARIANT),url:VARIANT.into(),file_id:root.0,root:true});
+    scene.node_mut(snapshot).unwrap().prefab=Some(PrefabLink{asset:uuid_for_url(VARIANT),url:VARIANT.into(),file_id:root.0,root:true,file_components:Default::default(),outer_scopes:Default::default()});
     label(&mut scene,snapshot,"Instance override");
     write(out,"scene.scene",export_scene_with_policy(&scene,"db://assets/E2.scene",&registry,LinkPolicy::Flatten)?)?;
+    let s6=s6_native_fixtures::generate(out)?;
     fs::write(manifest,serde_json::to_vec_pretty(&json!({
         "version":1,"generator":"rust-export-runtime-fixtures","scene":"scene.scene",
-        "base":"base.prefab","variant":"variant.prefab","frameUuid":FRAME_UUID,"prefabUuid":PREFAB_UUID
+        "base":"base.prefab","variant":"variant.prefab","frameUuid":FRAME_UUID,"prefabUuid":PREFAB_UUID,"s6":s6
     }))?)?;
     println!("Generated runtime acceptance fixtures in {}",out.display());
     Ok(())

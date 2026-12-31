@@ -37,7 +37,11 @@ declare module 'cc' {
         getComponentsInChildren<T>(includeInactive?: boolean): T[];
     }
 
-    // S1/S2 standalone serialization runtime; native scene integration pending.
+    /** Install the exact generated managed registry before native scene or prefab load. */
+    export function installNativeManagedRuntime(bindings: readonly ManagedClassBinding[], schemas: ReadonlyMap<string, ManagedFields>): void;
+    /** Native asset carrier: load through assetManager, then access the shared hydrated data object. */
+    export class ManagedScriptableAsset extends Asset { readonly value: ScriptableObject; }
+    // Managed serialization runtime.
     export type SerializationFieldKind = 'reference' | 'record' | 'map';
     export function SerializeReference(): PropertyDecorator;
     export function SerializeRecord(): PropertyDecorator;
@@ -125,6 +129,8 @@ declare module 'cc' {
         constructor(bindings: readonly ManagedClassBinding[], external?: ExternalReferenceOptions);
         encode(host: object, schema: ManagedFields): ManagedGraphDocument;
         decode<T extends object>(document: unknown, createHost: () => T, schema: ManagedFields): T;
+        validate(document: unknown, schema: ManagedFields): void;
+        hydrate<T extends object>(document: unknown, host: T, schema: ManagedFields, callbacks: (()=>void)[]): T;
     }
 
     // Inspector attributes (like Unity's [Header], [Space], [HideInInspector], [TextArea]).

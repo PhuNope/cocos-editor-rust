@@ -34,14 +34,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::application::build::{BuildControl, BuildInput, BuildOptions, BuildReport, BuildStage, Builder, semantic_preflight_controlled};
-use crate::application::semantic_generation::SemanticGenerator;
+use crate::application::build::{BuildControl, BuildInput, BuildOptions, BuildReport, BuildStage, Builder, SemanticPreflightReport};
+use crate::application::semantic_generation::{SemanticGenerator,SemanticGenerationService,GeneratedSemanticSnapshot};
 use crate::infrastructure::semantic_generator::NodeSemanticGenerator;
 use crate::infrastructure::{web_compiler::NodeWebCompiler, web_compilation::WebCompileOptions};
 use crate::infrastructure::fs_repos::ProjectPaths;
 use crate::domain::prefab::PrefabFile;
 use crate::infrastructure::scene_export::{LinkPolicy, SceneExport, export_scene_with_policy,
-    prefab::{PrefabCatalog, export_prefab}, registry::ProjectRegistry};
+    prefab::{PrefabCatalog, export_prefab}, registry::{ProjectRegistry,ExportResolver}};
 use output::StagedOutput;
 use ts_transform::{TransformContext, TransformReport, interface_registry_ts, transform};
 
@@ -140,30 +140,77 @@ fn escape_html(s: &str) -> String {
 
 /// Explicit project mapping is optional for built-in-only scenes. It is never inferred
 /// from a URL-derived editor UUID. Only assets in the build walk may be resolved.
-fn native_registry(paths: &ProjectPaths, files: &[PathBuf]) -> Result<ProjectRegistry,String> {
+fn native_registry(paths: &ProjectPaths, files: &[PathBuf]) -> Result<(ProjectRegistry,PathBuf,Option<String>),String> {
     let config = paths.root.join("settings").join("cocos-export.json");
-    let mut registry: ProjectRegistry = match fs::read_to_string(&config) {
-        Ok(text) => serde_json::from_str(&text).map_err(|e|format!("{}: {e}",config.display()))?,
-        Err(e) if e.kind()==std::io::ErrorKind::NotFound => ProjectRegistry::default(),
-        Err(e) => return Err(format!("{}: {e}",config.display())),
+    let raw=match fs::symlink_metadata(&config){
+        Ok(_)=>Some(crate::infrastructure::web_compilation::read_plain(&config,2*1024*1024)?),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>None,
+        Err(e)=>return Err(e.to_string()),
     };
+    let mut registry:ProjectRegistry=match &raw{Some(bytes)=>serde_json::from_slice(bytes).map_err(|e|format!("{}: {e}",config.display()))?,None=>Default::default()};
     let identities=crate::infrastructure::asset_identity::Index::load(&paths.root)?;
     registry.restrict_assets(files.iter()
         .filter(|p| !p.extension().and_then(|e|e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ts") || e.eq_ignore_ascii_case("meta")))
         .map(|p|identities.resolve(&paths.to_url(p))).collect::<Result<_,_>>()?);
-    Ok(registry)
+    Ok((registry,config,raw.as_ref().map(|b|bytes_hash(b))))
 }
 
 #[derive(Default)]
 struct NativeArtifacts {
     scene: Option<SceneExport>,
     prefabs: Vec<(PathBuf, SceneExport)>,
+    scriptables:Vec<(PathBuf,String,SceneExport)>,
+    managed_imports:Vec<(String,Vec<serde_json::Value>)>,
+    managed_sources:std::collections::BTreeSet<PathBuf>,
+    observed:BTreeMap<PathBuf,Option<String>>,
 }
+fn native_managed_marker(bytes:&[u8])->bool{crate::domain::semantic::managed_authoring::reject_payload(bytes).is_err()}
+fn authored_data(path:&Path)->bool{path.extension().and_then(|e|e.to_str()).is_some_and(|e|matches!(e.to_ascii_lowercase().as_str(),"scene"|"fire"|"prefab"|"asset"))}
+fn native_import_uuid(uuid:&str)->Result<(),String>{
+    if !crate::infrastructure::scene_export::managed::native_uuid_valid(uuid){return Err("Invalid canonical native import UUID".into())}Ok(())
+}
+fn bytes_hash(bytes:&[u8])->String{use sha2::{Digest,Sha256};format!("{:x}",Sha256::digest(bytes))}
 
-fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], opts: &BuildOptions) -> Result<NativeArtifacts,String> {
+
+fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], opts: &BuildOptions,semantic:Option<&GeneratedSemanticSnapshot>) -> Result<NativeArtifacts,String> {
     let mut artifacts = NativeArtifacts::default();
     if opts.preview || (!opts.native_scene && !opts.native_prefabs) { return Ok(artifacts); }
-    let registry = native_registry(paths,files)?;
+    let (mut registry,registry_path,registry_hash)=native_registry(paths,files)?;
+    let mut managed_so=vec![];
+    if let Some(semantic)=semantic {
+        registry.enable_managed(semantic.index.clone())?;
+        let ids=crate::infrastructure::asset_identity::Index::load(&paths.root)?;
+        artifacts.observed.insert(registry_path,registry_hash);
+        if opts.native_prefabs{for path in files.iter().filter(|p|p.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("prefab"))){registry.register_native_asset(&ids.resolve(&paths.to_url(path))?,"cc.Prefab")?;}}
+        if opts.native_scene{if let Some(url)=&input.scene_url{if files.iter().any(|p|paths.to_url(p)==*url){registry.register_native_asset(&ids.resolve(url)?,"cc.SceneAsset")?;}}}
+        for path in files.iter().filter(|p|authored_data(p)){
+            let b=crate::infrastructure::web_compilation::read_plain(path,16*1024*1024)?;
+            artifacts.observed.insert(path.clone(),Some(bytes_hash(&b)));
+            if !native_managed_marker(&b){continue}
+            let url=paths.to_url(path);let kind=path.extension().and_then(|e|e.to_str()).unwrap_or("").to_ascii_lowercase();
+            match kind.as_str(){
+                "asset"=>{
+                    let text=std::str::from_utf8(&b).map_err(|e|e.to_string())?;
+                    let so=crate::domain::scriptable::ScriptableAsset::from_json(text)?;
+                    if !so.props.contains_key(crate::domain::semantic::managed_authoring::SLOT){return Err(format!("{url}: invalid managed ScriptableObject file"))}
+                    let editor_id=ids.resolve(&url)?;
+                    let uuid=registry.register_native_asset(&editor_id,crate::infrastructure::scene_export::managed::SCRIPTABLE_CARRIER)?;
+                    native_import_uuid(&uuid)?;
+                    registry.register_scriptable(editor_id.clone(),so.type_id.clone())?;
+                    managed_so.push((path.clone(),uuid,editor_id,so));artifacts.managed_sources.insert(path.clone());
+                },
+                "prefab" if opts.native_prefabs=>{artifacts.managed_sources.insert(path.clone());},
+                "scene"|"fire" if opts.native_scene&&input.scene_url.as_deref()==Some(url.as_str())=>{artifacts.managed_sources.insert(path.clone());},
+                _=>return Err(format!("{url}: managed source has no corresponding native export; enable the correct export or select the scene")),
+            }
+        }
+        for (path,uuid,editor_id,so) in managed_so{
+            let rel=path.strip_prefix(paths.assets_dir()).map_err(|e|e.to_string())?.to_path_buf();
+            let name=path.file_stem().and_then(|s|s.to_str()).ok_or("Invalid ScriptableObject file name")?;
+            let artifact=crate::infrastructure::scene_export::managed::export_scriptable(&so,name,&editor_id,&registry).map_err(|e|e.to_string())?;
+            artifacts.managed_imports.push((uuid.clone(),artifact.table.clone()));artifacts.scriptables.push((rel,uuid,artifact));
+        }
+    }
     let links = if opts.native_prefabs { LinkPolicy::Flatten } else { LinkPolicy::Reject };
     if opts.native_prefabs {
         let mut catalog = PrefabCatalog::default();
@@ -172,7 +219,11 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
         let mut source_paths = BTreeMap::new();
         for path in files.iter().filter(|p|p.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("prefab"))) {
             let url = paths.to_url(path);
-            let text = fs::read_to_string(path).map_err(|e|format!("{url}: {e}"))?;
+            let text=if semantic.is_some(){
+                let b=crate::infrastructure::web_compilation::read_plain(path,16*1024*1024)?;
+                if artifacts.observed.get(path)!=Some(&Some(bytes_hash(&b))){return Err(format!("{url}: native prefab changed during preflight"))}
+                String::from_utf8(b).map_err(|e|e.to_string())?
+            }else{fs::read_to_string(path).map_err(|e|format!("{url}: {e}"))?};
             let file = PrefabFile::from_json(&text).map_err(|e|format!("{url}: {e}"))?;
             catalog.insert_with_uuid(url.clone(),identities.resolve(&url)?,file).map_err(|e|e.to_string())?;
             source_paths.insert(url,path);
@@ -184,6 +235,10 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
             let rel = source.strip_prefix(paths.assets_dir()).map_err(|e|e.to_string())?;
             let artifact = export_prefab(&prefab,name,&url,&registry,links)
                 .map_err(|e|format!("Native prefab export {url}: {e}"))?;
+            if semantic.is_some(){
+                let editor_id=identities.resolve(&url)?;
+                if let Some(uuid)=registry.asset(&editor_id,"cc.Prefab"){native_import_uuid(uuid)?;artifacts.managed_imports.push((uuid.into(),artifact.table.clone()));}
+            }
             artifacts.prefabs.push((rel.to_path_buf(),artifact));
         }
         if opts.native_scene {
@@ -198,8 +253,30 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
         let namespace = input.scene_url.clone().unwrap_or_else(||format!("unsaved:{}",input.scene.name));
         artifacts.scene = Some(export_scene_with_policy(input.scene,&namespace,&registry,links)
             .map_err(|e|format!("Native scene export: {e}"))?);
+        if semantic.is_some(){if let Some(url)=&input.scene_url{
+            let ids=crate::infrastructure::asset_identity::Index::load(&paths.root)?;
+            if let Some(uuid)=registry.asset(&ids.resolve(url)?,"cc.SceneAsset"){native_import_uuid(uuid)?;artifacts.managed_imports.push((uuid.into(),artifacts.scene.as_ref().unwrap().table.clone()));}
+        }}
     }
     Ok(artifacts)
+}
+
+fn managed_bootstrap(snapshot:&GeneratedSemanticSnapshot)->Result<String,String>{
+    let mut imports=std::collections::BTreeSet::new();
+    let mut interfaces=BTreeMap::<String,Vec<String>>::new();
+    for class in snapshot.index.classes(){
+        let file=&class.file;
+        if !file.starts_with("assets/")||!file.ends_with(".ts")||file.ends_with(".d.ts")||file.contains(['\\',':'])||file.split('/').any(|p|p.is_empty()||p=="."||p==".."||p.eq_ignore_ascii_case("editor")){return Err(format!("Unsupported managed class source {file}"))}
+        imports.insert(format!("../../{}",file.trim_end_matches(".ts")));
+        if class.category==crate::domain::semantic::ClassCategory::Component&&!class.is_abstract{
+            for id in &class.interfaces{interfaces.entry(id.clone()).or_default().push(class.class_id.clone());}
+        }
+    }
+    let mut source=String::from("// Generated S6 native managed startup. Do not edit.\nimport { installNativeManagedRuntime, registerInterfaces } from 'cc';\nlet ready: Promise<void> | undefined;\nexport function initializeNativeManagedRuntime(): Promise<void> {\n return ready ??= Promise.resolve().then(async () => {\n");
+    source.push_str(&format!("registerInterfaces({});\n",serde_json::to_string(&interfaces).map_err(|e|e.to_string())?));
+    for spec in imports{source.push_str(&format!("await import({});\n",serde_json::to_string(&spec).map_err(|e|e.to_string())?));}
+    source.push_str("const {managedBindings,hostSchemas}=await import('./serialization-bindings');\ninstallNativeManagedRuntime(managedBindings,hostSchemas);\n});\n}\n");
+    Ok(source)
 }
 
 impl crate::application::shader_recipe_edit::ShaderRecipeStore for FsBuilder {
@@ -343,7 +420,7 @@ impl FsBuilder {
                 ..Default::default()
             });
         }
-        crate::domain::semantic::managed_authoring::reject_scene(input.scene)?;
+        let active_managed=crate::domain::semantic::managed_authoring::reject_scene(input.scene).is_err();
         control.advance(BuildStage::Enumerating)?;
         let published = self.out_dir(opts)?;
         let transaction = StagedOutput::begin(&published)?;
@@ -352,11 +429,24 @@ impl FsBuilder {
         let mut files = Vec::new();
         let mut editor_dirs = Vec::new();
         walk(&assets_dir, &mut files, &mut editor_dirs, control)?;
+        let mut managed=active_managed;
+        for f in files.iter().filter(|p|authored_data(p)){control.checkpoint()?;managed|=native_managed_marker(&crate::infrastructure::web_compilation::read_plain(f,16*1024*1024)?);}
+        if managed&&(opts.preview||!opts.semantic_preflight||!(opts.native_scene||opts.native_prefabs)||active_managed&&!opts.native_scene){
+            return Err("Managed graph requires non-preview Native export + fresh Semantic preflight; legacy/managed Camera player cannot load authored graphs".into());
+        }
         control.advance(BuildStage::NativePreflight)?;
         let identities=crate::infrastructure::asset_identity::Index::load(&self.paths.root)?;
         // Validate before generating artifacts. The published output stays untouched.
         let physics = physics_web::PhysicsWebExport::prepare(&self.paths.root, opts, control)?;
-        let native = prepare_native(&self.paths,input,&files,opts)?;
+        let ordinary_native=if managed{None}else{Some(prepare_native(&self.paths,input,&files,opts,None)?)};
+        control.advance(BuildStage::SemanticPreflight)?;
+        let snapshot=if opts.semantic_preflight{
+            let generator=generator.ok_or("Semantic preflight: no generator configured")?;
+            let mut service=SemanticGenerationService::default();
+            service.refresh(&self.paths.root,generator).map_err(|e|format!("Semantic preflight: {e}"))?;
+            Some(service.checked_snapshot(&self.paths.root,generator)?.ok_or("Semantic inputs changed; retry build")?.clone())
+        }else{None};
+        let native=match ordinary_native{Some(n)=>n,None=>prepare_native(&self.paths,input,&files,opts,snapshot.as_ref())?};
         if let Some(physics)=&physics {
             if let Some(scene) = &native.scene {
                 physics_capability::validate_box2d_web_matrix(scene, "Native scene",physics.collision_matrix.as_ref())?;
@@ -365,12 +455,7 @@ impl FsBuilder {
                 physics_capability::validate_box2d_web_matrix(prefab, &format!("Native prefab {}", path.display()),physics.collision_matrix.as_ref())?;
             }
         }
-        control.advance(BuildStage::SemanticPreflight)?;
-        let semantic = if opts.semantic_preflight {
-            let generator = generator.ok_or("Semantic preflight: no generator configured")?;
-            Some(semantic_preflight_controlled(&self.paths.root, generator, control)
-                .map_err(|e| format!("Semantic preflight: {e}"))?)
-        } else { None };
+        let semantic=snapshot.as_ref().map(|s|SemanticPreflightReport{fingerprint:s.fingerprint.clone(),classes:s.index.classes().count(),managed_candidates:s.index.classes().filter(|c|c.managed_eligible).count()});
         control.advance(BuildStage::WritingArtifacts)?;
         // Write only into the private stage. Reports refer to the published directory.
         // The semantic report describes authored project source, not the transformed output.
@@ -399,6 +484,7 @@ impl FsBuilder {
                 write(&out.join("scripts").join(&rel), &code)?;
                 report.scripts += 1;
             } else {
+                if native.managed_sources.contains(f){continue;}
                 if matches!(ext.as_str(),"scene"|"fire"|"prefab"|"asset"){
                     let raw=crate::infrastructure::web_compilation::read_plain(f,16*1024*1024)?;
                     crate::domain::semantic::managed_authoring::reject_payload(&raw)?;
@@ -435,7 +521,7 @@ impl FsBuilder {
 
         // The open scene as the editor has it now (unsaved changes included).
         let scene_json = serde_json::to_string(input.scene).map_err(|e| e.to_string())?;
-        write(&out.join("scenes").join("current.scene.json"), &scene_json)?;
+        if !managed{write(&out.join("scenes").join("current.scene.json"), &scene_json)?;}
         if let Some(native) = native.scene {
             let path=out.join("scenes").join("current.cocos.scene");
             write(&path,&serde_json::to_string_pretty(&native.table).map_err(|e|e.to_string())?)?;
@@ -452,7 +538,27 @@ impl FsBuilder {
             report.native_prefabs.push(final_path);
         }
 
-        if opts.platform == "web" {
+        for (relative,_,artifact) in native.scriptables{
+            control.checkpoint()?;
+            write(&out.join("native-scriptables").join(&relative),&serde_json::to_string_pretty(&artifact.table).map_err(|e|e.to_string())?)?;
+            report.native_scriptables.push(published.join("native-scriptables").join(relative));
+        }
+        if managed{
+            let s=snapshot.as_ref().ok_or("Managed native bootstrap requires semantic snapshot")?;
+            let mut imports=std::collections::BTreeSet::new();
+            for (uuid,table) in native.managed_imports{
+                if !imports.insert(uuid.clone()){return Err("Native import UUID collision".into())}
+                write(&out.join("native-managed/import").join(&uuid[..2]).join(format!("{uuid}.json")),&serde_json::to_string(&table).map_err(|e|e.to_string())?)?;
+            }
+            let bootstrap=managed_bootstrap(s)?;
+            let dir=out.join("native-managed/temp/generated");
+            write(&dir.join("serialization-bindings.ts"),&s.bindings_source)?;
+            write(&dir.join("native-managed-bootstrap.ts"),&bootstrap)?;
+            write(&out.join("native-managed/manifest.json"),&serde_json::to_string_pretty(&serde_json::json!({"version":1,"semanticFingerprint":s.fingerprint,"importUuids":imports,"bootstrap":"temp/generated/native-managed-bootstrap.ts","entry":"initializeNativeManagedRuntime","nativeArtifactOnly":true})).map_err(|e|e.to_string())?)?;
+            report.warnings.push("S6 native artifacts only: compile the generated bootstrap with original project/cc declarations (or M3 Web Modules) and await initializeNativeManagedRuntime before loading native assets. Unmapped non-managed Cocos dependencies require the project's native asset library. GD15 and legacy Preview intentionally not activated.".into());
+        }
+
+        if opts.platform == "web" && !managed {
             let data = serde_json::json!({
                 "project": input.project_name,
                 "design": { "width": input.design.0, "height": input.design.1 },
@@ -474,18 +580,25 @@ impl FsBuilder {
         report.editor_blocks_removed = tr.editor_blocks_removed;
         report.generic_calls_rewritten = tr.generic_calls_rewritten;
         report.interface_calls_rewritten = tr.interface_calls_rewritten;
-        report.warnings = tr.warnings;
+        report.warnings.extend(tr.warnings);
         if let Some(physics) = physics {
             physics.stage(out, control)?;
             report.warnings.push("Physics package and external player bootstrap exported; legacy preview does not activate physics, compiled player runtime not qualified.".into());
         }
-        if report.semantic_preflight.is_some() {
+        if report.semantic_preflight.is_some()&&!managed {
             report.warnings.push("Semantic preflight validates authored project source only; generated registry is not activated and target scripts are not compiled.".into());
         }
         report.millis = started.elapsed().as_millis();
         write(&out.join("build-report.json"), &serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)?;
         control.advance(BuildStage::Publishing)?;
         identities.verify_current()?;
+        for (path,hash) in native.observed{
+            let current=match fs::symlink_metadata(&path){Ok(_)=>Some(bytes_hash(&crate::infrastructure::web_compilation::read_plain(&path,16*1024*1024)?)),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>None,Err(e)=>return Err(e.to_string())};
+            if current!=hash{return Err("Native managed input changed; previous output retained".into())}
+        }
+        if let Some(s)=snapshot.as_ref().filter(|_|managed){
+            if !generator.ok_or("Missing semantic generator")?.is_current(&self.paths.root,&s.fingerprint)?{return Err("Semantic source changed before native publication".into())}
+        }
         transaction.publish()?;
         Ok(report)
     }
@@ -525,5 +638,44 @@ mod gd6c_build_tests{
         fs::write(root.join("Misplaced.advancedmesh"),"{}").unwrap();
         assert!(walk(&root,&mut vec![],&mut vec![],&BuildControl::default()).unwrap_err().contains("Editor-only"));
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod s6_native_build_tests{
+    use super::*;
+    use crate::domain::{Component,ComponentId,Value,Scene,semantic::{SemanticIndex,SemanticDocument,managed_authoring::{GraphDraft,SLOT},managed_document::ManagedDocument,managed_prefab}};
+    use crate::infrastructure::host_process::RunDirectory;
+    struct Metadata(GeneratedSemanticSnapshot);
+    impl SemanticGenerator for Metadata{
+        fn generate(&self,_:&Path)->Result<GeneratedSemanticSnapshot,String>{Ok(self.0.clone())}
+        fn is_current(&self,_:&Path,fingerprint:&str)->Result<bool,String>{Ok(fingerprint==self.0.fingerprint)}
+    }
+    #[test]
+    fn s6_native_build_keeps_previous_output_when_unresolved_and_never_publishes_legacy_page(){
+        let root=RunDirectory::create().unwrap();let paths=ProjectPaths{root:root.0.clone()};
+        fs::create_dir_all(paths.assets_dir()).unwrap();
+        let mut schema:serde_json::Value=serde_json::from_slice(include_bytes!("../../../tools/serialization-runtime/fixtures/managed-editor-schema.json")).unwrap();
+        let host=schema["classes"].as_array_mut().unwrap().iter_mut().find(|c|c["classId"]=="Host").unwrap();
+        host["fields"].as_array_mut().unwrap().retain(|f|matches!(f["name"].as_str(),Some("primary"|"secondary")));
+        let metadata=Metadata(GeneratedSemanticSnapshot{index:SemanticIndex::try_from(serde_json::from_value::<SemanticDocument>(schema).unwrap()).unwrap(),bindings_source:"// Generated test bindings fixture.\n".into(),fingerprint:"a".repeat(64)});
+        let mut scene=Scene::new("s6");let n=scene.create_node(scene.root,"Owner",None).unwrap();
+        let mut document=ManagedDocument::parse(include_bytes!("../../../tools/serialization-runtime/fixtures/managed-editor-graph.json")).unwrap();
+        document.props.retain(|k,_|matches!(k.as_str(),"primary"|"secondary"));
+        let mut props=BTreeMap::new();managed_prefab::write(&mut props,&GraphDraft{version:1,host:"Host".into(),source:"assets/host.ts".into(),next_id:3,document}).unwrap();
+        let cid=ComponentId(scene.alloc_id());scene.node_mut(n).unwrap().components.push(Component{id:cid,type_id:"Host".into(),enabled:true,props});
+        fs::write(paths.assets_dir().join("s6.scene"),serde_json::to_vec(&scene).unwrap()).unwrap();
+        let builder=FsBuilder{paths};
+        fn input(s:&Scene)->BuildInput<'_>{BuildInput{project_name:"s6".into(),scene:s,scene_url:Some("db://assets/s6.scene".into()),design:(640.,480.),interfaces:Default::default(),implementations:Default::default()}}
+        assert!(builder.build_with_control(&input(&scene),&BuildOptions::default(),None,&BuildControl::default()).is_err());
+        let opts=BuildOptions{native_scene:true,semantic_preflight:true,..Default::default()};
+        let report=builder.build_with_control(&input(&scene),&opts,Some(&metadata),&BuildControl::default()).unwrap();
+        assert!(report.entry.is_none()&&!report.out_dir.join("index.html").exists()&&!report.out_dir.join("scenes/current.scene.json").exists());
+        let path=report.out_dir.join("native-managed/manifest.json");let before=fs::read(&path).unwrap();
+        let before_scene=fs::read(report.native_scene.unwrap()).unwrap();
+        let mut bad=scene.clone();let p=&mut bad.node_mut(n).unwrap().component_by_id_mut(cid).unwrap().props;
+        p.insert(SLOT.into(),Value::String("invalid envelope".into()));
+        assert!(builder.build_with_control(&input(&bad),&opts,Some(&metadata),&BuildControl::default()).is_err());
+        assert_eq!(fs::read(path).unwrap(),before);assert_eq!(fs::read(report.out_dir.join("scenes/current.cocos.scene")).unwrap(),before_scene);
     }
 }

@@ -22,8 +22,8 @@ function fixture(t){
     const temp=fs.mkdtempSync(path.join(os.tmpdir(),'cocos-bindings-'));t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
     const root=path.join(temp,'project'), engine=path.join(temp,'engine');
     const write=(base,name,body)=>{const p=path.join(base,name);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,body);return p;};
-    for(const name of ['ManagedGraph.ts','ExternalReference.ts','SerializableMap.ts','SerializationMetadata.ts'])write(engine,name,fs.readFileSync(path.join(runtime,name),'utf8'));
-    write(engine,'index.ts',`export * from './ManagedGraph'; export * from './ExternalReference'; export const registeredInterfaces: Record<string,string[]> = {}; export function registerInterfaces(map: Record<string,string[]>):void { Object.assign(registeredInterfaces,map); } export * from './SerializableMap'; export * from './SerializationMetadata'; export interface ISerializable {} export class Component {} export namespace _decorator { export function ccclass(id:string):ClassDecorator{return ()=>{}} export function property(target:object,key:string|symbol):void; export function property():PropertyDecorator; export function property(options:unknown):PropertyDecorator; export function property(...args:unknown[]):void|PropertyDecorator {if(args.length<2)return ()=>{};} }`);
+    for(const name of ['ManagedGraph.ts','ExternalReference.ts','SerializableMap.ts','SerializationMetadata.ts','ManagedNativeRuntime.ts'])write(engine,name,fs.readFileSync(path.join(runtime,name),'utf8'));
+    write(engine,'index.ts',`export * from './ManagedGraph'; export * from './ManagedNativeRuntime'; export * from './ExternalReference'; export const registeredInterfaces: Record<string,string[]> = {}; export function registerInterfaces(map: Record<string,string[]>):void { Object.assign(registeredInterfaces,map); } export * from './SerializableMap'; export * from './SerializationMetadata'; export interface ISerializable {} export class Component {} export namespace _decorator { export function ccclass(id:string):ClassDecorator{return ()=>{}} export function property(target:object,key:string|symbol):void; export function property():PropertyDecorator; export function property(options:unknown):PropertyDecorator; export function property(...args:unknown[]):void|PropertyDecorator {if(args.length<2)return ()=>{};} }`);
     const options={strict:true,experimentalDecorators:true,target:'ES2015',module:'commonjs',moduleResolution:'node',types:[]};
     compile(write(engine,'tsconfig.json',JSON.stringify({compilerOptions:{...options,declaration:true,outDir:path.join(root,'node_modules/cc')},include:['*.ts']})));
     const config=write(root,'tsconfig.json',JSON.stringify({compilerOptions:{...options,rootDir:'.',outDir:'dist'},include:['assets/**/*.ts','temp/generated/*.ts']}));
@@ -173,10 +173,11 @@ test('generated bootstrap compiles with actual shared codec and initializes befo
     const generated=generateRuntimeBootstrap(index,[index.ids['assets/game.ts#IAttack']]);
     for(const file of generated.files) f.write(file.id,file.source);
     compile(f.config);
-    const {initializeGeneratedRuntime}=require(path.join(f.root,'dist/temp/generated/runtime-bootstrap.js'));
+    const {initializeGeneratedRuntime,initializeNativeManagedRuntime}=require(path.join(f.root,'dist/temp/generated/runtime-bootstrap.js'));
     const first=initializeGeneratedRuntime();
     assert.equal(first,initializeGeneratedRuntime());
     const ready=await first;
+    const native=initializeNativeManagedRuntime();assert.equal(native,initializeNativeManagedRuntime());await native;
     const {Attack,Enemy}=require(path.join(f.root,'dist/assets/game.js'));
     const host=new Enemy();
     host.primary=new Attack();host.primary.power=42;host.weights.set(host.primary,7);

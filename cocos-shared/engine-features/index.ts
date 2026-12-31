@@ -10,6 +10,7 @@ export * from './EditorApi';
 export * from './SerializableMap';
 export * from './SerializationMetadata';
 export * from './ManagedGraph';
+export * from './ManagedNativeRuntime';
 export type { ExternalReferenceKind, ExternalReferenceSchema, ExternalReferenceId, ExternalReferenceResolver, ExternalReferenceOptions } from './ExternalReference';
 
 export * from './SerializableEvent';

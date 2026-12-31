@@ -59,7 +59,7 @@ impl ManagedDialog{
         let mut opened=true;let gui=ui.ctx().clone();
         egui::Window::new("Managed Graph · SerializeReference / Record / Map").id(egui::Id::new("s4-managed-inspector")).open(&mut opened).resizable(true).default_width(680.).default_height(610.).show(&gui,|ui|{
             if let Some(c)=&self.capture{ui.strong(format!("{} · {:?}",c.host,c.scope));ui.weak(&c.source);}
-            ui.label("Owner-local graph · explicit Apply (one Undo). Prefab/Variant authoring · runtime hydration requires S6.");
+            ui.label("Owner-local graph · explicit Apply (one Undo). Prefab/Variant authoring · use S6 Native export + generated runtime; legacy Game View is not supported.");
             ui.horizontal_wrapped(|ui|{
                 if self.pending.is_none()&&ui.button("Refresh schema / discard draft").clicked(){self.refresh(ctx);}
                 if ui.button("Copy stored raw").clicked(){if let Some(c)=&self.capture{ui.ctx().copy_text(c.raw().unwrap_or("").to_owned());}}

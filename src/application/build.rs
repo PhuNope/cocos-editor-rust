@@ -214,6 +214,8 @@ pub struct BuildReport {
     /// Standalone native prefab artifacts; source editor assets stay unchanged.
     #[serde(default)]
     pub native_prefabs: Vec<PathBuf>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub native_scriptables:Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_preflight: Option<SemanticPreflightReport>,
     /// Experimental compiled module artifacts, not a runnable game.
