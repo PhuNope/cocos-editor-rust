@@ -1,4 +1,5 @@
 import { SerializableMap } from './SerializableMap';
+import { checkedJsonSize, parseManagedJson, safeManagedKey, safeManagedField, freezeJson, utf8Size, MAX_MANAGED_STRING_BYTES } from './ManagedWireGuard';
 import { ExternalReferenceId, ExternalReferenceOptions, ExternalReferenceSchema, ExternalReferenceSession, externalIdentity, isExternalKind } from './ExternalReference';
 
 /** Standalone S2/S3 codec. Explicit trusted bindings; no Cocos/Node dependency. */
@@ -38,7 +39,8 @@ export interface ManagedGraphDocument {
     managed_objects: Record<string, WireObject>;
 }
 const MAX_OBJECTS = 10000, MAX_VALUES = 100000, MAX_DEPTH = 32;
-const safeKey = (key: string) => key.length > 0 && ['__proto__', 'constructor', 'prototype'].indexOf(key) < 0;
+const safeKey = safeManagedKey;
+const MAX_BINDINGS=10_000, MAX_FIELDS=4096, MAX_SCHEMA_VISITS=100_000;
 const keys = (o: object) => Object.keys(o).sort();
 const dictionary = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
 function fail(path: string, message: string): never { throw new Error(path + ': ' + message); }
@@ -64,16 +66,21 @@ function recordKey(key: unknown, rule: RecordKeySchema, path: string): string {
 function requiredKeys(rule: Extract<ManagedSchema,{kind:'record'}>, seen: Set<string>, path: string): void {
     if (!rule.partial && rule.key.kind === 'literal-keys' && rule.key.values.some(k => !seen.has(k))) fail(path, 'Missing required record key');
 }
+function only(value:object,allowed:readonly string[],path:string):void{
+    if(keys(value).some(k=>allowed.indexOf(k)<0))fail(path,'Unknown schema field');
+}
+function validClassId(value:unknown):value is string{return typeof value==='string'&&safeManagedField(value)&&value.trim()===value;}
 function validateKey(rule: RecordKeySchema | MapKeySchema, mode: 'record' | 'map', path: string, depth: number): void {
     if (!rule || typeof rule !== 'object' || ('nullable' in rule && rule.nullable !== undefined && rule.nullable !== false)) fail(path, 'Invalid collection key schema');
     if (rule.kind === 'literal-keys') {
+        only(rule,['kind','values','nullable'],path);
         if (!Array.isArray(rule.values) || !rule.values.length || rule.values.length > MAX_VALUES || new Set(rule.values).size !== rule.values.length) fail(path, 'Invalid literal keys');
         for (const v of rule.values) {
             if (mode === 'record' ? typeof v !== 'string' || !safeKey(v) : typeof v !== 'string' && !finiteNumber(v)) fail(path, 'Invalid literal key');
         }
         return;
     }
-    if (rule.kind === 'number' || rule.kind === 'string' || (mode === 'map' && rule.kind === 'boolean')) return;
+    if (rule.kind === 'number' || rule.kind === 'string' || (mode === 'map' && rule.kind === 'boolean')) {only(rule,['kind','nullable'],path);return;}
     if (mode === 'map' && (rule.kind === 'managed-reference' || rule.kind === 'external-reference')) { validateSchema(rule,path,depth); return; }
     fail(path, 'Unsupported collection key schema');
 }
@@ -81,25 +88,30 @@ function validateSchema(schema: ManagedSchema, path: string, depth = 0): void {
     if (!schema || depth > MAX_DEPTH || typeof schema !== 'object') fail(path, 'Invalid or overly deep schema');
     if (schema.nullable !== undefined && typeof schema.nullable !== 'boolean') fail(path, 'Invalid nullable flag');
     switch (schema.kind) {
-        case 'boolean': case 'number': case 'string': return;
-        case 'array': validateSchema(schema.element, path + '[]', depth + 1); return;
+        case 'boolean': case 'number': case 'string': only(schema,['kind','nullable'],path);return;
+        case 'array': only(schema,['kind','nullable','element'],path);validateSchema(schema.element, path + '[]', depth + 1); return;
         case 'record':
+            only(schema,['kind','nullable','key','value','partial'],path);
             if (typeof schema.partial !== 'boolean') fail(path, 'Invalid partial flag');
             validateKey(schema.key,'record',path+'.key',depth+1);
             validateSchema(schema.value,path+'.value',depth+1); return;
         case 'map':
+            only(schema,['kind','nullable','key','value'],path);
             validateKey(schema.key,'map',path+'.key',depth+1);
             validateSchema(schema.value,path+'.value',depth+1); return;
         case 'object':
-            if (typeof schema.classId !== 'string' || !schema.classId) fail(path,'Invalid inline class ID');
+            only(schema,['kind','nullable','classId'],path);
+            if (!validClassId(schema.classId)) fail(path,'Invalid inline class ID');
             return;
         case 'external-reference':
-            if (!isExternalKind(schema.referenceKind) || typeof schema.classId !== 'string' || !schema.classId) fail(path,'Invalid external reference schema');
+            only(schema,['kind','nullable','referenceKind','classId'],path);
+            if (!isExternalKind(schema.referenceKind) || !validClassId(schema.classId)) fail(path,'Invalid external reference schema');
             return;
         case 'managed-reference': {
+            only(schema,['kind','nullable','classId','interfaceId'],path);
             const c = 'classId' in schema, i = 'interfaceId' in schema;
             const id = c ? schema.classId : 'interfaceId' in schema ? schema.interfaceId : undefined;
-            if (c === i || typeof id !== 'string' || !id) fail(path, 'Expected exactly one reference constraint');
+            if (c === i || !validClassId(id)) fail(path, 'Expected exactly one reference constraint');
             return;
         }
         default: fail(path, 'Unsupported schema');
@@ -107,10 +119,11 @@ function validateSchema(schema: ManagedSchema, path: string, depth = 0): void {
 }
 function validateFields(fields: ManagedFields, path: string): void {
     plain(fields, path);
-    for (const k of keys(fields)) {
-        if (!safeKey(k)) fail(path, 'Unsafe field ' + k);
-        validateSchema(fields[k], path + '.' + k);
-    }
+    const names=keys(fields);
+    if(names.length>MAX_FIELDS)fail(path,'Schema field quota exceeded');
+    for(const k of names){if(!safeManagedField(k))fail(path,'Unsafe field '+k);}
+    checkedJsonSize(fields);
+    for(const k of names)validateSchema(fields[k],path+'.'+k);
 }
 function copyFields(fields: ManagedFields): ManagedFields {
     return JSON.parse(JSON.stringify(fields)) as ManagedFields;
@@ -120,22 +133,55 @@ function callback(object: object, method: 'onBeforeSerialize' | 'onAfterDeserial
     if (typeof hook === 'function') hook.call(object);
 }
 
-/** One codec per host. Bindings are supplied explicitly by trusted build/runtime code. */
+/** Immutable compiled type metadata, shared by independent owner codecs.
+ * Registry freezing/copying happens once; identity and callback state remain
+ * strictly per codec. Host fields returned by prepareFields are safe to cache. */
+export class ManagedGraphRegistry {
+    private readonly byId=new Map<string,ManagedClassBinding>();
+    private readonly byPrototype=new Map<object,ManagedClassBinding>();
+    private readonly prepared=new WeakSet<ManagedFields>();
+    private readonly validated=new WeakMap<ManagedFields,Set<string>>();
+    constructor(bindings:readonly ManagedClassBinding[]){
+        if(!Array.isArray(bindings)||bindings.length>MAX_BINDINGS)fail('registry','Binding quota exceeded');
+        let fieldsTotal=0;
+        const ids=(values:readonly string[]|undefined,path:string):readonly string[]=>{
+            if(values===undefined)return Object.freeze([]);
+            if(!Array.isArray(values)||values.length>MAX_BINDINGS||values.some(v=>!validClassId(v))||new Set(values).size!==values.length)fail(path,'Invalid class/interface IDs');
+            return Object.freeze(Array.from(values));
+        };
+        for(const binding of bindings){
+            if(!binding||!validClassId(binding.classId)||typeof binding.ctor!=='function'||!binding.ctor.prototype||
+                this.byId.has(binding.classId)||this.byPrototype.has(binding.ctor.prototype))fail('registry','Invalid or duplicate binding');
+            const fields=this.prepareFields(binding.fields);
+            fieldsTotal+=Object.keys(fields).length;if(fieldsTotal>MAX_SCHEMA_VISITS)fail('registry','Total schema field quota exceeded');
+            const bases=ids(binding.baseClassIds,binding.classId),interfaces=ids(binding.interfaceIds,binding.classId);
+            if(bases.indexOf(binding.classId)>=0)fail(binding.classId,'Cyclic base class identity');
+            const copy=Object.freeze({classId:binding.classId,ctor:binding.ctor,fields,baseClassIds:bases,interfaceIds:interfaces});
+            this.byId.set(copy.classId,copy);this.byPrototype.set(copy.ctor.prototype,copy);
+        }
+    }
+    prepareFields(fields:ManagedFields):ManagedFields{
+        validateFields(fields,'schema');
+        const copy=freezeJson(copyFields(fields));this.prepared.add(copy);return copy;
+    }
+    binding(id:string):ManagedClassBinding|undefined{return this.byId.get(id);}
+    bindingForPrototype(proto:object):ManagedClassBinding|undefined{return this.byPrototype.get(proto);}
+    bindings():IterableIterator<ManagedClassBinding>{return this.byId.values();}
+    isPrepared(fields:ManagedFields):boolean{return this.prepared.has(fields);}
+    isValidated(fields:ManagedFields,scope:string):boolean{return this.validated.get(fields)?.has(scope)===true;}
+    markValidated(fields:ManagedFields,scope:string):void{
+        if(!this.prepared.has(fields))return;
+        let scopes=this.validated.get(fields);if(!scopes){scopes=new Set();this.validated.set(fields,scopes);}scopes.add(scope);
+    }
+}
+/** One codec per host, never share ID allocation or callbacks between owners. */
 export class ManagedGraphCodec {
-    private readonly byId = new Map<string, ManagedClassBinding>();
-    private readonly byPrototype = new Map<object, ManagedClassBinding>();
+    private readonly registry:ManagedGraphRegistry;
     private ids = new WeakMap<object, string>();
     private nextId = 1;
     private active = false;
-    constructor(bindings: readonly ManagedClassBinding[], private readonly external?: ExternalReferenceOptions) {
-        for (const binding of bindings) {
-            if (!binding.classId || typeof binding.ctor !== 'function' || !binding.ctor.prototype ||
-                this.byId.has(binding.classId) || this.byPrototype.has(binding.ctor.prototype)) fail('registry', 'Invalid or duplicate binding');
-            validateFields(binding.fields, binding.classId);
-            const copy = { ...binding, fields: copyFields(binding.fields), baseClassIds: [...binding.baseClassIds || []], interfaceIds: [...binding.interfaceIds || []] };
-            this.byId.set(copy.classId, copy);
-            this.byPrototype.set(copy.ctor.prototype, copy);
-        }
+    constructor(bindings:readonly ManagedClassBinding[]|ManagedGraphRegistry,private readonly external?:ExternalReferenceOptions){
+        this.registry=bindings instanceof ManagedGraphRegistry?bindings:new ManagedGraphRegistry(bindings);
     }
     private compatible(binding: ManagedClassBinding, schema: Extract<ManagedSchema, {kind:'managed-reference'}>): boolean {
         return 'classId' in schema ? binding.classId === schema.classId || (binding.baseClassIds || []).indexOf(schema.classId) >= 0
@@ -145,19 +191,23 @@ export class ManagedGraphCodec {
         if (!this.compatible(binding,schema)) fail(path, 'Incompatible managed class ' + binding.classId);
     }
     private inlineBinding(classId: string, path: string): ManagedClassBinding {
-        const binding = this.byId.get(classId);
+        const binding = this.registry.binding(classId);
         if (!binding) fail(path,'Unknown inline class ' + classId);
         return binding;
     }
     // Walk reachable schemas, including possible managed subtypes, not just present values.
     private validateHostSchema(fields: ManagedFields): void {
-        validateFields(fields,'host');
+        const scope=this.external?.scope||'none';
+        if(this.registry.isValidated(fields,scope))return;
+        if(!this.registry.isPrepared(fields))validateFields(fields,'host');
+        let visits=0;
         const pending: {fields:ManagedFields;path:string}[]=[{fields,path:'host'}];
         const visited=new Set<string>(), constraints=new Set<string>();
         const enqueue=(binding:ManagedClassBinding,path:string)=>{
             if(!visited.has(binding.classId)) {visited.add(binding.classId);pending.push({fields:binding.fields,path:path+'<'+binding.classId+'>'});}
         };
         const visit=(rule:ManagedSchema,path:string):void=>{
+            if(++visits>MAX_SCHEMA_VISITS)fail(path,'Reachable schema quota exceeded');
             switch(rule.kind){
                 case 'array': visit(rule.element,path+'[]'); break;
                 case 'record': visit(rule.value,path+'.value'); break;
@@ -169,7 +219,7 @@ export class ManagedGraphCodec {
                     const constraint=JSON.stringify('classId' in rule?['class',rule.classId]:['interface',rule.interfaceId]);
                     if(constraints.has(constraint)) break;
                     constraints.add(constraint);
-                    for(const binding of this.byId.values()) if(this.compatible(binding,rule)) enqueue(binding,path);
+                    for(const binding of this.registry.bindings()) if(this.compatible(binding,rule)) enqueue(binding,path);
                     break;
                 }
                 case 'external-reference':
@@ -178,6 +228,7 @@ export class ManagedGraphCodec {
             }
         };
         while(pending.length){const next=pending.pop()!;for(const k of keys(next.fields)) visit(next.fields[k],next.path+'.'+k);}
+        this.registry.markValidated(fields,scope);
     }
     private run<T>(operation: () => T): T {
         if (this.active) fail('codec', 'Reentrant serialization');
@@ -189,8 +240,8 @@ export class ManagedGraphCodec {
             this.validateHostSchema(schema);
             const objects = dictionary<WireObject>(), queue: {value:object; binding:ManagedClassBinding; id:string}[] = [];
             const seen = new Map<object, string>(), containers = new Set<object>();
-            const external = new ExternalReferenceSession(this.external, value => value !== host && !this.byPrototype.has(Object.getPrototypeOf(value)));
-            let count = 0, inlineCount = 0;
+            const external = new ExternalReferenceSession(this.external, value => value !== host && this.registry.bindingForPrototype(Object.getPrototypeOf(value))===undefined);
+            let count = 0, inlineCount = 0, nextId=this.nextId;
             const notified=new Set<object>();
             const before=(value:object)=>{if(!notified.has(value)){notified.add(value);callback(value,'onBeforeSerialize');}};
             const write = (value: unknown, rule: ManagedSchema, path: string, depth: number): WireValue => {
@@ -241,7 +292,7 @@ export class ManagedGraphCodec {
                 if (rule.kind === 'external-reference') return {t:'external_ref',v:external.write(value,rule,path)};
                 if (rule.kind === 'managed-reference') {
                     if (!value || typeof value !== 'object' || value === host) fail(path, 'Expected managed object distinct from host');
-                    const binding = this.byPrototype.get(Object.getPrototypeOf(value));
+                    const binding = this.registry.bindingForPrototype(Object.getPrototypeOf(value));
                     if (!binding) fail(path, 'Unregistered managed class');
                     this.matches(binding,rule,path);
                     let id = seen.get(value);
@@ -249,15 +300,15 @@ export class ManagedGraphCodec {
                         if (queue.length + inlineCount >= MAX_OBJECTS) fail(path, 'Object quota exceeded');
                         id = this.ids.get(value);
                         if (!id) {
-                            if (this.nextId >= Number.MAX_SAFE_INTEGER) fail(path, 'ID space exhausted');
-                            id = 'r' + this.nextId++;
+                            if (nextId >= Number.MAX_SAFE_INTEGER) fail(path, 'ID space exhausted');
+                            id = 'r' + nextId++;
                         }
                         seen.set(value,id); queue.push({value,binding,id});
                     }
                     return {t:'managed_ref',v:id};
                 }
                 if (rule.kind === 'boolean' && typeof value === 'boolean') return {t:'bool',v:value};
-                if (rule.kind === 'string' && typeof value === 'string') return {t:'string',v:value};
+                if (rule.kind === 'string' && typeof value === 'string') {if(utf8Size(value)>MAX_MANAGED_STRING_BYTES)fail(path,'String quota exceeded');return {t:'string',v:value};}
                 if (rule.kind === 'number' && typeof value === 'number' && Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value))) return {t:Number.isInteger(value)?'int':'float',v:value};
                 return fail(path,'Invalid scalar');
             };
@@ -273,9 +324,15 @@ export class ManagedGraphCodec {
                 before(value);
                 objects[id]={type_id:binding.classId,schema_version:1,fields:writeFields(value,binding.fields,id)};
             }
+            const result:ManagedGraphDocument={serialization_version:1,props,managed_objects:objects};
+            checkedJsonSize(result);
             for (const [value,id] of seen) this.ids.set(value,id);
-            return {serialization_version:1,props,managed_objects:objects};
+            this.nextId=nextId;return result;
         });
+    }
+    /** Strict JSON text API, rejects duplicate/escaped member names before JSON.parse can collapse them. */
+    decodeJson<T extends object>(raw:string,createHost:()=>T,schema:ManagedFields):T{
+        return this.decode(parseManagedJson(raw),createHost,schema);
     }
     /** Validate all wire values and scoped external identities without constructors or callbacks. */
     validate(document: unknown, schema: ManagedFields): void {
@@ -294,8 +351,9 @@ export class ManagedGraphCodec {
         validateOnly: boolean, callbackQueue?: (() => void)[]): T | undefined {
         return this.run(() => {
             this.validateHostSchema(schema);
+            checkedJsonSize(document);
             const doc=plain(document,'document');
-            if(doc.serialization_version!==1) fail('document','Unsupported version');
+            if(keys(doc).join(',')!=='managed_objects,props,serialization_version'||doc.serialization_version!==1) fail('document','Unsupported version');
             const table=plain(doc.managed_objects,'managed_objects'), ids=keys(table);
             if(ids.length>MAX_OBJECTS)fail('managed_objects','Object quota exceeded');
             const bindings=new Map<string,ManagedClassBinding>();
@@ -303,12 +361,12 @@ export class ManagedGraphCodec {
             for(const id of ids){
                 if(!/^r[1-9][0-9]*$/.test(id)||!Number.isSafeInteger(Number(id.slice(1)))||Number(id.slice(1))>=Number.MAX_SAFE_INTEGER)fail(id,'Invalid ID');
                 nextId=Math.max(nextId,Number(id.slice(1))+1);
-                const entry=plain(table[id],id), binding=typeof entry.type_id==='string'&&this.byId.get(entry.type_id);
-                if(!binding||entry.schema_version!==1)fail(id,'Unknown class or schema version');
+                const entry=plain(table[id],id), binding=typeof entry.type_id==='string'&&this.registry.binding(entry.type_id);
+                if(!binding||entry.schema_version!==1||keys(entry).join(',')!=='fields,schema_version,type_id')fail(id,'Unknown class or schema version');
                 bindings.set(id,binding);
             }
             const edges=new Map<string,Set<string>>();
-            const external = new ExternalReferenceSession(this.external, value => !this.byPrototype.has(Object.getPrototypeOf(value)));
+            const external = new ExternalReferenceSession(this.external, value => this.registry.bindingForPrototype(Object.getPrototypeOf(value))===undefined);
             const allocated=new Set<object>(), inlineInstances:object[]=[];
             const allocate=(binding:ManagedClassBinding,path:string):object=>{
                 const value=new binding.ctor();
@@ -318,10 +376,12 @@ export class ManagedGraphCodec {
             const read=(raw:unknown, rule:ManagedSchema, path:string, owner:string, depth:number, instances?:Map<string,object>):unknown=>{
                 if(++count>MAX_VALUES||depth>MAX_DEPTH)fail(path,'Value quota exceeded');
                 const w=plain(raw,path);
+                if(keys(w).join(',')!==(w.t==='null'?'t':'t,v'))fail(path,'Unknown or missing wire tag field');
                 if(w.t==='null'){if(!rule.nullable)fail(path,'Null not allowed');return null;}
                 if(rule.kind==='array'){
                     if(w.t!=='array'||!Array.isArray(w.v)||w.v.length>MAX_VALUES)fail(path,'Invalid array');
-                    return Array.from(w.v,(v,i)=>read(v,rule.element,path+'['+i+']',owner,depth+1,instances));
+                    if(instances)return Array.from(w.v,(v,i)=>read(v,rule.element,path+'['+i+']',owner,depth+1,instances));
+                    for(let i=0;i<w.v.length;i++)read(w.v[i],rule.element,path+'['+i+']',owner,depth+1);return undefined;
                 }
                 if(rule.kind==='record'||rule.kind==='map'){
                     if(w.t!==rule.kind||!Array.isArray(w.v)||w.v.length>MAX_VALUES)fail(path,'Invalid collection');
@@ -334,7 +394,7 @@ export class ManagedGraphCodec {
                             const k=recordKey(entry.key,rule.key,at);
                             if(seenKeys.has(k))fail(at,'Duplicate record key');
                             seenKeys.add(k);
-                            record[k]=read(entry.value,rule.value,at+'.value',owner,depth+1,instances);
+                            const value=read(entry.value,rule.value,at+'.value',owner,depth+1,instances);if(instances)record[k]=value;
                         }else{
                             const wire=plain(entry.key,at+'.key');
                             const keyRule=rule.key.kind==='literal-keys' ? {kind:wire.t==='string'?'string':'number'} as ManagedSchema : rule.key;

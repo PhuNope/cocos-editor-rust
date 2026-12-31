@@ -667,6 +667,7 @@ pub fn write_variant_field(
 pub enum OverrideTarget {
     ManagedComponents{node:u64},
     ManagedOwner{node:u64,component:u64},
+    ManagedSource{node:u64,component:u64},
     ManagedPath{node:u64,component:u64,path:String},
 
     NodeField {
@@ -912,7 +913,8 @@ pub fn list_overrides(base: &PrefabAsset, o: &VariantOverrides) -> Vec<OverrideR
                         rows.push(OverrideRow{target:OverrideTarget::ManagedPath{node:*id,component:idc.0,path},node:node.clone(),component:format!("{} #{}",edit.type_id,idc.0),field:c.label(),detail:"Typed managed override".into()});
                     }
                 }
-                if graph.changes.is_empty(){rows.push(OverrideRow{target:OverrideTarget::ManagedOwner{node:*id,component:idc.0},node:node.clone(),component:format!("{} #{}",edit.type_id,idc.0),field:"ID counter".into(),detail:"Owner identity allocation".into()});}
+                if let Some(source)=&graph.target_source{rows.push(OverrideRow{target:OverrideTarget::ManagedSource{node:*id,component:idc.0},node:node.clone(),component:format!("{} #{}",edit.type_id,idc.0),field:"Script source".into(),detail:source.clone()});}
+                if graph.changes.is_empty()&&graph.target_source.is_none(){rows.push(OverrideRow{target:OverrideTarget::ManagedOwner{node:*id,component:idc.0},node:node.clone(),component:format!("{} #{}",edit.type_id,idc.0),field:"ID counter".into(),detail:"Owner identity allocation".into()});}
             }
         }
     }
@@ -930,7 +932,15 @@ pub fn drop_override(o: &mut VariantOverrides, target: &OverrideTarget) -> bool 
         OverrideTarget::ManagedOwner{node,component}=>{
             let Some(d)=o.managed_component_overrides.get_mut(node)else{return false};
             let id=super::scene::ComponentId(*component);let Some(edit)=d.edits.get_mut(&id)else{return false};
-            edit.enabled=None;edit.props.clear();if edit.graph.as_ref().is_none_or(|g|g.changes.is_empty()){d.edits.remove(&id);}
+            edit.enabled=None;edit.props.clear();if edit.graph.as_ref().is_none_or(|g|g.changes.is_empty()&&g.target_source.is_none()){d.edits.remove(&id);}
+            if d.is_empty(){o.managed_component_overrides.remove(node);}true
+        },
+        OverrideTarget::ManagedSource{node,component}=>{
+            let Some(d)=o.managed_component_overrides.get_mut(node)else{return false};
+            let id=super::scene::ComponentId(*component);let Some(e)=d.edits.get_mut(&id)else{return false};
+            let Some(g)=e.graph.as_mut()else{return false};if g.target_source.take().is_none(){return false}
+            if g.changes.is_empty(){e.graph=None;}
+            if e.graph.is_none()&&e.enabled.is_none()&&e.props.is_empty(){d.edits.remove(&id);}
             if d.is_empty(){o.managed_component_overrides.remove(node);}true
         },
         OverrideTarget::ManagedPath{node,component,path}=>{
@@ -940,7 +950,7 @@ pub fn drop_override(o: &mut VariantOverrides, target: &OverrideTarget) -> bool 
             let before=g.changes.len();
             g.changes.retain(|c|serde_json::to_string(&(&c.path,matches!(c.after,Some(super::semantic::managed_delta::Atom::Order(_))))).as_ref().ok()!=Some(path));
             if g.changes.len()==before{return false}
-            if g.changes.is_empty(){e.graph=None;}
+            if g.changes.is_empty()&&g.target_source.is_none(){e.graph=None;}
             if e.graph.is_none()&&e.enabled.is_none()&&e.props.is_empty(){d.edits.remove(&id);}
             if d.is_empty(){o.managed_component_overrides.remove(node);}true
         },

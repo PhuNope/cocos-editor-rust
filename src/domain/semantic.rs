@@ -117,6 +117,7 @@ pub struct SemanticDocument {
     pub typescript: String,
     #[serde(default)]
     pub binding_ready: bool,
+    #[serde(deserialize_with="managed_document::unique_map")]
     pub ids: BTreeMap<String, String>,
     pub interfaces: Vec<SemanticInterface>,
     pub classes: Vec<SemanticClass>,
@@ -133,7 +134,7 @@ pub struct SemanticIndex {
 
 fn error(path: &str, message: &str) -> String { format!("{path}: {message}") }
 fn safe_name(s: &str) -> bool {
-    !s.is_empty() && !s.chars().any(char::is_control)
+    !s.is_empty() && s.encode_utf16().count()<=managed_document::MAX_KEY_UNITS && !s.chars().any(char::is_control)
         && !matches!(s, "__proto__" | "constructor" | "prototype")
 }
 fn valid_file(s: &str) -> bool {
@@ -160,7 +161,7 @@ impl TryFrom<SemanticDocument> for SemanticIndex {
         if doc.version != METADATA_VERSION || doc.typescript != TYPESCRIPT_VERSION {
             return Err(error("metadata", "unsupported version or TypeScript compiler"));
         }
-        if doc.classes.len() > MAX_CLASSES || (doc.binding_ready && !doc.warnings.is_empty()) {
+        if doc.classes.len() > MAX_CLASSES||doc.ids.len()>MAX_CLASSES||doc.interfaces.len()>MAX_CLASSES||doc.classes.iter().map(|c|c.fields.len()).sum::<usize>()>100_000 || (doc.binding_ready && !doc.warnings.is_empty()) {
             return Err(error("metadata", "class quota exceeded or binding-ready warnings"));
         }
         let mut seen_ids = BTreeSet::new();
@@ -193,7 +194,7 @@ impl TryFrom<SemanticDocument> for SemanticIndex {
             }
             let mut fields = BTreeSet::new();
             for field in &class.fields {
-                if !safe_name(&field.name) || !fields.insert(&field.name) {
+                if !managed_document::safe_field(&field.name) || !fields.insert(&field.name) {
                     return Err(error(&id, "unsafe or duplicate field"));
                 }
             }
@@ -320,3 +321,4 @@ pub mod managed_authoring;
 pub mod managed_prefab;
 pub mod managed_delta;
 pub mod managed_variant;
+pub mod managed_migration;

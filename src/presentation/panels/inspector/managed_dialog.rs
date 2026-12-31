@@ -1,5 +1,5 @@
 //! S4 native egui detached editor for exact owner-local semantic graphs.
-use crate::{application::{EditorContext,build::BuildControl,managed_inspector::{self as app,Capture,Request},semantic_generation::GeneratedSemanticSnapshot},domain::semantic::{SemanticIndex,SemanticSchema as S,managed_authoring::{self as model,GraphDraft,SLOT},managed_document::{WireValue as W,MapEntry,RecordEntry,OwnerScope}}};
+use crate::{application::{EditorContext,build::BuildControl,managed_inspector::{self as app,Capture,Request},semantic_generation::GeneratedSemanticSnapshot},domain::semantic::{SemanticIndex,SemanticSchema as S,managed_authoring::{self as model,GraphDraft,SLOT},managed_migration,managed_document::{WireValue as W,MapEntry,RecordEntry,OwnerScope}}};
 use egui::Ui;
 use std::sync::mpsc::{self,Receiver,TryRecvError};
 
@@ -21,9 +21,9 @@ impl ManagedDialog{
         if self.pending.is_some(){return}
         let Some(c)=&self.capture else{return};
         let Some(host)=ctx.managed_semantic_host.clone()else{self.status="Configure trusted semantic compiler in Editor launch environment".into();return};
-        if !c.current(ctx){self.status="Owner changed; close and reopen Inspector".into();return}
-        let root=c.root.clone();let control=BuildControl::default();let worker=control.clone();let (tx,rx)=mpsc::channel();
-        self.snapshot=None;self.draft=None;
+        let c=match c.refresh_source(ctx){Ok(c)=>c,Err(e)=>{self.status=e;return}};
+        let root=c.root.clone();self.capture=Some(c);let control=BuildControl::default();let worker=control.clone();let (tx,rx)=mpsc::channel();
+        self.snapshot=None; // retain detached data across metadata re-generation
         match std::thread::Builder::new().name("managed-inspector-metadata".into()).spawn(move||{let _=tx.send(Outcome::Loaded(host.generate(&root,&worker)));}){
             Ok(_)=>{self.pending=Some(Pending{rx,control});self.status="Generating binding-ready semantic metadata…".into();},
             Err(e)=>self.status=e.to_string()
@@ -45,12 +45,13 @@ impl ManagedDialog{
         let Some(r)=result else{return};let cancelled=self.pending.take().is_some_and(|p|p.control.is_cancelled());if cancelled{self.status="Cancelled".into();return}
         match r{
             Outcome::Loaded(Ok(s))=>{
-                if let Some(c)=&self.capture{if c.current(ctx){match c.draft(&s.index){Ok(d)=>{self.draft=Some(d);self.status="Detached draft · no owner changes yet".into();},Err(e)=>{self.status=e;self.repair=true;}}self.snapshot=Some(s);}else{self.status="Owner changed during generation; close and reopen".into();}}
+                if let Some(c)=&self.capture{if c.current(ctx){if self.draft.is_some(){self.status="Metadata refreshed · detached draft retained; review schema changes".into();}
+                        else{match c.draft(&s.index){Ok(d)=>{self.draft=Some(d);self.status="Detached draft · no owner changes yet".into();},Err(e)=>{self.status=e;self.repair=true;}}}self.snapshot=Some(s);}else{self.status="Owner changed during generation; close and reopen".into();}}
             },
             Outcome::Verified(Ok(true))=>{
                 if let (Some(c),Some(d),Some(s))=(&self.capture,&self.draft,&self.snapshot){match c.apply(ctx,&s.index,d){Ok(_)=>{self.open=false;self.status="Managed graph applied".into();},Err(e)=>self.status=e,}}
             },
-            Outcome::Verified(Ok(false))=>{self.snapshot=None;self.status="Semantic scripts/config changed. Draft not saved; copy it before refreshing.".into();},
+            Outcome::Verified(Ok(false))=>{self.snapshot=None;self.status="Semantic scripts/config changed. Draft retained; refresh metadata and review.".into();},
             Outcome::Loaded(Err(e))|Outcome::Verified(Err(e))=>self.status=e,
         }
     }
@@ -61,7 +62,7 @@ impl ManagedDialog{
             if let Some(c)=&self.capture{ui.strong(format!("{} · {:?}",c.host,c.scope));ui.weak(&c.source);}
             ui.label("Owner-local graph · explicit Apply (one Undo). Prefab/Variant authoring · use S6 Native export + generated runtime; legacy Game View is not supported.");
             ui.horizontal_wrapped(|ui|{
-                if self.pending.is_none()&&ui.button("Refresh schema / discard draft").clicked(){self.refresh(ctx);}
+                if self.pending.is_none()&&ui.button("Refresh schema (keep draft)").clicked(){self.refresh(ctx);}
                 if ui.button("Copy stored raw").clicked(){if let Some(c)=&self.capture{ui.ctx().copy_text(c.raw().unwrap_or("").to_owned());}}
                 if let Some(d)=&self.draft{if ui.button("Copy draft JSON").clicked(){if let Ok(raw)=serde_json::to_string_pretty(d){ui.ctx().copy_text(raw);}}}
                 ui.checkbox(&mut self.repair,"Recovery / import explicit draft");
@@ -76,24 +77,32 @@ impl ManagedDialog{
                 ui.weak("Stored bytes remain unchanged. Paste a complete owner-envelope JSON to repair a missing or invalid graph; Apply validates exact current schema.");
                 ui.add(egui::TextEdit::multiline(&mut self.raw).desired_rows(5).desired_width(f32::INFINITY));
                 if self.raw.len()>model::MAX_OWNER_BYTES{ui.colored_label(egui::Color32::RED,"Recovery input too large");}
-                else if ui.button("Review imported draft").clicked(){if let Some(c)=&self.capture{match GraphDraft::parse(&self.raw,&c.host,&c.source){Ok(d)=>{self.draft=Some(d);self.status="Imported detached draft; not saved".into();},Err(e)=>self.status=e}}}
+                else if ui.button("Review imported draft").clicked(){if let Some(c)=&self.capture{match GraphDraft::parse_unbound(&self.raw).and_then(|d|if d.host==c.host{Ok(d)}else{Err("Imported host class differs".into())}){Ok(d)=>{self.draft=Some(d);self.status="Imported detached draft; not saved".into();},Err(e)=>self.status=e}}}
             }
             if let (Some(c),Some(s),Some(d))=(&self.capture,&self.snapshot,&mut self.draft){
                 let scope=c.scope;let index=&s.index;
+                if d.source!=c.source{
+                    ui.colored_label(egui::Color32::YELLOW,format!("Script moved: {} → {}",d.source,c.source));
+                    if ui.button("Explicitly rebind same declared class to current script").clicked(){match d.rebind_source(index,&c.source,c.scope){Ok(())=>self.status="Source rebound in detached draft; validate and Apply".into(),Err(e)=>self.status=e}}
+                }
                 ui.collapsing("Schema migration (detached review)",|ui|{
-                    if ui.button("Add missing schema defaults").clicked(){match model::add_missing_fields(d,index){Ok(n)=>self.status=format!("Prepared {n} missing field(s); review before Apply"),Err(e)=>self.status=e}}
-                    for (owner,old) in model::migration_fields(d,index){
-                        ui.push_id((&owner,&old),|ui|{
-                            ui.label(format!("Obsolete: {} / {old}",owner.as_deref().unwrap_or("host")));
-                            let (class,fields)=if let Some(id)=&owner{let o=&d.document.managed_objects[id];(&o.type_id,&o.fields)}else{(&d.host,&d.document.props)};
-                            let candidates=index.class(class).map(|c|c.fields.iter().filter(|f|!fields.contains_key(&f.name)).map(|f|f.name.clone()).collect::<Vec<_>>()).unwrap_or_default();
-                            ui.horizontal_wrapped(|ui|{
-                                egui::ComboBox::from_id_salt("rename-obsolete").selected_text("Rename into missing field").show_ui(ui,|ui|{for new in candidates{if ui.selectable_label(false,&new).clicked(){if let Err(e)=model::migrate_field(d,index,owner.as_deref(),&old,Some(&new)){self.status=e}}}});
-                                if ui.small_button("Explicitly discard obsolete field").clicked(){if let Err(e)=model::migrate_field(d,index,owner.as_deref(),&old,None){self.status=e}}
-                            });
+                    if ui.button("Add missing schema defaults (including inline)").clicked(){match managed_migration::add_missing(d,index){Ok(n)=>self.status=format!("Prepared {n} field(s); review before Apply"),Err(e)=>self.status=e}}
+                    let rows=match managed_migration::review(d,index){Ok(rows)=>rows,Err(e)=>{ui.colored_label(egui::Color32::YELLOW,e);return;}};
+                    ui.label(format!("{} missing/obsolete field(s)",rows.len()));
+                    for i in page(ui,"migration",rows.len()){
+                        let row=&rows[i];
+                        ui.push_id(i,|ui|{
+                            ui.label(format!("{}: {}",if row.missing{"Missing"}else{"Obsolete"},row.label()));
+                            if !row.missing{
+                                let candidates=managed_migration::candidates(d,index,row);
+                                ui.horizontal_wrapped(|ui|{
+                                    egui::ComboBox::from_id_salt("rename-obsolete").selected_text("Rename into missing field").show_ui(ui,|ui|{for new in candidates{if ui.selectable_label(false,&new).clicked(){if let Err(e)=managed_migration::resolve(d,index,row,Some(&new)){self.status=e}}}});
+                                    if ui.small_button("Explicitly discard obsolete field").clicked(){if let Err(e)=managed_migration::resolve(d,index,row,None){self.status=e}}
+                                });
+                            }
                         });
                     }
-                    ui.weak("Old bytes remain in owner until validated Apply; Undo restores them. Unknown classes require recovery.");
+                    ui.weak("Old bytes remain unchanged until validated Apply; Undo restores them. Unknown classes require recovery.");
                 });
                 ui.separator();let mut error=None;
                 egui::ScrollArea::vertical().id_salt("s4-owner-fields").max_height(425.).show(ui,|ui|{
@@ -121,7 +130,7 @@ impl ManagedDialog{
                         if ui.button(format!("Explicitly remove {} unreachable object(s)",orphan.len())).clicked(){d.prune_unreachable();}}
                 });
                 if let Some(e)=error{self.status=e;}
-                let checked=d.checked(index,scope);let valid=checked.is_ok()&&c.current(ctx);
+                let checked=d.checked(index,scope);let valid=checked.is_ok()&&c.current(ctx)&&d.source==c.source;
                 if let Err(e)=&checked{ui.colored_label(egui::Color32::YELLOW,e);}
                 else if !valid{ui.colored_label(egui::Color32::YELLOW,"Owner changed; close/reopen.");}
                 ui.horizontal(|ui|{
@@ -144,6 +153,18 @@ fn search(ui:&mut Ui,salt:&str)->String{
     let id=ui.make_persistent_id(salt);let mut query=ui.ctx().data(|m|m.get_temp::<String>(id)).unwrap_or_default();
     ui.add(egui::TextEdit::singleline(&mut query).hint_text("Filter IDs / types").desired_width(160.).char_limit(128));
     ui.ctx().data_mut(|m|m.insert_temp(id,query.clone()));query.to_lowercase()
+}
+fn page(ui:&mut Ui,salt:&str,len:usize)->std::ops::Range<usize>{
+    const SIZE:usize=32;
+    let id=ui.make_persistent_id(("s7-page",salt));
+    let pages=len.saturating_sub(1)/SIZE+1;
+    let mut at=ui.ctx().data(|d|d.get_temp::<usize>(id)).unwrap_or(0).min(pages-1);
+    if pages>1{ui.horizontal(|ui|{
+        if ui.add_enabled(at>0,egui::Button::new("Previous")).clicked(){at-=1;}
+        ui.label(format!("Page {}/{} · {} rows",at+1,pages,len));
+        if ui.add_enabled(at+1<pages,egui::Button::new("Next")).clicked(){at+=1;}
+    });}
+    ui.ctx().data_mut(|d|d.insert_temp(id,at));at*SIZE..((at+1)*SIZE).min(len)
 }
 #[allow(clippy::too_many_arguments)]
 fn draw(ui:&mut Ui,name:&str,rule:&S,v:&mut W,d:&mut GraphDraft,index:&SemanticIndex,ctx:&EditorContext,scope:OwnerScope,error:&mut Option<String>,depth:usize){
@@ -184,15 +205,15 @@ fn draw(ui:&mut Ui,name:&str,rule:&S,v:&mut W,d:&mut GraphDraft,index:&SemanticI
                 (S::Number{..},W::Int(n)|W::Float(n))=>{let mut val=*n;if ui.add(egui::DragValue::new(&mut val).speed(0.1)).changed(){*v=model::number(val);}},
                 (S::String{..},W::String(s))=>{ui.text_edit_singleline(s);},
                 (S::Array{element,..},W::Array(a))=>{
-                    let mut remove=None;for i in 0..a.len().min(200){ui.push_id(i,|ui|{if ui.small_button("Remove item").clicked(){remove=Some(i);}draw(ui,&format!("[{i}]"),element,&mut a[i],d,index,ctx,scope,error,depth+1);});}
-                    if let Some(i)=remove{a.remove(i);}if a.len()<200&&ui.button("Add item").clicked(){a.push(model::draft_value(element,index,0));}
+                    let mut remove=None;for i in page(ui,"array",a.len()){ui.push_id(i,|ui|{if ui.small_button("Remove item").clicked(){remove=Some(i);}draw(ui,&format!("[{i}]"),element,&mut a[i],d,index,ctx,scope,error,depth+1);});}
+                    if let Some(i)=remove{a.remove(i);}if a.len()<10_000&&ui.button("Add item (end)").clicked(){a.push(model::draft_value(element,index,0));}
                 },
                 (S::Object{class_id,..},W::Object(o)) if &o.type_id==class_id=>{
-                    if let Some(c)=index.class(class_id){for f in &c.fields{let mut x=o.fields.get(&f.name).cloned().unwrap_or(W::Null);ui.push_id(&f.name,|ui|draw(ui,&f.name,&f.schema,&mut x,d,index,ctx,scope,error,depth+1));o.fields.insert(f.name.clone(),x);}}
+                    if let Some(c)=index.class(class_id){for f in &c.fields{let Some(mut x)=o.fields.get(&f.name).cloned()else{ui.colored_label(egui::Color32::YELLOW,format!("Missing inline field {} — review migration",f.name));continue;};ui.push_id(&f.name,|ui|draw(ui,&f.name,&f.schema,&mut x,d,index,ctx,scope,error,depth+1));o.fields.insert(f.name.clone(),x);}}
                     else{ui.colored_label(egui::Color32::YELLOW,"Inline class missing; preserved");}
                 },
                 (S::Record{key,value,partial,..},W::Record(entries))=>{
-                    let mut remove=None;for i in 0..entries.len().min(200){ui.push_id(i,|ui|{
+                    let mut remove=None;for i in page(ui,"record",entries.len()){ui.push_id(i,|ui|{
                         ui.horizontal_wrapped(|ui|{
                             if let S::LiteralKeys{values}=key.as_ref(){
                                 egui::ComboBox::from_id_salt("record-key").selected_text(&entries[i].key).show_ui(ui,|ui|for k in values{let k=model::literal_record(k);ui.selectable_value(&mut entries[i].key,k.clone(),k);});
@@ -201,20 +222,20 @@ fn draw(ui:&mut Ui,name:&str,rule:&S,v:&mut W,d:&mut GraphDraft,index:&SemanticI
                         });
                         draw(ui,"Value",value,&mut entries[i].value,d,index,ctx,scope,error,depth+1);
                     });}if let Some(i)=remove{entries.remove(i);}
-                    if entries.len()<200&&ui.button("Add record row").clicked(){
+                    if entries.len()<10_000&&ui.button("Add record row (end)").clicked(){
                         let used=|k:&str|entries.iter().any(|e|e.key==k);
                         let next=if let S::LiteralKeys{values}=key.as_ref(){values.iter().map(model::literal_record).find(|v|!used(v))}
-                            else{(0..1000).map(|n|if matches!(key.as_ref(),S::Number{..}){n.to_string()}else{format!("key{n}")}).find(|v|!used(v))};
+                            else{(0..entries.len()+1000).map(|n|if matches!(key.as_ref(),S::Number{..}){n.to_string()}else{format!("key{n}")}).find(|v|!used(v))};
                         if let Some(key)=next{entries.push(RecordEntry{key,value:model::draft_value(value,index,0)});}
                     }
                 },
                 (S::Map{key,value,..},W::Map(entries))=>{
-                    let mut remove=None;for i in 0..entries.len().min(200){ui.push_id(i,|ui|{
+                    let mut remove=None;for i in page(ui,"map",entries.len()){ui.push_id(i,|ui|{
                         if ui.small_button("Remove entry").clicked(){remove=Some(i);}
                         draw(ui,"Typed key",key,&mut entries[i].key,d,index,ctx,scope,error,depth+1);
                         draw(ui,"Value",value,&mut entries[i].value,d,index,ctx,scope,error,depth+1);
                     });}if let Some(i)=remove{entries.remove(i);}
-                    if entries.len()<200&&ui.button("Add map entry").clicked(){entries.push(MapEntry{key:model::draft_value(key,index,0),value:model::draft_value(value,index,0)});}
+                    if entries.len()<10_000&&ui.button("Add map entry (end)").clicked(){entries.push(MapEntry{key:model::draft_value(key,index,0),value:model::draft_value(value,index,0)});}
                 },
                 (_,W::Null)=>{ui.weak("Requires value before Apply");},
                 _=>{ui.colored_label(egui::Color32::YELLOW,"Stored type mismatches metadata. No implicit conversion.");if ui.small_button("Explicitly replace with typed default").clicked(){*v=model::draft_value(rule,index,0);}}

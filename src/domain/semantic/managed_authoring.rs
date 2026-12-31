@@ -17,12 +17,25 @@ const MAX_ID:u64=9_007_199_254_740_990;
 pub struct GraphDraft{pub version:u32,pub host:String,pub source:String,pub next_id:u64,pub document:ManagedDocument}
 impl GraphDraft{
     pub fn parse(raw:&str,host:&str,source:&str)->Result<Self,String>{
-        if raw.len()>MAX_OWNER_BYTES{return Err("Managed owner exceeds 256 KiB".into())}
-        let g:Self=serde_json::from_str(raw).map_err(|e|e.to_string())?;
-        if g.version!=1||g.host!=host||g.source!=source||!g.counter_valid(){return Err("Managed owner identity/version/counter mismatch; preserve raw data".into())}
+        let g=Self::parse_unbound(raw)?;
+        if g.host!=host||g.source!=source{return Err("Managed owner identity/version/counter mismatch; preserve raw data".into())}
         Ok(g)
     }
-    fn counter_valid(&self)->bool{self.next_id>0&&self.next_id<=MAX_ID&&self.document.managed_objects.keys().all(|id|id.strip_prefix('r').and_then(|n|n.parse::<u64>().ok()).is_some_and(|n|n>0&&n<self.next_id))}
+    pub fn parse_unbound(raw:&str)->Result<Self,String>{
+        if raw.len()>MAX_OWNER_BYTES{return Err("Managed owner exceeds 256 KiB".into())}
+        let g:Self=serde_json::from_str(raw).map_err(|e|e.to_string())?;
+        if g.version!=1||g.document.serialization_version!=1||!g.counter_valid(){return Err("Managed owner identity/version/counter mismatch; preserve raw data".into())}
+        Ok(g)
+    }
+    fn counter_valid(&self)->bool{self.next_id>0&&self.next_id<=MAX_ID&&self.document.managed_objects.keys().all(|id|id.strip_prefix('r').and_then(|n|n.parse::<u64>().ok()).is_some_and(|n|n>0&&n<self.next_id&&format!("r{n}")==*id))}
+    /// Explicit script move with the same declared host class, never infer a
+    /// class rename from filenames. The old envelope remains in Undo.
+    pub fn rebind_source(&mut self,index:&SemanticIndex,new_source:&str,scope:OwnerScope)->Result<(),String>{
+        let c=index.class(&self.host).ok_or("Missing declared host class")?;
+        if !index.binding_ready()||c.file!=new_source||c.is_abstract||match scope{OwnerScope::Scene=>c.category!=super::ClassCategory::Component,OwnerScope::Asset=>c.category!=super::ClassCategory::Scriptable}{return Err("Fresh host metadata does not match the moved script".into())}
+        if !self.counter_valid(){return Err("Invalid owner counter".into())}
+        self.source=new_source.into();Ok(())
+    }
     pub fn checked(&self,index:&SemanticIndex,scope:OwnerScope)->Result<(String,CheckedDocument),String>{
         if self.version!=1||!self.counter_valid(){return Err("Invalid owner graph schema or monotonic ID counter".into())}
         let class=index.class(&self.host).ok_or("Host class missing from semantic metadata")?;
@@ -46,7 +59,7 @@ impl GraphDraft{
                 None=>draft_value(&f.schema,index,0),
             };
             document.props.insert(f.name.clone(),v);
-            if serde_json::to_vec(&document).map_err(|e|e.to_string())?.len()>MAX_OWNER_BYTES{return Err("Initial managed draft exceeds byte budget".into())}
+            super::managed_document::bounded_json_size(&document,MAX_OWNER_BYTES)?;
         }
         Ok(Self{version:1,host:host.into(),source:source.into(),next_id:1,document})
     }
@@ -93,8 +106,8 @@ fn draft_value_inner(rule:&S,index:&SemanticIndex,depth:usize,budget:&mut usize)
     match rule{
         S::Boolean{..}=>W::Bool(false),S::Number{..}=>W::Int(0.),S::String{..}=>W::String(String::new()),
         S::Array{..}=>W::Array(vec![]),S::Map{..}=>W::Map(vec![]),
-        S::Record{key,value,partial,..}=>W::Record(if let S::LiteralKeys{values}=key.as_ref(){if !partial{values.iter().map(|k|RecordEntry{key:literal_record(k),value:draft_value_inner(value,index,depth+1,budget)}).collect()}else{vec![]}}else{vec![]}),
-        S::Object{class_id,..}=>index.class(class_id).map(|c|W::Object(WireObject{type_id:class_id.clone(),schema_version:1,fields:c.fields.iter().map(|f|(f.name.clone(),draft_value_inner(&f.schema,index,depth+1,budget))).collect()})).unwrap_or(W::Null),
+        S::Record{key,value,partial,..}=>W::Record(if let S::LiteralKeys{values}=key.as_ref(){if !partial&&values.len()<=*budget{values.iter().map(|k|RecordEntry{key:literal_record(k),value:draft_value_inner(value,index,depth+1,budget)}).collect()}else{vec![]}}else{vec![]}),
+        S::Object{class_id,..}=>index.class(class_id).filter(|c|c.fields.len()<=*budget).map(|c|W::Object(WireObject{type_id:class_id.clone(),schema_version:1,fields:c.fields.iter().map(|f|(f.name.clone(),draft_value_inner(&f.schema,index,depth+1,budget))).collect()})).unwrap_or(W::Null),
         S::LiteralKeys{values}=>values.first().map(literal).unwrap_or(W::Null),
         _=>W::Null
     }
@@ -144,8 +157,7 @@ pub fn external_assets(props:&BTreeMap<String,Value>)->Result<Vec<String>,String
     let Some(v)=props.get(SLOT)else{return Ok(vec![])};
     let raw=v.as_str().ok_or("Invalid managed owner storage")?;
     if raw.len()>MAX_OWNER_BYTES{return Err("Managed owner byte budget".into())}
-    let g:GraphDraft=serde_json::from_str(raw).map_err(|e|e.to_string())?;
-    if g.version!=1||!g.counter_valid(){return Err("Invalid managed owner envelope".into())}
+    let g=GraphDraft::parse_unbound(raw)?;
     let mut refs=vec![];
     fn collect(v:&W,out:&mut Vec<String>){match v{
         W::ExternalRef(r) if matches!(r.kind,ExternalRefKind::Asset|ExternalRefKind::Scriptable)=>out.push(r.id.clone()),

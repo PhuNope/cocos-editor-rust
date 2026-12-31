@@ -19,6 +19,7 @@ fn owner_source(ctx:&EditorContext,host:&str,scope:OwnerScope,props:&BTreeMap<St
     }
     // Missing script can be previewed/copied, never applied until fresh schema.
     let raw=props.get(SLOT).and_then(Value::as_str).ok_or("Owner script schema missing")?;
+    if raw.len()>model::MAX_OWNER_BYTES{return Err("Managed owner recovery exceeds byte budget".into())}
     let v:serde_json::Value=serde_json::from_str(raw).map_err(|_|"Invalid raw owner; copy raw from Inspector")?;
     v.get("source").and_then(|s|s.as_str()).filter(|s|s.starts_with("assets/")).map(str::to_owned).ok_or("Missing script source identity".into())
 }
@@ -59,19 +60,33 @@ impl Capture{
     pub fn props(&self)->&BTreeMap<String,Value>{match &self.basis{Basis::Components(c)=>&c[0].2,Basis::Asset{props,..}=>props}}
     pub fn raw(&self)->Option<&str>{self.props().get(SLOT).and_then(Value::as_str)}
     pub fn draft(&self,index:&SemanticIndex)->Result<GraphDraft,String>{
-        if let Some(raw)=self.raw(){return GraphDraft::parse(raw,&self.host,&self.source)}
+        if let Some(raw)=self.raw(){
+            let d=GraphDraft::parse_unbound(raw)?;
+            if d.host!=self.host{return Err("Stored host class identity differs; explicit recovery required".into())}
+            return Ok(d) // source path mismatch is an explicit S7 review, not automatic migration
+        }
         if self.props().contains_key(SLOT){return Err("Unknown managed storage tag; preserve owner data".into())}
         GraphDraft::initialize(index,&self.host,&self.source,self.scope,self.props())
     }
     pub fn current(&self,ctx:&EditorContext)->bool{Self::begin(ctx,self.request.clone()).is_ok_and(|new|new==*self)}
+    /// After hot script reload, the source URL alone may have changed. Keep
+    /// detached edits only if owner bytes, stage, history and identity remain exact.
+    pub fn refresh_source(&self,ctx:&EditorContext)->Result<Self,String>{
+        let new=Self::begin(ctx,self.request.clone())?;
+        let mut old=self.clone();old.source=new.source.clone();
+        if old!=new{return Err("Owner or editor history changed; reopen without overwriting the detached draft".into())}
+        Ok(new)
+    }
     pub fn apply(&self,ctx:&mut EditorContext,index:&SemanticIndex,draft:&GraphDraft)->Result<bool,String>{
         if !self.current(ctx){return Err("Owner/document/history changed; reload draft before applying".into())}
         if ctx.schemas.get(&self.host).is_none(){return Err("Missing script; restore declaration before applying".into())}
         if draft.host!=self.host||draft.source!=self.source{return Err("Draft host identity changed".into())}
         let (raw,checked)=draft.checked(index,self.scope)?;
+        let mut choices=BTreeMap::<(ExternalRefKind,String),BTreeSet<String>>::new();
         for reference in checked.report.external_requirements{
             let kind=match reference.kind{ExternalRefKind::Asset=>ExternalKind::Asset,ExternalRefKind::Scriptable=>ExternalKind::Scriptable,ExternalRefKind::Node=>ExternalKind::Node,ExternalRefKind::Component=>ExternalKind::Component};
-            if !external_choices(ctx,index,kind,&reference.class_id,self.scope).iter().any(|(r,_)|r.id==reference.id){
+            let ids=choices.entry((reference.kind,reference.class_id.clone())).or_insert_with(||external_choices(ctx,index,kind,&reference.class_id,self.scope).into_iter().map(|(r,_)|r.id).collect());
+            if !ids.contains(&reference.id){
                 return Err(format!("Unresolved or incompatible external reference {} ({})",reference.id,reference.class_id))
             }
         }
@@ -215,5 +230,43 @@ mod s5_tests{
         let history=ctx.history.len();assert!(ctx.revert_stage_override(&row.target));assert_eq!(ctx.history.len(),history+1);
         assert!(ctx.stage_override_rows().unwrap().is_empty());ctx.undo();assert!(!ctx.stage_override_rows().unwrap().is_empty());ctx.redo();
         ctx.save_prefab_edit();assert!(!ctx.history.is_dirty());
+    }
+}
+
+#[cfg(test)]
+mod s7_tests{
+    use super::*;
+    use super::tests::{index,setup,owner,populated};
+    use crate::{infrastructure::layout_save_fixture::LayoutSaveFixture,domain::semantic::{SemanticDocument,managed_migration,managed_document::{Owner,WireValue as W}}};
+    #[test]
+    fn s7_hot_reload_same_class_script_move_review_undo_save_reopen(){
+        let f=LayoutSaveFixture::new();let mut ctx=f.open();setup(&mut ctx,false);
+        let node=NodeId(4);let id=owner(&mut ctx,node);let req=Request::Components(vec![(node,id)]);
+        let c=Capture::begin(&ctx,req.clone()).unwrap();let d=populated(&c,&index(false));assert!(c.apply(&mut ctx,&index(false),&d).unwrap());
+        let original=ctx.scene.node(node).unwrap().component_by_id(id).unwrap().props[SLOT].clone();
+        let stale=Capture::begin(&ctx,req.clone()).unwrap();
+        let text="@ccclass('Host') export class Host extends Component {}";
+        for schema in crate::infrastructure::ts_scripts::parse_ts(text,"db://assets/moved.ts"){ctx.schemas.register(schema);}
+        let refreshed=stale.refresh_source(&ctx).unwrap();assert_eq!(refreshed.source,"assets/moved.ts");
+        let mut metadata:serde_json::Value=serde_json::from_slice(include_bytes!("../../tools/serialization-runtime/fixtures/managed-editor-schema.json")).unwrap();
+        let cls=metadata["classes"].as_array_mut().unwrap().iter_mut().find(|c|c["classId"]=="Host").unwrap();
+        cls["file"]=serde_json::json!("assets/moved.ts");cls["fields"]=serde_json::json!([
+            {"name":"strategy","schema":{"kind":"managed-reference","classId":"Attack","nullable":true}},
+            {"name":"record","schema":{"kind":"record","key":{"kind":"literal-keys","values":["fire","ice"]},"value":{"kind":"number"},"partial":false}},
+            {"name":"map","schema":{"kind":"map","key":{"kind":"managed-reference","classId":"Attack"},"value":{"kind":"number"}}},
+            {"name":"note","schema":{"kind":"string"}}
+        ]);
+        let i=SemanticIndex::try_from(serde_json::from_value::<SemanticDocument>(metadata).unwrap()).unwrap();
+        let mut draft=refreshed.draft(&i).unwrap();assert_eq!(draft.source,"assets/host.ts");assert!(refreshed.apply(&mut ctx,&i,&draft).is_err());
+        draft.rebind_source(&i,&refreshed.source,OwnerScope::Scene).unwrap();
+        let row=managed_migration::review(&draft,&i).unwrap().into_iter().find(|r|!r.missing&&r.field=="primary").unwrap();
+        assert_eq!(row.at,managed_migration::Location::Owner(Owner::Host));managed_migration::resolve(&mut draft,&i,&row,Some("strategy")).unwrap();
+        assert_eq!(managed_migration::add_missing(&mut draft,&i).unwrap(),1);
+        assert_eq!(draft.document.props["strategy"],W::ManagedRef("r1".into()));
+        assert_eq!(ctx.scene.node(node).unwrap().component_by_id(id).unwrap().props[SLOT],original);
+        assert!(refreshed.apply(&mut ctx,&i,&draft).unwrap());assert_eq!(ctx.history.len(),2);ctx.undo();
+        assert_eq!(ctx.scene.node(node).unwrap().component_by_id(id).unwrap().props[SLOT],original);
+        ctx.redo();ctx.save_scene();let mut reopen=f.open();for schema in crate::infrastructure::ts_scripts::parse_ts(text,"db://assets/moved.ts"){reopen.schemas.register(schema);}
+        assert_eq!(Capture::begin(&reopen,req).unwrap().draft(&i).unwrap(),draft);
     }
 }

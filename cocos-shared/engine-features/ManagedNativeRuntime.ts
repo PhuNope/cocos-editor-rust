@@ -1,7 +1,8 @@
 // S6 versioned native carrier adapter. The native serializer handles actual
 // Cocos __id__ / __uuid__ references; this layer restores the typed owner-local
 // graph (Map, Record, aliases, cycles) before engine lifecycle.
-import { ManagedGraphCodec, ManagedClassBinding, ManagedFields, ManagedGraphDocument } from './ManagedGraph';
+import { ManagedGraphCodec, ManagedGraphRegistry, ManagedClassBinding, ManagedFields, ManagedGraphDocument } from './ManagedGraph';
+import { parseManagedJson, utf8Size, checkedJsonSize } from './ManagedWireGuard';
 import { ExternalReferenceId, ExternalReferenceKind, ExternalReferenceSchema, externalIdentity, isExternalKind } from './ExternalReference';
 
 export interface NativeManagedCarrier {
@@ -25,32 +26,45 @@ interface Envelope {
     document: ManagedGraphDocument;
     references: ReferenceRow[];
 }
+const MAX_NATIVE_OWNERS=1024,MAX_NATIVE_GROUP_BYTES=32*1024*1024,MAX_NATIVE_GROUP_REFS=32768,MAX_NATIVE_GROUP_OBJECTS=10000;
 interface Registry {
-    bindings: readonly ManagedClassBinding[];
+    compiled: ManagedGraphRegistry;
     schemas: ReadonlyMap<string, ManagedFields>;
+    hostClasses: ReadonlyMap<string,string>;
+}
+interface RegistrationIdentity{
+    bindings:readonly ManagedClassBinding[];
+    schemas:ReadonlyMap<string,ManagedFields>;
+    hostClasses?:ReadonlyMap<string,string>;
 }
 let registry: Registry | undefined;
-let registrationIdentity: Registry | undefined;
+let registrationIdentity: RegistrationIdentity | undefined;
 const ready = new WeakMap<object, object>();
 const readyPlans = new WeakMap<NativeManagedCarrier,Plan>();
 const failed = new WeakMap<object, Error>();
 let active = false;
 
-export function installNativeManagedRuntime(bindings: readonly ManagedClassBinding[], schemas: ReadonlyMap<string, ManagedFields>): void {
+export function installNativeManagedRuntime(bindings: readonly ManagedClassBinding[], schemas: ReadonlyMap<string, ManagedFields>,
+    hostRuntimeClasses?:ReadonlyMap<string,string>): void {
     if (registrationIdentity) {
-        if (registrationIdentity.bindings === bindings && registrationIdentity.schemas === schemas) return;
+        if (registrationIdentity.bindings === bindings && registrationIdentity.schemas === schemas&&registrationIdentity.hostClasses===hostRuntimeClasses) return;
         throw Error('Native managed runtime already installed; restart the player for new bindings');
     }
-    // Exercise strict class/schema validation at startup, not on first frame.
-    new ManagedGraphCodec(bindings);
-    const copy = JSON.parse(JSON.stringify(bindings.map(b=>({ fields:b.fields, baseClassIds:b.baseClassIds, interfaceIds:b.interfaceIds })))) as Array<Pick<ManagedClassBinding,'fields'|'baseClassIds'|'interfaceIds'>>;
-    const schemaCopy = new Map<string, ManagedFields>();
+    const compiled=new ManagedGraphRegistry(bindings);
+    if(schemas.size>10000)fail('Native host registry quota exceeded');
+    const schemaCopy=new Map<string,ManagedFields>(),hostClasses=new Map<string,string>(),mapped=new Set<string>();
+    let total=0;
     for (const [id, fields] of schemas) {
-        if (!id || schemaCopy.has(id)) throw Error('Duplicate native managed host schema');
-        schemaCopy.set(id, JSON.parse(JSON.stringify(fields)) as ManagedFields);
+        if (!idValid(id) || schemaCopy.has(id)) fail('Invalid or duplicate native managed host schema');
+        total+=checkedJsonSize(fields);if(total>8*1024*1024)fail('Native host schema registry byte quota exceeded');
+        schemaCopy.set(id,compiled.prepareFields(fields));
+        const mappedClass=hostRuntimeClasses?.get(id)||id;
+        if(!idValid(mappedClass)||mapped.has(mappedClass))fail('Invalid or conflicting native host class mapping');
+        mapped.add(mappedClass);hostClasses.set(id,mappedClass);
     }
-    registry = { bindings: bindings.map((b,i)=>({...b,...copy[i]})), schemas: schemaCopy };
-    registrationIdentity={bindings,schemas};
+    if(hostRuntimeClasses)for(const id of hostRuntimeClasses.keys()){if(!schemaCopy.has(id))fail('Host class mapping lacks generated schema');}
+    registry={compiled,schemas:schemaCopy,hostClasses};
+    registrationIdentity={bindings,schemas,hostClasses:hostRuntimeClasses};
 }
 
 function fail(message: string): never { throw Error('S6 native hydration: '+message); }
@@ -61,7 +75,7 @@ function idValid(id: unknown): id is string { return typeof id==='string'&&id.le
 function parse(carrier: NativeManagedCarrier): Envelope {
     const raw = carrier._managedGraphDocument;
     if (typeof raw!=='string'||!raw.length||raw.length>512*1024) fail('Invalid or oversized managed carrier');
-    const v: unknown=JSON.parse(raw);
+    const v: unknown=parseManagedJson(raw,512*1024);
     if (!plain(v)||!exact(v,'document,host,references,runtimeClass,scope,version')||v.version!==1||!idValid(v.host)||!idValid(v.runtimeClass)||
         (v.scope!=='scene'&&v.scope!=='asset')||!plain(v.document)||!Array.isArray(v.references)||v.references.length>4096||
         !Array.isArray(carrier._managedGraphReferences)||v.references.length!==carrier._managedGraphReferences.length) fail('Invalid managed native envelope');
@@ -81,12 +95,15 @@ function parse(carrier: NativeManagedCarrier): Envelope {
 export function validateNativeManagedHeader(carrier:NativeManagedCarrier, nativeClass:string):void{
     const env=parse(carrier);
     if(!registry?.schemas.has(env.host))fail('Generated native managed registry or host schema missing');
+    if(registry.hostClasses.get(env.host)!==env.runtimeClass)fail('Native host schema/class binding mismatch');
     if(env.scope==='scene'&&env.runtimeClass!==nativeClass)fail('Serialized native host class mismatch');
     if(env.scope==='asset'&&nativeClass!=='cc.ManagedScriptableAsset')fail('Serialized ScriptableObject carrier mismatch');
 }
 interface Plan {
     carrier: NativeManagedCarrier;
     host: object;
+    ctor:Constructor;
+    asset:boolean;
     env: Envelope;
     schema: ManagedFields;
     codec?: ManagedGraphCodec;
@@ -101,71 +118,99 @@ export function hydrateNativeManagedOwners(owners: readonly NativeManagedCarrier
     const pending=owners.filter(c=>c._managedGraphDocument!==''&&!ready.has(c));
     if(!pending.length)return;
     if(active)fail('Reentrant native hydration');
+    if(pending.length>MAX_NATIVE_OWNERS)fail('Native owner group quota exceeded');
     active=true;
     const plans=new Map<NativeManagedCarrier,Plan>();
     const callbacks:(()=>void)[]=[];
+    const originals=new Map<object,Map<string,PropertyDescriptor|undefined>>();
+    const discovered=new Set<NativeManagedCarrier>(pending);
     try {
         const r=registry;if(!r)fail('Generated native managed registry not initialized');
-        function collect(carrier:NativeManagedCarrier): object {
-            const bad=failed.get(carrier);if(bad)throw bad;
-            const cached=ready.get(carrier);if(cached)return cached;
-            const existing=plans.get(carrier);if(existing)return existing.host;
-            if(plans.size>=4096)fail('Native owner group quota exceeded');
-            const env=parse(carrier), schema=r!.schemas.get(env.host), ctor=port.classForId(env.runtimeClass);
-            if(!schema||!ctor)fail('Unknown host class/schema: '+env.host);
+        // Discover iteratively. A malicious ScriptableObject dependency chain
+        // must hit a real quota, not a JavaScript recursive-stack exception.
+        const queue=Array.from(discovered);let bytes=0,refs=0,objects=0;
+        for(let at=0;at<queue.length;at++){
+            const carrier=queue[at], bad=failed.get(carrier);if(bad)throw bad;
+            if(ready.has(carrier))continue;
+            if(plans.size>=MAX_NATIVE_OWNERS)fail('Native owner group quota exceeded');
+            bytes+=utf8Size(carrier._managedGraphDocument);if(bytes>MAX_NATIVE_GROUP_BYTES)fail('Native owner group byte quota exceeded');
+            const env=parse(carrier),schema=r.schemas.get(env.host),ctor=port.classForId(env.runtimeClass);
+            if(!schema||!ctor||r.hostClasses.get(env.host)!==env.runtimeClass)fail('Unknown or mismatched host class/schema: '+env.host);
             const asset=port.isScriptableCarrier(carrier);
             if((env.scope==='asset')!==asset)fail('Native host scope mismatch');
-            const host=asset?new ctor():carrier;
+            refs+=env.references.length;objects+=Object.keys(env.document.managed_objects||{}).length;
+            if(refs>MAX_NATIVE_GROUP_REFS||objects>MAX_NATIVE_GROUP_OBJECTS)fail('Native owner group reference/object quota exceeded');
+            // Prototype-only placeholders support preflight of ScriptableObject
+            // dependencies and cycles without invoking ANY user graph or asset
+            // constructor. Cocos itself already constructed native components.
+            const host=asset?Object.create(ctor.prototype) as object:carrier;
             if(!constructorMatches(host,ctor))fail('Native host runtime class mismatch');
-            // Native Cocos already constructed scene components. Scriptable
-            // carrier shells use their declared constructors once; managed
-            // graph object constructors wait until all wire preflights pass.
             for(const key of Object.keys(schema)){
-                const descriptor=Object.getOwnPropertyDescriptor(host,key);
-                if((descriptor&&!descriptor.configurable)||(!descriptor&&!Object.isExtensible(host)))fail('Non-writable host field: '+key);
-                if(key==='_managedGraphDocument'||key==='_managedGraphReferences')fail('Reserved native field');
+                if(!asset&&['node','_id','_name','_objFlags','_enabled','__prefab','enabled','uuid','internalOnLoad','internalPreload','internalOnDestroy','onLoad','onEnable','onDisable','onDestroy'].indexOf(key)>=0)fail('Reserved native Component field '+key);
             }
-            const plan:Plan={carrier,host,env,schema};plans.set(carrier,plan);
-            const actual=new Map<string,object>();
-            const reverse=new Map<object,string>();
+            plans.set(carrier,{carrier,host,ctor,asset,env,schema});
             for(let i=0;i<env.references.length;i++){
-                const row=env.references[i], raw=carrier._managedGraphReferences[i];
+                const row=env.references[i],raw=carrier._managedGraphReferences[i];
                 if(!object(raw)||!port.isKind(raw,row.kind))fail('Unresolved/incompatible native '+row.kind+' '+row.id);
                 if(row.runtimeUuid&&(port.isDefaultAsset(raw)||port.assetUuid(raw)!==row.runtimeUuid))fail('Unresolved native asset UUID '+row.runtimeUuid);
-                const value=row.kind==='scriptable'?collect(raw as NativeManagedCarrier):raw;
-                if(value===host)fail('External reference overlaps managed host');
+                if(row.kind==='scriptable'&&!ready.has(raw)){
+                    const child=raw as NativeManagedCarrier;
+                    if(!discovered.has(child)){if(discovered.size>=MAX_NATIVE_OWNERS)fail('Native owner group quota exceeded');discovered.add(child);queue.push(child);}
+                }
+            }
+        }
+        function link(plan:Plan):void{
+            const actual=new Map<string,object>(),reverse=new Map<object,string>();
+            for(let i=0;i<plan.env.references.length;i++){
+                const row=plan.env.references[i],raw=plan.carrier._managedGraphReferences[i];
+                const value=row.kind==='scriptable'?(ready.get(raw)||plans.get(raw as NativeManagedCarrier)?.host):raw;
+                if(!value||value===plan.host)fail('External reference overlaps managed host or is missing');
                 const identity=externalIdentity(row);
                 if(reverse.has(value)&&reverse.get(value)!==identity)fail('Conflicting native external identity');
                 actual.set(identity,value);reverse.set(value,identity);
             }
-            plan.codec=new ManagedGraphCodec(r!.bindings,{scope:env.scope,resolver:{
+            plan.codec=new ManagedGraphCodec(r!.compiled,{scope:plan.env.scope,resolver:{
                 resolve:(kind,id)=>actual.get(externalIdentity({kind,id})),
                 identify:(value,kind)=>{
                     const id=reverse.get(value);if(!id)return undefined;
                     const [k,v]=JSON.parse(id) as [ExternalReferenceKind,string];
                     return k===kind?v:undefined;
                 },
-                isAssignable:(value,rule:ExternalReferenceSchema)=>{
-                    const type=port.classForId(rule.classId);
-                    return !!type&&value instanceof type;
-                },
+                isAssignable:(value,rule:ExternalReferenceSchema)=>{const type=port.classForId(rule.classId);return !!type&&value instanceof type;},
             }});
-            return host;
         }
-        for(const carrier of pending)collect(carrier);
-        for(const plan of plans.values())plan.codec!.validate(plan.env.document,plan.schema);
-        for(const plan of plans.values())plan.codec!.hydrate(plan.env.document,plan.host,plan.schema,callbacks);
-        // Publish identity before invoking callbacks so a ScriptableObject
-        // callback can inspect an already-linked dependency, even in cycles.
+        for(const plan of plans.values()){link(plan);plan.codec!.validate(plan.env.document,plan.schema);}
+        // All wire data and external identities are now preflighted. Allocate
+        // actual ScriptableObject host shells once, then resolve real instances.
+        const allocated=new Set<object>();
+        for(const plan of plans.values()){
+            if(plan.asset)plan.host=new plan.ctor();
+            if(!constructorMatches(plan.host,plan.ctor)||allocated.has(plan.host))fail('Invalid native host constructor result');
+            allocated.add(plan.host);
+            const before=new Map<string,PropertyDescriptor|undefined>();
+            for(const key of Object.keys(plan.schema)){
+                const descriptor=Object.getOwnPropertyDescriptor(plan.host,key);
+                if((descriptor&&!descriptor.configurable)||(!descriptor&&!Object.isExtensible(plan.host)))fail('Non-writable host field: '+key);
+                before.set(key,descriptor);
+            }
+            originals.set(plan.host,before);
+        }
+        for(const plan of plans.values()){link(plan);plan.codec!.hydrate(plan.env.document,plan.host,plan.schema,callbacks);}
         for(const plan of plans.values()){ready.set(plan.carrier,plan.host);readyPlans.set(plan.carrier,plan);}
         for(const callback of callbacks)callback();
     } catch(e) {
         const error=e instanceof Error?e:new Error(String(e));
-        const poisoned=new Set(pending);for(const carrier of plans.keys())poisoned.add(carrier);
-        for(const carrier of poisoned){ready.delete(carrier);readyPlans.delete(carrier);failed.set(carrier,error);}
+        for(const carrier of discovered){ready.delete(carrier);readyPlans.delete(carrier);failed.set(carrier,error);}
+        // Restore prior serialized host fields on constructor/link/callback
+        // failure. Arbitrary user callback side effects cannot be rolled back;
+        // the entire failed group stays poisoned and cannot enter lifecycle.
+        for(const [host,fields] of originals)for(const [key,before] of fields){
+            try{if(before)Object.defineProperty(host,key,before);else Reflect.deleteProperty(host,key);}catch(_){/* poisoned, fail closed */}
+        }
         throw error;
     } finally {active=false;}
 }
+
 export function getNativeManagedScriptable(carrier:NativeManagedCarrier, port:NativeManagedPort):object {
     const error=failed.get(carrier);if(error)throw error;
     const existing=ready.get(carrier);if(existing)return existing;
@@ -184,6 +229,6 @@ export function captureNativeManagedClone(source:NativeManagedCarrier,target:Nat
     if(target._managedGraphReferences.length!==source._managedGraphReferences.length)fail('Native clone reference array changed');
     const document=plan.codec!.encode(plan.host,plan.schema);
     const text=JSON.stringify({...plan.env,document});
-    if(text.length>512*1024)fail('Native clone graph exceeds byte budget');
+    if(utf8Size(text)>512*1024)fail('Native clone graph exceeds byte budget');
     target._managedGraphDocument=text;
 }

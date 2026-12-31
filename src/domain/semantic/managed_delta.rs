@@ -13,7 +13,7 @@ pub enum Atom{Value(W),Object(WireObject),Order(Vec<W>)}
 pub struct Change{pub path:Vec<Step>,pub before:Option<Atom>,pub after:Option<Atom>}
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct GraphDelta{pub host:String,pub source:String,pub next_id:u64,pub base_next_id:u64,pub changes:Vec<Change>}
+pub struct GraphDelta{pub host:String,pub source:String,#[serde(default,skip_serializing_if="Option::is_none")]pub target_source:Option<String>,pub next_id:u64,pub base_next_id:u64,pub changes:Vec<Change>}
 impl Change{
     pub fn label(&self)->String{self.path.iter().map(|s|match s{Step::Host(f)=>format!("host.{f}"),Step::Object{id,..}=>id.clone(),Step::Field{name,..}=>name.clone(),Step::Record(k)=>format!("Record[{k:?}]"),Step::Map(k)=>format!("Map[{:?}]",MapKey::from_wire(k).ok())}).collect::<Vec<_>>().join(" / ")+if matches!(self.after,Some(Atom::Order(_))){" / order"}else{""}}
 }
@@ -43,7 +43,8 @@ fn values(out:&mut Vec<Change>,path:&mut Vec<Step>,a:Option<&W>,b:Option<&W>){
 }
 impl GraphDelta{
     pub fn between(a:&GraphDraft,b:&GraphDraft)->Result<Self,String>{
-        if a.host!=b.host||a.source!=b.source||a.version!=b.version{return Err("Managed schema identity changed; explicit graph recovery required".into())}
+        if a.host!=b.host||a.version!=b.version{return Err("Managed schema identity changed; explicit graph recovery required".into())}
+        super::managed_prefab::validate_graph(a)?;super::managed_prefab::validate_graph(b)?;
         let mut changes=vec![];
         for k in a.document.props.keys().chain(b.document.props.keys()).collect::<BTreeSet<_>>(){values(&mut changes,&mut vec![Step::Host(k.clone())],a.document.props.get(k),b.document.props.get(k));}
         for id in a.document.managed_objects.keys().chain(b.document.managed_objects.keys()).collect::<BTreeSet<_>>(){
@@ -55,17 +56,27 @@ impl GraphDelta{
             change(&mut changes,&[Step::Object{id:id.clone(),class:descriptor.type_id.clone(),version:descriptor.schema_version}],x.cloned().map(Atom::Object),y.cloned().map(Atom::Object));
         }
         if changes.len()>4096{return Err("Managed delta exceeds 4096 changes".into())}
-        Ok(Self{host:a.host.clone(),source:a.source.clone(),next_id:b.next_id,base_next_id:a.next_id,changes})
+        let delta=Self{host:a.host.clone(),source:a.source.clone(),target_source:(a.source!=b.source).then(||b.source.clone()),next_id:b.next_id,base_next_id:a.next_id,changes};
+        super::managed_document::bounded_json_size(&delta,1024*1024)?;Ok(delta)
     }
     pub fn apply(&self,base:&GraphDraft)->Result<GraphDraft,String>{
         if self.host!=base.host||self.source!=base.source||self.changes.len()>4096{return Err("Stale managed owner schema or delta quota".into())}
-        let mut draft=base.clone();
+        super::managed_prefab::validate_graph(base)?;
+        super::managed_document::bounded_json_size(self,1024*1024)?;
+        let mut draft=base.clone();let mut paths=BTreeSet::new();
         for c in &self.changes{
+            let identity=serde_json::to_string(&(&c.path,matches!(c.after,Some(Atom::Order(_))))).map_err(|e|e.to_string())?;
+            if !paths.insert(identity){return Err("Duplicate managed override path".into())}
             if let ([Step::Object{id,..}],None,Some(Atom::Object(_)))=(c.path.as_slice(),&c.before,&c.after){
                 let n=id.strip_prefix('r').and_then(|n|n.parse::<u64>().ok()).ok_or("Invalid object ID")?;
                 if n<self.base_next_id||n<base.next_id{return Err(format!("Managed ID {id} was already reserved by base; resolve variant collision explicitly"))}
             }if c.path.is_empty()||c.path.len()>34{return Err("Invalid managed override path".into())}apply_change(&mut draft,c).map_err(|e|format!("{}: {e}",c.label()))?;}
-        draft.next_id=base.next_id.max(self.next_id);Ok(draft)
+        draft.next_id=base.next_id.max(self.next_id);
+        if let Some(source)=&self.target_source{
+            if !source.starts_with("assets/")||!source.ends_with(".ts")||source.contains(['\\',':'])||source.split('/').any(|p|matches!(p,""|"."|"..")){return Err("Invalid moved script source".into())}
+            draft.source=source.clone();
+        }
+        super::managed_prefab::validate_graph(&draft)?;Ok(draft)
     }
 }
 fn replacement<T:Clone+PartialEq>(current:Option<&T>,before:Option<&T>,after:Option<&T>)->Result<Option<T>,String>{
@@ -89,9 +100,10 @@ fn fields(f:&mut BTreeMap<String,W>,k:&str,rest:&[Step],c:&Change)->Result<(),St
 fn descend(v:&mut W,rest:&[Step],c:&Change)->Result<(),String>{
     if rest.is_empty(){
         let (W::Map(entries),Some(Atom::Order(order)))=(v,&c.after)else{return Err("Expected Map order override".into())};
-        let mut keys=BTreeSet::new();let mut next=Vec::new();
-        for key in order{let id=MapKey::from_wire(key)?;if !keys.insert(id.clone()){return Err("Duplicate order key".into())}if let Some(e)=entries.iter().find(|e|MapKey::from_wire(&e.key).ok().as_ref()==Some(&id)){next.push(e.clone());}}
-        for e in entries.iter(){if !keys.contains(&MapKey::from_wire(&e.key)?){next.push(e.clone());}}
+        let mut keys=BTreeSet::new();let mut next=Vec::new();let mut original_order=Vec::new();let mut by_id=BTreeMap::new();
+        for e in entries.iter(){let id=MapKey::from_wire(&e.key)?;if by_id.insert(id.clone(),e).is_some(){return Err("Duplicate typed Map identity".into())}original_order.push(id);}
+        for key in order{let id=MapKey::from_wire(key)?;if !keys.insert(id.clone()){return Err("Duplicate order key".into())}if let Some(e)=by_id.remove(&id){next.push(e.clone());}}
+        for id in original_order{if let Some(e)=by_id.remove(&id){next.push(e.clone());}}
         *entries=next;return Ok(())
     }
     let tail=&rest[1..];

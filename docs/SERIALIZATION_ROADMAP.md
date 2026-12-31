@@ -274,3 +274,6 @@ Implemented editor owner-local graph draft, explicit schema refresh/verification
 
 ### S6 Native managed carrier and runtime hydration
 [Phase S6](S6_NATIVE_MANAGED_PLAN.md): native dynamic tables + actual references, shared ScriptableObject carrier, generated startup, native clone and lifecycle gate. Separate native artifact-only export; GD15 arbitrary-script integration is not claimed. Windows native qualification pending.
+
+### S7 Regression, performance, security and migration
+[Phase S7](S7_SERIALIZATION_HARDENING_PLAN.md): strict bounded wire/registry, sparse and malicious input rejection, deterministic large graphs, explicit same-class source and nested migration review, transactional native owner hydration, source-map admission and cross-runtime regression gates. Qualification is scoped to actual executed checks; no live code swap or whole-platform parity claim.

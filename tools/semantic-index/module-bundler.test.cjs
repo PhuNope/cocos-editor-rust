@@ -331,3 +331,18 @@ test('staged Web CLI runs in a child process and preserves persistent IDs betwee
     assert.deepEqual(fs.readdirSync(failed.stage),[]);
     assert.ok(!fs.existsSync(path.join(root,'temp')));
 });
+
+test('S7 compiled Web source map resolves authored TypeScript exception location', async t=>{
+    const root=fixture(t,{
+        'assets/boom.ts': ['export function boom(): never {','  const marker: string = "S7_ORIGINAL";','  throw new Error(marker);','}'].join('\n'),
+    });
+    const bundle=await bundleWeb(ts,esbuild,root,'assets/boom.ts');
+    const map=JSON.parse(bundle.sourceMap);
+    assert.ok(map.sources.some(x=>x.includes('assets/boom.ts')));
+    fs.writeFileSync(path.join(root,'bundle.mjs'),bundle.code);
+    fs.writeFileSync(path.join(root,'bundle.mjs.map'),bundle.sourceMap);
+    fs.writeFileSync(path.join(root,'run.mjs'),"import {boom} from './bundle.mjs'; try { boom(); } catch (e) { console.log(e.stack); }");
+    const result=require('node:child_process').spawnSync(process.execPath,['--enable-source-maps',path.join(root,'run.mjs')],{encoding:'utf8',timeout:10000});
+    assert.equal(result.status,0,result.stderr);
+    assert.match(result.stdout,/S7_ORIGINAL/);assert.match(result.stdout,/assets[/\\]boom\.ts:3:\d+/);
+});

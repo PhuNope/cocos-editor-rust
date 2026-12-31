@@ -1,5 +1,5 @@
 //! S5 typed identity remapping. No scene paths, constructors or runtime hydration.
-use super::{managed_authoring::{GraphDraft,SLOT,MAX_OWNER_BYTES},managed_document::{WireValue as W,ExternalRefKind as K,MapKey}};
+use super::{managed_authoring::{GraphDraft,SLOT,MAX_OWNER_BYTES},managed_document::{self as doc,WireValue as W,ExternalRefKind as K,MapKey}};
 use crate::domain::{Node,NodeId,ComponentId,Value};
 use std::collections::{BTreeMap,BTreeSet};
 
@@ -10,8 +10,7 @@ pub fn read(props:&BTreeMap<String,Value>)->Result<Option<GraphDraft>,String>{
     let Some(value)=props.get(SLOT)else{return Ok(None)};
     let raw=value.as_str().ok_or("Invalid managed graph storage")?;
     if raw.len()>MAX_OWNER_BYTES{return Err("Managed owner exceeds 256 KiB".into())}
-    let header:GraphDraft=serde_json::from_str(raw).map_err(|e|format!("Managed graph preserved: {e}"))?;
-    let draft=GraphDraft::parse(raw,&header.host,&header.source)?;
+    let draft=GraphDraft::parse_unbound(raw)?;
     if draft.document.serialization_version!=1{return Err("Unknown managed document version".into())}
     validate_graph(&draft)?;
     Ok(Some(draft))
@@ -41,21 +40,46 @@ fn parse_id(s:&str,prefix:&str)->Result<u64,String>{
     let n=s.strip_prefix(prefix).and_then(|s|s.parse::<u64>().ok()).ok_or_else(||format!("Invalid scoped identity: {s}"))?;
     if n==0||format!("{prefix}{n}")!=s{return Err(format!("Noncanonical scoped identity: {s}"))}Ok(n)
 }
-fn validate_graph(d:&GraphDraft)->Result<(),String>{
-    if d.document.serialization_version!=1||d.version!=1||d.next_id==0||d.next_id>9_007_199_254_740_990{return Err("Unsupported managed document version or ID counter".into())}
-    for id in d.document.managed_objects.keys(){let n=parse_id(id,"r")?;if n>=d.next_id{return Err("Managed object ID outside monotonic counter".into())}}
-    let mut copy=d.clone();let ids:BTreeSet<_>=d.document.managed_objects.keys().cloned().collect();
-    walk(&mut copy,|v|{
+fn inspect(d:&GraphDraft,mut f:impl FnMut(&W)->Result<(),String>)->Result<(),String>{
+    let mut stack:Vec<(&W,usize)>=d.document.props.values().chain(d.document.managed_objects.values().flat_map(|o|o.fields.values())).map(|v|(v,0)).collect();
+    let mut seen=0;let mut objects=d.document.managed_objects.len();
+    while let Some((v,depth))=stack.pop(){
+        seen+=1;if depth>doc::MAX_DEPTH||seen>doc::MAX_VALUES||stack.len()>doc::MAX_VALUES{return Err("Managed graph value/depth quota exceeded".into())}
+        f(v)?;
         match v{
-            W::ManagedRef(id) if !ids.contains(id)=>return Err(format!("Dangling managed object {id}")),
+            W::Array(a)=>stack.extend(a.iter().map(|v|(v,depth+1))),
+            W::Object(o)=>{
+                objects+=1;if objects>doc::MAX_OBJECTS||o.schema_version!=1||!doc::safe_field(&o.type_id)||o.fields.keys().any(|k|!doc::safe_field(k)){return Err("Invalid inline class/schema or object quota exceeded".into())}
+                stack.extend(o.fields.values().map(|v|(v,depth+1)));
+            },
+            W::Record(a)=>stack.extend(a.iter().map(|e|(&e.value,depth+1))),
+            W::Map(a)=>stack.extend(a.iter().flat_map(|e|[(&e.key,depth+1),(&e.value,depth+1)])),
+            _=>{}
+        }
+    }Ok(())
+}
+pub(crate) fn validate_graph(d:&GraphDraft)->Result<(),String>{
+    if d.document.serialization_version!=1||d.version!=1||d.next_id==0||d.next_id>9_007_199_254_740_990||d.document.managed_objects.len()>doc::MAX_OBJECTS{return Err("Unsupported managed document version or ID counter".into())}
+    if d.document.props.keys().any(|k|!doc::safe_field(k)){return Err("Unsafe managed owner field".into())}
+    for (id,o) in &d.document.managed_objects{
+        let n=parse_id(id,"r")?;if n>=d.next_id{return Err("Managed object ID outside monotonic counter".into())}
+        if o.schema_version!=1||!doc::safe_field(&o.type_id)||o.fields.keys().any(|k|!doc::safe_field(k)){return Err("Invalid managed class or fields".into())}
+    }
+    inspect(d,|v|{
+        match v{
+            W::ManagedRef(id) if !d.document.managed_objects.contains_key(id)=>return Err(format!("Dangling managed object {id}")),
             W::ExternalRef(e) if e.kind==K::Node=>{parse_id(&e.id,"node:")?;},
             W::ExternalRef(e) if e.kind==K::Component=>{parse_id(&e.id,"component:")?;},
-            W::Record(entries)=>{let mut keys=BTreeSet::new();for x in entries{if x.key.is_empty()||matches!(x.key.as_str(),"__proto__"|"constructor"|"prototype")||!keys.insert(&x.key){return Err("Unsafe or duplicate Record key".into())}}},
+            W::ExternalRef(e) if !doc::external_valid(&e.id)=>return Err("Invalid external reference ID".into()),
+            W::Record(entries)=>{let mut keys=BTreeSet::new();for x in entries{if !doc::safe_key(&x.key)||!keys.insert(&x.key){return Err("Unsafe or duplicate Record key".into())}}},
             W::Map(entries)=>{let mut keys=BTreeSet::new();for x in entries{if !keys.insert(MapKey::from_wire(&x.key)?){return Err("Duplicate typed Map key".into())}}},
+            W::String(s) if s.len()>doc::MAX_STRING_BYTES=>return Err("Managed string quota exceeded".into()),
+            W::Int(_)|W::Float(_) if doc::scalar_number(v).is_none()=>return Err("Invalid managed scalar".into()),
             _=>{}
         }Ok(())
     })?;
-    if !d.unreachable().is_empty(){return Err("Unreachable managed object; explicitly clean up before prefab operation".into())}Ok(())
+    if !d.unreachable().is_empty(){return Err("Unreachable managed object; explicitly clean up before prefab operation".into())}
+    doc::bounded_json_size(d,MAX_OWNER_BYTES)?;Ok(())
 }
 /// Unknown/out-of-scope identity rejects the entire detached operation.
 pub fn remap(props:&mut BTreeMap<String,Value>,nodes:&NodeMap,components:&ComponentMap)->Result<usize,String>{
@@ -78,7 +102,17 @@ pub fn identity_maps(nodes:&[Node])->(NodeMap,ComponentMap){
 }
 pub fn validate_scope(nodes:&[Node])->Result<(),String>{
     let (ns,cs)=identity_maps(nodes);
-    for n in nodes{for c in &n.components{let mut p=c.props.clone();if let Some(d)=read(&p)?{if d.host!=c.type_id{return Err("Managed graph host identity changed".into())}}remap(&mut p,&ns,&cs)?;}}Ok(())
+    for n in nodes{for c in &n.components{
+        if let Some(d)=read(&c.props)?{
+            if d.host!=c.type_id{return Err("Managed graph host identity changed".into())}
+            inspect(&d,|v|{
+                if let W::ExternalRef(e)=v{
+                    let exists=match e.kind{K::Node=>ns.contains_key(&NodeId(parse_id(&e.id,"node:")?)),K::Component=>cs.contains_key(&ComponentId(parse_id(&e.id,"component:")?)),_=>true};
+                    if !exists{return Err(format!("Managed reference {} leaves the reusable scope or is missing",e.id))}
+                }Ok(())
+            })?;
+        }
+    }}Ok(())
 }
 pub fn remap_nodes(nodes:&mut [Node],ns:&NodeMap,cs:&ComponentMap)->Result<(),String>{
     for n in nodes{for c in &mut n.components{remap(&mut c.props,ns,cs)?;}}Ok(())

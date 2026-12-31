@@ -163,6 +163,7 @@ struct NativeArtifacts {
     managed_imports:Vec<(String,Vec<serde_json::Value>)>,
     managed_sources:std::collections::BTreeSet<PathBuf>,
     observed:BTreeMap<PathBuf,Option<String>>,
+    host_classes:BTreeMap<String,String>,
 }
 fn native_managed_marker(bytes:&[u8])->bool{crate::domain::semantic::managed_authoring::reject_payload(bytes).is_err()}
 fn authored_data(path:&Path)->bool{path.extension().and_then(|e|e.to_str()).is_some_and(|e|matches!(e.to_ascii_lowercase().as_str(),"scene"|"fire"|"prefab"|"asset"))}
@@ -179,6 +180,12 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
     let mut managed_so=vec![];
     if let Some(semantic)=semantic {
         registry.enable_managed(semantic.index.clone())?;
+        let mut used_host_classes=std::collections::BTreeSet::new();
+        for class in semantic.index.classes().filter(|c|!c.is_abstract){
+            let id=registry.class(&class.class_id).map(|c|c.class_id.clone()).unwrap_or_else(||class.class_id.clone());
+            if id.trim().is_empty()||!used_host_classes.insert(id.clone()){return Err("Ambiguous native managed host class mapping".into())}
+            artifacts.host_classes.insert(class.class_id.clone(),id);
+        }
         let ids=crate::infrastructure::asset_identity::Index::load(&paths.root)?;
         artifacts.observed.insert(registry_path,registry_hash);
         if opts.native_prefabs{for path in files.iter().filter(|p|p.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("prefab"))){registry.register_native_asset(&ids.resolve(&paths.to_url(path))?,"cc.Prefab")?;}}
@@ -261,7 +268,7 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
     Ok(artifacts)
 }
 
-fn managed_bootstrap(snapshot:&GeneratedSemanticSnapshot)->Result<String,String>{
+fn managed_bootstrap(snapshot:&GeneratedSemanticSnapshot,host_classes:&BTreeMap<String,String>)->Result<String,String>{
     let mut imports=std::collections::BTreeSet::new();
     let mut interfaces=BTreeMap::<String,Vec<String>>::new();
     for class in snapshot.index.classes(){
@@ -275,7 +282,9 @@ fn managed_bootstrap(snapshot:&GeneratedSemanticSnapshot)->Result<String,String>
     let mut source=String::from("// Generated S6 native managed startup. Do not edit.\nimport { installNativeManagedRuntime, registerInterfaces } from 'cc';\nlet ready: Promise<void> | undefined;\nexport function initializeNativeManagedRuntime(): Promise<void> {\n return ready ??= Promise.resolve().then(async () => {\n");
     source.push_str(&format!("registerInterfaces({});\n",serde_json::to_string(&interfaces).map_err(|e|e.to_string())?));
     for spec in imports{source.push_str(&format!("await import({});\n",serde_json::to_string(&spec).map_err(|e|e.to_string())?));}
-    source.push_str("const {managedBindings,hostSchemas}=await import('./serialization-bindings');\ninstallNativeManagedRuntime(managedBindings,hostSchemas);\n});\n}\n");
+    source.push_str("const {managedBindings,hostSchemas}=await import('./serialization-bindings');\n");
+    source.push_str(&format!("installNativeManagedRuntime(managedBindings,hostSchemas,new Map(Object.entries({})));\n",serde_json::to_string(host_classes).map_err(|e|e.to_string())?));
+    source.push_str("});\n}\n");
     Ok(source)
 }
 
@@ -444,7 +453,7 @@ impl FsBuilder {
             let generator=generator.ok_or("Semantic preflight: no generator configured")?;
             let mut service=SemanticGenerationService::default();
             service.refresh(&self.paths.root,generator).map_err(|e|format!("Semantic preflight: {e}"))?;
-            Some(service.checked_snapshot(&self.paths.root,generator)?.ok_or("Semantic inputs changed; retry build")?.clone())
+            Some(service.checked_snapshot(&self.paths.root,generator).map_err(|e|format!("Semantic preflight: {e}"))?.ok_or("Semantic preflight: inputs changed; retry build")?.clone())
         }else{None};
         let native=match ordinary_native{Some(n)=>n,None=>prepare_native(&self.paths,input,&files,opts,snapshot.as_ref())?};
         if let Some(physics)=&physics {
@@ -550,11 +559,11 @@ impl FsBuilder {
                 if !imports.insert(uuid.clone()){return Err("Native import UUID collision".into())}
                 write(&out.join("native-managed/import").join(&uuid[..2]).join(format!("{uuid}.json")),&serde_json::to_string(&table).map_err(|e|e.to_string())?)?;
             }
-            let bootstrap=managed_bootstrap(s)?;
+            let bootstrap=managed_bootstrap(s,&native.host_classes)?;
             let dir=out.join("native-managed/temp/generated");
             write(&dir.join("serialization-bindings.ts"),&s.bindings_source)?;
             write(&dir.join("native-managed-bootstrap.ts"),&bootstrap)?;
-            write(&out.join("native-managed/manifest.json"),&serde_json::to_string_pretty(&serde_json::json!({"version":1,"semanticFingerprint":s.fingerprint,"importUuids":imports,"bootstrap":"temp/generated/native-managed-bootstrap.ts","entry":"initializeNativeManagedRuntime","nativeArtifactOnly":true})).map_err(|e|e.to_string())?)?;
+            write(&out.join("native-managed/manifest.json"),&serde_json::to_string_pretty(&serde_json::json!({"version":1,"semanticFingerprint":s.fingerprint,"importUuids":imports,"hostRuntimeClasses":native.host_classes,"bootstrap":"temp/generated/native-managed-bootstrap.ts","entry":"initializeNativeManagedRuntime","nativeArtifactOnly":true})).map_err(|e|e.to_string())?)?;
             report.warnings.push("S6 native artifacts only: compile the generated bootstrap with original project/cc declarations (or M3 Web Modules) and await initializeNativeManagedRuntime before loading native assets. Unmapped non-managed Cocos dependencies require the project's native asset library. GD15 and legacy Preview intentionally not activated.".into());
         }
 

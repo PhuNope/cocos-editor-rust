@@ -38,7 +38,7 @@ declare module 'cc' {
     }
 
     /** Install the exact generated managed registry before native scene or prefab load. */
-    export function installNativeManagedRuntime(bindings: readonly ManagedClassBinding[], schemas: ReadonlyMap<string, ManagedFields>): void;
+    export function installNativeManagedRuntime(bindings: readonly ManagedClassBinding[], schemas: ReadonlyMap<string, ManagedFields>, hostRuntimeClasses?: ReadonlyMap<string, string>): void;
     /** Native asset carrier: load through assetManager, then access the shared hydrated data object. */
     export class ManagedScriptableAsset extends Asset { readonly value: ScriptableObject; }
     // Managed serialization runtime.
@@ -114,21 +114,15 @@ declare module 'cc' {
         props: Record<string, ManagedWireValue>;
         managed_objects: Record<string, ManagedWireObject>;
     }
+    export class ManagedGraphRegistry {
+        constructor(bindings: readonly ManagedClassBinding[]);
+        prepareFields(fields: ManagedFields): ManagedFields;
+    }
     export class ManagedGraphCodec {
-        private readonly byId;
-        private readonly byPrototype;
-        private ids;
-        private nextId;
-        private active;
-        private compatible;
-        private matches;
-        private inlineBinding;
-        private validateHostSchema;
-        private run;
-        private readonly external?;
-        constructor(bindings: readonly ManagedClassBinding[], external?: ExternalReferenceOptions);
+        constructor(bindings: readonly ManagedClassBinding[] | ManagedGraphRegistry, external?: ExternalReferenceOptions);
         encode(host: object, schema: ManagedFields): ManagedGraphDocument;
         decode<T extends object>(document: unknown, createHost: () => T, schema: ManagedFields): T;
+        decodeJson<T extends object>(raw: string, createHost: () => T, schema: ManagedFields): T;
         validate(document: unknown, schema: ManagedFields): void;
         hydrate<T extends object>(document: unknown, host: T, schema: ManagedFields, callbacks: (()=>void)[]): T;
     }

@@ -4,13 +4,15 @@ use super::{ClassCategory, ExternalKind, LiteralKey, ReferenceConstraint, Semant
 use serde::{Deserialize, Serialize, de::{MapAccess, Visitor}};
 use std::{collections::{BTreeMap, BTreeSet}, fmt, marker::PhantomData};
 
-const MAX_OBJECTS: usize = 10_000;
-const MAX_VALUES: usize = 100_000;
-const MAX_DEPTH: usize = 32;
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+pub(crate) const MAX_OBJECTS: usize = 10_000;
+pub(crate) const MAX_VALUES: usize = 100_000;
+pub(crate) const MAX_DEPTH: usize = 32;
+pub(crate) const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_STRING_BYTES:usize=1024*1024;
+pub const MAX_KEY_UNITS:usize=1024;
 
-fn unique_map<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<BTreeMap<String, T>, D::Error> {
+pub(crate) fn unique_map<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<BTreeMap<String, T>, D::Error> {
     struct Unique<T>(PhantomData<T>);
     impl<'de, T: Deserialize<'de>> Visitor<'de> for Unique<T> {
         type Value = BTreeMap<String,T>;
@@ -71,6 +73,7 @@ pub struct ExternalRequirement { pub kind:ExternalRefKind,pub id:String,pub clas
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct ValidationReport {
     pub managed_objects:usize,pub inline_objects:usize,pub values:usize,
+    pub serialized_bytes:usize,
     pub external_requirements:BTreeSet<ExternalRequirement>,
 }
 #[derive(Clone,Debug,PartialEq)]
@@ -80,11 +83,12 @@ pub struct CheckedDocument {
 }
 
 fn invalid(path:&str,reason:&str)->String {format!("{path}: {reason}")}
-fn safe_key(x:&str)->bool{!x.is_empty()&&!matches!(x,"__proto__"|"constructor"|"prototype")}
+pub(crate) fn safe_key(x:&str)->bool{!x.is_empty()&&x.encode_utf16().count()<=MAX_KEY_UNITS&&!matches!(x,"__proto__"|"constructor"|"prototype")}
+pub(crate) fn safe_field(x:&str)->bool{safe_key(x)&&!x.chars().any(char::is_control)&&!matches!(x,"__editor_managed_document_v1"|"_managedGraphDocument"|"_managedGraphReferences")}
 fn id_valid(x:&str)->bool{
     x.strip_prefix('r').is_some_and(|n| !n.is_empty()&&!n.starts_with('0')&&n.bytes().all(|b|b.is_ascii_digit())&&n.parse::<u64>().is_ok_and(|v|v>0&&v<MAX_SAFE_INTEGER as u64))
 }
-fn external_valid(x:&str)->bool {
+pub(crate) fn external_valid(x:&str)->bool {
     let js_space=|c:char|matches!(c,'\u{0009}'..='\u{000d}'|'\u{0020}'|'\u{00a0}'|'\u{1680}'|'\u{2000}'..='\u{200a}'|'\u{2028}'|'\u{2029}'|'\u{202f}'|'\u{205f}'|'\u{3000}'|'\u{feff}');
     !x.is_empty()&&x.encode_utf16().count()<=1024&&x.trim_matches(js_space)==x&&!x.chars().any(|c|c<'\u{20}'||c=='\u{7f}')
 }
@@ -104,7 +108,7 @@ pub(crate) fn canonical_numeric_key(n:f64)->Option<String> {
     None
 }
 fn numeric_key(s:&str)->bool{s.parse::<f64>().ok().and_then(canonical_numeric_key).as_deref()==Some(s)}
-fn scalar_number(value:&WireValue)->Option<f64>{match value{
+pub(crate) fn scalar_number(value:&WireValue)->Option<f64>{match value{
     WireValue::Int(x) if finite_number(*x)&&x.fract()==0.=>Some(*x),
     WireValue::Float(x) if finite_number(*x)&&x.fract()!=0.=>Some(*x), _=>None,
 }}
@@ -177,7 +181,7 @@ impl Validator<'_>{
     fn fields(&mut self,raw:&BTreeMap<String,WireValue>,fields:&[SemanticField],owner:&str,path:&str,depth:usize)->Result<(),String>{
         if raw.len()!=fields.len(){return Err(invalid(path,"Unknown or missing field"))}
         for f in fields{
-            if !safe_key(&f.name){return Err(invalid(path,"Unsafe field"))}
+            if !safe_field(&f.name){return Err(invalid(path,"Unsafe field"))}
             let value=raw.get(&f.name).ok_or_else(||invalid(path,"Unknown or missing field"))?;
             self.value(value,&f.schema,owner,&format!("{path}.{}",f.name),depth)?;
         }
@@ -191,7 +195,8 @@ impl Validator<'_>{
         }
         use WireValue as W;use SemanticSchema as S;
         match (value,rule){
-            (W::Bool(_),S::Boolean{..})|(W::String(_),S::String{..})=>Ok(()),
+            (W::Bool(_),S::Boolean{..})=>Ok(()),
+            (W::String(s),S::String{..}) if s.len()<=MAX_STRING_BYTES=>Ok(()),
             (v,S::Number{..}) if scalar_number(v).is_some()=>Ok(()),
             (W::Array(values),S::Array{element,..})=>{
                 for (i,v) in values.iter().enumerate(){self.value(v,element,owner,&format!("{path}[{i}]"),depth+1)?;}Ok(())
@@ -257,6 +262,19 @@ fn canonical_value(value:&mut WireValue){
         _=>{}
     }
 }
+pub fn bounded_json_size<T:Serialize>(value:&T,limit:usize)->Result<usize,String>{
+    struct Count{total:usize,limit:usize}
+    impl std::io::Write for Count{
+        fn write(&mut self,buf:&[u8])->std::io::Result<usize>{
+            let n=self.total.checked_add(buf.len()).filter(|v|*v<=self.limit)
+                .ok_or_else(||std::io::Error::other("Managed JSON byte budget exceeded"))?;
+            self.total=n;Ok(buf.len())
+        }
+        fn flush(&mut self)->std::io::Result<()>{Ok(())}
+    }
+    let mut writer=Count{total:0,limit};serde_json::to_writer(&mut writer,value).map_err(|e|e.to_string())?;Ok(writer.total)
+}
+
 impl ManagedDocument {
     pub fn parse(bytes:&[u8])->Result<Self,String>{
         if bytes.len()>MAX_DOCUMENT_BYTES{return Err("Managed document exceeds 8 MiB".into())}
@@ -270,7 +288,7 @@ impl ManagedDocument {
         for (id,o) in &self.managed_objects{
             if !id_valid(id)||o.schema_version!=1||!index.class(&o.type_id).is_some_and(|c|c.managed_eligible){return Err(invalid(id,"Invalid identity, class or schema version"))}
         }
-        let mut validator=Validator{doc:self,index,report:ValidationReport{managed_objects:self.managed_objects.len(),inline_objects:0,values:0,external_requirements:BTreeSet::new()},edges:BTreeMap::new()};
+        let mut validator=Validator{doc:self,index,report:ValidationReport{managed_objects:self.managed_objects.len(),inline_objects:0,values:0,serialized_bytes:0,external_requirements:BTreeSet::new()},edges:BTreeMap::new()};
         validator.fields(&self.props,fields,"host","host",0)?;
         for (id,o) in &self.managed_objects{
             let class=index.class(&o.type_id).expect("checked");
@@ -282,10 +300,12 @@ impl ManagedDocument {
             if reachable.insert(id){if let Some(edges)=validator.edges.get(id){pending.extend(edges.iter().map(String::as_str));}}
         }
         if reachable.len()!=self.managed_objects.len(){return Err("Unreachable managed object; explicit cleanup required".into())}
+        // Do not allocate an unbounded serialization to measure bytes. Shape,
+        // depth and values have already been validated by the typed walker.
+        validator.report.serialized_bytes=bounded_json_size(self,MAX_DOCUMENT_BYTES)?;
         let mut document=self.clone();
         for v in document.props.values_mut(){canonical_value(v);}
         for o in document.managed_objects.values_mut(){for v in o.fields.values_mut(){canonical_value(v);}}
-        if serde_json::to_vec(&document).map_err(|e|e.to_string())?.len()>MAX_DOCUMENT_BYTES{return Err("Managed document exceeds 8 MiB".into())}
         Ok(CheckedDocument{document,report:validator.report})
     }
 }
@@ -303,7 +323,7 @@ pub enum Edit {
     AddObject{id:String,object:WireObject},
     RemoveObject{id:String,before:WireObject},
 }
-fn locate<'a>(doc:&'a mut ManagedDocument,path:&ValuePath)->Result<&'a mut WireValue,String>{
+pub(crate) fn locate<'a>(doc:&'a mut ManagedDocument,path:&ValuePath)->Result<&'a mut WireValue,String>{
     if path.steps.len()>MAX_DEPTH{return Err("Edit path too deep".into())}
     let fields=match &path.owner{Owner::Host=>&mut doc.props,Owner::Managed(id)=>&mut doc.managed_objects.get_mut(id).ok_or("Missing managed owner")?.fields};
     let mut v=fields.get_mut(&path.field).ok_or("Missing field")?;
@@ -461,5 +481,42 @@ mod tests {
         assert!(linked.edit(&index,"Host",OwnerScope::Scene,&[remove.clone()]).is_err());
         let cleaned=linked.edit(&index,"Host",OwnerScope::Scene,&[Edit::Replace{path:path("primary",vec![]),before:WireValue::ManagedRef("r3".into()),after:WireValue::ManagedRef("r1".into())},remove]).unwrap().document;
         assert_eq!(cleaned,original);
+    }
+}
+
+#[cfg(test)]
+mod s7_tests{
+    use super::*;
+    #[test]
+    fn s7_large_graph_record_map_deterministic_and_bounded(){
+        let mut schema:serde_json::Value=serde_json::from_slice(include_bytes!("../../../tools/serialization-runtime/fixtures/managed-editor-schema.json")).unwrap();
+        let host=schema["classes"].as_array_mut().unwrap().iter_mut().find(|c|c["classId"]=="Host").unwrap();
+        host["fields"]=serde_json::json!([
+            {"name":"head","schema":{"kind":"managed-reference","classId":"Attack"}},
+            {"name":"record","schema":{"kind":"record","key":{"kind":"string"},"value":{"kind":"managed-reference","classId":"Attack"},"partial":false}},
+            {"name":"map","schema":{"kind":"map","key":{"kind":"managed-reference","classId":"Attack"},"value":{"kind":"managed-reference","classId":"Attack"}}}
+        ]);
+        let i=SemanticIndex::try_from(serde_json::from_value::<super::super::SemanticDocument>(schema).unwrap()).unwrap();
+        let n=4000;let r=12000;let id=|i:usize|format!("r{}",i+1);let reference=|i|WireValue::ManagedRef(id(i));
+        let objects=(0..n).map(|k|(id(k),WireObject{type_id:"Attack".into(),schema_version:1,fields:BTreeMap::from([("damage".into(),WireValue::Int(k as f64)),("next".into(),reference((k+1)%n))])})).collect();
+        let mut doc=ManagedDocument{serialization_version:1,managed_objects:objects,props:BTreeMap::from([
+            ("head".into(),reference(0)),
+            ("record".into(),WireValue::Record((0..r).rev().map(|k|RecordEntry{key:format!("key{k:05}"),value:reference(k%n)}).collect())),
+            ("map".into(),WireValue::Map((0..n).map(|k|MapEntry{key:reference(k),value:reference((k+1)%n)}).collect()))
+        ])};
+        let start=std::time::Instant::now();let check=doc.check(&i,"Host",OwnerScope::Scene).unwrap();let elapsed=start.elapsed();
+        let bytes=serde_json::to_vec(&check.document).unwrap();
+        assert_eq!(check.report.managed_objects,n);assert_eq!(check.report.serialized_bytes,bytes.len());
+        let WireValue::Record(rows)=doc.props.get_mut("record").unwrap()else{panic!()};rows.reverse();
+        assert_eq!(serde_json::to_vec(&doc.check(&i,"Host",OwnerScope::Scene).unwrap().document).unwrap(),bytes);
+        assert!(elapsed<std::time::Duration::from_secs(12));println!("S7 Rust graph objects={n} record={r} map={n} bytes={} check_ms={}",bytes.len(),elapsed.as_millis());
+        let WireValue::Record(rows)=doc.props.get_mut("record").unwrap()else{panic!()};rows[0].key="x".repeat(1025);
+        assert!(doc.check(&i,"Host",OwnerScope::Scene).is_err());
+        assert!(bounded_json_size(&vec!["x".repeat(1024*1024);9],MAX_DOCUMENT_BYTES).is_err());
+    }
+    #[test]fn s7_metadata_duplicate_id_and_reserved_field_fail(){
+        let raw=r#"{"version":3,"typescript":"5.8.3","bindingReady":true,"ids":{"a#I":"if_11111111-1111-4111-8111-111111111111","a#I":"if_22222222-2222-4222-8222-222222222222"},"interfaces":[],"classes":[],"warnings":[]}"#;
+        assert!(serde_json::from_str::<super::super::SemanticDocument>(raw).is_err());
+        assert!(!safe_field("_managedGraphDocument"));assert!(!safe_key("constructor"));
     }
 }

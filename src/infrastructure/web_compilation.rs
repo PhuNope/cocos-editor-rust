@@ -182,10 +182,7 @@ pub fn verify_web_compilation(stage: &Path, request_bytes: &[u8]) -> Result<Veri
     }
     let code = String::from_utf8(take("bundle.mjs")?).map_err(|e| e.to_string())?;
     let source_map = String::from_utf8(take("bundle.mjs.map")?).map_err(|e| e.to_string())?;
-    let map: serde_json::Value = parse(source_map.as_bytes(), "source map")?;
-    if code.is_empty() || map["version"].as_u64() != Some(3) {
-        return Err("Invalid bundle or source map".into());
-    }
+    super::source_map::validate(&source_map,&code,&report.graph)?;
     Ok(VerifiedWebCompilation { code, source_map, index, metadata_json, proposed_ids, report, fingerprint: manifest.fingerprint })
 }
 
