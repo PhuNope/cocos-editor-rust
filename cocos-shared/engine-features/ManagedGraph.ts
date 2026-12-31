@@ -1,4 +1,6 @@
 import { SerializableMap } from './SerializableMap';
+import { SerializableEvent, SerializableEventDeclaration, SerializableEventDocument } from './SerializableEvent';
+import { ManagedEventPort, ManagedEventTarget, checkedEventDeclaration, checkedManagedEvent } from './ManagedEventRuntime';
 import { checkedJsonSize, parseManagedJson, safeManagedKey, safeManagedField, freezeJson, utf8Size, MAX_MANAGED_STRING_BYTES } from './ManagedWireGuard';
 import { ExternalReferenceId, ExternalReferenceOptions, ExternalReferenceSchema, ExternalReferenceSession, externalIdentity, isExternalKind } from './ExternalReference';
 
@@ -17,7 +19,8 @@ export type ManagedSchema =
     | { kind: 'record'; key: RecordKeySchema; value: ManagedSchema; partial: boolean; nullable?: boolean }
     | { kind: 'map'; key: MapKeySchema; value: ManagedSchema; nullable?: boolean }
     | ExternalReferenceSchema
-    | { kind: 'object'; classId: string; nullable?: boolean };
+    | { kind: 'object'; classId: string; nullable?: boolean }
+    | { kind: 'event'; declaration: SerializableEventDeclaration; nullable?: boolean };
 export type ManagedFields = Readonly<Record<string, ManagedSchema>>;
 export interface ManagedClassBinding {
     classId: string;
@@ -31,7 +34,8 @@ type WireValue = { t: 'null' } | { t: 'bool'; v: boolean } | { t: 'int' | 'float
     | { t: 'record'; v: {key: string; value: WireValue}[] }
     | { t: 'map'; v: {key: WireValue; value: WireValue}[] }
     | { t: 'external_ref'; v: ExternalReferenceId }
-    | { t: 'object'; v: WireObject };
+    | { t: 'object'; v: WireObject }
+    | { t: 'event'; v: SerializableEventDocument };
 interface WireObject { type_id: string; schema_version: 1; fields: Record<string, WireValue> }
 export interface ManagedGraphDocument {
     serialization_version: 1;
@@ -89,6 +93,7 @@ function validateSchema(schema: ManagedSchema, path: string, depth = 0): void {
     if (schema.nullable !== undefined && typeof schema.nullable !== 'boolean') fail(path, 'Invalid nullable flag');
     switch (schema.kind) {
         case 'boolean': case 'number': case 'string': only(schema,['kind','nullable'],path);return;
+        case 'event': only(schema,['kind','nullable','declaration'],path);checkedEventDeclaration(schema.declaration);return;
         case 'array': only(schema,['kind','nullable','element'],path);validateSchema(schema.element, path + '[]', depth + 1); return;
         case 'record':
             only(schema,['kind','nullable','key','value','partial'],path);
@@ -180,7 +185,7 @@ export class ManagedGraphCodec {
     private ids = new WeakMap<object, string>();
     private nextId = 1;
     private active = false;
-    constructor(bindings:readonly ManagedClassBinding[]|ManagedGraphRegistry,private readonly external?:ExternalReferenceOptions){
+    constructor(bindings:readonly ManagedClassBinding[]|ManagedGraphRegistry,private readonly external?:ExternalReferenceOptions,private readonly events?:ManagedEventPort){
         this.registry=bindings instanceof ManagedGraphRegistry?bindings:new ManagedGraphRegistry(bindings);
     }
     private compatible(binding: ManagedClassBinding, schema: Extract<ManagedSchema, {kind:'managed-reference'}>): boolean {
@@ -230,6 +235,19 @@ export class ManagedGraphCodec {
         while(pending.length){const next=pending.pop()!;for(const k of keys(next.fields)) visit(next.fields[k],next.path+'.'+k);}
         this.registry.markValidated(fields,scope);
     }
+    private eventDocument(raw:unknown,rule:Extract<ManagedSchema,{kind:'event'}>,external:ExternalReferenceSession,path:string):{document:SerializableEventDocument;targets:ManagedEventTarget[]}{
+        const document=checkedManagedEvent(raw,rule.declaration);
+        const port=this.events;if(!port)fail(path,'EV3 callable scope required');
+        const targets:ManagedEventTarget[]=[];
+        for(const row of document.bindings){
+            if(row.target.kind==='static')continue;
+            const kind=row.target.kind,id=row.target.id,classId=row.method.declaringTypeId;
+            if(this.external?.scope==='asset'&&kind==='component')fail(path,'ScriptableObject event cannot target scene Component');
+            const value=id==='self'?port.self(kind,classId):external.read({kind,id},{kind:'external-reference',referenceKind:kind,classId},path);
+            targets.push({target:row.target,value});
+        }
+        port.validate(document,targets);return {document,targets};
+    }
     private run<T>(operation: () => T): T {
         if (this.active) fail('codec', 'Reentrant serialization');
         this.active = true;
@@ -241,12 +259,18 @@ export class ManagedGraphCodec {
             const objects = dictionary<WireObject>(), queue: {value:object; binding:ManagedClassBinding; id:string}[] = [];
             const seen = new Map<object, string>(), containers = new Set<object>();
             const external = new ExternalReferenceSession(this.external, value => value !== host && this.registry.bindingForPrototype(Object.getPrototypeOf(value))===undefined);
-            let count = 0, inlineCount = 0, nextId=this.nextId;
+            let count = 0, inlineCount = 0, eventCount=0, nextId=this.nextId;
             const notified=new Set<object>();
             const before=(value:object)=>{if(!notified.has(value)){notified.add(value);callback(value,'onBeforeSerialize');}};
             const write = (value: unknown, rule: ManagedSchema, path: string, depth: number): WireValue => {
                 if (++count > MAX_VALUES || depth > MAX_DEPTH) fail(path, 'Value quota exceeded');
                 if (value === null) { if (!rule.nullable) fail(path, 'Null not allowed'); return {t:'null'}; }
+                if (rule.kind === 'event') {
+                    if(++eventCount>4096)fail(path,'EV3 event quota exceeded');
+                    if(!(value instanceof SerializableEvent))fail(path,'Expected SerializableEvent value');
+                    const raw=value.persistentDocument??{declaration:rule.declaration,bindings:[]};
+                    return {t:'event',v:this.eventDocument(raw,rule,external,path).document};
+                }
                 if (rule.kind === 'array') {
                     if (!Array.isArray(value) || containers.has(value)) fail(path, 'Expected acyclic array');
                     if (value.length > MAX_VALUES) fail(path, 'Array quota exceeded');
@@ -357,7 +381,7 @@ export class ManagedGraphCodec {
             const table=plain(doc.managed_objects,'managed_objects'), ids=keys(table);
             if(ids.length>MAX_OBJECTS)fail('managed_objects','Object quota exceeded');
             const bindings=new Map<string,ManagedClassBinding>();
-            let nextId=this.nextId, count=0, inlineCount=0;
+            let nextId=this.nextId, count=0, inlineCount=0,eventCount=0;
             for(const id of ids){
                 if(!/^r[1-9][0-9]*$/.test(id)||!Number.isSafeInteger(Number(id.slice(1)))||Number(id.slice(1))>=Number.MAX_SAFE_INTEGER)fail(id,'Invalid ID');
                 nextId=Math.max(nextId,Number(id.slice(1))+1);
@@ -378,6 +402,12 @@ export class ManagedGraphCodec {
                 const w=plain(raw,path);
                 if(keys(w).join(',')!==(w.t==='null'?'t':'t,v'))fail(path,'Unknown or missing wire tag field');
                 if(w.t==='null'){if(!rule.nullable)fail(path,'Null not allowed');return null;}
+                if(rule.kind==='event'){
+                    if(++eventCount>4096)fail(path,'EV3 event quota exceeded');
+                    if(w.t!=='event')fail(path,'Invalid event wire tag');
+                    const event=this.eventDocument(w.v,rule,external,path);
+                    return instances?this.events!.hydrate(event.document,event.targets):undefined;
+                }
                 if(rule.kind==='array'){
                     if(w.t!=='array'||!Array.isArray(w.v)||w.v.length>MAX_VALUES)fail(path,'Invalid array');
                     if(instances)return Array.from(w.v,(v,i)=>read(v,rule.element,path+'['+i+']',owner,depth+1,instances));
@@ -457,7 +487,7 @@ export class ManagedGraphCodec {
             const host=createHost();
             if(!host||typeof host!=='object'||allocated.has(host)||external.contains(host))fail('host','Invalid host factory result');
             allocated.add(host);
-            count=0;inlineCount=0;
+            count=0;inlineCount=0;eventCount=0;
             readFields(doc.props,schema,'host',instances,host);
             for(const id of ids)readFields(plain(table[id],id).fields,bindings.get(id)!.fields,id,instances,instances.get(id));
             const notify=()=>{

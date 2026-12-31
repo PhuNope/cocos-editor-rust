@@ -30,12 +30,13 @@ function readOptions(ts,dec,converter,fail){
  if(converter&&!result.id)throw fail(dec,'EventConverter requires an ID');
  return result;
 }
-function compileProgram(ts,config,overlay=new Map(),generated=[]){
+function compileProgram(ts,config,overlay=new Map(),generated=[],system=ts.sys){
  if(ts.version!=='5.8.3')throw Error('EV2 requires TypeScript 5.8.3');
- const parsed=ts.getParsedCommandLineOfConfigFile(config,{noEmit:true},{...ts.sys,onUnRecoverableConfigFileDiagnostic:d=>{throw Error(ts.flattenDiagnosticMessageText(d.messageText,'\n'));}});
+ const parsed=ts.getParsedCommandLineOfConfigFile(config,{noEmit:true},{...system,onUnRecoverableConfigFileDiagnostic:d=>{throw Error(ts.flattenDiagnosticMessageText(d.messageText,'\n'));}});
  if(!parsed||!(parsed.options.strictNullChecks??parsed.options.strict))throw Error('EV2 requires strictNullChecks');
  const root=path.dirname(config);
  const host=ts.createCompilerHost(parsed.options);
+ for(const method of ['readFile','fileExists','directoryExists','readDirectory','getDirectories','realpath','getEnvironmentVariable'])if(typeof system[method]==='function')host[method]=system[method];
  const files=new Map([...overlay,...generated].map(([p,s])=>[path.resolve(root,p),s]));
  const read=host.readFile.bind(host),exists=host.fileExists.bind(host),dirs=host.directoryExists?.bind(host);
  host.readFile=p=>files.get(path.resolve(p))??read(p);
@@ -47,9 +48,9 @@ function compileProgram(ts,config,overlay=new Map(),generated=[]){
  if(issues.length)throw Error('EV2 TypeScript diagnostic: '+issues.map(d=>ts.flattenDiagnosticMessageText(d.messageText,'\n')).slice(0,12).join('\n'));
  return program;
 }
-function analyzeCallables(ts,config){
- config=fs.realpathSync(config);const root=path.dirname(config),program=compileProgram(ts,config),checker=program.getTypeChecker(),engine=resolveEngineSymbols(ts,program,checker);
- if(fs.existsSync(path.join(root,GENERATED))||program.getSourceFile(path.join(root,GENERATED)))throw Error('Reserved callable generated path already exists');
+function analyzeCallables(ts,config,{system=ts.sys}={}){
+ config=fs.realpathSync(config);const root=path.dirname(config),program=compileProgram(ts,config,new Map(),[],system),checker=program.getTypeChecker(),engine=resolveEngineSymbols(ts,program,checker);
+ if(system.fileExists(path.join(root,GENERATED))||program.getSourceFile(path.join(root,GENERATED)))throw Error('Reserved callable generated path already exists');
  const rel=f=>path.relative(root,f).split(path.sep).join('/');
  const fail=(n,msg)=>{const f=n.getSourceFile(),p=f.getLineAndCharacterOfPosition(n.getStart());return Error(rel(f.fileName)+':'+(p.line+1)+':'+(p.character+1)+': '+msg);};
  const mod=(n,kind)=>!!n.modifiers?.some(m=>m.kind===kind);
@@ -59,7 +60,7 @@ function analyzeCallables(ts,config){
   const canonical=fs.realpathSync(f.fileName);
   const fold=x=>ts.sys.useCaseSensitiveFileNames?path.resolve(x):path.resolve(x).toLowerCase();
   if(fold(canonical)!==fold(f.fileName)||Buffer.byteLength(p)>1024)throw Error('Callable source must be canonical/bounded: '+p);
-  for(let d=path.dirname(canonical);d!==root;d=path.dirname(d)){if(fs.existsSync(path.join(d,'.editor-only')))return false;if(d===path.dirname(d))throw Error('Callable source escapes project');}
+  for(let d=path.dirname(canonical);d!==root;d=path.dirname(d)){if(system.fileExists(path.join(d,'.editor-only')))return false;if(d===path.dirname(d))throw Error('Callable source escapes project');}
   return true;
  }).sort((a,b)=>sort(rel(a.fileName),rel(b.fileName)));
  const classes=new Map(),bySymbol=new Map(),types=[],methods=[],converters=[],events=[],inserts=new Map(),captures=new Map();
@@ -201,9 +202,9 @@ function analyzeCallables(ts,config){
  const registry={file:GENERATED,source:lines.join('\n')};
  if(Buffer.byteLength(JSON.stringify(catalog,null,2)+'\n')>MAX_SOURCE)throw Error('Callable catalog exceeds 8 MiB');
  if(Buffer.byteLength(JSON.stringify({catalog,overlays,registry}))>MAX_STAGE)throw Error('Callable stage byte budget exceeded');
- compileProgram(ts,config,new Map(overlays.map(o=>[o.file,o.source])),[[registry.file,registry.source]]);
+ compileProgram(ts,config,new Map(overlays.map(o=>[o.file,o.source])),[[registry.file,registry.source]],system);
  // Compare exact original source text after discovery, generation and typecheck.
- for(const [file,sha] of captures){if(hash(ts.sys.readFile(path.join(root,file))??'')!==sha)throw Error('Callable source changed during generation: '+file);}
+ for(const [file,sha] of captures){if(hash(system.readFile(path.join(root,file))??'')!==sha)throw Error('Callable source changed during generation: '+file);}
  return {catalog,overlays,registry};
 }
 function stageCallables(ts,config,stage){
@@ -218,8 +219,8 @@ function stageCallables(ts,config,stage){
 }
 // Explicit qualification helper for generated fixture. Production module root
 // discovery, bundling and deployment are EV5, not activated by this helper.
-async function bundleCallableFixture(esbuild,root,a,{externalCc=true,entrySource}={}){
- const map=new Map([...a.overlays.map(o=>[path.resolve(root,o.file),o.source]),[path.resolve(root,a.registry.file),a.registry.source],[path.resolve(root,ENTRY),entrySource||"export { createCallableRegistry } from './event-callables';"]]);
+async function bundleCallableFixture(esbuild,root,a,{externalCc=true,entrySource,extraModules=[]}={}){
+ const map=new Map([...a.overlays.map(o=>[path.resolve(root,o.file),o.source]),[path.resolve(root,a.registry.file),a.registry.source],...extraModules.map(([file,source])=>[path.resolve(root,file),source]),[path.resolve(root,ENTRY),entrySource||"export { createCallableRegistry } from './event-callables';"]]);
  const plugin={name:'ev2-fixture-overlay',setup(build){
   build.onResolve({filter:/^cc$/},()=>externalCc?{path:'cc',external:true}:{path:path.resolve(root,'node_modules/cc/index.ts')});
   build.onResolve({filter:/./},args=>{
@@ -230,7 +231,7 @@ async function bundleCallableFixture(esbuild,root,a,{externalCc=true,entrySource
   build.onLoad({filter:/.*/,namespace:'ev2-overlay'},args=>({contents:map.get(args.path),loader:'ts',resolveDir:path.dirname(args.path)}));
  }};
  // Check qualification entry too (real authored module + legal generated code).
- compileProgram(require('typescript'),path.join(root,'tsconfig.json'),new Map(a.overlays.map(o=>[o.file,o.source])),[[a.registry.file,a.registry.source],[ENTRY,map.get(path.resolve(root,ENTRY))]]);
+ compileProgram(require('typescript'),path.join(root,'tsconfig.json'),new Map(a.overlays.map(o=>[o.file,o.source])),[[a.registry.file,a.registry.source],...extraModules,[ENTRY,map.get(path.resolve(root,ENTRY))]]);
  const result=await esbuild.build({absWorkingDir:root,entryPoints:[path.resolve(root,ENTRY)],bundle:true,write:false,format:externalCc?'esm':'cjs',platform:externalCc?'browser':'node',target:'es2020',tsconfigRaw:{compilerOptions:{experimentalDecorators:true,useDefineForClassFields:false}},plugins:[plugin],logLevel:'silent'});
  if(result.warnings.length||result.outputFiles.length!==1)throw Error('Invalid EV2 fixture bundle');
  return result.outputFiles[0].text;

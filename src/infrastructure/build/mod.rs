@@ -284,6 +284,9 @@ fn managed_bootstrap(snapshot:&GeneratedSemanticSnapshot,host_classes:&BTreeMap<
     for spec in imports{source.push_str(&format!("await import({});\n",serde_json::to_string(&spec).map_err(|e|e.to_string())?));}
     source.push_str("const {managedBindings,hostSchemas}=await import('./serialization-bindings');\n");
     source.push_str(&format!("installNativeManagedRuntime(managedBindings,hostSchemas,new Map(Object.entries({})));\n",serde_json::to_string(host_classes).map_err(|e|e.to_string())?));
+    if snapshot.index.event_artifacts().is_some(){
+        source.push_str("const {createCallableRegistry}=await import('./event-callables');\nconst {installNativeEventRuntime}=await import('cc');\ninstallNativeEventRuntime(createCallableRegistry);\n");
+    }
     source.push_str("});\n}\n");
     Ok(source)
 }
@@ -563,7 +566,19 @@ impl FsBuilder {
             let dir=out.join("native-managed/temp/generated");
             write(&dir.join("serialization-bindings.ts"),&s.bindings_source)?;
             write(&dir.join("native-managed-bootstrap.ts"),&bootstrap)?;
-            write(&out.join("native-managed/manifest.json"),&serde_json::to_string_pretty(&serde_json::json!({"version":1,"semanticFingerprint":s.fingerprint,"importUuids":imports,"hostRuntimeClasses":native.host_classes,"bootstrap":"temp/generated/native-managed-bootstrap.ts","entry":"initializeNativeManagedRuntime","nativeArtifactOnly":true})).map_err(|e|e.to_string())?)?;
+            if let Some(events)=s.index.event_artifacts(){
+                write(&dir.join("event-callables.ts"),&events.registry.source)?;
+                write(&out.join("native-managed/ev3-overlays.json"),&serde_json::to_string(&events.overlays).map_err(|e|e.to_string())?)?;
+                write(&out.join("native-managed/ev3-catalog.json"),&serde_json::to_string_pretty(&events.catalog).map_err(|e|e.to_string())?)?;
+                report.warnings.push("EV3 native event artifacts: use the captured source overlays (verify captured compiler-visible source text SHA256) when compiling the generated callable registry; do not edit authored project files. EV5 production module delivery remains separate.".into());
+            }
+            let mut manifest=serde_json::json!({"version":1,"semanticFingerprint":s.fingerprint,"importUuids":imports,"hostRuntimeClasses":native.host_classes,"bootstrap":"temp/generated/native-managed-bootstrap.ts","entry":"initializeNativeManagedRuntime","nativeArtifactOnly":true});
+            if s.index.event_artifacts().is_some(){
+                manifest["eventRegistry"]=serde_json::json!("temp/generated/event-callables.ts");
+                manifest["eventOverlays"]=serde_json::json!("ev3-overlays.json");
+                manifest["eventCatalog"]=serde_json::json!("ev3-catalog.json");
+            }
+            write(&out.join("native-managed/manifest.json"),&serde_json::to_string_pretty(&manifest).map_err(|e|e.to_string())?)?;
             report.warnings.push("S6 native artifacts only: compile the generated bootstrap with original project/cc declarations (or M3 Web Modules) and await initializeNativeManagedRuntime before loading native assets. Unmapped non-managed Cocos dependencies require the project's native asset library. GD15 and legacy Preview intentionally not activated.".into());
         }
 
@@ -687,4 +702,40 @@ mod s6_native_build_tests{
         assert!(builder.build_with_control(&input(&bad),&opts,Some(&metadata),&BuildControl::default()).is_err());
         assert_eq!(fs::read(path).unwrap(),before);assert_eq!(fs::read(report.out_dir.join("scenes/current.cocos.scene")).unwrap(),before_scene);
     }
+    #[test]
+    #[ignore="requires exact EV3 generated semantic fixture"]
+    fn ev3_native_build_publishes_checked_callable_overlay_and_bootstrap(){
+        let fixture=std::path::PathBuf::from(std::env::var_os("COCOS_EV3_FIXTURE").expect("missing generated fixture"));
+        let index=SemanticIndex::try_from(serde_json::from_slice::<SemanticDocument>(&fs::read(fixture.join("ev3-semantic.json")).unwrap()).unwrap()).unwrap();
+        let metadata=Metadata(GeneratedSemanticSnapshot{index:index.clone(),bindings_source:fs::read_to_string(fixture.join("ev3-bindings.ts.txt")).unwrap(),fingerprint:fs::read_to_string(fixture.join("ev3-fingerprint.txt")).unwrap().trim().to_owned()});
+        let root=RunDirectory::create().unwrap();let paths=ProjectPaths{root:root.0.clone()};fs::create_dir_all(paths.assets_dir()).unwrap();
+        let mut scene=Scene::new("EV3");let n=scene.create_node(scene.root,"Owner",None).unwrap();
+        let d=GraphDraft::initialize(&index,"EV3.Host","assets/events.ts",crate::domain::semantic::managed_document::OwnerScope::Scene,&BTreeMap::new()).unwrap();
+        let mut props=BTreeMap::new();managed_prefab::write(&mut props,&d).unwrap();
+        let cid=ComponentId(scene.alloc_id());scene.node_mut(n).unwrap().components.push(Component{id:cid,type_id:"EV3.Host".into(),enabled:true,props});
+        fs::write(paths.assets_dir().join("ev3.scene"),serde_json::to_vec(&scene).unwrap()).unwrap();
+        let builder=FsBuilder{paths};
+        let input=BuildInput{project_name:"ev3".into(),scene:&scene,scene_url:Some("db://assets/ev3.scene".into()),design:(640.,480.),interfaces:Default::default(),implementations:Default::default()};
+        let opts=BuildOptions{native_scene:true,semantic_preflight:true,..Default::default()};
+        let report=builder.build_with_control(&input,&opts,Some(&metadata),&BuildControl::default()).unwrap();
+        let dir=report.out_dir.join("native-managed");
+        assert!(report.entry.is_none()&&!report.out_dir.join("index.html").exists());
+        assert_eq!(fs::read_to_string(dir.join("temp/generated/event-callables.ts")).unwrap(),index.event_artifacts().unwrap().registry.source);
+        assert!(fs::read_to_string(dir.join("temp/generated/native-managed-bootstrap.ts")).unwrap().contains("installNativeEventRuntime(createCallableRegistry)"));
+        assert!(dir.join("ev3-overlays.json").is_file()&&dir.join("ev3-catalog.json").is_file());
+        let native=fs::read_to_string(report.native_scene.unwrap()).unwrap();
+        let table:serde_json::Value=serde_json::from_str(&native).unwrap();
+        let owner=table.as_array().unwrap().iter().find(|r|r["__type__"]=="EV3.Host").unwrap();
+        let envelope:serde_json::Value=serde_json::from_str(owner["_managedGraphDocument"].as_str().unwrap()).unwrap();
+        assert_eq!(envelope["document"]["props"]["hit"]["t"],"event");assert!(!native.contains(SLOT));
+        let manifest=fs::read(dir.join("manifest.json")).unwrap();
+        let mut invalid=scene.clone();let props=&mut invalid.node_mut(n).unwrap().component_by_id_mut(cid).unwrap().props;
+        let mut draft=managed_prefab::read(props).unwrap().unwrap();
+        if let crate::domain::semantic::managed_document::WireValue::Event(d)=draft.document.props.get_mut("hit").unwrap(){d.declaration.event_id="stale".into();}
+        managed_prefab::write(props,&draft).unwrap();
+        let bad=BuildInput{project_name:"ev3".into(),scene:&invalid,scene_url:Some("db://assets/ev3.scene".into()),design:(640.,480.),interfaces:Default::default(),implementations:Default::default()};
+        assert!(builder.build_with_control(&bad,&opts,Some(&metadata),&BuildControl::default()).is_err());
+        assert_eq!(fs::read(dir.join("manifest.json")).unwrap(),manifest);
+    }
+
 }

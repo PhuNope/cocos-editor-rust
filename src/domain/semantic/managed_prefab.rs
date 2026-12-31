@@ -1,6 +1,6 @@
 //! S5 typed identity remapping. No scene paths, constructors or runtime hydration.
 use super::{managed_authoring::{GraphDraft,SLOT,MAX_OWNER_BYTES},managed_document::{self as doc,WireValue as W,ExternalRefKind as K,MapKey}};
-use crate::domain::{Node,NodeId,ComponentId,Value};
+use crate::domain::{Node,NodeId,ComponentId,Value,signals::serializable_event as ev};
 use std::collections::{BTreeMap,BTreeSet};
 
 pub type NodeMap=BTreeMap<NodeId,NodeId>;
@@ -68,6 +68,10 @@ pub(crate) fn validate_graph(d:&GraphDraft)->Result<(),String>{
     inspect(d,|v|{
         match v{
             W::ManagedRef(id) if !d.document.managed_objects.contains_key(id)=>return Err(format!("Dangling managed object {id}")),
+            W::Event(d)=>{
+                d.checked()?;
+                for row in &d.bindings{if row.target.kind==ev::TargetKind::Component&&row.target.id!="self"{parse_id(&row.target.id,"component:")?;}}
+            },
             W::ExternalRef(e) if e.kind==K::Node=>{parse_id(&e.id,"node:")?;},
             W::ExternalRef(e) if e.kind==K::Component=>{parse_id(&e.id,"component:")?;},
             W::ExternalRef(e) if !doc::external_valid(&e.id)=>return Err("Invalid external reference ID".into()),
@@ -86,6 +90,12 @@ pub fn remap(props:&mut BTreeMap<String,Value>,nodes:&NodeMap,components:&Compon
     let Some(mut draft)=read(props)? else{return Ok(0)};
     let mut count=0;
     walk(&mut draft,|v|{
+        if let W::Event(d)=v{
+            for row in &mut d.bindings{if row.target.kind==ev::TargetKind::Component&&row.target.id!="self"{
+                let mapped=components.get(&ComponentId(parse_id(&row.target.id,"component:")?)).map(|c|format!("component:{}",c.0)).ok_or("EV3 listener target leaves reusable scope")?;
+                if mapped!=row.target.id{row.target.id=mapped;count+=1;}
+            }}
+        }
         if let W::ExternalRef(e)=v{
             let mapped=match e.kind{
                 K::Node=>nodes.get(&NodeId(parse_id(&e.id,"node:")?)).map(|n|format!("node:{}",n.0)),
@@ -106,6 +116,7 @@ pub fn validate_scope(nodes:&[Node])->Result<(),String>{
         if let Some(d)=read(&c.props)?{
             if d.host!=c.type_id{return Err("Managed graph host identity changed".into())}
             inspect(&d,|v|{
+                if let W::Event(d)=v{for row in &d.bindings{if row.target.kind==ev::TargetKind::Component&&row.target.id!="self"&&!cs.contains_key(&ComponentId(parse_id(&row.target.id,"component:")?)){return Err("EV3 listener target leaves reusable scope".into())}}}
                 if let W::ExternalRef(e)=v{
                     let exists=match e.kind{K::Node=>ns.contains_key(&NodeId(parse_id(&e.id,"node:")?)),K::Component=>cs.contains_key(&ComponentId(parse_id(&e.id,"component:")?)),_=>true};
                     if !exists{return Err(format!("Managed reference {} leaves the reusable scope or is missing",e.id))}

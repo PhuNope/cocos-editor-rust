@@ -89,10 +89,10 @@ impl GraphDraft{
     }
     pub fn prune_unreachable(&mut self){for id in self.unreachable(){self.document.managed_objects.remove(&id);}}
 }
-pub fn nullable(rule:&S)->bool{match rule{S::Boolean{nullable}|S::Number{nullable}|S::String{nullable}|S::Array{nullable,..}|S::ManagedReference{nullable,..}|S::ExternalReference{nullable,..}|S::Object{nullable,..}|S::Record{nullable,..}|S::Map{nullable,..}=>*nullable,S::LiteralKeys{..}=>false}}
+pub fn nullable(rule:&S)->bool{match rule{S::Boolean{nullable}|S::Number{nullable}|S::String{nullable}|S::Array{nullable,..}|S::ManagedReference{nullable,..}|S::ExternalReference{nullable,..}|S::Object{nullable,..}|S::Record{nullable,..}|S::Map{nullable,..}|S::Event{nullable,..}=>*nullable,S::LiteralKeys{..}=>false}}
 pub fn advanced(rule:&S,index:&SemanticIndex,depth:usize)->bool{
     if depth>32{return false}
-    match rule{S::ManagedReference{..}|S::Record{..}|S::Map{..}=>true,S::Array{element,..}=>advanced(element,index,depth+1),S::Object{class_id,..}=>index.class(class_id).is_some_and(|c|c.fields.iter().any(|f|advanced(&f.schema,index,depth+1))),_=>false}
+    match rule{S::ManagedReference{..}|S::Record{..}|S::Map{..}|S::Event{..}=>true,S::Array{element,..}=>advanced(element,index,depth+1),S::Object{class_id,..}=>index.class(class_id).is_some_and(|c|c.fields.iter().any(|f|advanced(&f.schema,index,depth+1))),_=>false}
 }
 pub fn number(n:f64)->W{if n.fract()==0.{W::Int(n)}else{W::Float(n)}}
 pub fn literal(k:&LiteralKey)->W{match k{LiteralKey::String(s)=>W::String(s.clone()),LiteralKey::Number(n)=>number(*n)}}
@@ -105,6 +105,7 @@ fn draft_value_inner(rule:&S,index:&SemanticIndex,depth:usize,budget:&mut usize)
     *budget-=1;
     match rule{
         S::Boolean{..}=>W::Bool(false),S::Number{..}=>W::Int(0.),S::String{..}=>W::String(String::new()),
+        S::Event{declaration,..}=>W::Event(crate::domain::signals::serializable_event::Document{declaration:declaration.clone(),bindings:vec![]}),
         S::Array{..}=>W::Array(vec![]),S::Map{..}=>W::Map(vec![]),
         S::Record{key,value,partial,..}=>W::Record(if let S::LiteralKeys{values}=key.as_ref(){if !partial&&values.len()<=*budget{values.iter().map(|k|RecordEntry{key:literal_record(k),value:draft_value_inner(value,index,depth+1,budget)}).collect()}else{vec![]}}else{vec![]}),
         S::Object{class_id,..}=>index.class(class_id).filter(|c|c.fields.len()<=*budget).map(|c|W::Object(WireObject{type_id:class_id.clone(),schema_version:1,fields:c.fields.iter().map(|f|(f.name.clone(),draft_value_inner(&f.schema,index,depth+1,budget))).collect()})).unwrap_or(W::Null),
@@ -161,6 +162,7 @@ pub fn external_assets(props:&BTreeMap<String,Value>)->Result<Vec<String>,String
     let mut refs=vec![];
     fn collect(v:&W,out:&mut Vec<String>){match v{
         W::ExternalRef(r) if matches!(r.kind,ExternalRefKind::Asset|ExternalRefKind::Scriptable)=>out.push(r.id.clone()),
+        W::Event(d)=>for row in &d.bindings{if row.target.kind==crate::domain::signals::serializable_event::TargetKind::Scriptable&&row.target.id!="self"{out.push(row.target.id.clone())}},
         W::Array(a)=>for v in a{collect(v,out)},W::Object(o)=>for v in o.fields.values(){collect(v,out)},W::Record(a)=>for r in a{collect(&r.value,out)},W::Map(a)=>for e in a{collect(&e.key,out);collect(&e.value,out);},_=>{}
     }}
     for v in g.document.props.values(){collect(v,&mut refs);}

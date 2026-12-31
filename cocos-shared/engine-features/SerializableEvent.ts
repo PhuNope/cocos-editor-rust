@@ -207,7 +207,7 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
     private disposed = false;
     public enabled = true;
 
-    constructor(private readonly diagnostic: (notice: SerializableEventDiagnostic) => void = () => {}) {}
+    constructor(private readonly diagnostic: (notice: SerializableEventDiagnostic) => void = () => {}, private readonly ownerLive: () => boolean = () => true) {}
 
     /** Explicit detached data replace; validation failure never mutates state. */
     public configure(input: unknown, resolver: SerializableEventResolver, conversions?: SerializableEventConversionResolver): void {
@@ -255,8 +255,13 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
         try { this.diagnostic({ kind, id: opaqueId }); } catch { /* diagnostic cannot break dispatch */ }
         finally { this.reporting = false; }
     }
+    private ownerAlive(): boolean {
+        if (this.disposed) return false;
+        if (!this.ownerLive()) { this.dispose(); return false; }
+        return true;
+    }
     public invoke(...args: [...TArgs]): void {
-        if (this.disposed || !this.enabled) return;
+        if (!this.ownerAlive() || !this.enabled) return;
         if (this.depth >= MAX_DEPTH) { this.report('depth', this.document?.declaration.eventId ?? 'runtime'); return; }
         if (this.depth === 0) this.reported = 0;
         const doc = this.document;
@@ -269,27 +274,28 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
         }
         // Ordinary mutation affects the next invocation, including reentrant
         // dispatch. A once registration is consumed before callback invocation.
-        const runtime = [...this.entries];
+        // ccbuild Babel loose spreads Sets as concat(Set), not iteration.
+        const runtime = Array.from(this.entries);
         this.depth++;
         try {
             if (doc && resolver) for (const row of doc.bindings) {
-                if (this.disposed) break;
+                if (!this.ownerAlive()) break;
                 if (!row.enabled) continue;
                 try {
                     const call = resolver(row.target, row.method);
                     if (typeof call !== 'function') { this.report('unresolved', row.listenerId); continue; }
-                    if (this.disposed) break;
+                    if (!this.ownerAlive()) break;
                     const actual = row.arguments.map(a => {
                         if (a.source === 'constant') return a.value;
                         const value = args[doc.declaration.parameters.findIndex(p => p.id === a.eventParameterId)] as SerializableEventScalar;
                         return a.source === 'converted' ? conversions.get(a)!(value) : value;
                     });
-                    if (this.disposed) break;
+                    if (!this.ownerAlive()) break;
                     call(...actual);
                 } catch { this.report('listener-failed', row.listenerId); }
             }
             for (const entry of runtime) {
-                if (this.disposed) break;
+                if (!this.ownerAlive()) break;
                 if (entry.once) {
                     if (entry.consumed) continue;
                     entry.consumed = true;

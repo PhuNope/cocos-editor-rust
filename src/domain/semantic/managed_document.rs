@@ -1,6 +1,7 @@
 //! S2/S3 Rust owner-local managed graph wire model. Compatible with the explicit
 //! TypeScript ManagedGraphCodec v1. No constructor, runtime loading or filesystem I/O.
 use super::{ClassCategory, ExternalKind, LiteralKey, ReferenceConstraint, SemanticField, SemanticIndex, SemanticSchema};
+use crate::domain::signals::serializable_event as ev;
 use serde::{Deserialize, Serialize, de::{MapAccess, Visitor}};
 use std::{collections::{BTreeMap, BTreeSet}, fmt, marker::PhantomData};
 
@@ -34,7 +35,7 @@ pub(crate) fn unique_map<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 pub enum WireValue {
     Null, Bool(bool), Int(f64), Float(f64), String(String),
     Array(Vec<WireValue>), ManagedRef(String), Record(Vec<RecordEntry>),
-    Map(Vec<MapEntry>), ExternalRef(ExternalRef), Object(WireObject),
+    Map(Vec<MapEntry>), ExternalRef(ExternalRef), Object(WireObject), Event(ev::Document),
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,6 +92,9 @@ fn id_valid(x:&str)->bool{
 pub(crate) fn external_valid(x:&str)->bool {
     let js_space=|c:char|matches!(c,'\u{0009}'..='\u{000d}'|'\u{0020}'|'\u{00a0}'|'\u{1680}'|'\u{2000}'..='\u{200a}'|'\u{2028}'|'\u{2029}'|'\u{202f}'|'\u{205f}'|'\u{3000}'|'\u{feff}');
     !x.is_empty()&&x.encode_utf16().count()<=1024&&x.trim_matches(js_space)==x&&!x.chars().any(|c|c<'\u{20}'||c=='\u{7f}')
+}
+pub(crate) fn canonical_component_id(x:&str)->bool{
+    x.strip_prefix("component:").and_then(|s|s.parse::<u64>().ok()).is_some_and(|n|n>0&&format!("component:{n}")==x)
 }
 fn finite_number(x:f64)->bool {x.is_finite()&&(x.fract()!=0.||x.abs()<=MAX_SAFE_INTEGER)}
 pub(crate) fn canonical_numeric_key(n:f64)->Option<String> {
@@ -174,7 +178,7 @@ impl MapKey {
     }
 }
 struct Validator<'a>{
-    doc:&'a ManagedDocument,index:&'a SemanticIndex,report:ValidationReport,
+    doc:&'a ManagedDocument,index:&'a SemanticIndex,report:ValidationReport,host:&'a str,scope:OwnerScope,event_count:usize,
     edges:BTreeMap<String,BTreeSet<String>>,
 }
 impl Validator<'_>{
@@ -198,6 +202,29 @@ impl Validator<'_>{
             (W::Bool(_),S::Boolean{..})=>Ok(()),
             (W::String(s),S::String{..}) if s.len()<=MAX_STRING_BYTES=>Ok(()),
             (v,S::Number{..}) if scalar_number(v).is_some()=>Ok(()),
+            (W::Event(document),S::Event{declaration,..})=>{
+                self.event_count+=1;if self.event_count>4096{return Err(invalid(path,"EV3 event quota exceeded"))}
+                if &document.declaration!=declaration{return Err(invalid(path,"EV3 event declaration changed"))}
+                let checked=self.index.event_catalog().ok_or_else(||invalid(path,"EV3 fresh callable catalog required"))?.validate_document(document)?;
+                for row in &checked.bindings{
+                    let class=&row.method.declaring_type_id;
+                    let target=&row.target;
+                    let kind=match target.kind{
+                        ev::TargetKind::Static=>continue,
+                        ev::TargetKind::Component if self.scope==OwnerScope::Asset=>return Err(invalid(path,"ScriptableObject event cannot target scene Component")),
+                        ev::TargetKind::Component=>ExternalRefKind::Component,
+                        ev::TargetKind::Scriptable=>ExternalRefKind::Scriptable,
+                    };
+                    if target.id=="self"{
+                        if (kind==ExternalRefKind::Scriptable)!=(self.scope==OwnerScope::Asset)||!super::managed_authoring::class_assignable(self.index,self.host,class){return Err(invalid(path,"EV3 incompatible self target"))}
+                    }else{
+                        if kind==ExternalRefKind::Component&&!canonical_component_id(&target.id){return Err(invalid(path,"EV3 invalid exact component target identity"))}
+                        if !external_valid(&target.id){return Err(invalid(path,"EV3 invalid target identity"))}
+                        self.report.external_requirements.insert(ExternalRequirement{kind,id:target.id.clone(),class_id:class.clone()});
+                    }
+                }
+                Ok(())
+            }
             (W::Array(values),S::Array{element,..})=>{
                 for (i,v) in values.iter().enumerate(){self.value(v,element,owner,&format!("{path}[{i}]"),depth+1)?;}Ok(())
             }
@@ -259,6 +286,7 @@ fn canonical_value(value:&mut WireValue){
         WireValue::Record(v)=>{v.sort_by(|a,b|compare_js(&a.key,&b.key));for e in v{canonical_value(&mut e.value);}},
         WireValue::Map(v)=>{for e in v{canonical_value(&mut e.key);canonical_value(&mut e.value);}},
         WireValue::Object(o)=>{for x in o.fields.values_mut(){canonical_value(x);}},
+        WireValue::Event(d)=>{if let Ok(checked)=d.checked(){*d=checked;}},
         _=>{}
     }
 }
@@ -288,7 +316,7 @@ impl ManagedDocument {
         for (id,o) in &self.managed_objects{
             if !id_valid(id)||o.schema_version!=1||!index.class(&o.type_id).is_some_and(|c|c.managed_eligible){return Err(invalid(id,"Invalid identity, class or schema version"))}
         }
-        let mut validator=Validator{doc:self,index,report:ValidationReport{managed_objects:self.managed_objects.len(),inline_objects:0,values:0,serialized_bytes:0,external_requirements:BTreeSet::new()},edges:BTreeMap::new()};
+        let mut validator=Validator{doc:self,index,host,scope,event_count:0,report:ValidationReport{managed_objects:self.managed_objects.len(),inline_objects:0,values:0,serialized_bytes:0,external_requirements:BTreeSet::new()},edges:BTreeMap::new()};
         validator.fields(&self.props,fields,"host","host",0)?;
         for (id,o) in &self.managed_objects{
             let class=index.class(&o.type_id).expect("checked");

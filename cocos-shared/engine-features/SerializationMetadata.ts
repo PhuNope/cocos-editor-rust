@@ -1,5 +1,5 @@
 /** Legacy TS property decorators. The compiler supplies resolved schemas separately. */
-export type SerializationFieldKind = 'reference' | 'record' | 'map';
+export type SerializationFieldKind = 'reference' | 'record' | 'map' | 'event';
 const fields = new WeakMap<object, Map<string, SerializationFieldKind>>();
 
 function field(kind: SerializationFieldKind): PropertyDecorator {
@@ -18,6 +18,8 @@ function field(kind: SerializationFieldKind): PropertyDecorator {
 export function SerializeReference(): PropertyDecorator { return field('reference'); }
 export function SerializeRecord(): PropertyDecorator { return field('record'); }
 export function SerializeMap(): PropertyDecorator { return field('map'); }
+/** Explicit managed event field, independent of legacy Cocos property serialization. */
+export function SerializeEvent(): PropertyDecorator { return field('event'); }
 /** Snapshot of inherited metadata, with the most derived declaration winning. */
 export function getSerializationFields(target: object): ReadonlyMap<string, SerializationFieldKind> {
     const result = new Map<string, SerializationFieldKind>();

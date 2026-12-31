@@ -1,7 +1,7 @@
 // EV2: only generated, explicit callables; event data never becomes a JS name.
 import {
     SerializableEvent, SerializableEventTuple, SerializableEventScalar, SerializableEventScalarType,
-    SerializableEventMethod, SerializableEventTarget, SerializableEventResolver, SerializableEventConversionResolver,
+    SerializableEventMethod, SerializableEventTarget, SerializableEventResolver, SerializableEventConversionResolver, SerializableEventDocument,
     SerializableEventSubscription, validateEventMethod, validateEventDocument, acceptsEventScalar,
 } from './SerializableEvent';
 
@@ -135,12 +135,26 @@ export class CallableRegistry {
     /** Check signature and converter metadata for every row (including disabled)
      * before replacing event data. No target constructors/callables execute. */
     public configureEvent<TArgs extends SerializableEventTuple>(event:SerializableEvent<TArgs>,input:unknown):void{
+        const doc=this.validateDocument(input);
+        event.configure(doc,this.resolve,this.resolveConversion);
+    }
+    public validateDocument(input:unknown):SerializableEventDocument{
         if(this.disposed)fail('registry disposed');
         const doc=validateEventDocument(input);
         for(const row of doc.bindings){
             if(!this.definition(row.target,row.method))fail('unknown callable, signature or target kind');
+            for(const arg of row.arguments)if(arg.source==='converted'){
+                const from=doc.declaration.parameters.find(p=>p.id===arg.eventParameterId)!.type;
+                const to=row.method.parameters.find(p=>p.id===arg.parameterId)!.type;
+                if(!this.resolveConversion(arg.converterId,from,to))fail('missing or incompatible converter');
+            }
         }
-        event.configure(doc,this.resolve,this.resolveConversion);
+        return doc;
+    }
+    /** Generated type guard only; does not attach or call a target. */
+    public acceptsTarget(target:SerializableEventTarget,method:SerializableEventMethod,value:object):boolean{
+        const d=this.definition(target,method);
+        return !!d&&target.kind!=='static'&&!!d.matches?.(value);
     }
     public dispose():void{
         if(this.disposed)return;this.disposed=true;

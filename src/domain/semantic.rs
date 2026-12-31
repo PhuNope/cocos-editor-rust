@@ -1,5 +1,6 @@
 //! Typed semantic-index v3 contract. No filesystem, compiler or UI dependencies.
-use serde::Deserialize;
+use serde::{Deserialize,Serialize};
+use super::signals::{serializable_event as ev,callable_catalog::{CallableCatalog,Wire as CallableWire}};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const METADATA_VERSION: u32 = 3;
@@ -52,6 +53,7 @@ pub enum SemanticSchema {
         #[serde(default)] nullable: bool,
     },
     LiteralKeys { values: Vec<LiteralKey> },
+    Event { declaration:ev::Declaration, #[serde(default)] nullable:bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +74,7 @@ impl SemanticSchema {
             Self::Boolean { nullable } | Self::Number { nullable } | Self::String { nullable }
             | Self::Array { nullable, .. } | Self::ManagedReference { nullable, .. }
             | Self::ExternalReference { nullable, .. } | Self::Object { nullable, .. }
-            | Self::Record { nullable, .. } | Self::Map { nullable, .. } => *nullable,
+            | Self::Record { nullable, .. } | Self::Map { nullable, .. } | Self::Event { nullable,.. } => *nullable,
             Self::LiteralKeys { .. } => false,
         }
     }
@@ -109,6 +111,15 @@ pub struct SemanticInterface {
     pub name: String,
 }
 
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct EventOverlay {pub file:String,pub source_sha256:String,pub source:String}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventRegistrySource {pub file:String,pub source:String}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventArtifacts {pub catalog:CallableWire,pub overlays:Vec<EventOverlay>,pub registry:EventRegistrySource}
 /// Unvalidated wire DTO. Consumers should use SemanticIndex::try_from instead.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -122,6 +133,7 @@ pub struct SemanticDocument {
     pub interfaces: Vec<SemanticInterface>,
     pub classes: Vec<SemanticClass>,
     pub warnings: Vec<String>,
+    #[serde(default)] pub event_artifacts:Option<EventArtifacts>,
 }
 
 #[derive(Clone, Debug)]
@@ -130,6 +142,8 @@ pub struct SemanticIndex {
     classes: BTreeMap<String, SemanticClass>,
     interfaces: BTreeMap<String, SemanticInterface>,
     warnings: Vec<String>,
+    event_artifacts:Option<EventArtifacts>,
+    event_catalog:Option<CallableCatalog>,
 }
 
 fn error(path: &str, message: &str) -> String { format!("{path}: {message}") }
@@ -202,7 +216,15 @@ impl TryFrom<SemanticDocument> for SemanticIndex {
                 return Err(error(&id, "duplicate class"));
             }
         }
-        let index = Self { binding_ready: doc.binding_ready, classes, interfaces, warnings: doc.warnings };
+        let event_catalog=if let Some(a)=&doc.event_artifacts{
+            if !doc.binding_ready||a.registry.file!="temp/generated/event-callables.ts"||a.registry.source.is_empty()||a.registry.source.len()>8*1024*1024||a.overlays.len()>4096{return Err("Invalid EV3 generated artifacts".into())}
+            let mut files=BTreeSet::new();
+            for o in &a.overlays{
+                if !valid_file(&o.file)||!o.file.starts_with("assets/")||!o.file.ends_with(".ts")||o.file.ends_with(".d.ts")||o.source.len()>8*1024*1024||!files.insert(&o.file)||o.source_sha256.len()!=64||!o.source_sha256.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err("Invalid captured EV3 overlay".into())}
+            }
+            Some(CallableCatalog::new(a.catalog.clone())?)
+        }else{None};
+        let index = Self { binding_ready: doc.binding_ready, classes, interfaces, warnings: doc.warnings,event_artifacts:doc.event_artifacts,event_catalog };
         for class in index.classes.values() {
             // The producer emits transitive registered base IDs. Check closure
             // as well as self-links; this also rejects cyclic inheritance.
@@ -225,6 +247,8 @@ impl TryFrom<SemanticDocument> for SemanticIndex {
 }
 
 impl SemanticIndex {
+    pub fn event_artifacts(&self)->Option<&EventArtifacts>{self.event_artifacts.as_ref()}
+    pub fn event_catalog(&self)->Option<&CallableCatalog>{self.event_catalog.as_ref()}
     pub fn binding_ready(&self) -> bool { self.binding_ready }
     pub fn warnings(&self) -> &[String] { &self.warnings }
     pub fn class(&self, id: &str) -> Option<&SemanticClass> { self.classes.get(id) }
@@ -253,6 +277,9 @@ impl SemanticIndex {
         };
         if !allowed { return Err(error(path, "unsupported schema at this position")); }
         match schema {
+            Event{declaration,..}=>{
+                ev::Document{declaration:declaration.clone(),bindings:vec![]}.checked().map_err(|e|error(path,&e))?;
+            },
             Array { element, .. } => self.validate_schema(element, Position::Value, depth+1, path)?,
             Record { key, value, .. } | Map { key, value, .. } => {
                 let mode = if matches!(schema, Record { .. }) { Position::RecordKey } else { Position::MapKey };

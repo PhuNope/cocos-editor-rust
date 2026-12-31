@@ -119,7 +119,7 @@ function indexCheckedProgram(ts, program, root, previous = {}, {bindings = false
         const fields=[];
         for(const member of n.members){
             if(!ts.isPropertyDeclaration(member)) continue;
-            const decorators=['SerializeReference','SerializeRecord','SerializeMap'].map(name=>[name,decorator(member,name)]).filter(([,d])=>d);
+            const decorators=['SerializeReference','SerializeRecord','SerializeMap','SerializeEvent'].map(name=>[name,decorator(member,name)]).filter(([,d])=>d);
             if(!decorators.length)continue;
             if(decorators.length!==1)fail(member,'Conflicting serialization decorators');
             const [name,ref]=decorators[0];

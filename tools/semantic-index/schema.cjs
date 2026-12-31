@@ -1,4 +1,6 @@
 'use strict';
+const {createHash}=require('node:crypto');
+const stable=(prefix,...parts)=>prefix+'_'+createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0,32);
 
 // Host-side schema inference only. This never constructs game objects.
 function createSchemaReader(ts, checker, interfaces, registered, engine, fail) {
@@ -65,6 +67,19 @@ function createSchemaReader(ts, checker, interfaces, registered, engine, fail) {
         const t=nonNull[0];
         if(checker.isArrayType(t))return {kind:'array',nullable,element:read(n,generic(t)[0],mode,depth+1)};
         if(mode==='value'){
+            if(engine.isEvent(t.getSymbol())){
+                const tuple=generic(t)[0];
+                if(!tuple||!checker.isTupleType(tuple))fail(n,'SerializeEvent requires a scalar tuple');
+                const args=checker.getTypeArguments(tuple),flags=tuple.target.elementFlags||[];
+                if(args.length>4||flags.some(f=>f&(ts.ElementFlags.Optional|ts.ElementFlags.Rest|ts.ElementFlags.Variadic)))fail(n,'Unsupported event tuple');
+                const scalars=args.map(t=>t.flags&ts.TypeFlags.Number?'number':t.flags&ts.TypeFlags.String?'string':t.flags&ts.TypeFlags.Boolean?'boolean':undefined);
+                if(scalars.some(s=>!s))fail(n,'EV3 persisted event parameters require exact nonnullable scalar');
+                const owner=n.parent?.name&&registered.get(checker.getSymbolAtLocation(n.parent.name));
+                if(!owner||!n.name?.text)fail(n,'Event field requires stable declared class identity');
+                const eventId=stable('eve',owner.classId,n.name.text);
+                const names=args.map((_,i)=>tuple.target.labeledElementDeclarations?.[i]?.name?.getText()||'arg'+i);
+                return {kind:'event',nullable,declaration:{version:1,eventId,parameters:scalars.map((type,i)=>({id:stable('evp',eventId,names[i]),type}))}};
+            }
             if(t.flags&(ts.TypeFlags.String|ts.TypeFlags.StringLiteral))return {kind:'string',nullable};
             if(t.flags&(ts.TypeFlags.Number|ts.TypeFlags.NumberLiteral))return {kind:'number',nullable};
             const record=recordArgs(t);
@@ -83,7 +98,7 @@ function createSchemaReader(ts, checker, interfaces, registered, engine, fail) {
     }
     return (n,decorator,host)=>{
         const schema=read(n,checker.getTypeAtLocation(n),decorator==='SerializeReference'?'reference':'value');
-        const expected={SerializeRecord:'record',SerializeMap:'map'}[decorator];
+        const expected={SerializeRecord:'record',SerializeMap:'map',SerializeEvent:'event'}[decorator];
         if(expected&&schema.kind!==expected)fail(n,decorator+' requires '+expected+' type');
         function validateScope(s) {
             if(host==='scriptable'&&s.kind==='external-reference'&&['node','component'].includes(s.referenceKind))fail(n,'ScriptableObject cannot reference scene Node/Component');

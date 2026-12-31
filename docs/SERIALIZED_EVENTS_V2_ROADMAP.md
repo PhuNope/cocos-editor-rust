@@ -53,3 +53,7 @@ The semantic generator must infer the tuple and field schema; decorator syntax a
 ## EV2 callable registry checkpoint
 
 [EV2 implementation and qualification](EV2_CALLABLE_REGISTRY_PLAN.md): checked TypeChecker discovery, stable declared IDs and explicit alias recovery, legal generated source overlay bridges, exact target scope registry and cached static/instance invocation, typed explicit scalar conversions and Rust catalogue admission. Native event persistence and production integration remain EV3–EV5 gates.
+
+## EV3 Native managed event value
+
+[EV3 native serialization plan](EV3_NATIVE_EVENT_SERIALIZATION_PLAN.md): event wire in S6 managed graphs, exact component/SO targets and self, checked callable snapshot, stable listener override/remap, native scope before lifecycle, clone and disposal. EV4 replaces Inspector/built-in events, EV5 production build activation. Existing scalar callable contract is unchanged; unsupported non-scalar arguments remain gated.

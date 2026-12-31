@@ -26,6 +26,8 @@ function captureGraph(ts, root, system) {
 function prepareGeneratedWeb(ts, root, index, bindingsSource, { declarations = [], defines = [], entryModules = [] } = {}, system = ts.sys) {
     root = path.resolve(system.realpath ? system.realpath(path.resolve(root)) : root);
     if (typeof bindingsSource !== 'string') throw Error('Expected generated bindings source');
+    const event=s=>s.kind==='event'||[s.key,s.value,s.element].filter(Boolean).some(event);
+    if(index.classes?.some(c=>c.fields?.some(f=>event(f.schema))))throw Error('EV3 event graph requires native artifact bootstrap; production Web module integration is EV5');
     const prepared = createPreparedWebSystem(root, defines, system);
     const bootstrap = generateRuntimeBootstrap(index, [], entryModules);
     const generated = [...bootstrap.files, {id: 'temp/generated/serialization-bindings.ts', source: bindingsSource}];

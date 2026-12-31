@@ -909,7 +909,7 @@ pub fn list_overrides(base: &PrefabAsset, o: &VariantOverrides) -> Vec<OverrideR
             }
             if let Some(graph)=&edit.graph{
                 for c in &graph.changes{
-                    if let Ok(path)=serde_json::to_string(&(&c.path,matches!(c.after,Some(super::semantic::managed_delta::Atom::Order(_))))){
+                    if let Ok(path)=serde_json::to_string(&(&c.path,c.is_order())){
                         rows.push(OverrideRow{target:OverrideTarget::ManagedPath{node:*id,component:idc.0,path},node:node.clone(),component:format!("{} #{}",edit.type_id,idc.0),field:c.label(),detail:"Typed managed override".into()});
                     }
                 }
@@ -948,7 +948,7 @@ pub fn drop_override(o: &mut VariantOverrides, target: &OverrideTarget) -> bool 
             let id=super::scene::ComponentId(*component);let Some(e)=d.edits.get_mut(&id)else{return false};
             let Some(g)=e.graph.as_mut()else{return false};
             let before=g.changes.len();
-            g.changes.retain(|c|serde_json::to_string(&(&c.path,matches!(c.after,Some(super::semantic::managed_delta::Atom::Order(_))))).as_ref().ok()!=Some(path));
+            g.changes.retain(|c|serde_json::to_string(&(&c.path,c.is_order())).as_ref().ok()!=Some(path));
             if g.changes.len()==before{return false}
             if g.changes.is_empty()&&g.target_source.is_none(){e.graph=None;}
             if e.graph.is_none()&&e.enabled.is_none()&&e.props.is_empty(){d.edits.remove(&id);}

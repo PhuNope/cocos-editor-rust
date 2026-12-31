@@ -42,10 +42,11 @@ declare module 'cc' {
     /** Native asset carrier: load through assetManager, then access the shared hydrated data object. */
     export class ManagedScriptableAsset extends Asset { readonly value: ScriptableObject; }
     // Managed serialization runtime.
-    export type SerializationFieldKind = 'reference' | 'record' | 'map';
+    export type SerializationFieldKind = 'reference' | 'record' | 'map' | 'event';
     export function SerializeReference(): PropertyDecorator;
     export function SerializeRecord(): PropertyDecorator;
     export function SerializeMap(): PropertyDecorator;
+    export function SerializeEvent(): PropertyDecorator;
     export function getSerializationFields(target: object): ReadonlyMap<string, SerializationFieldKind>;
     export class SerializableMap<K, V> implements Iterable<[K, V]> {
         private readonly data;
@@ -93,7 +94,8 @@ declare module 'cc' {
         | { kind: 'record'; key: RecordKeySchema; value: ManagedSchema; partial: boolean; nullable?: boolean }
         | { kind: 'map'; key: MapKeySchema; value: ManagedSchema; nullable?: boolean }
         | ExternalReferenceSchema
-        | { kind: 'object'; classId: string; nullable?: boolean };
+        | { kind: 'object'; classId: string; nullable?: boolean }
+        | { kind: 'event'; declaration: SerializableEventDeclaration; nullable?: boolean };
     export type ManagedFields = Readonly<Record<string, ManagedSchema>>;
     export interface ManagedClassBinding {
         classId: string;
@@ -107,7 +109,8 @@ declare module 'cc' {
         | { t: 'record'; v: {key: string; value: ManagedWireValue}[] }
         | { t: 'map'; v: {key: ManagedWireValue; value: ManagedWireValue}[] }
         | { t: 'external_ref'; v: ExternalReferenceId }
-        | { t: 'object'; v: ManagedWireObject };
+        | { t: 'object'; v: ManagedWireObject }
+        | { t: 'event'; v: SerializableEventDocument };
     interface ManagedWireObject { type_id: string; schema_version: 1; fields: Record<string, ManagedWireValue> }
     export interface ManagedGraphDocument {
         serialization_version: 1;
@@ -119,7 +122,7 @@ declare module 'cc' {
         prepareFields(fields: ManagedFields): ManagedFields;
     }
     export class ManagedGraphCodec {
-        constructor(bindings: readonly ManagedClassBinding[] | ManagedGraphRegistry, external?: ExternalReferenceOptions);
+        constructor(bindings: readonly ManagedClassBinding[] | ManagedGraphRegistry, external?: ExternalReferenceOptions, events?: ManagedEventPort);
         encode(host: object, schema: ManagedFields): ManagedGraphDocument;
         decode<T extends object>(document: unknown, createHost: () => T, schema: ManagedFields): T;
         decodeJson<T extends object>(raw: string, createHost: () => T, schema: ManagedFields): T;
@@ -213,7 +216,7 @@ declare module 'cc' {
     export function acceptsEventScalar(type: SerializableEventScalarType, input: unknown): input is SerializableEventScalar;
     export function validateEventDocument(input: unknown): SerializableEventDocument;
     export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
-        constructor(diagnostic?: (notice: SerializableEventDiagnostic) => void);
+        constructor(diagnostic?: (notice: SerializableEventDiagnostic) => void, ownerLive?: () => boolean);
         enabled: boolean;
         configure(input: unknown, resolver: SerializableEventResolver, conversions?: SerializableEventConversionResolver): void;
         get persistentDocument(): SerializableEventDocument | undefined;
@@ -253,11 +256,21 @@ declare module 'cc' {
     export class CallableRegistry {
         constructor(definitions: readonly EventCallableDefinition[], converters?: readonly EventConverterDefinition[]);
         repairAlias(id: string): SerializableEventMethod | undefined;
+        validateDocument(input: unknown): SerializableEventDocument;
+        acceptsTarget(target: SerializableEventTarget, method: SerializableEventMethod, value: object): boolean;
         attachTarget(input: EventCallableTarget): SerializableEventSubscription;
         readonly resolve: SerializableEventResolver;
         readonly resolveConversion: SerializableEventConversionResolver;
         configureEvent<TArgs extends SerializableEventTuple>(event: SerializableEvent<TArgs>, input: unknown): void;
         dispose(): void;
     }
+
+    export interface ManagedEventTarget { readonly target: SerializableEventTarget; readonly value: object; }
+    export interface ManagedEventPort {
+        self(kind:'component'|'scriptable',classId:string):object;
+        validate(document:SerializableEventDocument, targets:readonly ManagedEventTarget[]):void;
+        hydrate(document:SerializableEventDocument, targets:readonly ManagedEventTarget[]):SerializableEvent<SerializableEventTuple>;
+    }
+    export function installNativeEventRuntime(factory:()=>CallableRegistry):void;
 
 }

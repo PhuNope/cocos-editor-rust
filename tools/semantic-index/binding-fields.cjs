@@ -3,7 +3,7 @@
 // Binding generation is stricter than discovery: never silently omit a known
 // serialized field. Walk actual local inheritance, not sorted base class IDs.
 function collectBindingFields(ts, checker, localFiles, engine, readSchema, fail) {
-    const names = ['SerializeReference','SerializeRecord','SerializeMap','property'];
+    const names = ['SerializeReference','SerializeRecord','SerializeMap','SerializeEvent','property'];
     const forbidden = new Set(['__proto__','constructor','prototype']);
     function lineage(n, seen = new Set()) {
         if (seen.has(n)) fail(n,'Cyclic class inheritance');
@@ -21,7 +21,7 @@ function collectBindingFields(ts, checker, localFiles, engine, readSchema, fail)
         return [...lineage(decl,seen),n];
     }
     function legacyCompatible(rule) {
-        return rule.kind==='array' ? legacyCompatible(rule.element) : ['boolean','number','string','object','external-reference'].includes(rule.kind);
+        return rule.kind==='array' ? legacyCompatible(rule.element) : ['boolean','number','string','object','external-reference','event'].includes(rule.kind);
     }
     return (n,category) => {
         const fields=new Map();

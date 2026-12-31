@@ -2,6 +2,7 @@
 // Cocos __id__ / __uuid__ references; this layer restores the typed owner-local
 // graph (Map, Record, aliases, cycles) before engine lifecycle.
 import { ManagedGraphCodec, ManagedGraphRegistry, ManagedClassBinding, ManagedFields, ManagedGraphDocument } from './ManagedGraph';
+import { NativeEventScope, nativeEventRuntimeInstalled } from './ManagedEventRuntime';
 import { parseManagedJson, utf8Size, checkedJsonSize } from './ManagedWireGuard';
 import { ExternalReferenceId, ExternalReferenceKind, ExternalReferenceSchema, externalIdentity, isExternalKind } from './ExternalReference';
 
@@ -16,6 +17,8 @@ export interface NativeManagedPort {
     isKind(value: object, kind: ExternalReferenceKind): boolean;
     assetUuid(value: object): string | undefined;
     isDefaultAsset(value: object): boolean;
+    isEventOwnerLive?(carrier:object):boolean;
+    isEventTargetLive?(value:object, kind:'component'|'scriptable', carrier:object):boolean;
 }
 interface ReferenceRow extends ExternalReferenceId { runtimeUuid?: string }
 interface Envelope {
@@ -98,6 +101,15 @@ export function validateNativeManagedHeader(carrier:NativeManagedCarrier, native
     if(registry.hostClasses.get(env.host)!==env.runtimeClass)fail('Native host schema/class binding mismatch');
     if(env.scope==='scene'&&env.runtimeClass!==nativeClass)fail('Serialized native host class mismatch');
     if(env.scope==='asset'&&nativeClass!=='cc.ManagedScriptableAsset')fail('Serialized ScriptableObject carrier mismatch');
+    // Plain JSON already byte/structure checked. Refuse event wire without
+    // generated registry before native class construction/fallback.
+    const pending:unknown[]=[env.document];
+    while(pending.length){
+        const value=pending.pop();
+        if(!value||typeof value!=='object')continue;
+        if((value as {t?:unknown}).t==='event'&&!nativeEventRuntimeInstalled())fail('EV3 generated callable registry missing');
+        for(const key of Object.keys(value))pending.push((value as Record<string,unknown>)[key]);
+    }
 }
 interface Plan {
     carrier: NativeManagedCarrier;
@@ -107,6 +119,7 @@ interface Plan {
     env: Envelope;
     schema: ManagedFields;
     codec?: ManagedGraphCodec;
+    eventScope?: NativeEventScope;
 }
 function constructorMatches(value:object,ctor:Constructor): boolean { return Object.getPrototypeOf(value)===ctor.prototype; }
 
@@ -160,15 +173,20 @@ export function hydrateNativeManagedOwners(owners: readonly NativeManagedCarrier
             }
         }
         function link(plan:Plan):void{
-            const actual=new Map<string,object>(),reverse=new Map<object,string>();
+            const actual=new Map<string,object>(),reverse=new Map<object,string>(),carriers=new Map<object,object>();
             for(let i=0;i<plan.env.references.length;i++){
                 const row=plan.env.references[i],raw=plan.carrier._managedGraphReferences[i];
                 const value=row.kind==='scriptable'?(ready.get(raw)||plans.get(raw as NativeManagedCarrier)?.host):raw;
                 if(!value||value===plan.host)fail('External reference overlaps managed host or is missing');
                 const identity=externalIdentity(row);
                 if(reverse.has(value)&&reverse.get(value)!==identity)fail('Conflicting native external identity');
-                actual.set(identity,value);reverse.set(value,identity);
+                actual.set(identity,value);reverse.set(value,identity);carriers.set(value,raw);
             }
+            plan.eventScope?.dispose();
+            const ownerLive=()=>port.isEventOwnerLive?port.isEventOwnerLive(plan.carrier):true;
+            plan.eventScope=new NativeEventScope(()=>plan.host,plan.env.scope,(value,id)=>{
+                const type=port.classForId(id);return !!type&&value instanceof type;
+            },ownerLive,(value,kind)=>port.isEventTargetLive?port.isEventTargetLive(value,kind,value===plan.host?plan.carrier:carriers.get(value)||value):true);
             plan.codec=new ManagedGraphCodec(r!.compiled,{scope:plan.env.scope,resolver:{
                 resolve:(kind,id)=>actual.get(externalIdentity({kind,id})),
                 identify:(value,kind)=>{
@@ -177,7 +195,7 @@ export function hydrateNativeManagedOwners(owners: readonly NativeManagedCarrier
                     return k===kind?v:undefined;
                 },
                 isAssignable:(value,rule:ExternalReferenceSchema)=>{const type=port.classForId(rule.classId);return !!type&&value instanceof type;},
-            }});
+            }},plan.eventScope);
         }
         for(const plan of plans.values()){link(plan);plan.codec!.validate(plan.env.document,plan.schema);}
         // All wire data and external identities are now preflighted. Allocate
@@ -200,6 +218,7 @@ export function hydrateNativeManagedOwners(owners: readonly NativeManagedCarrier
         for(const callback of callbacks)callback();
     } catch(e) {
         const error=e instanceof Error?e:new Error(String(e));
+        for(const plan of plans.values())plan.eventScope?.dispose();
         for(const carrier of discovered){ready.delete(carrier);readyPlans.delete(carrier);failed.set(carrier,error);}
         // Restore prior serialized host fields on constructor/link/callback
         // failure. Arbitrary user callback side effects cannot be rolled back;
@@ -209,6 +228,10 @@ export function hydrateNativeManagedOwners(owners: readonly NativeManagedCarrier
         }
         throw error;
     } finally {active=false;}
+}
+
+export function disposeNativeManagedEvents(carrier:NativeManagedCarrier):void{
+    readyPlans.get(carrier)?.eventScope?.dispose();
 }
 
 export function getNativeManagedScriptable(carrier:NativeManagedCarrier, port:NativeManagedPort):object {
