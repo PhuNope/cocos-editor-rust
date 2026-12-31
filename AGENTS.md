@@ -477,3 +477,15 @@ panel instances, routes, queued events, schemas/templates/shortcuts/store/hooks
 without touching authored scene values, source assets or History. Legacy core
 and sample are embedded. Executable sandbox remains a separate security design.
 See docs/GD16_PLUGIN_SDK_PLAN.md.
+
+GD17: Dashboard stays a separate companion repo with shared structural
+health contract and Windows x64 CI. Exact assigned engine, persisted pins and
+recent project list; no silent engine replacement. Project Git only touches
+index/object storage on explicit reviewed actions, single literal path and
+exact SHA. No external filters, hooks, shell, auto merge, commit or push from
+the UI. Conflict typed references are inspected, manual source resolution
+only. Project Health audits saved files/current scene/recovery/build logs,
+no repair on inspection. GD13 unfocused controls never acquire focus from
+gameplay Space/Enter/arrows; GD14 native Web Audio reduction measured separately
+from automatic makeup gain with actual loud/quiet dynamic range test.
+See docs/GD17_PROJECT_WORKFLOW_PLAN.md.

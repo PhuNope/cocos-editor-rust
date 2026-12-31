@@ -1,5 +1,9 @@
 # Godot-inspired Editor roadmap — Windows first
 
+## 2026-12-31 · GD17 · Dashboard / Git / Project Health
+
+Dashboard favorites, recent filter, explicit engine compatibility and persisted identity; shared structural checks. Native Project Git read-only status, exact reviewed stage/unstage, conflict stage typed reference review and safe manual resolution; no auto merge or remote write. Project Health collects dependency, startup, dirty/recovery, schema, package and build diagnostics. Windows Dashboard CI/ZIP pinned shared Editor. GD13 control focus and GD14 compressor native reduction oracle corrected. [Plan](GD17_PROJECT_WORKFLOW_PLAN.md). Windows qualification pending. Next GD18 Advanced Tools.
+
 ## 2026-12-31 · GD16 · Plugin SDK / Custom Editor
 
 Versioned scoped data-only SDK, reviewed local per-project install/update/remove, explicit enable/disable and owner cleanup. Native dock, inspector, range drawer, 2D/3D selected gizmos, undoable owned edits and import/build guards. Embedded core/sample remain trusted. Executable sandbox optional and deferred. [Plan](GD16_PLUGIN_SDK_PLAN.md). Windows qualification pending. Next GD17 Dashboard / Git / Project Health.

@@ -2985,6 +2985,20 @@
       },
       {
         "path": "Project",
+        "label": "Git...",
+        "message": "open-panel",
+        "args": {"panel":"project-git"},
+        "order": 1
+      },
+      {
+        "path": "Project",
+        "label": "Project Health...",
+        "message": "open-panel",
+        "args": {"panel":"project-health"},
+        "order": 2
+      },
+      {
+        "path": "Project",
         "label": "Project Settings...",
         "message": "open-panel",
         "args": {

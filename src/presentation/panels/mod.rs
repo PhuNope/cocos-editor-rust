@@ -54,3 +54,5 @@ pub(crate) mod ui_authoring;
 pub mod rendering_authoring;
 pub mod runtime_systems;
 pub mod audio_mixer;
+pub mod project_git;
+pub mod project_health;

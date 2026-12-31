@@ -1775,8 +1775,10 @@ fn actual_gd13_runtime_systems(){
             let input=app.ctx.camera_input.as_ref().unwrap().clone();
             let key=|code,down|input.submit(session,CameraEvent::Key{code,down});
             let click=||{for down in [true,false]{input.submit(session,CameraEvent::Button{x:32768,y:5000,down});}};
-            click();key(CameraKey::Space,true);key(CameraKey::Space,false);
-            let isolated=wait(&mut app,"old Space ignored",&|r|r.serial>=first.serial+2&&r.systems.as_ref().is_some_and(|s|s.captured&&!s.text_focused));assert_eq!(isolated.systems.as_ref().unwrap().actions[0].presses,0);
+            click();
+            let blank=wait(&mut app,"blank canvas captured",&|r|r.serial>first.serial&&r.systems.as_ref().is_some_and(|s|s.captured&&!s.text_focused)&&r.controls.iter().all(|c|!c.focused));
+            key(CameraKey::Space,true);key(CameraKey::Space,false);
+            let isolated=wait(&mut app,"old Space ignored",&|r|r.serial>=blank.serial+2&&r.systems.as_ref().is_some_and(|s|s.captured&&!s.text_focused)&&r.controls.iter().all(|c|!c.focused));assert_eq!(isolated.systems.as_ref().unwrap().actions[0].presses,0);
             key(CameraKey::KeyJ,true);
             let down=wait(&mut app,"J pressed",&|r|r.systems.as_ref().is_some_and(|s|s.actions[0].strength==1.&&s.actions[0].presses==1));
             input.submit(session,CameraEvent::Reset);
@@ -1825,15 +1827,19 @@ fn actual_gd14_audio_mixer_pcm_native_meters(){
     let pcm=(0..rate*2).map(|i|((f64::from(i)*4000.*std::f64::consts::TAU/f64::from(rate)).sin()*16000.) as i16).flat_map(i16::to_le_bytes).collect::<Vec<_>>();
     let wav=crate::domain::audio_mixer::Wav{channels:1,rate,frames:(rate*2) as usize,pcm:&pcm}.trimmed(0.,2.).unwrap();
     for name in ["dry.wav","filtered.wav","comp.wav","high.wav","delay.wav"]{fs::write(root.0.join("assets").join(name),&wav).unwrap();}
+    let quiet_pcm=(0..rate*2).map(|i|((f64::from(i)*4000.*std::f64::consts::TAU/f64::from(rate)).sin()*128.) as i16).flat_map(i16::to_le_bytes).collect::<Vec<_>>();
+    let quiet_wav=crate::domain::audio_mixer::Wav{channels:1,rate,frames:(rate*2) as usize,pcm:&quiet_pcm}.trimmed(0.,2.).unwrap();
+    fs::write(root.0.join("assets/comp-quiet.wav"),&quiet_wav).unwrap();
     app.ctx.refresh_assets();
     let dry=app.ctx.assets_repo().identity_for_url("db://assets/dry.wav").unwrap();
     let filtered=app.ctx.assets_repo().identity_for_url("db://assets/filtered.wav").unwrap();
     let comp=app.ctx.assets_repo().identity_for_url("db://assets/comp.wav").unwrap();
+    let quiet=app.ctx.assets_repo().identity_for_url("db://assets/comp-quiet.wav").unwrap();
     let high=app.ctx.assets_repo().identity_for_url("db://assets/high.wav").unwrap();
     let delayed=app.ctx.assets_repo().identity_for_url("db://assets/delay.wav").unwrap();
     let snapshot=generic_camera_snapshot();app.ctx.scene=snapshot.scene;app.ctx.scene_url=None;
     app.ctx.profile.project.design_width=640.;app.ctx.profile.project.design_height=480.;
-    for (name,clip,auto,looping) in [("Dry",&dry,true,true),("Filtered",&filtered,false,true),("Comp",&comp,false,true),("High",&high,false,true),("Delay",&delayed,false,false)]{
+    for (name,clip,auto,looping) in [("Dry",&dry,true,true),("Filtered",&filtered,false,true),("Comp",&comp,false,true),("Quiet",&quiet,false,true),("High",&high,false,true),("Delay",&delayed,false,false)]{
         let n=app.ctx.scene.create_node(app.ctx.scene.root,name,None).unwrap();let id=ComponentId(app.ctx.scene.alloc_id());
         app.ctx.scene.node_mut(n).unwrap().components.push(Component{id,type_id:"cc.AudioSource".into(),enabled:true,props:[
             ("clip".into(),Value::Asset(Some(clip.clone()))),("volume".into(),Value::Float(1.)),
@@ -1846,7 +1852,7 @@ fn actual_gd14_audio_mixer_pcm_native_meters(){
     let mut h=Bus::new("High");h.effects.push(Effect::HighPass{frequency:12000.,q:0.707});
     let mut d=Bus::new("Delay");d.effects.push(Effect::Delay{seconds:1.4,wet:1.});
     mixer.buses.extend([a,b,Bus::new("SendBus"),c,h,d]);
-    for (clip,id) in [(&dry,"Dry"),(&filtered,"Filtered"),(&comp,"Comp"),(&high,"High"),(&delayed,"Delay")]{mixer.routes.insert(clip.clone(),id.into());}
+    for (clip,id) in [(&dry,"Dry"),(&filtered,"Filtered"),(&comp,"Comp"),(&quiet,"Comp"),(&high,"High"),(&delayed,"Delay")]{mixer.routes.insert(clip.clone(),id.into());}
     let before=app.ctx.profile.project.audio_mixer.clone();app.ctx.save_audio_mixer(&before,mixer.clone()).unwrap();let project=fs::read(root.0.join("settings/project.json")).unwrap();let authored=app.ctx.scene.clone();
     app.ctx.load_settings();assert_eq!(app.ctx.profile.project.audio_mixer,mixer);
     app.play_managed_debug(gui.clone(),false).unwrap();let session=app.game.session().unwrap();
@@ -1861,7 +1867,7 @@ fn actual_gd14_audio_mixer_pcm_native_meters(){
     let dry_source=audio.sources.iter().find(|s|s.owner.is_some()&&s.clip==dry).unwrap().id.clone();
     let wet_source=audio.sources.iter().find(|s|s.owner.is_some()&&s.clip==filtered).unwrap().id.clone();
     let source_for=|clip:&str|audio.sources.iter().find(|s|s.owner.is_some()&&s.clip==clip).unwrap().id.clone();
-    let comp_source=source_for(&comp);let high_source=source_for(&high);let delay_source=source_for(&delayed);
+    let comp_source=source_for(&comp);let quiet_source=source_for(&quiet);let high_source=source_for(&high);let delay_source=source_for(&delayed);
     let input=app.ctx.camera_input.as_ref().unwrap().clone();for down in [true,false]{input.submit(session,CameraEvent::Button{x:32768,y:32768,down});}
     let rms=|r:&Report,id:&str|r.audio.as_ref().and_then(|a|a.buses.iter().find(|b|b.id==id)).and_then(|b|b.rms).unwrap_or(-1.);
     let playing=wait(&mut app,"native click and autoplay",&|r|r.audio.as_ref().is_some_and(|a|a.state=="running"&&a.sources.iter().any(|s|s.id==dry_source&&s.playing))&&rms(r,"Dry")>0.15&&rms(r,"SendBus")>0.07);
@@ -1881,21 +1887,33 @@ fn actual_gd14_audio_mixer_pcm_native_meters(){
     println!("GD14 actual Web Audio analyser original RMS {original}, send {send}, -12dB {}, lowpass {}, mute/solo verified",rms(&reduced,"Dry"),rms(&solo,"Filtered"));
     assert!(port.submit(Operation::AudioStop{source:wet_source}));let stopped=wait(&mut app,"stop filtered",&|r|r.ack==6&&r.audio.as_ref().unwrap().sources.iter().filter(|s|s.playing).count()==1);assert!(stopped.ok);
     assert!(port.submit(bus("Filtered",0.,false,false)));wait(&mut app,"clear solo",&|r|r.ack==7&&rms(r,"Dry")>0.15);
-    assert!(port.submit(Operation::AudioPlay{source:comp_source,offset:0.}));
-    let compressed=wait(&mut app,"compressor",&|r|r.ack==8&&rms(r,"Comp")>0.001&&rms(r,"Comp")<0.13);assert!(compressed.ok);
+    let reduction=|r:&Report|r.audio.as_ref().and_then(|a|a.buses.iter().find(|b|b.id=="Comp")).and_then(|b|b.compressor_reduction_db.first().copied());
+    assert!(port.submit(Operation::AudioPlay{source:comp_source.clone(),offset:0.}));
+    let compressed=wait(&mut app,"native compressor reduction",&|r|r.ack==8&&rms(r,"Comp")>0.001&&reduction(r).is_some_and(|db|db< -12.));assert!(compressed.ok);
+    assert!(port.submit(Operation::AudioStop{source:comp_source}));
+    wait(&mut app,"stop loud compressor",&|r|r.ack==9&&rms(r,"Comp")>=0.&&rms(r,"Comp")<0.005);
+    assert!(port.submit(Operation::AudioPlay{source:quiet_source.clone(),offset:0.}));
+    let quiet_report=wait(&mut app,"quiet compressor dynamics",&|r|r.ack==10&&rms(r,"Comp")>0.001&&r.audio.as_ref().unwrap().sources.iter().any(|s|s.id==quiet_source&&s.playing&&s.position>0.25)&&reduction(r).is_some_and(|db|db> -1.5));
+    assert!(quiet_report.ok);
+    // Native makeup gain is fixed for both signals: prove compression by
+    // reduction AND measured loud/quiet dynamic range, not absolute RMS.
+    let dynamic_ratio=rms(&compressed,"Comp")/rms(&quiet_report,"Comp");
+    assert!(dynamic_ratio>1.&&dynamic_ratio<(16000./128.)/4.,"Native compressor did not reduce dynamic range {dynamic_ratio}");
+    println!("GD14 native compressor reduction {:?}, quiet {:?}, actual dynamic ratio {dynamic_ratio}",reduction(&compressed),reduction(&quiet_report));
+    assert!(port.submit(Operation::AudioStop{source:quiet_source}));wait(&mut app,"stop quiet compressor",&|r|r.ack==11&&rms(r,"Comp")>=0.&&rms(r,"Comp")<0.005);
     assert!(port.submit(Operation::AudioPlay{source:high_source,offset:0.}));
-    let hp=wait(&mut app,"highpass",&|r|r.ack==9&&rms(r,"High")>0.001&&rms(r,"High")<0.13);assert!(hp.ok);
+    let hp=wait(&mut app,"highpass",&|r|r.ack==12&&rms(r,"High")>0.001&&rms(r,"High")<0.13);assert!(hp.ok);
     assert!(port.submit(Operation::AudioPlay{source:delay_source.clone(),offset:0.}));
-    let early=wait(&mut app,"delay early",&|r|r.ack==10);assert!(early.ok);let v=early.audio.as_ref().unwrap().sources.iter().find(|s|s.id==delay_source).unwrap();
+    let early=wait(&mut app,"delay early",&|r|r.ack==13);assert!(early.ok);let v=early.audio.as_ref().unwrap().sources.iter().find(|s|s.id==delay_source).unwrap();
     assert!(v.playing&&v.position<1.2&&rms(&early,"Delay")>=0.&&rms(&early,"Delay")<0.005,"Delay emitted before its native offset");
-    let late=wait(&mut app,"delay late",&|r|r.ack==10&&rms(r,"Delay")>0.15);
+    let late=wait(&mut app,"delay late",&|r|r.ack==13&&rms(r,"Delay")>0.15);
     println!("GD14 actual compressor RMS {}, highpass {}, delay early {} late {}",rms(&compressed,"Comp"),rms(&hp,"High"),rms(&early,"Delay"),rms(&late,"Delay"));
-    assert!(port.submit(Operation::Pause));let paused=wait(&mut app,"pause",&|r|r.ack==11&&r.paused&&r.audio.as_ref().unwrap().sources.iter().all(|s|!s.playing));assert!(paused.ok);
-    assert!(port.submit(Operation::Step));let stepped=wait(&mut app,"step",&|r|r.ack==12&&r.paused);assert_eq!(stepped.frame,paused.frame+1);assert!(stepped.audio.as_ref().unwrap().sources.iter().all(|s|!s.playing));
-    assert!(port.submit(Operation::Resume));let resumed=wait(&mut app,"resume",&|r|r.ack==13&&!r.paused);assert!(resumed.audio.as_ref().unwrap().sources.iter().all(|s|!s.playing));
+    assert!(port.submit(Operation::Pause));let paused=wait(&mut app,"pause",&|r|r.ack==14&&r.paused&&r.audio.as_ref().unwrap().sources.iter().all(|s|!s.playing));assert!(paused.ok);
+    assert!(port.submit(Operation::Step));let stepped=wait(&mut app,"step",&|r|r.ack==15&&r.paused);assert_eq!(stepped.frame,paused.frame+1);assert!(stepped.audio.as_ref().unwrap().sources.iter().all(|s|!s.playing));
+    assert!(port.submit(Operation::Resume));let resumed=wait(&mut app,"resume",&|r|r.ack==16&&!r.paused);assert!(resumed.audio.as_ref().unwrap().sources.iter().all(|s|!s.playing));
     assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);
     while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
     assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
     assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(root.0.join("settings/project.json")).unwrap(),project);assert_eq!(app.ctx.profile.project.audio_mixer,mixer);
-    assert_eq!(fs::read(root.0.join("assets/dry.wav")).unwrap(),wav);
+    assert_eq!(fs::read(root.0.join("assets/dry.wav")).unwrap(),wav);assert_eq!(fs::read(root.0.join("assets/comp-quiet.wav")).unwrap(),quiet_wav);
 }

@@ -124,6 +124,7 @@ impl AudioMixerPanel {
                 ui.strong(&b.id);let sample=|v:Option<f64>|v.map_or_else(||"Unavailable".into(),|n|format!("{:.3}",n));
                 ui.horizontal(|ui|{ui.label("Peak");ui.add(egui::ProgressBar::new(b.peak.unwrap_or(0.).min(1.) as f32).text(sample(b.peak)));});
                 ui.horizontal(|ui|{ui.label("RMS");ui.add(egui::ProgressBar::new(b.rms.unwrap_or(0.).min(1.) as f32).text(sample(b.rms)));});
+                for (i,db) in b.compressor_reduction_db.iter().enumerate(){ui.label(format!("Compressor {} gain reduction: {:.1} dB",i+1,db));}
                 let draft=self.live.entry(b.id.clone()).or_insert((b.gain_db,b.mute,b.solo));
                 ui.add(egui::Slider::new(&mut draft.0,-80. ..=12.).text("Gain dB"));ui.horizontal(|ui|{ui.checkbox(&mut draft.1,"Mute");ui.add_enabled_ui(b.id!=MASTER,|ui|{ui.checkbox(&mut draft.2,"Solo");});});
                 if ui.add_enabled(ready,egui::Button::new("Apply live")).clicked(){port.submit(Operation::AudioBus{bus:b.id.clone(),gain_db:draft.0,mute:draft.1,solo:draft.2});}

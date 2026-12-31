@@ -16,3 +16,4 @@ pub mod os;
 pub mod style;
 #[cfg(feature = "ui")]
 pub mod theme;
+pub mod project_health;

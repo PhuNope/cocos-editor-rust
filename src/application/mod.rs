@@ -91,3 +91,4 @@ pub mod scene_navigation;
 pub mod animation;
 pub mod ui_authoring;
 pub mod rendering_authoring;
+pub mod project_health;

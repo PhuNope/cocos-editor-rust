@@ -97,7 +97,7 @@ impl SystemsReport{fn valid(&self)->bool{
 }}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AudioBusReport{pub id:String,pub gain_db:f64,pub mute:bool,pub solo:bool,pub peak:Option<f64>,pub rms:Option<f64>}
+pub(crate) struct AudioBusReport{pub id:String,pub gain_db:f64,pub mute:bool,pub solo:bool,pub peak:Option<f64>,pub rms:Option<f64>,#[serde(default)]pub compressor_reduction_db:Vec<f64>}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AudioSourceReport{pub id:String,pub clip:String,pub bus:String,pub owner:Option<String>,pub playing:bool,pub looping:bool,pub duration:f64,pub position:f64}
@@ -110,6 +110,7 @@ impl AudioReport{fn valid(&self)->bool{
     matches!(self.state.as_str(),"locked"|"running"|"unavailable")&&self.buses.len()>=1&&self.buses.len()<=16&&self.sources.len()<=32&&
     self.buses.iter().all(|b|id_valid(&b.id)&&buses.insert(b.id.as_str())&&gain_valid(b.gain_db)&&!(b.id=="Master"&&b.solo)&&
         b.peak.is_some()==b.rms.is_some()&&(self.state=="running"||b.peak.is_none())&&
+        b.compressor_reduction_db.len()<=4&&(b.peak.is_some()||b.compressor_reduction_db.is_empty())&&b.compressor_reduction_db.iter().all(|v|v.is_finite()&&(-160. ..=0.).contains(v))&&
         b.peak.is_none_or(|v|v.is_finite()&&(0. ..=1e12).contains(&v))&&b.rms.is_none_or(|v|v.is_finite()&&v>=0.&&v<=b.peak.unwrap_or_default()+1e-6))&&buses.contains("Master")&&
     self.sources.iter().all(|s|uuid_valid(&s.id)&&sources.insert(s.id.as_str())&&uuid_valid(&s.clip)&&s.owner.as_ref().is_none_or(|o|uuid_valid(o))&&buses.contains(s.bus.as_str())&&
         s.duration.is_finite()&&s.duration>0.&&s.duration<=120.&&s.position.is_finite()&&(0. ..=s.duration+1e-6).contains(&s.position)&&(self.state=="running"||!s.playing))
