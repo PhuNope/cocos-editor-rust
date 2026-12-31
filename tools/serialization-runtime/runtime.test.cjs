@@ -152,3 +152,27 @@ test('asset scope validates transitive schemas even when collections empty or re
     const schema={r:{kind:'managed-reference',interfaceId:'variant',nullable:true}};const doc=new ManagedGraphCodec(bs,{scope:'scene',resolver:f.resolver}).encode({r:null},schema);let called=false;assert.throws(()=>codec.decode(doc,()=>{called=true;return {}},schema),/Asset scope/);assert.equal(called,false);
     assert.deepEqual(codec.encode({ok:1},{ok:{kind:'number'}}).props.ok,{t:'int',v:1});
 });
+
+test('Rust managed editor fixture roundtrips actual TypeScript codec with stable aliases and map keys',()=>{
+    const metadata=require('./fixtures/managed-editor-schema.json');
+    const doc=require('./fixtures/managed-editor-graph.json');
+    const fields=c=>Object.fromEntries(c.fields.map(f=>[f.name,f.schema]));
+    class AttackFixture {}
+    class StatsFixture {}
+    const classes={Attack:AttackFixture,Stats:StatsFixture};
+    const bindings=metadata.classes.filter(c=>c.managedEligible).map(c=>({classId:c.classId,ctor:classes[c.classId],fields:fields(c),baseClassIds:c.baseClassIds,interfaceIds:c.interfaces}));
+    const schema=fields(metadata.classes.find(c=>c.classId==='Host'));
+    const icon={id:'atlas#frame'};
+    const resolver={identify:(v,k)=>v===icon&&k==='asset'?icon.id:undefined,resolve:(k,id)=>k==='asset'&&id===icon.id?icon:undefined,isAssignable:(v,s)=>v===icon&&s.classId==='cc.SpriteFrame'};
+    const codec=new ManagedGraphCodec(bindings,{scope:'scene',resolver});
+    const copy=codec.decode(doc,()=>({}),schema);
+    assert.equal(copy.primary,copy.secondary);
+    assert.equal(copy.primary.next.next,copy.primary);
+    assert.equal(copy.list[0],copy.primary.next);
+    assert.equal(copy.record['a.b[0]'].linked,copy.list[0]);
+    assert.equal(copy.map.get(copy.list[0]),copy.primary);
+    assert.deepEqual([...copy.mixed.keys()],[1,'1']);
+    assert.equal(copy.icon,icon);
+    assert.deepEqual(JSON.parse(JSON.stringify(codec.encode(copy,schema))),doc);
+    assert.throws(()=>new ManagedGraphCodec(bindings,{scope:'asset',resolver}).decode(doc,()=>({}),schema),/Asset scope/);
+});

@@ -1917,3 +1917,38 @@ fn actual_gd14_audio_mixer_pcm_native_meters(){
     assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(root.0.join("settings/project.json")).unwrap(),project);assert_eq!(app.ctx.profile.project.audio_mixer,mixer);
     assert_eq!(fs::read(root.0.join("assets/dry.wav")).unwrap(),wav);assert_eq!(fs::read(root.0.join("assets/comp-quiet.wav")).unwrap(),quiet_wav);
 }
+
+#[test]
+#[ignore = "requires Engine, Chromium and Windows Job"]
+fn actual_gd18_generated_terrain_native_scene3d(){
+    use crate::{application::{advanced_tools as edit,scene3d::{Projection,Stamp},scene3d_edit::{Viewport,pick}},domain::{advanced_tools::Terrain,NodeId,Vec3},infrastructure::layout_save_fixture::{LayoutSaveFixture,SCENE_URL}};
+    let f=LayoutSaveFixture::new();let saved=f.bytes();let gui=egui::Context::default();
+    let mut app=EditorApp::new(&gui,Some(f.root().join("unused.png")),None,None,
+        LaunchOptions{project:Some(f.root().to_owned()),initial_scene:Some(SCENE_URL.into()),..Default::default()});
+    app.screenshot=None;
+    for id in [4,6,8]{app.ctx.scene.remove_subtree(NodeId(id)).unwrap();}
+    let mut t=Terrain::default();t.color=[125,210,53];t.sculpt(4,4,0.5,false).unwrap();
+    let mesh=t.bake().unwrap();let url=edit::publish(&mut app.ctx,"gd18_native_terrain",&mesh,None).unwrap();
+    let mat_url=app.ctx.assets_repo().create_file("db://assets","gd18_white.mtl",br#"{"tint":[255,255,255]}"#).unwrap();app.ctx.refresh_assets();
+    let id=app.ctx.asset(&url).unwrap().uuid.clone();let material=app.ctx.asset(&mat_url).unwrap().uuid.clone();
+    let source=edit::MeshSource::load(&app.ctx,&id).unwrap();assert_eq!(source.mesh,mesh);
+    let node=edit::place(&mut app.ctx,&source,&material,Vec3::ZERO).unwrap();assert_eq!(app.ctx.history.len(),1);f.assert_unchanged(&saved);
+    let stamp=Stamp::capture(&app.ctx);let session=app.play_scene3d(gui.clone(),Projection::Perspective,stamp).unwrap();app.workbench.handle_requests(&mut app.ctx,&app.reg);
+    let deadline=Instant::now()+Duration::from_secs(390);
+    while app.game.phase()!=Some(GameRuntimePhase::Running){assert!(Instant::now()<deadline);assert!(app.poll_managed_game(),"GD18 session ended: {:?}",app.game.last_terminal());thread::sleep(Duration::from_millis(20));}
+    let s=app.ctx.scene3d.as_ref().unwrap();assert_eq!(s.capture.owners,1);assert_eq!(s.capture.geometry[0].id,node);
+    let frame=s.accepted_frame(&app.ctx).unwrap();let view=Viewport::new(s.navigation,frame.size).unwrap();let [w,h]=frame.size;
+    let mut seen=0;let mut picked=0;
+    for (i,p) in frame.rgba.chunks_exact(4).enumerate().step_by(7){
+        if [125u8,210,53].iter().zip(p).all(|(a,b)|a.abs_diff(*b)<=5){
+            seen+=1;let uv=[((i%w) as f64+0.5)/w as f64,((i/w) as f64+0.5)/h as f64];if pick(&s.capture.geometry,view,uv)==Some(node){picked+=1;}
+        }
+    }
+    println!("GD18 generated terrain native colors/picks {picked}/{seen}");
+    // Stop even on pixel failure, so the actual owned cleanup is always checked.
+    let enough=seen>20&&picked*100>=seen*85;
+    app.ctx.undo();assert!(!app.ctx.scene.contains(node));let stop=Instant::now()+Duration::from_secs(25);
+    while app.poll_managed_game(){assert!(Instant::now()<stop);thread::sleep(Duration::from_millis(20));}
+    assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+    f.assert_unchanged(&saved);assert!(enough,"GD18 real generated mesh pixel/pick oracle failed");
+}

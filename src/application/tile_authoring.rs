@@ -40,7 +40,7 @@ pub fn create<T:Serialize+DeserializeOwned>(ctx:&mut EditorContext,stem:&str,kin
     if stem.is_empty()||stem.len()>48||!stem.chars().all(|c|c.is_ascii_alphanumeric()||matches!(c,'-'|'_')){return Err("Use a plain asset name".into())}
     let upper=stem.to_ascii_uppercase();
     if matches!(upper.as_str(),"CON"|"PRN"|"AUX"|"NUL")||["COM","LPT"].iter().any(|p|upper.strip_prefix(*p).is_some_and(|s|matches!(s,"1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"))){return Err("Reserved Windows name".into())}
-    if !matches!(kind,"tileset"|"tilemap"){return Err("Invalid authoring asset type".into())}
+    if !matches!(kind,"tileset"|"tilemap"|"advancedmesh"){return Err("Invalid authoring asset type".into())}
     let raw=encode(v)?;
     let all=ctx.assets_repo().scan()?;
     let mut folder=all.iter().filter(|a|a.url.eq_ignore_ascii_case("db://assets/Editor"));

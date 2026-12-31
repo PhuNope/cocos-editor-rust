@@ -1,5 +1,9 @@
 # Guide for AI agents (and new developers)
 
+GD19: Production Readiness is read-only and explicitly triggered. Verify saved GD15 receipt source, settings and bounded inventory with common export algorithms; session-match is integrity evidence only, not release/device/Engine provenance. See docs/GD19_PRODUCTION_READINESS_PLAN.md.
+
+GD18: detached advanced geometry drafts, actual managed .mesh format and exclusive publication; separate explicit place (one scene Undo), checked UUID/material/source and bounded geometry. Offline triangle navigation, static vertex-color lighting, planar IK only; no fake runtime lightmap/skin/NavMesh. Full phase before tests. See docs/GD18_ADVANCED_TOOLS_PLAN.md.
+
 GD11B: managed UI metadata is scene-owned, exact NodeId groups/slices, native export rejects. Root active Sprite only, one orthographic Camera, no animation conflicts, native responsive geometry and distinct UV nine-patch with true SpriteFrame insets. Source PNG checked twice. See docs/GD11B_RUNTIME_UI_PLAN.md.
 
 GD11: UI Authoring operates on checked detached selected sibling layout, one Undo, explicit Save. Sprite crops are new bounded PNG assets, identity/source checked, source unchanged, pivot mapped to UITransform. Theme/locale typed snapshot bake; dynamic runtime UI, focus/clipping, native atlas and font fallback not qualified. See docs/GD11_UI_AUTHORING_PLAN.md.

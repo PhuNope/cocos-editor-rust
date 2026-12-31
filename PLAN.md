@@ -1,5 +1,15 @@
 # Project plan — Cocos-style editor in Rust
 
+## 2026-12-31 · GD19 · Production readiness (Windows-first)
+
+New follow-on requested after GD18; read-only [Production Readiness](docs/GD19_PRODUCTION_READINESS_PLAN.md) panel audits project, validates GD15 saved export source/settings and exact artifact inventory, distinguishes missing/invalid/stale/unanchored/session-matched. No automatic build, release, or device pass claims. Native Windows qualification pending.
+
+
+## 2026-12-31 · GD18 · Advanced authoring
+
+Native mesh GridMap XZ paint/erase/rotate, bounded terrain and slope-connected triangle routes, Catmull–Rom ribbon, exact mesh weld, directional vertex lighting and local ray probe, reviewable planar static IK with one Undo. New exclusive .mesh publication, then explicit typed root MeshRenderer placement, existing real V2 Scene3D. Tile terrain / Graph / Particle links reuse existing panels. Recast, native UV lightmaps/GI/culling, skinned or runtime IK, glTF conversion and GPU VFX remain gated. [Plan](docs/GD18_ADVANCED_TOOLS_PLAN.md). Windows native qualification pending.
+
+
 ## 2026-12-30 · GD11B · Managed responsive groups and nine-slice (source implemented; Windows qualification pending)
 
 Save/clear root Sprite responsive groups from Layout Lab (managed orthographic Camera visible world rect, clamp small viewport, preserve authored graph, native UITransform/local position on Director update). Native SpriteFrame insets from bounded PNG, SLICED type/metadata one Undo; existing Sprite pass renders nine distinct UV patches, collapses center on small destination, keeps batching/order/tint/stencil. Exact UUID packet validation and native export refusal. Actual Windows two-aspect cropped nine-color pixel/position gate. GD11 test fix: locate visible Assets search field/row before real prefab drag/double-click, preserve assertions. Control Canvas, focus/clipping and flipbook still unqualified. [Plan](docs/GD11B_RUNTIME_UI_PLAN.md).

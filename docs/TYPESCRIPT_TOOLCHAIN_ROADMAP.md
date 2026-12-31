@@ -1,6 +1,6 @@
 # TypeScript Toolchain Roadmap — Editor (TS7)
 
-Status: planned, 2026-12-08. Engine counterpart: https://github.com/PhuNope/cc-engine-custom/blob/main/docs/TYPESCRIPT_TOOLCHAIN_ROADMAP.md
+Status: TS7.1a legacy host receipt implementation; Windows qualification pending. See [TS7.1a plan](TS71_LEGACY_HOST_RECEIPT_PLAN.md). Engine counterpart: https://github.com/PhuNope/cc-engine-custom/blob/main/docs/TYPESCRIPT_TOOLCHAIN_ROADMAP.md
 
 ## Baseline and policy
 

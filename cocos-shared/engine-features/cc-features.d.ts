@@ -156,4 +156,66 @@ declare module 'cc' {
     export function editorWindow(title: string): (target: Function) => void;
     /** A menu entry that runs the static field's editor actions. */
     export function menuItem(path: string): (target: object, key: string) => void;
+    // EV1 standalone typed event core; scene/registry integration pending.
+    export type SerializableEventTuple = readonly [] | readonly [unknown] | readonly [unknown, unknown]
+        | readonly [unknown, unknown, unknown] | readonly [unknown, unknown, unknown, unknown];
+    export type SerializableEventScalar = boolean | number | string;
+    export type SerializableEventScalarType = 'boolean' | 'number' | 'string';
+    export interface SerializableEventParameter {
+        readonly id: string;
+        readonly type: SerializableEventScalarType;
+    }
+    export interface SerializableEventDeclaration {
+        readonly version: 1;
+        readonly eventId: string;
+        readonly parameters: readonly SerializableEventParameter[];
+    }
+    export interface SerializableEventMethod {
+        readonly id: string;
+        readonly declaringTypeId: string;
+        readonly signatureId: string;
+        readonly parameters: readonly SerializableEventParameter[];
+    }
+    export interface SerializableEventTarget {
+        readonly kind: 'component' | 'scriptable' | 'static';
+        readonly id: string;
+    }
+    export type SerializableEventArgument = { readonly parameterId: string; readonly source: 'event'; readonly eventParameterId: string }
+        | { readonly parameterId: string; readonly source: 'constant'; readonly value: SerializableEventScalar };
+    export interface SerializableEventBinding {
+        readonly listenerId: string;
+        readonly enabled: boolean;
+        readonly target: SerializableEventTarget;
+        readonly method: SerializableEventMethod;
+        readonly arguments: readonly SerializableEventArgument[];
+    }
+    export interface SerializableEventDocument {
+        readonly declaration: SerializableEventDeclaration;
+        readonly bindings: readonly SerializableEventBinding[];
+    }
+    export interface SerializableEventSubscription {
+        readonly active: boolean;
+        dispose(): void;
+    }
+    export interface SerializableEventDiagnostic {
+        readonly kind: 'arguments' | 'unresolved' | 'listener-failed' | 'depth';
+        readonly id: string;
+    }
+    // Only a host-generated trusted registry may resolve these opaque IDs. Its
+    // type checks, exact instance lookup and lifetime invalidation are EV2.
+    export type SerializableEventResolver = (target: SerializableEventTarget, method: SerializableEventMethod) =>
+        ((...args: SerializableEventScalar[]) => void) | undefined;
+
+    export function validateEventDocument(input: unknown): SerializableEventDocument;
+    export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
+        constructor(diagnostic?: (notice: SerializableEventDiagnostic) => void);
+        enabled: boolean;
+        configure(input: unknown, resolver: SerializableEventResolver): void;
+        get persistentDocument(): SerializableEventDocument | undefined;
+        subscribe(listener: (...args: [...TArgs]) => void): SerializableEventSubscription;
+        once(listener: (...args: [...TArgs]) => void): SerializableEventSubscription;
+        unsubscribe(listener: (...args: [...TArgs]) => void): void;
+        invoke(...args: [...TArgs]): void;
+        dispose(): void;
+    }
 }

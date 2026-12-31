@@ -1,0 +1,31 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');
+const ts=require('typescript'),esbuild=require('esbuild');
+const {captureToolchain,unchanged}=require('./toolchain-receipt.cjs');
+test('TS7.1a real pinned semantic API/CLI and native emitter evidence',()=>{
+    const r=captureToolchain(ts,require.resolve('typescript'),'web-generated-v1',esbuild);
+    assert.equal(r.version,1);assert.equal(r.typescriptVersion,'5.8.3');assert.equal(r.esbuildVersion,'0.25.12');
+    assert.equal(r.nodeVersion,process.version);assert.equal(r.platform,process.platform);assert.equal(r.arch,process.arch);
+    assert.equal(r.artifacts.length,13);
+    const role=r.artifacts.find(v=>v.role==='esbuild-native');
+    const dir=path.dirname(require.resolve('@esbuild/'+process.platform+'-'+process.arch+'/package.json'));
+    const native=fs.readFileSync(path.join(dir,process.platform==='win32'?'esbuild.exe':'bin/esbuild'));
+    assert.equal(role.bytes,native.length);assert.equal(role.sha256,createHash('sha256').update(native).digest('hex'));
+    assert.deepEqual(captureToolchain(ts,require.resolve('typescript'),'web-generated-v1',esbuild),r);
+    const semantic=captureToolchain(ts,require.resolve('typescript'),'semantic-v1');
+    assert.equal(semantic.artifacts.length,9);assert.equal(semantic.esbuildVersion,null);
+    const lock=JSON.parse(fs.readFileSync(path.join(__dirname,'package-lock.json'),'utf8'));
+    assert.equal(lock.packages['node_modules/typescript'].version,'5.8.3');
+    assert.equal(lock.packages['node_modules/@esbuild/win32-x64'].version,'0.25.12');
+    assert.match(lock.packages['node_modules/@esbuild/win32-x64'].integrity,/^sha512-/);
+});
+test('TS7.1a rejects wrong version, different module, unqualified profile and changed bytes',()=>{
+    assert.throws(()=>captureToolchain({version:'7.0.2'},require.resolve('typescript'),'semantic-v1'),/Expected TypeScript/);
+    assert.throws(()=>captureToolchain({version:'5.8.3'},require.resolve('typescript'),'semantic-v1'),/pinned loaded module/);
+    assert.throws(()=>captureToolchain(ts,require.resolve('typescript'),'ts7-native'),/Unknown toolchain profile/);
+    const r=captureToolchain(ts,require.resolve('typescript'),'semantic-v1');
+    const changed=structuredClone(r);changed.artifacts[0].sha256='0'.repeat(64);
+    assert.throws(()=>unchanged(r,changed),/changed during compilation/);
+    unchanged(r,structuredClone(r));
+});

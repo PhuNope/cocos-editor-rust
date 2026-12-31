@@ -89,6 +89,9 @@ test('staged snapshot CLI never publishes source and rejects stale or failed out
     const metadata=fs.readFileSync(path.join(first,'index.json'),'utf8'), source=fs.readFileSync(path.join(first,'bindings.ts.txt'),'utf8'), mapping=fs.readFileSync(ids,'utf8');
     assert.equal(JSON.parse(metadata).bindingReady,true);assert.equal(source,generateBindings(JSON.parse(metadata),output));
     assert.equal(fs.existsSync(path.join(f.root,output)),false);
+    const receipt=JSON.parse(fs.readFileSync(path.join(first,'toolchain.json'),'utf8'));
+    assert.equal(receipt.typescriptVersion,'5.8.3');assert.equal(receipt.profile,'semantic-v1');
+    assert.equal(receipt.artifacts.length,9);
     const second=stage();r=run(second);assert.equal(r.status,0,r.stderr);
     assert.equal(fs.readFileSync(path.join(second,'index.json'),'utf8'),metadata);assert.equal(fs.readFileSync(path.join(second,'bindings.ts.txt'),'utf8'),source);
     assert.notEqual(run(first).status,0);assert.equal(fs.readFileSync(path.join(first,'index.json'),'utf8'),metadata);

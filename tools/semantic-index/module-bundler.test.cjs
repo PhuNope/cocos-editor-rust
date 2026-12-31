@@ -244,6 +244,7 @@ test('analyzed bundle generates target metadata, loads explicit entry and detect
     const first=await bundleAnalyzedWeb(ts,esbuild,root,['assets/main.ts'],{},options);
     const second=await bundleAnalyzedWeb(ts,esbuild,root,['assets/main.ts'],first.index.ids,options);
     assert.deepEqual(first.index,second.index);
+    assert.equal(first.toolchain.profile,'web-generated-v1');
     assert.equal(first.fingerprint,second.fingerprint);
     assert.match(first.fingerprint,/^[0-9a-f]{64}$/);
     const context=vm.createContext({}),events=[];
@@ -276,6 +277,7 @@ test('analyzed Web cache replays real input observations and avoids recompiling 
     const cache=createAnalyzedWebCache(ts,counted,root);
     const first=await cache.build(entries,{},options),ids=structuredClone(first.index.ids);
     assert.equal(first.cache.status,'miss');
+    assert.equal(first.toolchain,undefined,'injected test adapter cannot claim a staged production receipt');
     first.index.ids['bad']='changed by caller';
     const hit=await cache.build(entries,ids,options);
     assert.equal(hit.cache.status,'hit');assert.equal(calls,1);assert.equal(hit.code,first.code);

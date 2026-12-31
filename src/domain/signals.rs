@@ -77,3 +77,6 @@ pub fn validate(scene:&Scene,list:&[Binding])->Result<(),String>{
     for b in list{if b.enabled{resolve(scene,b).map_err(|e|format!("Signal {}: {e}",b.id))?;}}
     Ok(())
 }
+
+/// EV1 standalone typed event persistence DTO (not native scene integration).
+pub mod serializable_event;

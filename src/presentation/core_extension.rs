@@ -91,6 +91,8 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
         h.register_panel("remote-inspector","Remote Inspector",DockHint::Right,Rc::new(||Box::new(crate::presentation::panels::game_debug::RemoteInspectorPanel::default())));
         h.register_panel("game-profiler","Game Profiler",DockHint::Bottom,Rc::new(||Box::new(crate::presentation::panels::game_debug::GameProfilerPanel::default())));
         h.register_panel("project-git","Project Git",DockHint::Float,Rc::new(||Box::new(crate::presentation::panels::project_git::ProjectGitPanel::default())));
+        h.register_panel("production-readiness","Production Readiness",DockHint::Float,Rc::new(||Box::new(crate::presentation::panels::production_readiness::ProductionReadinessPanel::default())));
+        h.register_panel("advanced-tools","Advanced Authoring",DockHint::Float,Rc::new(||Box::new(crate::presentation::panels::advanced_tools::AdvancedToolsPanel::default())));
         h.register_panel("project-health","Project Health",DockHint::Float,Rc::new(||Box::new(crate::presentation::panels::project_health::ProjectHealthPanel::default())));
         h.register_panel("build", "Build", DockHint::Float, Rc::new(|| Box::new(BuildPanel::default())));
         h.register_panel("shortcuts", "Shortcuts", DockHint::Float, Rc::new(|| Box::new(ShortcutsPanel::default())));

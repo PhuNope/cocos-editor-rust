@@ -312,3 +312,6 @@ impl SemanticIndex {
         Ok(())
     }
 }
+
+/// S2/S3 detached typed managed-document wire model.
+pub mod managed_document;

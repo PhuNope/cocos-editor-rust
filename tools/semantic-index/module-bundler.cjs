@@ -7,6 +7,7 @@ const { prepareGeneratedWeb } = require('./generated-pipeline.cjs');
 const { generateBindings } = require('./generate.cjs');
 const { analyzeWebTarget } = require('./target-analysis.cjs');
 const { observeInputs, observeToolInputs } = require('./fingerprint.cjs');
+const {captureToolchain,unchanged}=require('./toolchain-receipt.cjs');
 const { createBuildCache } = require('./build-cache.cjs');
 
 const ESBUILD_VERSION = '0.25.12';
@@ -143,9 +144,14 @@ async function bundleGeneratedWeb(ts, esbuild, root, index, options = {}, system
 // persistence: the host owns publication and the returned persistent IDs.
 async function compileAnalyzedWeb(ts, esbuild, root, entries, previous, options, system) {
     if (esbuild.version !== ESBUILD_VERSION) throw Error('Expected esbuild ' + ESBUILD_VERSION);
+    const compilerEntry=require.resolve('typescript');
+    const installedEmitter=require('esbuild'), pinnedAdapter=esbuild===installedEmitter;
+    // Keep the explicit injected host adapter seam for existing cache/race
+    // tests. A wrapper is not production evidence and cannot stage a receipt.
+    const toolchain=captureToolchain(ts,compilerEntry,'web-generated-v1',installedEmitter);
     const observer = observeInputs(ts, system);
     root = path.resolve(observer.sys.realpath ? observer.sys.realpath(path.resolve(root)) : root);
-    observeToolInputs(observer, root, require.resolve('typescript'));
+    observeToolInputs(observer, root, compilerEntry);
     for (const name of ['target-analysis.cjs','module-bundler.cjs','module-resolver.cjs','module-graph.cjs',
         'module-capabilities.cjs','module-typecheck.cjs','module-preparation.cjs','component-query.cjs',
         'interface-registry.cjs','runtime-bootstrap.cjs','virtual-modules.cjs','generated-pipeline.cjs','build-cache.cjs','build-stage.cjs'])
@@ -153,12 +159,12 @@ async function compileAnalyzedWeb(ts, esbuild, root, entries, previous, options,
     const target = analyzeWebTarget(ts,root,entries,previous,options,observer.sys);
     const result = await bundleGeneratedWeb(ts,esbuild,target.root,target.index,
         { ...options, entryModules:target.entries },observer.sys);
-    const extra = structuredClone({profile:'web-generated-v1',esbuild:esbuild.version,
+    const extra = structuredClone({profile:'web-generated-v1',esbuild:esbuild.version,emitterAdapter:pinnedAdapter?'pinned-package':'injected-host-adapter',toolchain,
         entries:target.entries,defines:target.preparation.defines,declarations:options.declarations ?? [],
         index:target.index});
-    const revalidate = () => observer.finish(extra);
+    const revalidate = () => { unchanged(toolchain,captureToolchain(ts,compilerEntry,'web-generated-v1',installedEmitter)); return observer.finish(extra); };
     const fingerprint = revalidate();
-    return { result:{ ...result, index:target.index, fingerprint, entries:target.entries }, revalidate };
+    return { result:{ ...result, index:target.index, fingerprint, entries:target.entries, ...(pinnedAdapter?{toolchain}:{}) }, revalidate };
 }
 
 async function bundleAnalyzedWeb(ts, esbuild, root, entries, previous = {}, options = {}, system = ts.sys) {

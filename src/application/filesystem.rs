@@ -81,6 +81,11 @@ pub(crate) fn source_references(kind:&str,text:&str)->Result<Vec<SourceRef>,Stri
         },
         "scriptable"=>{let s=ScriptableAsset::from_json(text)?;for v in s.props.values(){collect_value(v,&mut out)}},
         "renderer"=>{let s=RendererAsset::parse(text.as_bytes())?;for v in s.features.iter().flat_map(|f|f.props.values()){collect_value(v,&mut out)}},
+        "advancedmesh"=>{
+            let recipe:crate::domain::advanced_tools::Recipe=serde_json::from_str(text).map_err(|e|e.to_string())?;
+            recipe.validate()?;
+            if let crate::domain::advanced_tools::RecipeBody::Grid{source_uuid,..}=recipe.body{out.push(SourceRef::Asset(source_uuid));}
+        },
         "material"=>{let m=Material::parse(text)?;out.push(SourceRef::NativeEffect(m.effect));for f in m.passes.iter().flatten(){collect_value(&f.value,&mut out)}},
         _=>return Err("Unsupported document type".into())
     };
@@ -120,7 +125,7 @@ pub fn dependency_owners(repo:&dyn AssetRepository,entry:&RecentAsset)->Result<D
         owners:Vec::new(),scanned:0,skipped
     };
     let mut budget=AUDIT_LIMIT;
-    for owner in assets.iter().filter(|a|!a.is_dir&&matches!(a.asset_type.as_str(),"scene"|"prefab"|"scriptable"|"renderer"|"material")){
+    for owner in assets.iter().filter(|a|!a.is_dir&&matches!(a.asset_type.as_str(),"scene"|"prefab"|"scriptable"|"renderer"|"material"|"advancedmesh")){
         if owner.size>FILE_LIMIT||owner.size>budget{
             report.skipped.push(format!("{}: audit byte budget exceeded",owner.url));continue;
         }

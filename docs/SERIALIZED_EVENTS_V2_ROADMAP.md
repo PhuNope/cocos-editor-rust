@@ -2,6 +2,11 @@
 
 Owner direction: replace the existing serialized component callback/event authoring system in custom Cocos Engine (TypeScript) and Rust Editor with an ExtEvents-inspired first-class typed event system. One shipping implementation, not two runtime event systems. Reference: https://github.com/SolidAlloy/ExtEvents (README blob 8e3b21deb88e01cb25b3a388325c6f77fbade9c4 reviewed). ExtEvents documents static/instance listeners, up to four arguments, any supported serializable parameter, named dynamic parameter selection, serialized constants, implicit/custom converters, method filtering/search, type rename recovery, persistent and runtime subscriptions, pre-generation and stripping considerations. Implement our own TypeScript/Rust design; do not vendor C# code or adopt Unity runtime dependencies. Verify license before any future source reuse.
 
+
+## EV0 inventory / EV1 source baseline (2026-12-31)
+
+See [EV1 SerializableEvent core](EV1_SERIALIZABLE_EVENT_CORE.md) for actual authored callback inventory, standalone typed runtime, strict shared TS/Rust scalar DTO and tests. This is a callable-resolver boundary, not a replacement of the native Button or legacy callbacks yet. EV2 generated registries, semantic method IDs, exact live target resolution, native codec, graph/reference constants, migration and platform gates remain. The illustrative example below is not an integrated authoring API.
+
 ## Scope and design decisions
 
 - Proposed public API `SerializableEvent<TArgs extends readonly unknown[] = []>`, `invoke(...args)`, `subscribe(fn)` returning disposable subscription, `once(fn)`, explicit unsubscribe, persistent binding editor operations, prewarm. Names are proposed until EV1 contract. Typed tuples and labels inferred by existing semantic TypeScript host, not generic runtime reflection or manual string IDs. Start with 0–4 parameters (event and listener independently); consider higher arity only after profiling/UX acceptance. Persistent listeners have independent constant/dynamic source per method argument, mapping/reordering/repeating/subsetting event tuple. Runtime subscriptions are not serialized. No implicit JS coercion.

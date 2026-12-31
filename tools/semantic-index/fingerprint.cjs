@@ -39,7 +39,7 @@ function observeInputs(ts, system = ts.sys) {
     return {sys,observeFile,finish};
 }
 function observeToolInputs(observer, root, compilerEntry) {
-    for(const name of ['index.cjs','symbols.cjs','schema.cjs','binding-fields.cjs','generate.cjs','snapshot.cjs','fingerprint.cjs','package.json'])
+    for(const name of ['index.cjs','symbols.cjs','schema.cjs','binding-fields.cjs','generate.cjs','snapshot.cjs','fingerprint.cjs','toolchain-receipt.cjs','package.json','package-lock.json'])
         observer.observeFile(path.join(__dirname,name));
     observer.observeFile(compilerEntry);
     for(const name of ['package.json','package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','yarn.lock'])

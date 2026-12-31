@@ -18,8 +18,8 @@ async function fixture(t) {
     t.after(()=>rm(root,{recursive:true,force:true}));
     const repo=join(root,'repo'), exe=join(root,'editor.exe'), out=join(root,'preview Unicode bố cục');
     for(const file of ['data/profile.json','extensions/example/package.json','sample-project/assets/scenes/main.scene', 'sample-project/assets/scenes/runtime-shared-mesh.scene',
-        'cocos-shared/engine-features/SerializableMap.ts','tools/semantic-index/package.json','tools/semantic-index/node_modules/ignored.js',
-        'tools/serialization-runtime/runtime.test.cjs','tools/shader-compilation/fixture.cjs','sample-project/temp/ignored.js',
+        'cocos-shared/engine-features/SerializableMap.ts','tools/semantic-index/package.json','tools/semantic-index/package-lock.json','tools/semantic-index/node_modules/ignored.js',
+        'tools/serialization-runtime/runtime.test.cjs','tools/serialized-events/runtime.test.cjs','tools/shader-compilation/fixture.cjs','sample-project/temp/ignored.js',
         'tests/fixtures/viewer-layout-v1.json']) {
         const path=join(repo,file);await mkdir(join(path,'..'),{recursive:true});await writeFile(path,file);
     }
@@ -38,6 +38,8 @@ test('package Windows x64 preview, provenance, launcher, clean assets, integrity
     assert.deepEqual(await verifyWindowsPreview(opts.out),manifest);
     assert.match(await readFile(join(opts.out,'Run-Editor.cmd'),'utf8'),/--project "%~dp0sample-project"/);
     assert.ok(manifest.files.some(f=>f.path==='Native-Layout.json'));
+    assert.ok(manifest.files.some(f=>f.path==='tools/semantic-index/package-lock.json'));
+    assert.ok(manifest.files.some(f=>f.path==='tools/serialized-events/runtime.test.cjs'));
     assert.match(await readFile(join(opts.out,'Run-Shared-Mesh.cmd'),'utf8'), /--project "%~dp0sample-project" --scene "db:\/\/assets\/scenes\/runtime-shared-mesh.scene" --select "Left" %\*/);
     const settings = JSON.parse(await readFile(join(opts.out,'sample-project/settings/project.json'),'utf8'));
     assert.equal(settings.engine_path,'');

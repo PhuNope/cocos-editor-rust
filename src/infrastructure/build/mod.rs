@@ -6,6 +6,7 @@ pub mod ts_transform;
 mod output;
 mod export;
 pub(crate) use export::launch;
+pub(crate) use export::readiness::inspect_exports;
 mod physics_web;
 pub use physics_web::{configured_physics_backend, FsCollisionMatrixStore};
 
@@ -87,8 +88,8 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, editor_dirs: &mut Vec<PathBuf>, cont
                 walk(&p, out, editor_dirs, control)?;
             }
         } else if kind.is_file() {
-            if p.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("tileset")||s.eq_ignore_ascii_case("tilemap")){
-                return Err(format!("Tile authoring asset must stay in an Editor-only folder: {}",p.display()));
+            if p.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("tileset")||s.eq_ignore_ascii_case("tilemap")||s.eq_ignore_ascii_case("advancedmesh")){
+                return Err(format!("Authoring asset must stay in an Editor-only folder: {}",p.display()));
             }
             out.push(p);
         } else {
@@ -508,11 +509,15 @@ mod gd6c_build_tests{
         fs::create_dir_all(root.join("Editor")).unwrap();
         fs::write(root.join("Editor/Map.tilemap"),"{}").unwrap();
         fs::write(root.join("Editor/Tiles.tileset"),"{}").unwrap();
+        fs::write(root.join("Editor/Map.advancedmesh"),"{}").unwrap();
         fs::write(root.join("Runtime.json"),"{}").unwrap();
         let mut files=vec![];let mut dirs=vec![];
         walk(&root,&mut files,&mut dirs,&BuildControl::default()).unwrap();
         assert_eq!(files,vec![root.join("Runtime.json")]);assert_eq!(dirs,vec![root.join("Editor")]);
         fs::write(root.join("Misplaced.tilemap"),"{}").unwrap();
+        assert!(walk(&root,&mut vec![],&mut vec![],&BuildControl::default()).unwrap_err().contains("Editor-only"));
+        fs::remove_file(root.join("Misplaced.tilemap")).unwrap();
+        fs::write(root.join("Misplaced.advancedmesh"),"{}").unwrap();
         assert!(walk(&root,&mut vec![],&mut vec![],&BuildControl::default()).unwrap_err().contains("Editor-only"));
         fs::remove_dir_all(root).unwrap();
     }

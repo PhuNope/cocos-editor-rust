@@ -60,6 +60,7 @@ pub struct WebCompileReport {
     pub target: String,
     pub format: String,
     pub esbuild: String,
+    pub toolchain: super::semantic_generator::toolchain_receipt::ToolchainReceipt,
     pub entries: Vec<String>,
     pub graph: serde_json::Value,
     pub typecheck: serde_json::Value,
@@ -169,6 +170,7 @@ pub fn verify_web_compilation(stage: &Path, request_bytes: &[u8]) -> Result<Veri
     }
     let index = SemanticIndex::try_from(doc)?;
     let report: WebCompileReport = parse(&take("report.json")?, "report")?;
+    report.toolchain.validate(true)?;
     if report.version != 1 || report.target != "web" || report.format != "esm" || report.esbuild != "0.25.12"
         || report.entries.is_empty() || report.entries.iter().any(|entry| !valid_asset_entry(entry))
         || report.external_imports.as_slice() != ["cc"]
@@ -213,7 +215,7 @@ mod tests {
                 "classes":[],"warnings":[]})).unwrap());
             f.write("ids.json", &serde_json::to_vec(&json!({"assets/main.ts#I":A})).unwrap());
             f.write("report.json", &serde_json::to_vec(&json!({"version":1,"target":"web","format":"esm","esbuild":"0.25.12",
-                "entries":["assets/main.ts"],"graph":{"target":"web"},"typecheck":{"profile":"web-strict-v1"},
+                "toolchain":super::super::semantic_generator::toolchain_receipt::ToolchainReceipt::fixture(true),"entries":["assets/main.ts"],"graph":{"target":"web"},"typecheck":{"profile":"web-strict-v1"},
                 "preparation":{"profile":"web-conditional-v1"},"lowering":{},"externalImports":["cc"]})).unwrap());
             f.manifest();
             f

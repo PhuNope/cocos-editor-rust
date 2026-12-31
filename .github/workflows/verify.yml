@@ -26,7 +26,7 @@ jobs:
           node-version: '22.16.0'
       - name: Install pinned host compiler
         working-directory: tools/semantic-index
-        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Semantic index and generated bindings
         working-directory: tools/semantic-index
         run: npm test
@@ -40,6 +40,8 @@ jobs:
           cocos-shared/engine-features/ManagedGraph.ts
       - name: Runtime serialization tests
         run: node --test tools/serialization-runtime/runtime.test.cjs
+      - name: EV1 typed SerializableEvent runtime and TypeScript contract
+        run: node --test tools/serialized-events/runtime.test.cjs
       - name: Command Palette and Quick Open menu contract
         run: node --test tools/palette-contract.test.mjs tools/scene-documents-contract.test.mjs
       - name: Static scene-format contract
@@ -59,7 +61,7 @@ jobs:
           node-version: '22.16.0'
       - name: Install pinned host compiler
         working-directory: tools/semantic-index
-        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check generated pipeline and canonical path aliases on Windows
         working-directory: tools/semantic-index
         run: node --test component-query.test.cjs virtual-modules.test.cjs generated-pipeline.test.cjs

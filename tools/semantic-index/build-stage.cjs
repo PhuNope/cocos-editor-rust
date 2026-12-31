@@ -52,6 +52,7 @@ async function stageWebCompilation(requestFile, stage, compile) {
     if (inside(stage,requestFile)) throw Error('Build request must be outside stage');
     const {result,revalidate} = await compile(root,request.entries,structuredClone(request.previousIds),request.options);
     if (result.version !== 1 || result.target !== 'web' || result.format !== 'esm' || result.esbuild !== '0.25.12' ||
+        result.toolchain?.profile !== 'web-generated-v1' || result.toolchain?.typescriptVersion!=='5.8.3' || result.toolchain?.esbuildVersion!=='0.25.12' ||
         typeof result.code !== 'string' || typeof result.sourceMap !== 'string' || !/^[0-9a-f]{64}$/.test(result.fingerprint) ||
         result.index?.version !== 3 || result.index.bindingReady !== true || !idsValid(result.index.ids) ||
         Object.entries(request.previousIds).some(([key,id])=>!Object.hasOwn(result.index.ids,key)||result.index.ids[key]!==id)) throw Error('Invalid compilation result or changed persistent IDs');
@@ -60,7 +61,7 @@ async function stageWebCompilation(requestFile, stage, compile) {
     const artifacts = new Map([
         ['bundle.mjs',code], ['bundle.mjs.map',map], ['index.json',json(result.index)],
         ['ids.json',json(result.index.ids)], ['report.json',json({version:1,target:result.target,format:result.format,
-            esbuild:result.esbuild,entries:result.entries,graph:result.graph,typecheck:result.typecheck,
+            esbuild:result.esbuild,toolchain:result.toolchain,entries:result.entries,graph:result.graph,typecheck:result.typecheck,
             preparation:result.preparation,lowering:result.lowering,externalImports:result.externalImports})],
     ]);
     const manifest = json({version:1,target:'web',requestSha256:hash(raw),fingerprint:result.fingerprint,

@@ -92,3 +92,7 @@ pub mod animation;
 pub mod ui_authoring;
 pub mod rendering_authoring;
 pub mod project_health;
+
+pub mod advanced_tools;
+
+pub(crate) mod production_readiness;

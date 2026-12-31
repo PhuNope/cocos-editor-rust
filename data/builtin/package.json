@@ -6,6 +6,7 @@
   "description": "Component schemas, node templates, asset types, menus and shortcuts of the editor itself. Pure data: edit or override any of it from an extension.",
   "contributions": {
     "asset_types": [
+      {"id":"advancedmesh","label":"Advanced Mesh Recipe (Editor only)","extensions":["advancedmesh"],"icon":"G","color":[101,181,211]},
       {
         "id": "tileset", "label": "TileSet (Editor only)", "extensions": ["tileset"],
         "icon": "▦", "color": [100, 210, 180]
@@ -2982,6 +2983,20 @@
           "panel": "shortcuts"
         },
         "order": 91
+      },
+      {
+        "path": "Panel",
+        "label": "Advanced Authoring...",
+        "message": "open-panel",
+        "args": {"panel":"advanced-tools"},
+        "order": 28
+      },
+      {
+        "path": "Project",
+        "label": "Production Readiness...",
+        "message": "open-panel",
+        "args": {"panel":"production-readiness"},
+        "order": 3
       },
       {
         "path": "Project",

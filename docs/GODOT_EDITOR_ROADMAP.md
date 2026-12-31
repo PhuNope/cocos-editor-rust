@@ -1,8 +1,18 @@
 # Godot-inspired Editor roadmap — Windows first
 
+## 2026-12-31 · GD19 · Production readiness (Windows-first)
+
+New follow-on requested after GD18; read-only [Production Readiness](GD19_PRODUCTION_READINESS_PLAN.md) panel audits project, validates GD15 saved export source/settings and exact artifact inventory, distinguishes missing/invalid/stale/unanchored/session-matched. No automatic build, release, or device pass claims. Native Windows qualification pending.
+
+
+## 2026-12-31 · GD18 · Advanced authoring
+
+Native mesh GridMap XZ paint/erase/rotate, bounded terrain and slope-connected triangle routes, Catmull–Rom ribbon, exact mesh weld, directional vertex lighting and local ray probe, reviewable planar static IK with one Undo. New exclusive .mesh publication, then explicit typed root MeshRenderer placement, existing real V2 Scene3D. Tile terrain / Graph / Particle links reuse existing panels. Recast, native UV lightmaps/GI/culling, skinned or runtime IK, glTF conversion and GPU VFX remain gated. [Plan](GD18_ADVANCED_TOOLS_PLAN.md). Windows native qualification pending.
+
+
 ## 2026-12-31 · GD17 · Dashboard / Git / Project Health
 
-Dashboard favorites, recent filter, explicit engine compatibility and persisted identity; shared structural checks. Native Project Git read-only status, exact reviewed stage/unstage, conflict stage typed reference review and safe manual resolution; no auto merge or remote write. Project Health collects dependency, startup, dirty/recovery, schema, package and build diagnostics. Windows Dashboard CI/ZIP pinned shared Editor. GD13 control focus and GD14 compressor native reduction oracle corrected. [Plan](GD17_PROJECT_WORKFLOW_PLAN.md). Windows qualification pending. Next GD18 Advanced Tools.
+Dashboard favorites, recent filter, explicit engine compatibility and persisted identity; shared structural checks. Native Project Git read-only status, exact reviewed stage/unstage, conflict stage typed reference review and safe manual resolution; no auto merge or remote write. Project Health collects dependency, startup, dirty/recovery, schema, package and build diagnostics. Windows Dashboard CI/ZIP pinned shared Editor. GD13 control focus and GD14 compressor native reduction oracle corrected. [Plan](GD17_PROJECT_WORKFLOW_PLAN.md). Windows Editor ZIP 52894110226 (604 Rust tests), Dashboard 52894238906, G0 52894110257, and native GD17 Git/Health + GD13 rebind/persistent roots passed; GD14 audio still fails on paired 52894239559, exact logs pending. [Outstanding work](WINDOWS_REMAINING_WORK.md).
 
 ## 2026-12-31 · GD16 · Plugin SDK / Custom Editor
 
@@ -196,6 +206,7 @@ All GD rows are **planned**, with existing partial building blocks identified ab
 | GD16 · P2 | GD16a extension lifecycle/enable/disable and contribution registries; GD16b custom docks, Inspector/Scene gizmo/import/build hooks; GD16c SDK/examples and audited package manifest, install/update/remove review; GD16d optional sandboxed scripting or WASM after security design. | Existing extension API, GD1/4/5/7/15. Built-in uses same API; unload removes owned panels/events/jobs; permission/compatibility errors; no auto execution of downloaded project plugins or shell commands. |
 | GD17 · P2 | GD17a Dashboard project/recent/favorites and engine compatibility; GD17b VCS status/diff/stage via explicit commands and review, reference-aware merge/conflict; GD17c recovery logs, project health/missing assets, automated editor interaction/build fixtures and docs. | GD2/4/15 and Dashboard contract. Git status read-only until user acts; dirty/conflicting files preserved; no auto commit/push from project tooling; saved artifacts reproducible. |
 | GD18 · P3 | Specialist authoring: 3D GridMap-like painting, mesh import tools, curves/paths, terrain, navigation mesh, lightmap/occlusion probes, skeletal/IK, advanced tile terrain, optional visual graph/VFX. | GD4/7/10/12/13 and actual runtime feature contracts. Separate spike per capability; qualify Windows UI and supported game target before enabling. No Godot-only class/asset format emulation required. |
+| GD19 · P3 | Windows production readiness: explicit project health checklist, named export receipt inventory integrity, current source/settings/closure freshness, session publication anchor, JSON diagnosis and qualification handoff. | GD15/17. No automatic release/deploy or false hardware/Engine certification. [Plan](GD19_PRODUCTION_READINESS_PLAN.md). |
 
 ## 4. Planned boundaries and first practical slices
 

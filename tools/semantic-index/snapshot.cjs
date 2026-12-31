@@ -6,14 +6,16 @@ const path=require('node:path');
 const {analyze}=require('./index.cjs');
 const {generateBindings,atomicWrite}=require('./generate.cjs');
 const {observeInputs,observeToolInputs}=require('./fingerprint.cjs');
+const {captureToolchain,unchanged}=require('./toolchain-receipt.cjs');
 const MAX_BYTES=8*1024*1024;
 function snapshot(config, idFile, stage, ts, compilerEntry, checkOnly=false) {
     const indexFile=path.join(stage,'index.json'), sourceFile=path.join(stage,'bindings.ts.txt');
-    const fingerprintFile=path.join(stage,'fingerprint.txt');
-    const paths=[config,idFile,indexFile,sourceFile,fingerprintFile].map(p=>path.resolve(p));
+    const fingerprintFile=path.join(stage,'fingerprint.txt'),toolchainFile=path.join(stage,'toolchain.json');
+    const paths=[config,idFile,indexFile,sourceFile,fingerprintFile,toolchainFile].map(p=>path.resolve(p));
     if(new Set(paths).size!==paths.length || !idFile.endsWith('.json')) throw Error('Distinct config, ID and snapshot files required');
     if(!fs.statSync(stage).isDirectory())throw Error('Snapshot directory required');
-    if(fs.existsSync(indexFile)||fs.existsSync(sourceFile)||fs.existsSync(fingerprintFile))throw Error('Snapshot output already exists');
+    if(fs.existsSync(indexFile)||fs.existsSync(sourceFile)||fs.existsSync(fingerprintFile)||fs.existsSync(toolchainFile))throw Error('Snapshot output already exists');
+    const toolchain=captureToolchain(ts,compilerEntry,'semantic-v1');
     const observer=observeInputs(ts);
     observeToolInputs(observer,path.dirname(path.resolve(config)),compilerEntry);
     // IDs are intentionally not part of the observation digest: generation may
@@ -25,13 +27,15 @@ function snapshot(config, idFile, stage, ts, compilerEntry, checkOnly=false) {
     const source=generateBindings(index,'temp/generated/serialization-bindings.ts');
     const metadata=JSON.stringify(index,null,2)+'\n';
     if(Buffer.byteLength(metadata)>MAX_BYTES||Buffer.byteLength(source)>MAX_BYTES)throw Error('Semantic snapshot exceeds size limit');
-    const fingerprint=observer.finish({config:path.resolve(config),index,source});
+    const fingerprint=observer.finish({config:path.resolve(config),index,source,toolchain});
+    unchanged(toolchain,captureToolchain(ts,compilerEntry,'semantic-v1'));
     if(ts.sys.readFile(idFile)!==priorText)throw Error('Persistent interface ID mapping changed during analysis');
     if(checkOnly && JSON.stringify(index.ids)!==JSON.stringify(Object.fromEntries(Object.entries(previous).sort(([a],[b])=>a<b?-1:a>b?1:0))))
         throw Error('Interface ID mapping requires regeneration');
     fs.writeFileSync(indexFile,metadata,{flag:'wx'});
     fs.writeFileSync(sourceFile,source,{flag:'wx'});
     fs.writeFileSync(fingerprintFile,fingerprint+'\n',{flag:'wx'});
+    fs.writeFileSync(toolchainFile,JSON.stringify(toolchain)+'\n',{flag:'wx'});
     // Persist identities only after successful analysis and staging. The caller
     // accepts the snapshot only on successful exit and Rust-side validation.
     if(!checkOnly)atomicWrite(path.resolve(idFile),JSON.stringify(index.ids,null,2)+'\n');

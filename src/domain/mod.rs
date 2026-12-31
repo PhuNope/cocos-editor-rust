@@ -38,3 +38,5 @@ pub mod shader_graph;
 pub mod particles;
 pub mod runtime_systems;
 pub mod audio_mixer;
+
+pub mod advanced_tools;

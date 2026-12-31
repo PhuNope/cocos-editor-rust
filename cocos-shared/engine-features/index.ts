@@ -11,3 +11,5 @@ export * from './SerializableMap';
 export * from './SerializationMetadata';
 export * from './ManagedGraph';
 export type { ExternalReferenceKind, ExternalReferenceSchema, ExternalReferenceId, ExternalReferenceResolver, ExternalReferenceOptions } from './ExternalReference';
+
+export * from './SerializableEvent';

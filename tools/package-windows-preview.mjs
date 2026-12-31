@@ -9,12 +9,12 @@ const target = 'x86_64-pc-windows-msvc';
 const executable = 'cocos_editor_rs.exe';
 const manifestName = 'BuildInfo.json';
 const directories = ['data','extensions','sample-project','cocos-shared/engine-features',
-    'tools/semantic-index','tools/serialization-runtime','tools/shader-compilation'];
+    'tools/semantic-index','tools/serialization-runtime','tools/serialized-events','tools/shader-compilation'];
 const excluded = new Set(['node_modules','target','dist','temp','build','library','local','.git','.idea','.vscode']);
 const sharedScene = 'sample-project/assets/scenes/runtime-shared-mesh.scene';
 const sampleSettings = 'sample-project/settings/project.json';
 const required = [executable,'Run-Editor.cmd','Run-Shared-Mesh.cmd','README-Windows.txt','Native-Layout.json',
-    'data/profile.json','tools/semantic-index/package.json',sharedScene,sampleSettings];
+    'data/profile.json','tools/semantic-index/package.json','tools/semantic-index/package-lock.json',sharedScene,sampleSettings];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function requirePe64(bytes) {
@@ -99,7 +99,7 @@ export async function packageWindowsPreview({repo,exe,out,sha}) {
         'For a different project, open a terminal and use cocos_editor_rs.exe --project "D:\\MyProject".',
         'Managed Camera Play V2 requires the matching Engine checkout, Node and Chrome configured explicitly.',
         'Open scripts in your configured external IDE. The Animation panel edits scene-owned clips.',
-        'For TS compilation, install the pinned dependencies in tools/semantic-index with npm install --ignore-scripts --no-audit --no-fund --package-lock=false.',
+        'For TS compilation, install the pinned dependencies in tools/semantic-index with npm ci --ignore-scripts --no-audit --no-fund.',
         'This is a debug preview artifact, not a tagged release, installer, account setup or a complete Engine package.',
         'BuildInfo.json lists exact SHA-256 and size for every packaged file.'
     ].join('\r\n')+'\r\n',{flag:'wx'});

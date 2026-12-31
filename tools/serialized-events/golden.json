@@ -1,0 +1,19 @@
+{
+  "declaration": {
+    "version": 1,
+    "eventId": "project/damage",
+    "parameters": [{"id":"amount","type":"number"},{"id":"isCritical","type":"boolean"},{"id":"label","type":"string"}]
+  },
+  "bindings": [
+    {
+      "listenerId":"a1","enabled":true,"target":{"kind":"component","id":"scene/component-2"},
+      "method":{"id":"project/m1","declaringTypeId":"project/Health","signatureId":"v1","parameters":[{"id":"message","type":"string"},{"id":"first","type":"number"},{"id":"second","type":"number"},{"id":"flag","type":"boolean"}]},
+      "arguments":[{"parameterId":"second","source":"event","eventParameterId":"amount"},{"parameterId":"flag","source":"constant","value":true},{"parameterId":"message","source":"event","eventParameterId":"label"},{"parameterId":"first","source":"event","eventParameterId":"amount"}]
+    },
+    {
+      "listenerId":"a2","enabled":false,"target":{"kind":"static","id":"project/Analytics"},
+      "method":{"id":"project/m2","declaringTypeId":"project/Analytics","signatureId":"v1","parameters":[]},
+      "arguments":[]
+    }
+  ]
+}

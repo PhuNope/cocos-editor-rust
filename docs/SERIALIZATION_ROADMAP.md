@@ -197,7 +197,7 @@ Added BuildOptions.semantic_preflight (serde default false) and Build panel expe
 Usage from trusted Editor source checkout (Windows PowerShell example, adjust path):
 ```powershell
 Push-Location tools/semantic-index
-npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+npm ci --ignore-scripts --no-audit --no-fund
 Pop-Location
 $env:COCOS_SEMANTIC_NODE = node -p "process.execPath"
 $env:COCOS_SEMANTIC_TOOL = (Resolve-Path tools/semantic-index/snapshot.cjs).Path
@@ -260,3 +260,7 @@ See [TYPESCRIPT_TOOLCHAIN_ROADMAP.md](TYPESCRIPT_TOOLCHAIN_ROADMAP.md). Coordina
 
 ## Serialized Events V2 — ExtEvents-inspired replacement (2026-12-11)
 Owner requests a first-class replacement of authored Cocos event handlers in Engine and Editor. [SERIALIZED_EVENTS_V2_ROADMAP.md](SERIALIZED_EVENTS_V2_ROADMAP.md) defines EV0–EV9: typed event core, persistent/dynamic bindings, generated method identity and converters, native serialization, Inspector picker, built-in migration, clipping/bundles, offline conversion and removal of old authored EventHandler/cc.ClickEvent runtime after parity. Preserve Node/input/internal event dispatch semantics. Shared source remains Editor cocos-shared/engine-features, synchronized to Engine. Independent track; current physics gate still active. No event runtime code or deletion in this commit.
+
+## S2/S3 Rust managed document and checked S4 edit foundation — 2026-12-31
+
+See [managed editor document model](S2_S3_MANAGED_DOCUMENT_EDITOR_MODEL.md). Version-one TypeScript wire roundtrip, semantic-index checked graph, recursive Record/Map, stable typed references, explicit atomic detached edit batch, shared runtime/Rust fixture. This does not yet activate native persistence, Inspector or prefab integration. Unknown/missing data rejects without editing source; actual native resolver and document-owner Save/Undo remain gated.

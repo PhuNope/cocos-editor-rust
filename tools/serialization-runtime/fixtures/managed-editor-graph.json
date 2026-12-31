@@ -1,0 +1,17 @@
+{"serialization_version":1,
+ "props":{
+  "primary":{"t":"managed_ref","v":"r1"},
+  "secondary":{"t":"managed_ref","v":"r1"},
+  "list":{"t":"array","v":[{"t":"managed_ref","v":"r2"},{"t":"null"},{"t":"managed_ref","v":"r1"}]},
+  "record":{"t":"record","v":[{"key":"a.b[0]","value":{"t":"object","v":{"type_id":"Stats","schema_version":1,"fields":{"linked":{"t":"managed_ref","v":"r2"},"enabled":{"t":"bool","v":true}}}}}]},
+  "map":{"t":"map","v":[{"key":{"t":"managed_ref","v":"r2"},"value":{"t":"managed_ref","v":"r1"}},{"key":{"t":"managed_ref","v":"r1"},"value":{"t":"managed_ref","v":"r2"}}]},
+  "mixed":{"t":"map","v":[{"key":{"t":"int","v":1},"value":{"t":"bool","v":true}},{"key":{"t":"string","v":"1"},"value":{"t":"bool","v":false}}]},
+  "numeric":{"t":"record","v":[{"key":"1.5","value":{"t":"float","v":1.25}},{"key":"1720873269390745.2","value":{"t":"int","v":3}},{"key":"1e-7","value":{"t":"int","v":2}},{"key":"5e-324","value":{"t":"int","v":4}}]},
+  "required":{"t":"record","v":[{"key":"fire","value":{"t":"int","v":5}},{"key":"ice","value":{"t":"int","v":3}}]},
+  "icon":{"t":"external_ref","v":{"kind":"asset","id":"atlas#frame"}},
+  "target":{"t":"null"}
+ },
+ "managed_objects":{
+   "r1":{"type_id":"Attack","schema_version":1,"fields":{"damage":{"t":"int","v":10},"next":{"t":"managed_ref","v":"r2"}}},
+   "r2":{"type_id":"Attack","schema_version":1,"fields":{"damage":{"t":"int","v":20},"next":{"t":"managed_ref","v":"r1"}}}
+ }}

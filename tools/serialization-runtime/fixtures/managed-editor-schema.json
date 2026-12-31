@@ -1,0 +1,16 @@
+{"version":3,"typescript":"5.8.3","bindingReady":true,"ids":{},"interfaces":[],"warnings":[],"classes":[
+ {"classId":"Attack","name":"Attack","file":"assets/attack.ts","abstract":false,"category":"plain","serializable":true,"managedEligible":true,"baseClassIds":[],"interfaces":[],"fields":[{"name":"damage","schema":{"kind":"number"}},{"name":"next","schema":{"kind":"managed-reference","classId":"Attack","nullable":true}}]},
+ {"classId":"Stats","name":"Stats","file":"assets/stats.ts","abstract":false,"category":"plain","serializable":true,"managedEligible":true,"baseClassIds":[],"interfaces":[],"fields":[{"name":"linked","schema":{"kind":"managed-reference","classId":"Attack"}},{"name":"enabled","schema":{"kind":"boolean"}}]},
+ {"classId":"Host","name":"Host","file":"assets/host.ts","abstract":false,"category":"component","serializable":false,"managedEligible":false,"baseClassIds":[],"interfaces":[],"fields":[
+ {"name":"primary","schema":{"kind":"managed-reference","classId":"Attack","nullable":true}},
+ {"name":"secondary","schema":{"kind":"managed-reference","classId":"Attack"}},
+ {"name":"list","schema":{"kind":"array","element":{"kind":"managed-reference","classId":"Attack","nullable":true}}},
+ {"name":"record","schema":{"kind":"record","key":{"kind":"string"},"value":{"kind":"object","classId":"Stats"},"partial":false}},
+ {"name":"map","schema":{"kind":"map","key":{"kind":"managed-reference","classId":"Attack"},"value":{"kind":"managed-reference","classId":"Attack"}}},
+ {"name":"mixed","schema":{"kind":"map","key":{"kind":"literal-keys","values":[1,"1"]},"value":{"kind":"boolean"}}},
+ {"name":"numeric","schema":{"kind":"record","key":{"kind":"number"},"value":{"kind":"number"},"partial":false}},
+ {"name":"required","schema":{"kind":"record","key":{"kind":"literal-keys","values":["fire","ice"]},"value":{"kind":"number"},"partial":false}},
+ {"name":"icon","schema":{"kind":"external-reference","referenceKind":"asset","classId":"cc.SpriteFrame"}},
+ {"name":"target","schema":{"kind":"external-reference","referenceKind":"node","classId":"cc.Node","nullable":true}}
+ ]}
+]}

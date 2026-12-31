@@ -1,0 +1,281 @@
+// EV1: standalone typed event core; data never names a JavaScript property or
+// invokes a method during validation. The trusted callable registry is EV2.
+export type SerializableEventTuple = readonly [] | readonly [unknown] | readonly [unknown, unknown]
+    | readonly [unknown, unknown, unknown] | readonly [unknown, unknown, unknown, unknown];
+export type SerializableEventScalar = boolean | number | string;
+export type SerializableEventScalarType = 'boolean' | 'number' | 'string';
+export interface SerializableEventParameter {
+    readonly id: string;
+    readonly type: SerializableEventScalarType;
+}
+export interface SerializableEventDeclaration {
+    readonly version: 1;
+    readonly eventId: string;
+    readonly parameters: readonly SerializableEventParameter[];
+}
+export interface SerializableEventMethod {
+    readonly id: string;
+    readonly declaringTypeId: string;
+    readonly signatureId: string;
+    readonly parameters: readonly SerializableEventParameter[];
+}
+export interface SerializableEventTarget {
+    readonly kind: 'component' | 'scriptable' | 'static';
+    readonly id: string;
+}
+export type SerializableEventArgument = { readonly parameterId: string; readonly source: 'event'; readonly eventParameterId: string }
+    | { readonly parameterId: string; readonly source: 'constant'; readonly value: SerializableEventScalar };
+export interface SerializableEventBinding {
+    readonly listenerId: string;
+    readonly enabled: boolean;
+    readonly target: SerializableEventTarget;
+    readonly method: SerializableEventMethod;
+    readonly arguments: readonly SerializableEventArgument[];
+}
+export interface SerializableEventDocument {
+    readonly declaration: SerializableEventDeclaration;
+    readonly bindings: readonly SerializableEventBinding[];
+}
+export interface SerializableEventSubscription {
+    readonly active: boolean;
+    dispose(): void;
+}
+export interface SerializableEventDiagnostic {
+    readonly kind: 'arguments' | 'unresolved' | 'listener-failed' | 'depth';
+    readonly id: string;
+}
+// Only a host-generated trusted registry may resolve these opaque IDs. Its
+// type checks, exact instance lookup and lifetime invalidation are EV2.
+export type SerializableEventResolver = (target: SerializableEventTarget, method: SerializableEventMethod) =>
+    ((...args: SerializableEventScalar[]) => void) | undefined;
+
+const MAX_ROWS = 64;
+const MAX_SUBSCRIPTIONS = 256;
+const MAX_DEPTH = 32;
+const MAX_DIAGNOSTICS = 16;
+function fail(message: string): never { throw new Error('SerializableEvent: ' + message); }
+function exact(input: unknown, keys: readonly string[]): Record<string, unknown> {
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) fail('expected data object');
+    const proto = Object.getPrototypeOf(input);
+    if (proto !== null && proto !== Object.prototype) fail('expected plain data object');
+    const names = Reflect.ownKeys(input);
+    if (names.length !== keys.length || keys.some(key => names.indexOf(key) < 0)) fail('unexpected data fields');
+    const result: Record<string, unknown> = Object.create(null);
+    for (const name of keys) {
+        const property = Object.getOwnPropertyDescriptor(input, name);
+        if (!property || !('value' in property)) fail('expected data field');
+        result[name] = property.value;
+    }
+    return result;
+}
+function list(input: unknown, max: number): readonly unknown[] {
+    if (!Array.isArray(input) || input.length > max) fail('invalid list length');
+    // Reject sparse/accessor arrays and extra own properties, not just JSON input.
+    if (Reflect.ownKeys(input).length !== input.length + 1) fail('invalid list shape');
+    const result: unknown[] = [];
+    for (let i = 0; i < input.length; i++) {
+        const descriptor = Object.getOwnPropertyDescriptor(input, String(i));
+        if (!descriptor || !('value' in descriptor)) fail('invalid list element');
+        result.push(descriptor.value);
+    }
+    return result;
+}
+function id(input: unknown): string {
+    if (typeof input !== 'string' || !/^[A-Za-z0-9_.:@/-]{1,128}$/.test(input)) fail('invalid stable identity');
+    return input;
+}
+function unique<T>(values: readonly T[], key: (value: T) => string): readonly T[] {
+    const ids = new Set<string>();
+    for (const value of values) {
+        const k = key(value);
+        if (ids.has(k)) fail('duplicate stable identity');
+        ids.add(k);
+    }
+    return values;
+}
+function scalarType(input: unknown): SerializableEventScalarType {
+    if (input !== 'boolean' && input !== 'number' && input !== 'string') fail('unsupported scalar type');
+    return input;
+}
+function validString(input: string): boolean {
+    let bytes = 0;
+    for (const char of input) {
+        const point = char.codePointAt(0)!;
+        if (point >= 0xd800 && point <= 0xdfff) return false;
+        bytes += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;
+        if (bytes > 4096) return false;
+    }
+    return true;
+}
+function accepts(type: SerializableEventScalarType, input: unknown): input is SerializableEventScalar {
+    switch (type) {
+    case 'boolean': return typeof input === 'boolean';
+    case 'number': return typeof input === 'number' && Number.isFinite(input);
+    case 'string': return typeof input === 'string' && validString(input);
+    }
+}
+function parameters(input: unknown): readonly SerializableEventParameter[] {
+    return Object.freeze(unique(list(input, 4).map(v => {
+        const p = exact(v, ['id', 'type']);
+        return Object.freeze({ id: id(p.id), type: scalarType(p.type) });
+    }), p => p.id));
+}
+function declaration(input: unknown): SerializableEventDeclaration {
+    const d = exact(input, ['version', 'eventId', 'parameters']);
+    if (d.version !== 1) fail('unsupported version');
+    return Object.freeze({ version: 1, eventId: id(d.eventId), parameters: parameters(d.parameters) });
+}
+function method(input: unknown): SerializableEventMethod {
+    const m = exact(input, ['id', 'declaringTypeId', 'signatureId', 'parameters']);
+    return Object.freeze({
+        id: id(m.id), declaringTypeId: id(m.declaringTypeId), signatureId: id(m.signatureId),
+        parameters: parameters(m.parameters),
+    });
+}
+function target(input: unknown, m: SerializableEventMethod): SerializableEventTarget {
+    const t = exact(input, ['kind', 'id']);
+    if (t.kind !== 'component' && t.kind !== 'scriptable' && t.kind !== 'static') fail('invalid target kind');
+    const targetId = id(t.id);
+    if (t.kind === 'static' && targetId !== m.declaringTypeId) fail('static target type mismatch');
+    return Object.freeze({ kind: t.kind, id: targetId });
+}
+function binding(input: unknown, event: SerializableEventDeclaration): SerializableEventBinding {
+    const b = exact(input, ['listenerId', 'enabled', 'target', 'method', 'arguments']);
+    if (typeof b.enabled !== 'boolean') fail('invalid enabled state');
+    const m = method(b.method);
+    const args = list(b.arguments, 4);
+    if (args.length !== m.parameters.length) fail('argument count mismatch');
+    const checked = unique(args.map(raw => {
+        // Read the discriminator from a data descriptor (no getter execution).
+        const source = raw && typeof raw === 'object' ? Object.getOwnPropertyDescriptor(raw, 'source') : undefined;
+        const s = source && 'value' in source ? source.value : undefined;
+        if (s === 'event') {
+            const a = exact(raw, ['parameterId', 'source', 'eventParameterId']);
+            const parameterId = id(a.parameterId);
+            const eventParameterId = id(a.eventParameterId);
+            const from = event.parameters.find(p => p.id === eventParameterId);
+            const to = m.parameters.find(p => p.id === parameterId);
+            if (!from || !to || from.type !== to.type) fail('dynamic source type or identity mismatch');
+            return Object.freeze({ parameterId, source: 'event' as const, eventParameterId });
+        }
+        if (s === 'constant') {
+            const a = exact(raw, ['parameterId', 'source', 'value']);
+            const parameterId = id(a.parameterId);
+            const to = m.parameters.find(p => p.id === parameterId);
+            if (!to || !accepts(to.type, a.value)) fail('constant type mismatch');
+            return Object.freeze({ parameterId, source: 'constant' as const, value: a.value });
+        }
+        return fail('unknown argument source');
+    }), a => a.parameterId);
+    // Canonical method parameter order, independent of stored row ordering.
+    const ordered = m.parameters.map(p => checked.find(a => a.parameterId === p.id)!);
+    return Object.freeze({ listenerId: id(b.listenerId), enabled: b.enabled, method: m,
+        target: target(b.target, m), arguments: Object.freeze(ordered) });
+}
+
+export function validateEventDocument(input: unknown): SerializableEventDocument {
+    const d = exact(input, ['declaration', 'bindings']);
+    const event = declaration(d.declaration);
+    const bindings = unique(list(d.bindings, MAX_ROWS).map(row => binding(row, event)), row => row.listenerId);
+    return Object.freeze({ declaration: event, bindings: Object.freeze(bindings) });
+}
+type Listener<TArgs extends SerializableEventTuple> = (...args: [...TArgs]) => void;
+interface Entry<TArgs extends SerializableEventTuple> {
+    listener: Listener<TArgs>;
+    once: boolean;
+    active: boolean;
+    consumed: boolean;
+}
+
+export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
+    private document?: SerializableEventDocument;
+    private resolver?: SerializableEventResolver;
+    private readonly entries = new Set<Entry<TArgs>>();
+    private depth = 0;
+    private reported = 0;
+    private reporting = false;
+    private disposed = false;
+    public enabled = true;
+
+    constructor(private readonly diagnostic: (notice: SerializableEventDiagnostic) => void = () => {}) {}
+
+    /** Explicit detached data replace; validation failure never mutates state. */
+    public configure(input: unknown, resolver: SerializableEventResolver): void {
+        if (this.disposed) fail('event is disposed');
+        if (typeof resolver !== 'function') fail('missing trusted resolver');
+        const next = validateEventDocument(input);
+        this.document = next;
+        this.resolver = resolver;
+    }
+
+    /** Runtime subscriptions never enter the serialized document. */
+    public get persistentDocument(): SerializableEventDocument | undefined { return this.document; }
+
+    public subscribe(listener: Listener<TArgs>): SerializableEventSubscription { return this.add(listener, false); }
+    public once(listener: Listener<TArgs>): SerializableEventSubscription { return this.add(listener, true); }
+    private add(listener: Listener<TArgs>, once: boolean): SerializableEventSubscription {
+        if (this.disposed || typeof listener !== 'function') fail('cannot subscribe');
+        if (this.entries.size >= MAX_SUBSCRIPTIONS) fail('runtime subscription budget exceeded');
+        const entry: Entry<TArgs> = { listener, once, active: true, consumed: false };
+        this.entries.add(entry);
+        return { get active() { return entry.active; }, dispose: () => this.remove(entry) };
+    }
+    private remove(entry: Entry<TArgs>): void { entry.active = false; this.entries.delete(entry); }
+    /** Remove every registration of this function; duplicates are otherwise distinct. */
+    public unsubscribe(listener: Listener<TArgs>): void {
+        for (const entry of this.entries) if (entry.listener === listener) this.remove(entry);
+    }
+    private report(kind: SerializableEventDiagnostic['kind'], opaqueId: string): void {
+        if (this.reporting || this.reported >= MAX_DIAGNOSTICS) return;
+        this.reported++;
+        this.reporting = true;
+        try { this.diagnostic({ kind, id: opaqueId }); } catch { /* diagnostic cannot break dispatch */ }
+        finally { this.reporting = false; }
+    }
+    public invoke(...args: [...TArgs]): void {
+        if (this.disposed || !this.enabled) return;
+        if (this.depth >= MAX_DEPTH) { this.report('depth', this.document?.declaration.eventId ?? 'runtime'); return; }
+        if (this.depth === 0) this.reported = 0;
+        const doc = this.document;
+        const resolver = this.resolver;
+        if (doc && (args.length !== doc.declaration.parameters.length
+            || !doc.declaration.parameters.every((p, i) => accepts(p.type, args[i])))) {
+            this.report('arguments', doc.declaration.eventId);
+            return;
+        }
+        // Ordinary mutation affects the next invocation, including reentrant
+        // dispatch. A once registration is consumed before callback invocation.
+        const runtime = [...this.entries];
+        this.depth++;
+        try {
+            if (doc && resolver) for (const row of doc.bindings) {
+                if (this.disposed) break;
+                if (!row.enabled) continue;
+                try {
+                    const call = resolver(row.target, row.method);
+                    if (typeof call !== 'function') { this.report('unresolved', row.listenerId); continue; }
+                    if (this.disposed) break;
+                    const actual = row.arguments.map(a => a.source === 'constant' ? a.value :
+                        args[doc.declaration.parameters.findIndex(p => p.id === a.eventParameterId)] as SerializableEventScalar);
+                    call(...actual);
+                } catch { this.report('listener-failed', row.listenerId); }
+            }
+            for (const entry of runtime) {
+                if (this.disposed) break;
+                if (entry.once) {
+                    if (entry.consumed) continue;
+                    entry.consumed = true;
+                    this.remove(entry);
+                }
+                try { entry.listener(...args); } catch { this.report('listener-failed', 'runtime'); }
+            }
+        } finally { this.depth--; }
+    }
+    /** Owner teardown is terminal and immediately stops pending callbacks. */
+    public dispose(): void {
+        this.disposed = true;
+        for (const entry of this.entries) this.remove(entry);
+        this.document = undefined;
+        this.resolver = undefined;
+    }
+}

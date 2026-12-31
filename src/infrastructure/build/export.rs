@@ -2,7 +2,8 @@
 //! sealed byte inventory, transactional publication. No arbitrary scripts.
 use std::{collections::BTreeMap,fs,io::Read,path::{Path,PathBuf},time::Instant};
 #[cfg(test)] use std::collections::BTreeSet;
-use serde::Serialize;
+use serde::{Deserialize,Serialize};
+pub(crate) mod readiness;
 use sha2::{Digest,Sha256};
 use crate::{application::{asset_bundles::{self},build::{BuildControl,BuildMode,BuildReport,BuildStage},export_presets::{Request,ExportReport},ports::{AssetRepository,SceneRepository}},
     infrastructure::{asset_bundles::BundleStore,asset_identity::{self,plain_asset},fs_repos::{FsAssetRepository,FsSceneRepository,ProjectPaths}}};
@@ -13,12 +14,14 @@ const MAX_SOURCE:u64=1024*1024*1024;
 const SERVER:&str=include_str!("../../../data/templates/export-server.mjs");
 const LAUNCH:&str="@echo off\r\nsetlocal\r\nnode \"%~dp0export-server.mjs\" --open\r\nif errorlevel 1 pause\r\n";
 fn digest(b:&[u8])->String{format!("{:x}",Sha256::digest(b))}
-#[derive(Clone,Debug,Serialize,PartialEq,Eq)]
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
 struct FileRecord{path:String,bytes:u64,sha256:String}
 #[derive(Serialize)]
 struct ResourceRecord{uuid:String,url:String,bundle:String,path:String,bytes:u64,sha256:String}
-#[derive(Serialize)]
-struct Receipt{version:u32,target:&'static str,preset:crate::application::export_presets::Preset,scene_url:String,source_sha256:String,settings_sha256:String,files:Vec<FileRecord>,total_bytes:u64}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt{version:u32,target:String,preset:crate::application::export_presets::Preset,scene_url:String,source_sha256:String,settings_sha256:String,files:Vec<FileRecord>,total_bytes:u64}
 fn file_hash(path:&Path,limit:u64,control:&BuildControl)->Result<(u64,String),String>{
     let meta=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
     if !plain_asset(&meta)||!meta.is_file()||meta.len()>limit{return Err(format!("Invalid or oversized export source {}",path.display()))}
@@ -27,6 +30,10 @@ fn file_hash(path:&Path,limit:u64,control:&BuildControl)->Result<(u64,String),St
     loop{control.checkpoint()?;let n=f.read(&mut buf).map_err(|e|e.to_string())?;if n==0{break}count+=n as u64;if count>limit{return Err("Export source byte budget exceeded".into())}hash.update(&buf[..n]);}
     if count!=meta.len(){return Err("Export source changed during read".into())}
     Ok((count,format!("{:x}",hash.finalize())))
+}
+fn settings_fingerprint(preset:&crate::application::export_presets::Preset,systems:&crate::domain::runtime_systems::Config,
+    audio:&crate::domain::audio_mixer::Mixer,design:(f64,f64),bundles:&crate::application::asset_bundles::BundleConfig)->Result<String,String>{
+    Ok(digest(&serde_json::to_vec(&(preset,systems,audio,design,bundles)).map_err(|e|e.to_string())?))
 }
 fn source_fingerprint(repo:&FsAssetRepository,assets:&[crate::domain::asset::AssetInfo],control:&BuildControl)->Result<String,String>{
     let mut inventory=BTreeMap::new();let mut total=0;
@@ -76,7 +83,7 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     let pack_plan=crate::application::export_presets::plan_packs(&audit,&preset.bundles)?;
     let include=pack_plan.included;
     let source_sha256=source_fingerprint(&repo,&assets,control)?;
-    let settings_sha256=digest(&serde_json::to_vec(&(&preset,&snapshot.runtime_systems,&snapshot.audio_mixer,snapshot.design,&bundle_config)).map_err(|e|e.to_string())?);
+    let settings_sha256=settings_fingerprint(&preset,&snapshot.runtime_systems,&snapshot.audio_mixer,snapshot.design,&bundle_config)?;
     // All paths below are created only after user requested the export.
     let build=paths.root.join("build");plain_dir(&build)?;
     let parent=build.join("exports");plain_dir(&parent)?;
@@ -114,7 +121,7 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     put(out,&mut records,"export-server.mjs",SERVER.as_bytes(),&mut total)?;
     put(out,&mut records,"run-web.cmd",LAUNCH.as_bytes(),&mut total)?;
     records.sort_by(|a,b|a.path.cmp(&b.path));
-    let receipt=Receipt{version:1,target:"webgl2",preset:preset.clone(),scene_url:url.clone(),source_sha256:source_sha256.clone(),settings_sha256,files:records,total_bytes:total};
+    let receipt=Receipt{version:1,target:"webgl2".into(),preset:preset.clone(),scene_url:url.clone(),source_sha256:source_sha256.clone(),settings_sha256,files:records,total_bytes:total};
     let bytes=serde_json::to_vec(&receipt).map_err(|e|e.to_string())?;
     if bytes.len()>2*1024*1024{return Err("Export receipt exceeds budget".into())}
     let sha=digest(&bytes);
@@ -225,6 +232,12 @@ mod actual_tests{
         assert_eq!(fs::read(root.0.join("assets/level.scene")).unwrap(),source);
         assert_eq!(fs::read(root.0.join("settings/project.json")).unwrap(),project);
         assert_eq!(ctx.profile.project.export_presets,presets);
+        let (health,readiness_request)=crate::application::production_readiness::capture(&ctx).unwrap();
+        let readiness=crate::application::production_readiness::inspect(health,readiness_request,&BuildControl::default()).unwrap();
+        use crate::application::production_readiness::State;
+        assert_eq!(readiness.evidence.exports.iter().map(|e|e.state).collect::<Vec<_>>(),
+            vec![State::SessionMatched,State::SessionMatched,State::Missing]);
+        assert_eq!(readiness.overall,"blocked"); // cancelled third preset, never a release certification
         println!("GD15 queue Debug/Release actual Web exports, cancelled third, exact resource packet, compression and immutable project verified");
     }
 }

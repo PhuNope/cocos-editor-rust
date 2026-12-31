@@ -39,7 +39,7 @@ Replace the example with the actual path. This workaround remains necessary on t
 From Editor root, install the exact TS tool dependency under tools/semantic-index. On PowerShell:
 ```powershell
 Push-Location tools/semantic-index
-npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+npm ci --ignore-scripts --no-audit --no-fund
 Pop-Location
 $env:COCOS_SEMANTIC_FIXTURE = Join-Path $env:TEMP "cocos-semantic-v3.json"
 Remove-Item $env:COCOS_SEMANTIC_FIXTURE -ErrorAction SilentlyContinue

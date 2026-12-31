@@ -1,5 +1,15 @@
 # Architecture
 
+## 2026-12-31 · GD19 · Production readiness (Windows-first)
+
+New follow-on requested after GD18; read-only [Production Readiness](GD19_PRODUCTION_READINESS_PLAN.md) panel audits project, validates GD15 saved export source/settings and exact artifact inventory, distinguishes missing/invalid/stale/unanchored/session-matched. No automatic build, release, or device pass claims. Native Windows qualification pending.
+
+
+## 2026-12-31 · GD18 · Advanced authoring
+
+Native mesh GridMap XZ paint/erase/rotate, bounded terrain and slope-connected triangle routes, Catmull–Rom ribbon, exact mesh weld, directional vertex lighting and local ray probe, reviewable planar static IK with one Undo. New exclusive .mesh publication, then explicit typed root MeshRenderer placement, existing real V2 Scene3D. Tile terrain / Graph / Particle links reuse existing panels. Recast, native UV lightmaps/GI/culling, skinned or runtime IK, glTF conversion and GPU VFX remain gated. [Plan](GD18_ADVANCED_TOOLS_PLAN.md). Windows native qualification pending.
+
+
 ## 2026-12-30 · GD9 · Script Editor
 
 GD9 integrated Script Editor: exact asset UUID/URL tabs with unsaved buffers, conflict-checked Save/reload/close, quit guard, gutter and TS-like highlighting, go-to-line, outline/diagnostics, literal replace and pinned TypeScript completion/hover/definitions/references/rename; detached checked draft transaction, undo, explicit save, no automatic npm or code evaluation. Real standalone TS source-map debugger (owned Node Inspector worker, breakpoint/step/continue/locals) only; Cocos game component debugging awaits module runtime/source-map activation. Generated Cocos declarations read-only. Windows actual UI/adapter and packaging gates pending. Next GD10 Animation. [Plan](GD9_COMPLETE_SCRIPT_EDITOR_PLAN.md)

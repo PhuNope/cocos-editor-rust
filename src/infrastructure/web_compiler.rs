@@ -82,6 +82,7 @@ impl NodeWebCompiler {
         control.checkpoint()?;
         if !status.success() { return Err(format!("Web compiler failed ({status}): {}", diagnostics(&stderr))); }
         let compilation = verify_web_compilation(&stage, &raw)?;
+        compilation.report.toolchain.verify_host(&self.node,&self.tool,None,true,Some(control))?;
         if read_ids(&id_file)? != previous_bytes { return Err("Persistent ID mapping changed during compilation".into()); }
         control.checkpoint()?;
         Ok(PendingWebCompilation { compilation, id_file, previous_bytes, _lock:lock })
