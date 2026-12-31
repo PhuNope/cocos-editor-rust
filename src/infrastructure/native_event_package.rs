@@ -77,6 +77,7 @@ pub fn assemble(input:PackageInput<'_>)->Result<BTreeMap<String,Vec<u8>>,String>
     native_types.extend(["cc.SceneAsset","cc.Prefab","cc.ManagedScriptableAsset","cc.JsonAsset"].into_iter().map(str::to_owned));
     let mut imports=input.imports.iter().collect::<Vec<_>>();imports.sort_by(|a,b|a.0.cmp(&b.0));
     for (id,table) in imports{
+        crate::domain::signals::retired_admission::reject_json(&J::Array(table.clone()))?;
         let ty=table.first().and_then(|v|v["__type__"].as_str()).ok_or("Missing native asset root")?;
         if !matches!(ty,"cc.SceneAsset"|"cc.Prefab"|"cc.ManagedScriptableAsset"|"cc.JsonAsset")||id==input.startup&&ty!="cc.SceneAsset"{return Err(format!("EV5 unsupported native asset root: {id} {ty}"))}
         if table.len()>100_000{return Err("EV5 native table row quota exceeded".into())}

@@ -199,6 +199,7 @@ impl TryFrom<SemanticDocument> for SemanticIndex {
         let mut classes = BTreeMap::new();
         for class in doc.classes {
             let id = class.class_id.clone();
+            if crate::domain::signals::retired_admission::retired_type(&id){return Err(error(&id,"EV8 retired callback class identity; migrate to SerializableEvent"));}
             if !safe_name(&id) || !valid_file(&class.file) || class.fields.len() > MAX_FIELDS
                 || (class.serializable && class.category != ClassCategory::Plain)
                 || (class.managed_eligible && (!class.serializable || class.is_abstract

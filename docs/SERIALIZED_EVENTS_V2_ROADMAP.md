@@ -73,3 +73,7 @@ The semantic generator must infer the tuple and field schema; decorator syntax a
 ## EV7 offline migration
 
 [EV7 migration plan and qualification](EV7_EVENT_MIGRATION_PLAN.md): reviewed transactional conversion and built-in scalar notification coverage; EV8 retains deletion gate.
+
+## EV8 sole authored-event runtime
+
+[EV8 removal and admission plan](EV8_REMOVE_LEGACY_EVENTS_PLAN.md): old runtime and new authoring deleted; offline migration and rejection inventory remain. EV9 profiling next.

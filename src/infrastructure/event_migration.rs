@@ -130,6 +130,15 @@ fn source_sites(s:&str)->Vec<(usize,String)>{
         }else{i+=1}
     }hits
 }
+pub(crate) fn reject_retired_source_copy(asset:&str,source:&str)->Result<(),String>{
+    let tokens=source_sites(source);
+    let has=|name:&str|tokens.iter().any(|(_,t)|t==name);
+    let engine_import=source.contains("'cc'")||source.contains("\"cc\"")||source.contains("Component.EventHandler")||source.contains("cc.EventHandler");
+    if has("native callback type string")||has("serializedClickSignals")||has("emitSerializedButtonSignals")
+        ||(has("EventHandler")||has("ClickEvent"))&&(engine_import||has("emitEvents")){
+        return Err(format!("{asset}: EV8 retired Cocos callback source; migrate to SerializableEvent before Build"));
+    }Ok(())
+}
 fn source_report(asset:&str,b:&[u8],repairs:&m::Repairs,findings:&mut Vec<m::Finding>,reviewed:&mut BTreeSet<String>)->Result<(),String>{
     let s=std::str::from_utf8(b).map_err(|_|"Invalid source UTF-8")?;let sites=source_sites(s);if sites.is_empty(){return Ok(())}
     let digest=sha(b);let approved=repairs.reviewed_sources.get(asset)==Some(&digest);
@@ -226,7 +235,7 @@ fn plan(root:&Path,index:&SemanticIndex,semantic_fingerprint:&str,repairs:&m::Re
             let mut raw=match parse(b){Ok(x)=>x,Err(e)=>{if matches!(ext.as_str(),"scene"|"fire"|"prefab")||b.windows(13).any(|w|w==b"cc.ClickEvent"){return Err(e)}else{return Ok(())}}};
             if raw.is_array(){
                 if raw[0]["__type__"]=="cc.SceneAsset"||raw[0]["__type__"]=="cc.Prefab"{
-                    if !legacy_marker(&raw,0){return Ok(())}
+                    if !legacy_marker(&raw,0)&&crate::domain::signals::retired_admission::reject_json(&raw).is_ok(){return Ok(())}
                     let (next,x)=native::migrate(index,asset,raw.as_array().unwrap(),repairs)?;let changed=x.changed;merge(&mut findings,&mut used,x);if changed{after.insert(asset.clone(),encode(&J::Array(next))?);}
                 }else if legacy_marker(&raw,0){return Err("Unsupported legacy native asset root".into())}return Ok(())
             }
@@ -374,6 +383,8 @@ mod tests{
         assert!(parse(br#"{"a":1,"a":2}"#).is_err());
         assert_eq!(source_sites("// EventHandler\nconst s='emitEvents';\nComponent.EventHandler.emitEvents(this.a);").len(),2);
         assert_eq!(source_sites("const s='cc.ClickEvent';").len(),1);
+        assert!(reject_retired_source_copy("a.ts","import { EventHandler } from 'cc';").is_err());
+        assert!(reject_retired_source_copy("a.ts","// Component.EventHandler.emitEvents()").is_ok());
         assert!(safe_rel("assets/game.scene"));assert!(!safe_rel("assets/../game.scene"));
         let raw=br#"{"a":3,"unknown":{"q":2}}"#;assert_eq!(parse(raw).unwrap()["unknown"]["q"],2);
     }
@@ -384,6 +395,10 @@ mod tests{
         let (old,c,t)=scene(true);let mut orig=serde_json::to_value(&old).unwrap();orig["unrelated"]=json!({"noLoss":[3,"x"]});
         let bytes=encode(&orig).unwrap();fixture(root,"assets/main.scene",&bytes);
         let (other,_,_)=scene(false);fixture(root,"assets/other.scene",&serde_json::to_vec(&other).unwrap());
+        let mut empty=other.clone();let owner=empty.nodes().find(|n|n.name=="Button").unwrap().id;
+        empty.node_mut(owner).unwrap().components[0].props.insert("clickEvents".into(),Value::Array(vec![]));
+        let empty_bytes=serde_json::to_vec(&empty).unwrap();fixture(root,"assets/empty.scene",&empty_bytes);
+
         let mut p=PrefabAsset{kind:"prefab".into(),root:other.root,nodes:other.prefab_parts().1};p.nodes.iter_mut().find(|n|n.name=="Button").unwrap().name="Base Button".into();
         fixture(root,"assets/base.prefab",&serde_json::to_vec(&p).unwrap());
         let mut variant_target=p.clone();variant_target.nodes.iter_mut().find(|n|n.name=="Base Button").unwrap().name="Variant Button".into();
@@ -412,9 +427,13 @@ mod tests{
         let saved=parse(&fs::read(root.join("assets/main.scene")).unwrap()).unwrap();assert_eq!(saved["unrelated"],orig["unrelated"]);
         let s=scene_from(&saved).unwrap();let button=s.nodes().flat_map(|n|&n.components).find(|x|x.id.0==c).unwrap();assert!(button.props.contains_key(SLOT));assert!(!button.props.contains_key("clickEvents"));
         let after=fs::read(root.join("assets/main.scene")).unwrap();
+        let empty_new:Scene=serde_json::from_slice(&fs::read(root.join("assets/empty.scene")).unwrap()).unwrap();
+        let empty_button=empty_new.nodes().find(|n|n.name=="Button").unwrap().component("cc.Button").unwrap();
+        assert!(!empty_button.props.contains_key(SLOT)&&!empty_button.props.contains_key("clickEvents"),"EV8 empty legacy field cleanup should not create a managed carrier");
+
         let rerun=dry_run(root,&g,&rs).unwrap();assert_eq!(rerun.blocked,0,"{:?}",rerun.findings);assert!(rerun.changes.is_empty());
         fixture(root,"assets/main.scene",b"later edit");assert!(undo(root,&tx).is_err());assert_eq!(fs::read(root.join("assets/main.scene")).unwrap(),b"later edit");
-        fixture(root,"assets/main.scene",&after);assert!(undo(root,&tx).unwrap()>=5);assert_eq!(fs::read(root.join("assets/main.scene")).unwrap(),bytes);assert_eq!(undo(root,&tx).unwrap(),0);
+        fixture(root,"assets/main.scene",&after);assert!(undo(root,&tx).unwrap()>=5);assert_eq!(fs::read(root.join("assets/main.scene")).unwrap(),bytes);assert_eq!(undo(root,&tx).unwrap(),0);assert_eq!(fs::read(root.join("assets/empty.scene")).unwrap(),empty_bytes);
         let again=apply(root,&g,&rs,&report.fingerprint).unwrap();assert_ne!(again,tx);assert!(undo(root,&tx).is_err());assert!(undo(root,&again).unwrap()>=5);
         let run=RunDirectory::create().unwrap();let r=&run.0;fixture(r,"assets/a.scene",&serde_json::to_vec(&other).unwrap());fixture(r,"assets/b.scene",&serde_json::to_vec(&other).unwrap());
         let p=plan(r,&index,&"1".repeat(64),&Default::default()).unwrap();assert_eq!(p.report.blocked,0);let fingerprint=p.report.fingerprint.clone();let mut n=0;

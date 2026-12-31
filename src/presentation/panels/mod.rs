@@ -30,7 +30,6 @@ pub mod physics_group_names;
 
 pub mod physics_debugger;
 
-pub mod signals;
 
 pub mod asset_identity;
 

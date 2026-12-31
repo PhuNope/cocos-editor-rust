@@ -11,3 +11,5 @@ These five unmodified JSON files were copied from the project's own Cocos engine
 | Layout.prefab | editor/assets/default_prefab/ui/Layout.prefab |
 
 They are reference data, not exported editor assets or complete importable projects. Asset references in them may require dependencies not included here. Do not regenerate them from the exporter under test. Run `node tools/check-scene-format.mjs` to check the mapping inventory. See [format contract](../../../docs/SCENE_FORMAT_MAPPING.md).
+
+EV8: the empty retired callback field in the upstream Button fixture has been removed for current runtime use. Original bytes are preserved under tests/fixtures/event-migration/cocos38-Button-legacy.prefab (offline migration only).

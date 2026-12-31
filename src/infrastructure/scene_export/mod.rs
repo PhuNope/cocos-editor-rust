@@ -63,6 +63,7 @@ pub fn export_scene_with_policy(scene: &Scene, namespace: &str, resolver: &dyn E
 }
 
 fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, kind: AssetKind, links: LinkPolicy) -> Result<SceneExport, Diagnostic> {
+    crate::domain::signals::retired_admission::reject_scene(scene).map_err(|e|error("scene.events",e))?;
     if resolver.semantic().is_none(){crate::domain::semantic::managed_authoring::reject_scene(scene).map_err(|e|error("scene.managed_graph",e))?;}
     if !scene.runtime_ui.is_empty(){return Err(error("scene.runtime_ui","Managed runtime UI metadata requires supported V2 playback; native export not qualified"));}
     if !scene.animation.is_empty(){return Err(error("scene.animation","Timeline requires managed V2 animation playback; native export is not qualified"));}
@@ -143,12 +144,8 @@ fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, k
             // S4 graph is authoritative; legacy props are editor recovery
             // data and are never also applied by native deserialization.
             let props=if builtin_event{
-                    use crate::domain::signals;
                     let mut ordinary=component.props.clone();
                     ordinary.remove(crate::domain::semantic::managed_authoring::SLOT);
-                    if signals::event_migration::looks_legacy(&ordinary,&component.type_id){
-                        return Err(error(&cpath,"Typed events require explicit EV7 migration of legacy callback data"));
-                    }
                     let mut result=encoder.fields(&ordinary,fields.expect("audited native mapping"),&cpath)?;
                     for (key,value) in managed::fields(&component.props,&component.type_id,crate::domain::semantic::managed_document::OwnerScope::Scene,Some(component.id),None,Some((scene,&graph)),resolver,&cpath)?{
                         if result.insert(key,value).is_some(){return Err(error(&cpath,"EV4 native field collision"));}

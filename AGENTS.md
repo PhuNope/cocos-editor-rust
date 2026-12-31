@@ -493,3 +493,5 @@ no repair on inspection. GD13 unfocused controls never acquire focus from
 gameplay Space/Enter/arrows; GD14 native Web Audio reduction measured separately
 from automatic makeup gain with actual loud/quiet dynamic range test.
 See docs/GD17_PROJECT_WORKFLOW_PLAN.md.
+
+EV8: retired authored callback API is not present in the runtime. Use docs/EV8_REMOVE_LEGACY_EVENTS_PLAN.md and offline migration; no fallback.

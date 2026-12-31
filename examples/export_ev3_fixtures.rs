@@ -169,8 +169,8 @@ fn generate_ev4(out:&Path,index:SemanticIndex)->Result<(),Box<dyn Error>>{
  fs::write(out.join("ev4-ui.prefab"),serde_json::to_vec_pretty(&ordinary_table.table)?)?;
  let mut bad=reopened.clone();
  let (n,id)=ids[0];let p=&mut bad.node_mut(n).unwrap().component_by_id_mut(id).unwrap().props;
- let legacy=cocos_editor_rs::domain::signals::Binding{id:"legacy".into(),enabled:false,target:None,action:cocos_editor_rs::domain::signals::Action::LabelText,arg:Value::String("old".into())};
- p.insert(cocos_editor_rs::domain::signals::PROPERTY.into(),cocos_editor_rs::domain::signals::encode(&[legacy]));
+ let legacy=cocos_editor_rs::domain::signals::legacy_offline::Binding{id:"legacy".into(),enabled:false,target:None,action:cocos_editor_rs::domain::signals::legacy_offline::Action::LabelText,arg:Value::String("old".into())};
+ p.insert(cocos_editor_rs::domain::signals::legacy_offline::PROPERTY.into(),cocos_editor_rs::domain::signals::legacy_offline::encode(&[legacy]));
  assert!(export_scene_with_policy(&bad,"EV4",&registry,LinkPolicy::Reject).is_err());
  fs::write(out.join("ev4.json"),serde_json::to_vec_pretty(&json!({"scene":UI_SCENE,"prefab":UI_PREFAB,"importBase":"s6-import"}))?)?;
  Ok(())
@@ -222,6 +222,55 @@ fn generate_ev7(out:&Path,index:&SemanticIndex)->Result<(),Box<dyn Error>>{
  fs::write(out.join("ev7-repairs.json"),serde_json::to_vec_pretty(&repairs)?)?;
  Ok(())
 }
+// EV8 replaces the old GD3d fixture's six authored rows with the real
+// typed registry. Keep hierarchy/variant/clone/dispatch behavior oracles.
+fn generate_ev8(out:&Path,index:&SemanticIndex)->Result<(),Box<dyn Error>>{
+ use cocos_editor_rs::domain::signals::event_authoring as author;
+ let mut scene=Scene::new("Base");
+ let root=scene.root;let child=scene.create_node(root,"Caption",None).map_err(|e|e.to_string())?;
+ comp(&mut scene,child,"cc.UITransform",BTreeMap::from([("contentSize".into(),Value::Vec2(cocos_editor_rs::domain::Vec2::new(120.,40.)))]));
+ let label=comp(&mut scene,child,"cc.Label",BTreeMap::from([("string".into(),Value::String("Base label".into())),("fontSize".into(),Value::Float(24.))]));
+ comp(&mut scene,root,"cc.UITransform",BTreeMap::from([("contentSize".into(),Value::Vec2(cocos_editor_rs::domain::Vec2::new(120.,40.)))]));
+ let button=comp(&mut scene,root,"cc.Button",BTreeMap::from([("target".into(),Value::Node(Some(child))),("interactable".into(),Value::Bool(false)),("transition".into(),Value::Enum(0))]));
+ let props=&mut scene.node_mut(root).unwrap().component_by_id_mut(button).unwrap().props;
+ let mut draft=GraphDraft::initialize(index,"cc.Button",author::BUILTIN_SOURCE,cocos_editor_rs::domain::semantic::managed_document::OwnerScope::Scene,props)?;
+ let W::Event(doc)=draft.document.props.get_mut("clickEvent").unwrap() else{panic!("missing typed event")};
+ let cat=index.event_catalog().unwrap();
+ for (id,enabled,class,name,value,target) in [
+    ("click-1",true,"cc.Label","SetText",ev::Scalar::String("Signal first".into()),format!("component:{}",label.0)),
+    ("click-2",true,"cc.Label","SetText",ev::Scalar::String("Signal last".into()),format!("component:{}",label.0)),
+    ("size",true,"cc.Label","SetFontSize",ev::Scalar::Number(32.),format!("component:{}",label.0)),
+    ("disabled",false,"cc.Label","SetText",ev::Scalar::String("DO NOT RUN".into()),format!("component:{}",label.0)),
+    ("missing-reviewed",false,"cc.Label","SetText",ev::Scalar::String("DO NOT RUN".into()),format!("component:{}",label.0)),
+    ("disable-button",true,"cc.Button","SetInteractable",ev::Scalar::Boolean(false),"self".into())
+ ] {
+    let method=cat.candidates(class,ev::TargetKind::Component).into_iter().find(|m|m.name==name).unwrap();
+    doc.bindings.push(ev::Binding{listener_id:id.into(),enabled,target:ev::Target{kind:ev::TargetKind::Component,id:target},method:method.method.clone(),arguments:vec![ev::Argument::Constant{parameter_id:method.method.parameters[0].id.clone(),value}]});
+ }
+ managed_prefab::write(props,&draft)?;
+ let (_,nodes)=scene.prefab_parts();let base=PrefabAsset{kind:"prefab".into(),root,nodes};
+ let mut target=base.clone();let a=target.nodes.iter_mut().find(|n|n.id==root).unwrap();a.name="Variant".into();a.scale=cocos_editor_rs::domain::Vec3::new(2.,2.,1.);
+ target.nodes.iter_mut().find(|n|n.id==child).unwrap().component_by_id_mut(label).unwrap().props.insert("string".into(),Value::String("Variant label".into()));
+ let overrides=diff_prefabs_checked(&base,&target)?;
+ let variant=cocos_editor_rs::domain::prefab::apply_overrides_checked(&base,&overrides)?;
+ let mut registry=ProjectRegistry::default();registry.enable_managed(index.clone())?;
+ const BASE_ID:&str="3e6a0f08-1234-4abc-8abc-000000000001";
+ const VAR_ID:&str="3e6a0f08-1234-4abc-8abc-000000000002";
+ const LEGACY_ID:&str="3e6a0f08-1234-4abc-8abc-000000000003";
+ let base_table=export_prefab(&ResolvedPrefab{asset:base,variant_depth:0},"Base","db://assets/EV8Base.prefab",&registry,LinkPolicy::Reject)?.table;
+ let mut empty_old=base_table.clone();let i=empty_old.iter().position(|r|r["__type__"]=="cc.Button").unwrap();
+ empty_old[i]["clickEvents"]=json!([]);empty_old[i]["serializedClickSignals"]=json!([]);
+ let (clean,report)=cocos_editor_rs::domain::signals::native_event_migration::migrate(index,"assets/empty-legacy.prefab",&empty_old,&Default::default())?;
+ assert!(report.changed);assert_eq!(clean,base_table,"EV8 empty legacy fields cleaned without changing persistent graph");
+
+ let variant_table=export_prefab(&ResolvedPrefab{asset:variant,variant_depth:1},"Variant","db://assets/EV8Variant.prefab",&registry,LinkPolicy::Flatten)?.table;
+ put(out,BASE_ID,&base_table)?;put(out,VAR_ID,&variant_table)?;
+ fs::write(out.join("ev8-typed-signals.prefab"),serde_json::to_vec_pretty(&base_table)?)?;
+ // Negative-only old fixture: runtime must reject before class lookup.
+ let legacy:Vec<J>=serde_json::from_slice(&fs::read(out.join("ev7-legacy-native.json"))?)?;put(out,LEGACY_ID,&legacy)?;
+ fs::write(out.join("ev8.json"),serde_json::to_vec(&json!({"base":BASE_ID,"variant":VAR_ID,"legacy":LEGACY_ID}))?)?;
+ Ok(())
+}
 fn generate_ev5(out:&Path)->Result<(),Box<dyn Error>>{
  use cocos_editor_rs::infrastructure::native_event_package::{assemble,write_package,PackageInput};
  let compiler=out.join("ev5-compiler");
@@ -241,6 +290,11 @@ fn generate_ev5(out:&Path)->Result<(),Box<dyn Error>>{
  let startup=main["scene"].as_str().unwrap();let fp=manifest["fingerprint"].as_str().unwrap();
  let build=|imports:&[(String,Vec<J>)]|assemble(PackageInput{index:&index,fingerprint:fp,optimized:report["optimized"]==true,code:&code,source_map:&map,startup,host_classes:&host_classes,imports});
  let package=build(&imports)?;
+ let mut legacy_imports=imports.clone();
+ let table=&mut legacy_imports.iter_mut().find(|(id,_)|id==startup).unwrap().1;
+ table.push(json!({"__type__":"cc.Button","clickEvents":[]}));
+ assert!(build(&legacy_imports).unwrap_err().contains("EV8 retired"),"EV8 native package must reject retired fields");
+
  // Negative control: valid table with stale method cannot be packaged.
  let mut stale=imports.clone();let table=&mut stale.iter_mut().find(|(id,_)|id==startup).unwrap().1;
  let row=table.iter_mut().find(|r|r["__type__"]=="EV3.Host").unwrap();
@@ -274,5 +328,5 @@ fn generate_ev5(out:&Path)->Result<(),Box<dyn Error>>{
 fn main()->Result<(),Box<dyn Error>>{
  let dir=PathBuf::from(std::env::args_os().nth(1).ok_or("fixture directory required")?);
  let index=SemanticIndex::try_from(serde_json::from_slice::<SemanticDocument>(&fs::read(dir.join("ev3-semantic.json"))?)?)?;
- let m=generate(&dir,index.clone())?;generate_ev4(&dir,index.clone())?;generate_ev7(&dir,&index)?;generate_ev5(&dir)?;fs::write(dir.join("ev3.json"),serde_json::to_vec_pretty(&m)?)?;Ok(())
+ let m=generate(&dir,index.clone())?;generate_ev4(&dir,index.clone())?;generate_ev7(&dir,&index)?;generate_ev8(&dir,&index)?;generate_ev5(&dir)?;fs::write(dir.join("ev3.json"),serde_json::to_vec_pretty(&m)?)?;Ok(())
 }

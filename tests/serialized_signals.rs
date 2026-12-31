@@ -1,4 +1,4 @@
-use cocos_editor_rs::domain::{Component,ComponentId,Scene,Value,NodeId,signals::{Binding,Action,PROPERTY,decode,encode,validate}};
+use cocos_editor_rs::domain::{Component,ComponentId,Scene,Value,NodeId,signals::legacy_offline::{Binding,Action,PROPERTY,decode,encode,validate}};
 use cocos_editor_rs::infrastructure::scene_export::{export_scene,registry::ProjectRegistry};
 fn add(scene:&mut Scene,node:NodeId,kind:&str)->ComponentId{
     let id=ComponentId(scene.alloc_id());
@@ -17,7 +17,7 @@ fn binding(target:NodeId)->Binding{
     Binding{id:"listener-1".into(),enabled:true,target:Some(target),action:Action::LabelText,arg:Value::String("clicked".into())}
 }
 #[test]
-fn serialized_signal_native_export_points_at_exact_component_and_keeps_order(){
+fn old_signal_rows_decode_offline_but_normal_native_export_rejects_them(){
     let(mut scene,button,button_id,target,_)=fixture();
     let first=binding(target);
     let mut second=first.clone();second.id="listener-2".into();second.arg=Value::String("last".into());
@@ -25,14 +25,10 @@ fn serialized_signal_native_export_points_at_exact_component_and_keeps_order(){
     let list=vec![first,second,disabled];let value=encode(&list);
     assert_eq!(decode(Some(&value)).unwrap(),list);
     scene.node_mut(button).unwrap().component_by_id_mut(button_id).unwrap().props.insert(PROPERTY.into(),value);
-    let out=export_scene(&scene,"signals",&ProjectRegistry::default()).unwrap();
-    let b=out.table.iter().find(|v|v["__type__"]=="cc.Button").unwrap();
-    let label=out.table.iter().position(|v|v["__type__"]=="cc.Label").unwrap();
-    assert_eq!(b["serializedClickSignals"][0]["target"]["__id__"].as_u64(),Some(label as u64));
-    assert_eq!(b["serializedClickSignals"][1]["textValue"],"last");
-    assert_eq!(b["serializedClickSignals"][2]["target"],serde_json::Value::Null);
-    assert_eq!(b["serializedClickSignals"][2]["enabled"],false);
-    assert!(b.get("clickEvents").is_none());
+    assert!(export_scene(&scene,"signals",&ProjectRegistry::default()).unwrap_err().to_string().contains("EV8 retired"));
+    // Even an old explicitly serialized empty list needs the offline cleanup.
+    scene.node_mut(button).unwrap().component_by_id_mut(button_id).unwrap().props.insert(PROPERTY.into(),Value::Array(vec![]));
+    assert!(export_scene(&scene,"signals",&ProjectRegistry::default()).is_err());
 }
 #[test]
 fn serialized_signal_rejects_ambiguous_wrong_type_duplicate_and_missing_enabled_targets(){

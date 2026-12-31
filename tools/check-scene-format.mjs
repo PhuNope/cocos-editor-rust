@@ -13,7 +13,7 @@ function checkContract(map,manifest,fixtures){
    const records=native.filter(r=>r.__type__===type);assert(records.length,`missing native fixture for ${type}`);
    for(const prop of s.properties){
       const m=props[prop.name];assert(m,`unmapped ${type}.${prop.name}`);
-      const expected=({"size":"vec2","component-ref":"node","node-ref":"node","asset-ref":"asset","flag":"bool","button-signal-list":"array"})[m.kind]??m.kind;
+      const expected=({"size":"vec2","component-ref":"node","node-ref":"node","asset-ref":"asset","flag":"bool"})[m.kind]??m.kind;
       assert(expected===prop.kind,`kind mismatch ${type}.${prop.name}`);
       const examples=records.filter(r=>Object.hasOwn(r,m.target));
       assert(examples.length,`missing native field ${type}.${m.target}`);
@@ -23,20 +23,6 @@ function checkContract(map,manifest,fixtures){
          else if(m.kind==="vec2"||m.kind==="color")assert(v?.__type__===(m.kind==="vec2"?"cc.Vec2":"cc.Color"),prefix);
          else if(m.kind==="asset-ref")assert(v===null||typeof v.__uuid__==="string",prefix);
          else if(m.kind==="component-ref"||m.kind==="node-ref")assert(v===null||Number.isInteger(v.__id__),prefix);
-         else if(m.kind==="button-signal-list"){
-            assert(prop.hidden===true && prop.element_kind==="object" && prop.object_type==="cocos.SerializedSignalBinding.v1",prefix+" must use the dedicated Signals editor");
-            assert(Array.isArray(v)&&v.length<=64,prefix+" signal list");
-            const ids=new Set();
-            for(const b of v){
-               assert(b?.__type__==="cc.SerializedSignalBinding"&&typeof b.id==="string"&&/^[A-Za-z0-9_-]{1,80}$/.test(b.id)&&!ids.has(b.id),prefix+" listener identity");
-               ids.add(b.id);
-               assert(typeof b.enabled==="boolean"&&(b.target===null?!b.enabled:Number.isInteger(b.target?.__id__)),prefix+" listener target");
-               if(b.action==="cc.Label.SetText.v1")assert(typeof b.textValue==="string"&&Buffer.byteLength(b.textValue,"utf8")<=4096,prefix+" string argument");
-               else if(b.action==="cc.Label.SetFontSize.v1")assert(Number.isFinite(b.numberValue)&&b.numberValue>=1&&b.numberValue<=512,prefix+" number argument");
-               else if(["cc.Sprite.SetGrayscale.v1","cc.Sprite.SetEnabled.v1","cc.Button.SetInteractable.v1"].includes(b.action))assert(typeof b.boolValue==="boolean",prefix+" bool argument");
-               else assert(false,prefix+" unknown method");
-            }
-         }
          else if(m.kind==="int"||m.kind==="enum"||m.kind==="flag")assert(Number.isInteger(v),prefix);
          else if(m.kind==="float")assert(typeof v==="number"&&Number.isFinite(v),prefix);
          else assert(typeof v===(m.kind==="bool"?"boolean":"string"),prefix);
@@ -59,14 +45,21 @@ function checkContract(map,manifest,fixtures){
    }
    walk(table);
    for(const r of table){
-      if(r.__type__!=="cc.Button"||!Object.hasOwn(r,"serializedClickSignals"))continue;
-      for(const b of r.serializedClickSignals){
-         if(b.target===null)continue;
-         const expected=b.action.split(".").slice(0,2).join(".");
-         assert(table[b.target.__id__]?.__type__===expected,`${file}: wrong signal component class`);
-      }
+      if(!r||typeof r!=='object')continue;
+      assert(!['cc.ClickEvent','cc.SerializedSignalBinding'].includes(r.__type__),file+': retired class');
+      const legacy=retiredMap[r.__type__]||{};
+      for(const key of Object.keys(legacy))assert(!Object.hasOwn(r,key),file+': retired field '+key);
+      if(['cc.Button','cc.Toggle'].includes(r.__type__))assert(!Object.hasOwn(r,'serializedClickSignals'),file+': retired signal field');
    }
-
+   if(file==='ev8-typed-signals.prefab'){
+      const button=table.find(r=>r.__type__==='cc.Button');
+      const carrier=JSON.parse(button._managedGraphDocument);
+      const event=carrier.document.props.clickEvent.v;
+      assert(event.bindings.length===6&&event.bindings[0].listenerId==='click-1',file+': typed listener order');
+      const refs=button._managedGraphReferences;
+      assert(table[refs[0].__id__].__type__==='cc.Label',file+': wrong typed component reference');
+      for(const row of event.bindings){const p=row.method.parameters[0];assert(row.arguments[0].source==='constant'&&typeof row.arguments[0].value===p.type,file+': typed scalar mismatch');}
+   }
    for(let i=0;i<table.length;i++){
       const n=table[i];
       if(n.__type__!=="cc.Node"&&n.__type__!=="cc.Scene")continue;
@@ -77,30 +70,25 @@ function checkContract(map,manifest,fixtures){
  return {fixtures:Object.keys(fixtures).length,objects:native.length,components:Object.keys(map.components).length,properties:propertyCount,references:referenceCount};
 }
 const mapping=read('data/export/cocos38-mapping.json');
+const retiredMap=read('cocos-shared/engine-features/ev7-legacy-events.json');
 const fixtures=Object.fromEntries(["scene-2d.scene","Sprite.prefab","Label.prefab","Button.prefab","Layout.prefab"].map(name=>[name,read('tests/fixtures/cocos38/'+name)]));
 // Source-audited Sorting2D extension, kept separate from upstream fixture files.
 fixtures['sorting.prefab'] = read('tests/fixtures/managed-game/sorting.prefab');
-fixtures['serialized-signals.prefab'] = read('tests/fixtures/managed-game/serialized-signals.prefab');
+fixtures['ev8-typed-signals.prefab'] = read('tests/fixtures/managed-game/ev8-typed-signals.prefab');
 // Exact Rust export of audited EV4 ordinary native UI fields.
 fixtures['ev4-ui.prefab'] = read('tests/fixtures/managed-game/ev4-ui.prefab');
 fixtures['ev7-media.prefab'] = read('tests/fixtures/managed-game/ev7-media.prefab');
 console.log(JSON.stringify(checkContract(mapping,read('data/builtin/package.json'),fixtures),null,2));
-// Negative controls: no silent admission of malformed typed argument or
-// a reference to a valid object of the wrong component class.
+// Negative controls target the new typed successor, not a retired exporter.
 for(const mutate of [
-  b=>{b.numberValue="32";},
-  b=>{b.target={__id__:3};},
+ t=>{const b=t.find(r=>r.__type__==='cc.Button');const doc=JSON.parse(b._managedGraphDocument);doc.document.props.clickEvent.v.bindings[2].arguments[0].value="32";b._managedGraphDocument=JSON.stringify(doc);},
+ t=>{const i=t.findIndex(r=>r.__type__==='cc.Button');t[i]._managedGraphReferences[0]={__id__:i};},
+ t=>{t.find(r=>r.__type__==='cc.Button').clickEvents=[];},
 ]){
-  const bad=structuredClone(fixtures);
-  mutate(bad['serialized-signals.prefab'][3].serializedClickSignals[1]);
-  let rejected=false;
-  try{checkContract(mapping,read('data/builtin/package.json'),bad);}catch(e){
-    if(!/number argument|wrong signal component class/.test(String(e)))throw e;
-    rejected=true;
-  }
-  if(!rejected)throw Error("Invalid serialized signal fixture accepted");
+ const bad=structuredClone(fixtures);mutate(bad['ev8-typed-signals.prefab']);let rejected=false;
+ try{checkContract(mapping,read('data/builtin/package.json'),bad);}catch(e){if(!/typed scalar mismatch|wrong typed component reference|retired field/.test(String(e)))throw e;rejected=true;}
+ if(!rejected)throw Error("Invalid EV8 fixture accepted");
 }
-
 
 // Source-audited custom Engine physics contract, separate from original Cocos fixtures.
 console.log(JSON.stringify(checkContract(read('data/export/physics2d-mapping.json'),read('data/builtin/package.json'),{

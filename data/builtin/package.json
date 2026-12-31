@@ -1798,14 +1798,6 @@
         ],
         "properties": [
           {
-            "name": "serializedClickSignals",
-            "kind": "array",
-            "element_kind": "object",
-            "object_type": "cocos.SerializedSignalBinding.v1",
-            "default": [],
-            "hidden": true
-          },
-          {
             "name": "target",
             "kind": "node"
           },
@@ -3014,13 +3006,6 @@
         "message": "open-panel",
         "args": {"panel":"asset-identity"},
         "order": 28
-      },
-      {
-        "path": "Node",
-        "label": "Signals...",
-        "message": "open-panel",
-        "args": {"panel":"signals"},
-        "order": 24
       },
       {
         "path": "Node",

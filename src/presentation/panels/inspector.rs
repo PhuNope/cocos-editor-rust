@@ -149,10 +149,8 @@ impl InspectorPanel {
     fn node_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv, nodes: &[NodeId]) {
         let first = env.ctx.scene.node(nodes[0]).cloned().expect("filtered");
         let is_scene_root = first.id == env.ctx.scene.root && env.ctx.prefab_edit_url().is_none();
-        if nodes.len()==1 && first.components.iter().any(|c|c.type_id=="cc.Button"&&!c.props.contains_key(crate::domain::semantic::managed_authoring::SLOT)){
-            if ui.small_button("Legacy Signals · Button Click (migration)").on_hover_text("Open persistent connections for the selected Button").clicked(){
-                env.ctx.post("open-panel",serde_json::json!({"panel":"signals"}));
-            }
+        if first.components.iter().any(|c|crate::domain::signals::event_migration::looks_legacy(&c.props,&c.type_id)){
+            ui.colored_label(egui::Color32::YELLOW,"Retired callback data: save, close Editor, use Project Health → EV7 offline migration.");
         }
 
         if env.ctx.stage_is_variant(){

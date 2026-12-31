@@ -82,6 +82,7 @@ pub(super) fn fields(props:&BTreeMap<String,Value>,host:&str,scope:OwnerScope,ow
 /// Native ScriptableObject asset carrier. AssetManager loads this object and
 /// its real deferred UUID dependencies; value returns one hydrated instance.
 pub fn export_scriptable(asset:&ScriptableAsset,name:&str,editor_uuid:&str,resolver:&dyn ExportResolver)->Result<SceneExport,Diagnostic>{
+    crate::domain::signals::retired_admission::reject_props(&asset.type_id,&asset.props).map_err(|e|error(name,e))?;
     if !asset.props.contains_key(SLOT){return Err(error(name,"Managed ScriptableObject owner required"))}
     let mut record=json!({"__type__":SCRIPTABLE_CARRIER,"_name":name,"_objFlags":0,"_native":""});
     for (k,v) in fields(&asset.props,&asset.type_id,OwnerScope::Asset,None,Some(editor_uuid),None,resolver,name)?{record[k]=v;}

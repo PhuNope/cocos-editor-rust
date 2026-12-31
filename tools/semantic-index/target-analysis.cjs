@@ -8,6 +8,7 @@ const { assetSpecifier } = require('./runtime-bootstrap.cjs');
 const { resolveEngineSymbols } = require('./symbols.cjs');
 const { analyzeProgramCallables } = require('./callable-index.cjs');
 const { appendBuiltinEvents } = require('./ev4-builtins.cjs');
+const {assertNoRetiredEngineApi}=require('./retired-api.cjs');
 
 // Explicit runtime roots, not a broad tsconfig scan. Interfaces used only in
 // types can still be indexed; decorated classes must be reachable at runtime.
@@ -28,7 +29,7 @@ function analyzeWebTarget(ts, root, entries, previous = {}, { declarations = [],
     for (const file of program.getSourceFiles()) {
         if (file.isDeclarationFile) continue;
         const id = path.relative(root,canonical(file.fileName)).split(path.sep).join('/');
-        if (id.startsWith('assets/')) validateAssetPath({id,root,system:prepared.sys});
+        if (id.startsWith('assets/')) {validateAssetPath({id,root,system:prepared.sys});assertNoRetiredEngineApi(ts,file,program.getTypeChecker());}
     }
     const index = indexCheckedProgram(ts,program,root,previous,{bindings:true,assetsOnly:true,system:prepared.sys});
     const runtimeIds = new Set(graph.modules.map(m=>m.id));

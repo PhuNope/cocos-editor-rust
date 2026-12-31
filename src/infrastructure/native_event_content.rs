@@ -64,6 +64,7 @@ fn read_package(root:&Path)->Result<Package,String>{
         if !matches!(ty.as_str(),"cc.SceneAsset"|"cc.Prefab"|"cc.ManagedScriptableAsset"|"cc.JsonAsset"){return Err("EV6 unsupported content class".into())}
         let bytes=verified.remove(&path_for(&id)).ok_or("EV6 missing native table")?;
         let table:Vec<J>=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+        crate::domain::signals::retired_admission::reject_json(&J::Array(table.clone()))?;
         if table.is_empty()||table.len()>100_000||table[0]["__type__"]!=ty{return Err("EV6 native record mismatch".into())}
         parsed.insert(id,Asset{ty,bytes,table});
     }

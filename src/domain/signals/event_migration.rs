@@ -9,7 +9,12 @@ pub const LEGACY_MAP:&str=include_str!("../../../cocos-shared/engine-features/ev
 #[derive(Clone,Debug,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Field {pub event:String,#[serde(default)] pub first_scalar:Option<String>}
-pub fn fields(host:&str)->BTreeMap<String,Field>{serde_json::from_str::<BTreeMap<String,BTreeMap<String,Field>>>(LEGACY_MAP).expect("audited EV7 map").remove(host).unwrap_or_default()}
+fn inventory()->&'static BTreeMap<String,BTreeMap<String,Field>>{
+    static MAP:std::sync::OnceLock<BTreeMap<String,BTreeMap<String,Field>>>=std::sync::OnceLock::new();
+    MAP.get_or_init(||serde_json::from_str(LEGACY_MAP).expect("audited EV7 map"))
+}
+pub fn fields(host:&str)->BTreeMap<String,Field>{inventory().get(host).cloned().unwrap_or_default()}
+pub(crate) fn is_legacy_field(host:&str,name:&str)->bool{inventory().get(host).is_some_and(|fields|fields.contains_key(name))}
 #[derive(Clone,Debug,Default,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Repairs{
@@ -33,9 +38,9 @@ pub struct Finding{pub asset:String,pub owner:u64,pub field:String,pub row:Optio
 pub struct Migration{pub changed:bool,pub findings:Vec<Finding>,pub used:BTreeSet<usize>}
 pub fn sha(bytes:&[u8])->String{format!("{:x}",Sha256::digest(bytes))}
 pub fn value_hash(v:&Value)->Result<String,String>{Ok(sha(&serde_json::to_vec(v).map_err(|e|e.to_string())?))}
-pub fn legacy_value(v:&Value)->bool{match v{Value::Object{type_id,fields}=>matches!(type_id.as_str(),"cc.ClickEvent"|"cc.EventHandler"|"Component.EventHandler"|"EventHandler")||fields.values().any(legacy_value),Value::Array(a)=>a.iter().any(legacy_value),_=>false}}
+pub fn legacy_value(v:&Value)->bool{match v{Value::Object{type_id,fields}=>super::retired_admission::retired_type(type_id)||fields.values().any(legacy_value),Value::Array(a)=>a.iter().any(legacy_value),_=>false}}
 pub fn looks_legacy(props:&BTreeMap<String,Value>,host:&str)->bool{
-    props.iter().any(|(k,v)|legacy_value(v)||k==super::PROPERTY&&!matches!(v,Value::Array(a) if a.is_empty())||fields(host).contains_key(k)&&!matches!(v,Value::Array(a) if a.is_empty()))
+    super::retired_admission::reject_props(host,props).is_err()
 }
 pub fn finding(asset:&str,owner:u64,field:&str,row:Option<usize>,legacy_sha256:Option<String>,status:&str,detail:impl Into<String>,candidates:Vec<String>)->Finding{
     Finding{asset:asset.into(),owner,field:field.into(),row,legacy_sha256,status:status.into(),detail:detail.into(),candidates}
@@ -104,10 +109,10 @@ fn auto_click(index:&SemanticIndex,topology:&Topology,owner:u64,scope:OwnerScope
     Ok(ev::Binding{listener_id:listener,enabled:true,target:resolved_target(owner,target.id),method:method.method.clone(),arguments:args})
 }
 fn gd3(index:&SemanticIndex,topology:&Topology,owner:u64,v:&Value,listener:String)->Result<ev::Binding,String>{
-    let rows=super::decode(Some(&Value::Array(vec![v.clone()])))?;let b=&rows[0];
+    let rows=super::legacy_offline::decode(Some(&Value::Array(vec![v.clone()])))?;let b=&rows[0];
     let target=b.target.ok_or("Legacy signal target missing")?.0;let matches=topology.nodes.get(&target).into_iter().flatten().filter(|c|c.class==b.action.class()).collect::<Vec<_>>();
     if matches.len()!=1{return Err("Legacy GD3d target missing or ambiguous; explicit repair".into())}
-    let name=match b.action{super::Action::LabelText=>"SetText",super::Action::LabelFontSize=>"SetFontSize",super::Action::SpriteGrayscale=>"SetGrayscale",super::Action::SpriteEnabled=>"SetEnabled",super::Action::ButtonInteractable=>"SetInteractable"};
+    let name=match b.action{super::legacy_offline::Action::LabelText=>"SetText",super::legacy_offline::Action::LabelFontSize=>"SetFontSize",super::legacy_offline::Action::SpriteGrayscale=>"SetGrayscale",super::legacy_offline::Action::SpriteEnabled=>"SetEnabled",super::legacy_offline::Action::ButtonInteractable=>"SetInteractable"};
     let id=format!("ev4:{}.{}",b.action.class(),name);let m=index.event_catalog().and_then(|c|c.method(&id)).ok_or("Missing audited native callable")?;
     Ok(ev::Binding{listener_id:listener,enabled:b.enabled,target:resolved_target(owner,matches[0].id),method:m.method.clone(),arguments:vec![ev::Argument::Constant{parameter_id:m.method.parameters[0].id.clone(),value:scalar(&b.arg)?}]})
 }
@@ -116,7 +121,7 @@ fn gd3(index:&SemanticIndex,topology:&Topology,owner:u64,v:&Value,listener:Strin
 pub fn migrate_owner(index:&SemanticIndex,topology:&Topology,asset:&str,owner:u64,host:&str,scope:OwnerScope,props:&mut BTreeMap<String,Value>,repairs:&Repairs)->Migration{
     let mut result=Migration::default();let mut mapping=fields(host);
     for f in repairs.fields.iter().filter(|f|f.host==host){if mapping.insert(f.legacy_field.clone(),Field{event:f.event_field.clone(),first_scalar:None}).is_some(){result.findings.push(finding(asset,owner,&f.legacy_field,None,None,"blocked","Duplicate or built-in field mapping",vec![]));}}
-    if matches!(host,"cc.Button"|"cc.Toggle"){mapping.insert(super::PROPERTY.into(),Field{event:"clickEvent".into(),first_scalar:None});}
+    if matches!(host,"cc.Button"|"cc.Toggle"){mapping.insert(super::legacy_offline::PROPERTY.into(),Field{event:"clickEvent".into(),first_scalar:None});}
     for (name,v) in props.iter(){if legacy_value(v)&&!mapping.contains_key(name){result.findings.push(finding(asset,owner,name,None,None,"blocked","Unmapped/nested legacy callback; declare typed event and provide reviewed custom field mapping",vec![]));}}
     let selected=mapping.iter().filter_map(|(name,f)|props.get(name).map(|v|(name,f,v))).collect::<Vec<_>>();
     if let Some(Value::String(raw))=props.get(SLOT){
@@ -130,10 +135,17 @@ pub fn migrate_owner(index:&SemanticIndex,topology:&Topology,asset:&str,owner:u6
         }
     }
     if selected.is_empty(){return result}
-    if selected.iter().all(|(_,_,v)|matches!(v,Value::Array(a) if a.is_empty())){return result}
+    if selected.iter().all(|(_,_,v)|matches!(v,Value::Array(a) if a.is_empty())){
+        if !result.findings.iter().any(|f|f.status=="blocked"){
+            let names=selected.iter().map(|(name,_,_)|(*name).clone()).collect::<Vec<_>>();
+            for name in names{props.remove(&name);result.findings.push(finding(asset,owner,&name,None,None,"converted","Removed empty retired callback field",vec![]));}
+            result.changed=true;
+        }
+        return result
+    }
     let mut destinations=BTreeMap::<String,Vec<&str>>::new();
     for (name,field,v) in &selected{if !matches!(v,Value::Array(a) if a.is_empty()){destinations.entry(field.event.clone()).or_default().push(name);}}
-    for (event,names) in destinations{if names.len()>1&&!(matches!(host,"cc.Button"|"cc.Toggle")&&event=="clickEvent"&&names==["clickEvents",super::PROPERTY]){
+    for (event,names) in destinations{if names.len()>1&&!(matches!(host,"cc.Button"|"cc.Toggle")&&event=="clickEvent"&&names==["clickEvents",super::legacy_offline::PROPERTY]){
         result.findings.push(finding(asset,owner,&event,None,None,"blocked","Multiple legacy fields map to one event; dispatch ordering requires explicit source repair",vec![]));
     }}
     let run=(||->Result<BTreeMap<String,Value>,String>{
@@ -153,14 +165,14 @@ pub fn migrate_owner(index:&SemanticIndex,topology:&Topology,asset:&str,owner:u6
             if matches!(draft.document.props.get(&field.event),Some(WireValue::Event(d)) if !d.bindings.is_empty()){return Err(format!("Existing typed event {} already contains listeners; reconcile explicitly",field.event))}
             let Value::Array(rows)=value else{return Err(format!("Expected array at legacy {name}"))};
             if rows.len()>ev::MAX_BINDINGS{return Err("Legacy listener quota".into())}
-            if name==super::PROPERTY{super::decode(Some(value))?;}
+            if name==super::legacy_offline::PROPERTY{super::legacy_offline::decode(Some(value))?;}
             for (i,v) in rows.iter().enumerate(){
                 let h=value_hash(v)?;let listener=binding_id(owner,name,i,&h);
                 let requested=repairs.rows.iter().enumerate().filter(|(_,r)|r.asset==asset&&r.owner==owner&&r.field==*name&&r.row==i).collect::<Vec<_>>();
-                let enabled=if name==super::PROPERTY{super::decode(Some(&Value::Array(vec![v.clone()])))?[0].enabled}else{true};
+                let enabled=if name==super::legacy_offline::PROPERTY{super::legacy_offline::decode(Some(&Value::Array(vec![v.clone()])))?[0].enabled}else{true};
                 let converted=if requested.len()>1{Err(("Duplicate row repair".into(),vec![]))}
                     else if let Some((ri,r))=requested.first(){if r.legacy_sha256!=h{Err(("Stale row repair digest".into(),vec![]))}else{result.used.insert(*ri);validate_repair(cat,topology,host,scope,owner,r,doc,listener,enabled).map_err(|e|(e,vec![]))}}
-                    else if name==super::PROPERTY{gd3(index,topology,owner,v,listener).map_err(|e|(e,vec![]))}
+                    else if name==super::legacy_offline::PROPERTY{gd3(index,topology,owner,v,listener).map_err(|e|(e,vec![]))}
                     else{auto_click(index,topology,owner,scope,v,field,doc,listener)};
                 match converted{
                     Ok(row)=>{result.findings.push(finding(asset,owner,name,Some(i),Some(h),"converted",format!("{} → {} ({})",name,field.event,row.method.id),vec![]));doc.bindings.push(row);},

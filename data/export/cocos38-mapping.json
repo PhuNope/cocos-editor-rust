@@ -343,10 +343,6 @@
       "distance":{"target":"_distance","kind":"float"}
     },
     "cc.Button": {
-      "serializedClickSignals": {
-        "target": "serializedClickSignals",
-        "kind": "button-signal-list"
-      },
       "target": {
         "target": "_target",
         "kind": "node-ref"

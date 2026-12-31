@@ -1061,3 +1061,6 @@ GD11D: managed root Sprite Button/Toggle/Slider, native mouse/keyboard focus and
 GD11E: nested managed native Node panels, viewport intersection, vertical scroll, panel content layout. See [GD11E plan](docs/GD11E_NESTED_SCROLL_PLAN.md); TextInput and dynamic localization remain unqualified.
 
 GD11F: managed Labels/TextInput, text/IME transport, font fallback and runtime locale switch. See [GD11F plan](docs/GD11F_TEXT_LOCALE_PLAN.md); general native Canvas and custom font shaping outside managed scope.
+
+### EV8 — retired authored event runtime
+See docs/EV8_REMOVE_LEGACY_EVENTS_PLAN.md. Typed-only authored dispatch; old GD3d/ClickEvent data admitted only by offline EV7 migration, normal build/export rejects, legacy new authoring removed. Windows-first qualification; EV9 profiling next.

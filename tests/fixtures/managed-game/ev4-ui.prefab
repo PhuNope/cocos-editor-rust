@@ -316,8 +316,7 @@
     "_zoomScale": 1.2,
     "node": {
       "__id__": 7
-    },
-    "serializedClickSignals": []
+    }
   },
   {
     "__type__": "cc.Node",

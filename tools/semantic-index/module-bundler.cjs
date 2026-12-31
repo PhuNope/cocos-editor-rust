@@ -152,7 +152,7 @@ async function compileAnalyzedWeb(ts, esbuild, root, entries, previous, options,
     const observer = observeInputs(ts, system);
     root = path.resolve(observer.sys.realpath ? observer.sys.realpath(path.resolve(root)) : root);
     observeToolInputs(observer, root, compilerEntry);
-    for (const name of ['target-analysis.cjs','module-bundler.cjs','module-resolver.cjs','module-graph.cjs',
+    for (const name of ['target-analysis.cjs','retired-api.cjs','module-bundler.cjs','module-resolver.cjs','module-graph.cjs',
         'module-capabilities.cjs','module-typecheck.cjs','module-preparation.cjs','component-query.cjs',
         'interface-registry.cjs','runtime-bootstrap.cjs','virtual-modules.cjs','generated-pipeline.cjs','build-cache.cjs','build-stage.cjs'])
         observer.observeFile(path.join(__dirname,name));

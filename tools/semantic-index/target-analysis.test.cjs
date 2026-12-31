@@ -63,3 +63,11 @@ test('observer covers original source reads through target preparation and rejec
     write('assets/main.ts','export const changed = 1;');
     assert.throws(()=>observer.finish({ids:target.index.ids}),/inputs changed/);
 });
+test('EV8 actual checked target rejects old Cocos declarations/import even if TypeChecker accepts the old API',t=>{
+    const {root,write,options}=fixture(t);
+    write('types/cc.d.ts',"declare module 'cc' { export class Component {} export class EventHandler {} export namespace _decorator { function ccclass(id:string):ClassDecorator; } }");
+    write('assets/main.ts',"import {EventHandler as EH} from 'cc'; export const value=new EH();");
+    assert.throws(()=>analyzeWebTarget(ts,root,['assets/main.ts'],{},options),/EV8 retired Cocos callback API/);
+    write('assets/main.ts',"class EventHandler {} export const value=new EventHandler();");
+    assert.doesNotThrow(()=>analyzeWebTarget(ts,root,['assets/main.ts'],{},options));
+});

@@ -975,3 +975,5 @@ The Camera selection is a history command; the Assets Inspector uses the
 same optimistic text-edit history as Material. The stage worker resolves the
 selected project UUID once and lowers its features into a private scene
 snapshot before resolving Material and texture inputs. No Engine schema change.
+
+EV8 boundary: domain/signals contains typed events, explicit offline legacy_offline and event_migration, and rejection-only retired_admission. Normal scene/asset publication checks admission before generating native tables. The only legacy parsing/writing of candidate migrated data is through the project-wide offline migration journal.

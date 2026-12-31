@@ -46,6 +46,8 @@ function checkManifest(manifest){
     return {files,assets};
 }
 function inspectTable(table,asset,assets,catalog,found,manifest){
+    if(typeof cc.assertNoRetiredEventData!=='function')fail('engine lacks EV8 retired-event admission');
+    cc.assertNoRetiredEventData(table);
     if(!Array.isArray(table)||table.length>100000||table[0]?.__type__!==asset.classId)fail('invalid native table '+asset.uuid);
     function dependencies(v,depth=0){
         if(depth>64)fail('native table depth');

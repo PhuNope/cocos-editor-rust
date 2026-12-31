@@ -80,21 +80,24 @@ test('GD3c reusable content, Group and Ungroup use registered routes',()=>{
  assert.match(graph,/MAX_VISITED/);
 });
 
-test('GD3d Signals panel is registered and routes typed Button native export',()=>{
+test('EV8 retired Signals panel/schema/export path is absent; offline migration remains',()=>{
  const core=readFileSync(new URL('../src/presentation/core_extension.rs',import.meta.url),'utf8');
  const inspector=readFileSync(new URL('../src/presentation/panels/inspector.rs',import.meta.url),'utf8');
  const mapping=JSON.parse(readFileSync(new URL('../data/export/cocos38-mapping.json',import.meta.url),'utf8'));
- assert.ok(manifest.contributions.menu.some(m=>m.label==='Signals...'&&m.args?.panel==='signals'));
- assert.match(core,/register_panel\("signals"/);
- assert.match(inspector,/"panel":"signals"/);
- assert.equal(mapping.components['cc.Button'].serializedClickSignals.kind,'button-signal-list');
+ const health=readFileSync(new URL('../src/presentation/panels/project_health.rs',import.meta.url),'utf8');
+ assert.ok(!manifest.contributions.menu.some(m=>m.args?.panel==='signals'));
+ assert.doesNotMatch(core,/register_panel\("signals"/);
+ assert.doesNotMatch(inspector,/"panel":"signals"/);
+ assert.ok(!Object.hasOwn(mapping.components['cc.Button'],'serializedClickSignals'));
+ assert.ok(!manifest.contributions.components.find(c=>c.id==='cc.Button').properties.some(p=>p.name==='serializedClickSignals'));
+ assert.match(health,/event-migration plan/);
 });
-test('GD3d native signal method identifiers match shared runtime contract',()=>{
- const domain=readFileSync(new URL('../src/domain/signals.rs',import.meta.url),'utf8');
- const ts=readFileSync(new URL('../cocos-shared/engine-features/SerializedSignals.ts',import.meta.url),'utf8');
- const rustIds=[...domain.matchAll(/"(cc\.[A-Za-z]+\.Set[A-Za-z]+\.v1)"/g)].map(m=>m[1]).sort();
- const tsIds=[...new Set([...ts.matchAll(/'(cc\.[A-Za-z]+\.Set[A-Za-z]+\.v1)'/g)].map(m=>m[1]))].sort();
- assert.equal(rustIds.length,5);assert.deepEqual(rustIds,tsIds);
+test('EV8 five GD3d offline action IDs map to the new typed native callable inventory',()=>{
+ const offline=readFileSync(new URL('../src/domain/signals/legacy_offline.rs',import.meta.url),'utf8');
+ const rows=JSON.parse(readFileSync(new URL('../cocos-shared/engine-features/ev4-callables.json',import.meta.url),'utf8'));
+ const legacy=[...offline.matchAll(/"(cc\.[A-Za-z]+\.Set[A-Za-z]+\.v1)"/g)].map(m=>m[1]).sort();
+ assert.equal(legacy.length,5);
+ assert.deepEqual(legacy,rows.map(([cls,name])=>cls+'.'+name+'.v1').sort());
 });
 test('GD4a Asset Identity registration and stable build identity are routed',()=>{
  const core=readFileSync(new URL('../src/presentation/core_extension.rs',import.meta.url),'utf8');

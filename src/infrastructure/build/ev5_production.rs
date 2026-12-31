@@ -21,6 +21,8 @@ pub(super) fn publish(builder:&FsBuilder,input:&BuildInput,opts:&BuildOptions,co
         return Err("Refusing to replace unowned EV5 output directory".into())
     }
     let mut files=Vec::new();let mut ignored=Vec::new();walk(&builder.paths.assets_dir(),&mut files,&mut ignored,control)?;files.sort();
+    crate::domain::signals::retired_admission::reject_scene(input.scene)?;
+    for path in files.iter().filter(|p|authored_data(p)){let raw=crate::infrastructure::web_compilation::read_plain(path,16*1024*1024)?;crate::domain::signals::retired_admission::reject_payload(&raw).map_err(|e|format!("{}: {e}",path.display()))?;}
     let identities=identity_snapshot(&builder.paths,&files)?;
     let discovery=files.iter().filter_map(|p|p.strip_prefix(&builder.paths.root).ok().map(|s|s.to_string_lossy().replace('\\',"/")))
         .filter(|p|p.ends_with(".ts")&&!p.ends_with(".d.ts")).collect::<Vec<_>>();

@@ -1,0 +1,223 @@
+[
+  {
+    "__type__": "cc.Prefab",
+    "_name": "Base",
+    "_native": "",
+    "_objFlags": 0,
+    "asyncLoadAssets": false,
+    "data": {
+      "__id__": 1
+    },
+    "optimizationPolicy": 0,
+    "persistent": false
+  },
+  {
+    "__type__": "cc.Node",
+    "_active": true,
+    "_children": [
+      {
+        "__id__": 4
+      }
+    ],
+    "_components": [
+      {
+        "__id__": 2
+      },
+      {
+        "__id__": 3
+      }
+    ],
+    "_euler": {
+      "__type__": "cc.Vec3",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "_id": "",
+    "_layer": 33554432,
+    "_lpos": {
+      "__type__": "cc.Vec3",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "_lrot": {
+      "__type__": "cc.Quat",
+      "w": 1.0,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "_lscale": {
+      "__type__": "cc.Vec3",
+      "x": 1.0,
+      "y": 1.0,
+      "z": 1.0
+    },
+    "_name": "Base",
+    "_objFlags": 0,
+    "_parent": null,
+    "_prefab": {
+      "__id__": 7
+    }
+  },
+  {
+    "__prefab": {
+      "__id__": 8
+    },
+    "__type__": "cc.UITransform",
+    "_contentSize": {
+      "__type__": "cc.Size",
+      "height": 40.0,
+      "width": 120.0
+    },
+    "_enabled": true,
+    "_id": "",
+    "_name": "",
+    "_objFlags": 0,
+    "node": {
+      "__id__": 1
+    }
+  },
+  {
+    "__prefab": {
+      "__id__": 9
+    },
+    "__type__": "cc.Button",
+    "_enabled": true,
+    "_id": "",
+    "_interactable": false,
+    "_managedGraphDocument": "{\"document\":{\"managed_objects\":{},\"props\":{\"clickEvent\":{\"t\":\"event\",\"v\":{\"bindings\":[{\"arguments\":[{\"parameterId\":\"value\",\"source\":\"constant\",\"value\":\"Signal first\"}],\"enabled\":true,\"listenerId\":\"click-1\",\"method\":{\"declaringTypeId\":\"cc.Label\",\"id\":\"ev4:cc.Label.SetText\",\"parameters\":[{\"id\":\"value\",\"type\":\"string\"}],\"signatureId\":\"ev4:cc.Label.SetText:string\"},\"target\":{\"id\":\"component:4\",\"kind\":\"component\"}},{\"arguments\":[{\"parameterId\":\"value\",\"source\":\"constant\",\"value\":\"Signal last\"}],\"enabled\":true,\"listenerId\":\"click-2\",\"method\":{\"declaringTypeId\":\"cc.Label\",\"id\":\"ev4:cc.Label.SetText\",\"parameters\":[{\"id\":\"value\",\"type\":\"string\"}],\"signatureId\":\"ev4:cc.Label.SetText:string\"},\"target\":{\"id\":\"component:4\",\"kind\":\"component\"}},{\"arguments\":[{\"parameterId\":\"value\",\"source\":\"constant\",\"value\":32.0}],\"enabled\":true,\"listenerId\":\"size\",\"method\":{\"declaringTypeId\":\"cc.Label\",\"id\":\"ev4:cc.Label.SetFontSize\",\"parameters\":[{\"id\":\"value\",\"type\":\"number\"}],\"signatureId\":\"ev4:cc.Label.SetFontSize:number\"},\"target\":{\"id\":\"component:4\",\"kind\":\"component\"}},{\"arguments\":[{\"parameterId\":\"value\",\"source\":\"constant\",\"value\":\"DO NOT RUN\"}],\"enabled\":false,\"listenerId\":\"disabled\",\"method\":{\"declaringTypeId\":\"cc.Label\",\"id\":\"ev4:cc.Label.SetText\",\"parameters\":[{\"id\":\"value\",\"type\":\"string\"}],\"signatureId\":\"ev4:cc.Label.SetText:string\"},\"target\":{\"id\":\"component:4\",\"kind\":\"component\"}},{\"arguments\":[{\"parameterId\":\"value\",\"source\":\"constant\",\"value\":\"DO NOT RUN\"}],\"enabled\":false,\"listenerId\":\"missing-reviewed\",\"method\":{\"declaringTypeId\":\"cc.Label\",\"id\":\"ev4:cc.Label.SetText\",\"parameters\":[{\"id\":\"value\",\"type\":\"string\"}],\"signatureId\":\"ev4:cc.Label.SetText:string\"},\"target\":{\"id\":\"component:4\",\"kind\":\"component\"}},{\"arguments\":[{\"parameterId\":\"value\",\"source\":\"constant\",\"value\":false}],\"enabled\":true,\"listenerId\":\"disable-button\",\"method\":{\"declaringTypeId\":\"cc.Button\",\"id\":\"ev4:cc.Button.SetInteractable\",\"parameters\":[{\"id\":\"value\",\"type\":\"boolean\"}],\"signatureId\":\"ev4:cc.Button.SetInteractable:boolean\"},\"target\":{\"id\":\"self\",\"kind\":\"component\"}}],\"declaration\":{\"eventId\":\"ev4:cc.Button.clickEvent\",\"parameters\":[],\"version\":1}}}},\"serialization_version\":1},\"host\":\"cc.Button\",\"references\":[{\"id\":\"component:4\",\"kind\":\"component\"}],\"runtimeClass\":\"cc.Button\",\"scope\":\"scene\",\"version\":1}",
+    "_managedGraphReferences": [
+      {
+        "__id__": 6
+      }
+    ],
+    "_name": "",
+    "_objFlags": 0,
+    "_target": {
+      "__id__": 4
+    },
+    "_transition": 0,
+    "node": {
+      "__id__": 1
+    }
+  },
+  {
+    "__type__": "cc.Node",
+    "_active": true,
+    "_children": [],
+    "_components": [
+      {
+        "__id__": 5
+      },
+      {
+        "__id__": 6
+      }
+    ],
+    "_euler": {
+      "__type__": "cc.Vec3",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "_id": "",
+    "_layer": 33554432,
+    "_lpos": {
+      "__type__": "cc.Vec3",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "_lrot": {
+      "__type__": "cc.Quat",
+      "w": 1.0,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "_lscale": {
+      "__type__": "cc.Vec3",
+      "x": 1.0,
+      "y": 1.0,
+      "z": 1.0
+    },
+    "_name": "Caption",
+    "_objFlags": 0,
+    "_parent": {
+      "__id__": 1
+    },
+    "_prefab": {
+      "__id__": 10
+    }
+  },
+  {
+    "__prefab": {
+      "__id__": 11
+    },
+    "__type__": "cc.UITransform",
+    "_contentSize": {
+      "__type__": "cc.Size",
+      "height": 40.0,
+      "width": 120.0
+    },
+    "_enabled": true,
+    "_id": "",
+    "_name": "",
+    "_objFlags": 0,
+    "node": {
+      "__id__": 4
+    }
+  },
+  {
+    "__prefab": {
+      "__id__": 12
+    },
+    "__type__": "cc.Label",
+    "_enabled": true,
+    "_fontSize": 24.0,
+    "_id": "",
+    "_name": "",
+    "_objFlags": 0,
+    "_string": "Base label",
+    "node": {
+      "__id__": 4
+    }
+  },
+  {
+    "__type__": "cc.PrefabInfo",
+    "asset": {
+      "__id__": 0
+    },
+    "fileId": "7a34edc8-cdb1-ac32-c0d8-c008368b093f",
+    "root": {
+      "__id__": 1
+    }
+  },
+  {
+    "__type__": "cc.CompPrefabInfo",
+    "fileId": "0ad1095d-877e-7f57-b7ce-36377b894054"
+  },
+  {
+    "__type__": "cc.CompPrefabInfo",
+    "fileId": "0ad10a5d-877e-810a-bace-3af07b89456d"
+  },
+  {
+    "__type__": "cc.PrefabInfo",
+    "asset": {
+      "__id__": 0
+    },
+    "fileId": "7a34ecc8-cdb1-aa7f-c1d8-c19b368b0af2",
+    "root": {
+      "__id__": 1
+    }
+  },
+  {
+    "__type__": "cc.CompPrefabInfo",
+    "fileId": "0ad1075d-877e-7bf1-b5ce-33117b893cee"
+  },
+  {
+    "__type__": "cc.CompPrefabInfo",
+    "fileId": "0ad1085d-877e-7da4-b8ce-37ca7b894207"
+  }
+]

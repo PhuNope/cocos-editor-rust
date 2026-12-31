@@ -179,6 +179,8 @@ fn bytes_hash(bytes:&[u8])->String{use sha2::{Digest,Sha256};format!("{:x}",Sha2
 fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], opts: &BuildOptions,semantic:Option<&crate::domain::semantic::SemanticIndex>) -> Result<NativeArtifacts,String> {
     let mut artifacts = NativeArtifacts::default();
     if opts.preview || (!opts.native_scene && !opts.native_prefabs) { return Ok(artifacts); }
+    crate::domain::signals::retired_admission::reject_scene(input.scene)?;
+    for file in files.iter().filter(|p|authored_data(p)){let raw=crate::infrastructure::web_compilation::read_plain(file,16*1024*1024)?;crate::domain::signals::retired_admission::reject_payload(&raw).map_err(|e|format!("{}: {e}",file.display()))?;}
     let (mut registry,registry_path,registry_hash)=native_registry(paths,files)?;
     let mut managed_so=vec![];
     if let Some(semantic)=semantic {
@@ -469,6 +471,7 @@ impl FsBuilder {
                 ..Default::default()
             });
         }
+        crate::domain::signals::retired_admission::reject_scene(input.scene)?;
         let active_managed=crate::domain::semantic::managed_authoring::reject_scene(input.scene).is_err();
         control.advance(BuildStage::Enumerating)?;
         let published = self.out_dir(opts)?;
@@ -479,7 +482,7 @@ impl FsBuilder {
         let mut editor_dirs = Vec::new();
         walk(&assets_dir, &mut files, &mut editor_dirs, control)?;
         let mut managed=active_managed;
-        for f in files.iter().filter(|p|authored_data(p)){control.checkpoint()?;managed|=native_managed_marker(&crate::infrastructure::web_compilation::read_plain(f,16*1024*1024)?);}
+        for f in files.iter().filter(|p|authored_data(p)){control.checkpoint()?;let raw=crate::infrastructure::web_compilation::read_plain(f,16*1024*1024)?;crate::domain::signals::retired_admission::reject_payload(&raw).map_err(|e|format!("{}: {e}",f.display()))?;managed|=native_managed_marker(&raw);}
         if managed&&(opts.preview||!opts.semantic_preflight||!(opts.native_scene||opts.native_prefabs)||active_managed&&!opts.native_scene){
             return Err("Managed graph requires non-preview Native export + fresh Semantic preflight; legacy/managed Camera player cannot load authored graphs".into());
         }
@@ -529,6 +532,7 @@ impl FsBuilder {
                 let up = if depth == 0 { "./".to_owned() } else { "../".repeat(depth) };
                 let cx = TransformContext { defines: &defines, interfaces: &input.interfaces, helper_import: format!("{up}__generated__/EngineFeatures") };
                 let (code, r) = transform(&text, &rel, &cx);
+                crate::infrastructure::event_migration::reject_retired_source_copy(&rel,&code)?;
                 tr.add(&r);
                 write(&out.join("scripts").join(&rel), &code)?;
                 report.scripts += 1;

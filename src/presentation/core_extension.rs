@@ -55,8 +55,6 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
         Rc::new(||Box::new(crate::presentation::panels::asset_bundles::BundlePanel::default())));
     h.register_panel("asset-import","Import Queue",DockHint::Float,
         Rc::new(||Box::new(crate::presentation::panels::asset_import::AssetImportPanel::default())));
-    h.register_panel("signals","Signals",DockHint::Float,
-        Rc::new(||Box::new(crate::presentation::panels::signals::SignalsPanel::default())));
     h.register_panel("reusable-content","Reusable Content",DockHint::Float,
         Rc::new(||Box::new(crate::presentation::panels::reusable_content::ReusableContentPanel::default())));
     h.register_panel("hierarchy-batch","Batch Hierarchy Edit",DockHint::Float,
