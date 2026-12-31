@@ -286,6 +286,9 @@ impl TrustedGameStage {
     }
 
     pub fn prepare_with_profile(&self, snapshot: &BuildSnapshot, control: &BuildControl, profile: ManagedGameProfile) -> Result<VerifiedGameArtifacts, String> {
+        self.prepare_with_profile_mode(snapshot,control,profile,false)
+    }
+    fn prepare_with_profile_mode(&self,snapshot:&BuildSnapshot,control:&BuildControl,profile:ManagedGameProfile,release:bool)->Result<VerifiedGameArtifacts,String>{
         control.advance(BuildStage::NativePreflight)?;
         let binding = GameSceneBinding::capture_bound(snapshot, profile, self.mesh.as_ref())?;
         let script = self.check_tools(profile)?;
@@ -338,6 +341,7 @@ impl TrustedGameStage {
                 command.arg("--camera");
             }
             if audio.is_some(){command.arg("--audio").arg(&audio_path);}
+            if release{command.arg("--export-release");}
             let mut child = command.current_dir(&self.engine).stdin(Stdio::null())
                 .stdout(File::create(&stdout).map_err(|e| e.to_string())?)
                 .stderr(File::create(&stderr).map_err(|e| e.to_string())?)
@@ -395,6 +399,19 @@ impl TrustedGameStage {
             return Err("Configure COCOS_MANAGED_GAME_CHROME with an absolute Chrome path".into());
         }
         Ok(stage)
+    }
+
+    pub(crate) fn prepare_export(mut snapshot:BuildSnapshot,root:&Path,assets:&[crate::domain::asset::AssetInfo],release:bool,control:&BuildControl)->Result<VerifiedGameArtifacts,String>{
+        let mut stage=Self::from_host_environment()?;
+        stage.check_contract("managed-game-export-v1.md",include_str!("../../docs/contracts/managed-game-export-v1.md"))?;
+        if !snapshot.runtime_systems.is_empty(){stage.check_contract("managed-game-systems-v1.md",include_str!("../../docs/contracts/managed-game-systems-v1.md"))?;}
+        if super::game_renderer_asset::selection(&snapshot.scene)?.is_some(){
+            snapshot.scene=super::game_renderer_asset::lower(&snapshot.scene,root,assets)?;
+        }
+        let profile=ManagedGameProfile::camera_profile(&snapshot.scene);
+        profile.validate_scene(&snapshot)?;
+        stage.capture_inputs(&snapshot,profile,root,assets)?;
+        stage.prepare_with_profile_mode(&snapshot,control,profile,release)
     }
 
     fn capture_inputs(&mut self, snapshot: &BuildSnapshot, profile: ManagedGameProfile,

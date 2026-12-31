@@ -4,6 +4,7 @@
 use egui::{RichText, Ui};
 
 mod shader_context;
+mod export_presets;
 mod shader_delivery;
 
 use crate::application::build::{BuildMode, ShaderArtifactBuildOptions, WebModuleBuildOptions};
@@ -13,6 +14,7 @@ use crate::presentation::theme;
 
 #[derive(Default)]
 pub struct BuildPanel {
+    export_panel:export_presets::ExportPanel,
     defines_text: Option<String>,
     package_name: String,
     package_version: String,
@@ -42,6 +44,8 @@ fn edit_roots(ui: &mut Ui, values: &mut Vec<String>, hint: &str, max: usize) {
 
 impl Panel for BuildPanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        self.export_panel.show(ui,env.ctx);
+        ui.separator();
         let pal = theme::palette(ui);
         let build_busy = env.ctx.build_busy();
         let package_busy = env.ctx.packages_busy();

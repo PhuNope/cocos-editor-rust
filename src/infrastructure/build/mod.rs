@@ -4,6 +4,8 @@
 
 pub mod ts_transform;
 mod output;
+mod export;
+pub(crate) use export::launch;
 mod physics_web;
 pub use physics_web::{configured_physics_backend, FsCollisionMatrixStore};
 
@@ -210,6 +212,9 @@ impl crate::application::shader_recipe_edit::ShaderRecipeStore for FsBuilder {
     }
 }
 impl Builder for FsBuilder {
+    fn export_preset(&self,request:crate::application::export_presets::Request,control:&BuildControl)->Result<BuildReport,String>{
+        export::run(&self.paths,request,control)
+    }
     fn run_shader_delivery(&self, action: &crate::application::shader_delivery::ShaderDeliveryAction,
         control: &BuildControl) -> Result<BuildReport,String> {
         use crate::application::shader_delivery::ShaderDeliveryAction;

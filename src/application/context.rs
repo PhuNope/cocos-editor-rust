@@ -145,6 +145,9 @@ pub struct EditorContext {
     collision_matrix_store: Option<Box<dyn super::ports::CollisionMatrixStore>>,
     builder: Option<std::sync::Arc<dyn super::build::Builder>>,
     build_job: Option<super::build::BuildJob>,
+    export_pending: VecDeque<(usize,super::export_presets::Request)>,
+    export_active: Option<usize>,
+    pub export_history: Vec<super::export_presets::JobRow>,
     launcher: Option<Box<dyn super::build::Launcher>>,
     /// Options the Build window edits.
     pub build_options: super::build::BuildOptions,
@@ -272,6 +275,9 @@ impl EditorContext {
             physics_backend: Ok(None),
             builder: None,
             build_job: None,
+            export_pending: VecDeque::new(),
+            export_active: None,
+            export_history: Vec::new(),
             launcher: None,
             build_options: Default::default(),
             last_build: None,
@@ -2249,6 +2255,12 @@ impl EditorContext {
     }
 
     pub fn cancel_build(&mut self) {
+        if self.export_active.is_some(){
+            while let Some((i,_))=self.export_pending.pop_front(){
+                self.export_history[i].state=super::export_presets::JobState::Cancelled;
+                self.export_history[i].message="Cancelled before start".into();
+            }
+        }
         if self.build_job.as_ref().is_some_and(|job| job.control.cancel()) {
             self.console.info("Build cancellation requested; waiting for the current operation");
         }
@@ -2361,12 +2373,114 @@ impl EditorContext {
         snapshot.scene=self.scenes.load(&a.url)?;snapshot.scene_url=Some(a.url.clone());Ok((snapshot,false))
     }
 
+    pub(crate) fn export_bundle_config(&self)->Result<super::asset_bundles::BundleConfig,String>{
+        let root=self.asset_repo.absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned())).ok_or("Project filesystem unavailable")?;
+        Ok(crate::infrastructure::asset_bundles::BundleStore::new(root).load()?.config)
+    }
+
+    pub(crate) fn save_export_presets(&mut self,base:&super::export_presets::Catalog,next:super::export_presets::Catalog)->Result<(),String>{
+        if self.asset_identity_busy(){return Err("Stop runtime/build work before changing presets".into())}
+        if &self.profile.project.export_presets!=base{return Err("Export presets changed; reload draft".into())}
+        next.validate()?;
+        let entries=self.asset_repo.scan()?;let bundles=self.export_bundle_config()?;
+        for preset in &next.presets{
+            let matching:Vec<_>=entries.iter().filter(|a|a.uuid==preset.scene_uuid).collect();
+            if matching.len()!=1||matching[0].is_dir||matching[0].editor_only||matching[0].asset_type!="scene"{return Err(format!("Missing or invalid saved scene for {}",preset.id))}
+            if preset.bundles.iter().any(|id|id!="main"&&!bundles.bundles.iter().any(|b|&b.id==id)){return Err(format!("Unknown bundle in {}",preset.id))}
+        }
+        let store=self.settings.as_ref().ok_or("Settings store unavailable")?;
+        let mut project=self.profile.project.clone();project.export_presets=next.clone();
+        let mut raw=match store.load(SettingsScope::Project){
+            Some(raw) if raw.is_object()=>raw,
+            Some(_)=>return Err("Invalid project settings".into()),
+            None=>{
+                if std::path::Path::new(&store.location(SettingsScope::Project)).exists(){return Err("Unreadable project settings; preserve existing file".into())}
+                serde_json::to_value(&self.profile.project).map_err(|e|e.to_string())?
+            }
+        };
+        let saved:super::export_presets::Catalog=raw.get("export_presets").map(|v|serde_json::from_value(v.clone())).transpose().map_err(|e|e.to_string())?.unwrap_or_default();
+        if &saved!=base{return Err("Export presets changed on disk; reload project settings".into())}
+        raw["export_presets"]=serde_json::to_value(&next).map_err(|e|e.to_string())?;
+        store.save(SettingsScope::Project,&raw)?;
+        self.profile.project=project;Ok(())
+    }
+    pub(crate) fn queue_exports(&mut self,ids:&[String])->Result<(),String>{
+        use super::export_presets::{JobRow,JobState,Request};
+        if self.asset_identity_busy()||self.prefab_edit_url().is_some(){return Err("Exit runtime, Prefab Stage and other build work before exporting".into())}
+        if self.builder.is_none(){return Err("No build pipeline configured".into())}
+        self.profile.project.export_presets.validate()?;
+        if ids.is_empty()||ids.len()>super::export_presets::MAX_PRESETS||ids.iter().collect::<std::collections::BTreeSet<_>>().len()!=ids.len(){return Err("Select distinct saved export presets".into())}
+        let entries=self.asset_repo.scan()?;let bundles=self.export_bundle_config()?;
+        let mut requests=Vec::new();
+        for id in ids{
+            let preset=self.profile.project.export_presets.presets.iter().find(|p|&p.id==id).ok_or("Saved export preset missing")?.clone();
+            let matching:Vec<_>=entries.iter().filter(|a|a.uuid==preset.scene_uuid).collect();
+            if matching.len()!=1||matching[0].is_dir||matching[0].editor_only||matching[0].asset_type!="scene"{return Err(format!("Missing saved scene for {id}"))}
+            let url=matching[0].url.clone();
+            let (scene,scene_revision)=self.scenes.load_versioned(&url)?;
+            let mut snapshot=self.capture_build_snapshot();
+            snapshot.scene=scene;snapshot.scene_url=Some(url);
+            // Project defaults, never machine-local input rebinds.
+            snapshot.runtime_systems=self.profile.project.runtime_systems.clone();
+            snapshot.runtime_systems.validate()?;
+            snapshot.audio_mixer=self.profile.project.audio_mixer.clone();snapshot.audio_mixer.validate()?;
+            requests.push(Request{preset,snapshot,scene_revision,asset_types:self.asset_types.clone(),bundle_config:bundles.clone()});
+        }
+        // Submission is all or nothing; no filesystem publication here.
+        self.export_history.clear();
+        for (i,request) in requests.into_iter().enumerate(){
+            self.export_history.push(JobRow{preset:request.preset.clone(),state:JobState::Queued,message:"Saved scene snapshot queued".into(),output:None,receipt_sha256:None});
+            self.export_pending.push_back((i,request));
+        }
+        self.start_next_export();
+        Ok(())
+    }
+    fn start_next_export(&mut self){
+        use super::export_presets::JobState;
+        while let Some((index,request))=self.export_pending.pop_front(){
+            let Some(builder)=self.builder.clone() else{return};
+            match super::build::BuildJob::start_export(builder,request){
+                Ok(job)=>{
+                    self.export_active=Some(index);self.export_history[index].state=JobState::Running;
+                    self.export_history[index].message="Building saved scene".into();
+                    self.console.info(format!("Export {} started",self.export_history[index].preset.id));
+                    self.invalidate_layout_import_preview();self.build_job=Some(job);return
+                }
+                Err(e)=>{self.export_history[index].state=JobState::Failed;self.export_history[index].message=e.clone();self.console.error(e);}
+            }
+        }
+    }
+    pub(crate) fn cancel_queued_export(&mut self,index:usize){
+        if let Some(n)=self.export_pending.iter().position(|(i,_)|*i==index){
+            self.export_pending.remove(n);
+            self.export_history[index].state=super::export_presets::JobState::Cancelled;
+            self.export_history[index].message="Cancelled before start".into();
+        }
+    }
+
     /// Called by the UI frame pump; browser launching and console writes stay on the UI thread.
     pub fn poll_build(&mut self) -> bool {
         let Some(job) = &self.build_job else { return false };
         let Some(result) = job.poll() else { return true };
         let (preview, open_browser) = (job.preview, job.open_browser);
+        let cancelled=job.control.is_cancelled();
         self.build_job = None;
+        if let Some(index)=self.export_active.take(){
+            use super::export_presets::JobState;
+            let row=&mut self.export_history[index];
+            match &result{
+                Ok(report) if report.export.is_some()=>{
+                    let export=report.export.as_ref().unwrap();
+                    row.state=JobState::Complete;row.output=Some(report.out_dir.clone());row.receipt_sha256=Some(export.receipt_sha256.clone());
+                    row.message=format!("{} runtime bytes + {} resource bytes · {} · {} ms",export.runtime_bytes,export.resource_bytes,export.receipt_sha256,report.millis);
+                }
+                Ok(_)=>{row.state=JobState::Failed;row.message="Missing export report".into();}
+                Err(e)=>{row.state=if cancelled&&e=="Build cancelled"{JobState::Cancelled}else{JobState::Failed};row.message=e.clone();}
+            }
+            self.finish_build(result,false);
+            self.start_next_export();
+            return self.build_job.is_some()
+        }
         if let Some(report) = self.finish_build(result, preview) {
             if open_browser {
                 if let Some(entry) = report.entry { self.open_preview_page(&entry); }

@@ -203,6 +203,8 @@ pub struct WebModuleOutputReport {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BuildReport {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub export:Option<super::export_presets::ExportReport>,
     pub out_dir: PathBuf,
     /// Page to open for a web build/preview.
     pub entry: Option<PathBuf>,
@@ -342,6 +344,9 @@ impl BuildControl {
 }
 
 pub trait Builder: Send + Sync {
+    fn export_preset(&self,_request:super::export_presets::Request,_control:&BuildControl)->Result<BuildReport,String>{
+        Err("Web export presets are unsupported by this builder".into())
+    }
     /// Optional machine-local receipt store. Never load from project data.
     fn load_shader_batch_receipt(&self) -> Result<Option<String>, String> { Ok(None) }
     /// Optional explicit incremental build capability. Receipt comes from
@@ -373,6 +378,10 @@ pub struct BuildJob {
 }
 
 impl BuildJob {
+    pub fn start_export(builder:Arc<dyn Builder>, request:super::export_presets::Request)->Result<Self,String>{
+        request.preset.validate()?;
+        Self::spawn(false,false,move|control|builder.export_preset(request,control))
+    }
     pub fn start(builder: Arc<dyn Builder>, snapshot: BuildSnapshot, opts: BuildOptions, open_browser: bool) -> Result<Self, String> {
         Self::start_with_shader_receipt(builder,snapshot,opts,open_browser,None)
     }

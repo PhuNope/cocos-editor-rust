@@ -1,0 +1,230 @@
+//! GD15 standalone managed package: stable inputs, explicit extra resources,
+//! sealed byte inventory, transactional publication. No arbitrary scripts.
+use std::{collections::BTreeMap,fs,io::Read,path::{Path,PathBuf},time::Instant};
+#[cfg(test)] use std::collections::BTreeSet;
+use serde::Serialize;
+use sha2::{Digest,Sha256};
+use crate::{application::{asset_bundles::{self},build::{BuildControl,BuildMode,BuildReport,BuildStage},export_presets::{Request,ExportReport},ports::{AssetRepository,SceneRepository}},
+    infrastructure::{asset_bundles::BundleStore,asset_identity::{self,plain_asset},fs_repos::{FsAssetRepository,FsSceneRepository,ProjectPaths}}};
+use super::output::StagedOutput;
+const MAX_TOTAL:u64=256*1024*1024;
+const MAX_FILE:u64=32*1024*1024;
+const MAX_SOURCE:u64=1024*1024*1024;
+const SERVER:&str=include_str!("../../../data/templates/export-server.mjs");
+const LAUNCH:&str="@echo off\r\nsetlocal\r\nnode \"%~dp0export-server.mjs\" --open\r\nif errorlevel 1 pause\r\n";
+fn digest(b:&[u8])->String{format!("{:x}",Sha256::digest(b))}
+#[derive(Clone,Debug,Serialize,PartialEq,Eq)]
+struct FileRecord{path:String,bytes:u64,sha256:String}
+#[derive(Serialize)]
+struct ResourceRecord{uuid:String,url:String,bundle:String,path:String,bytes:u64,sha256:String}
+#[derive(Serialize)]
+struct Receipt{version:u32,target:&'static str,preset:crate::application::export_presets::Preset,scene_url:String,source_sha256:String,settings_sha256:String,files:Vec<FileRecord>,total_bytes:u64}
+fn file_hash(path:&Path,limit:u64,control:&BuildControl)->Result<(u64,String),String>{
+    let meta=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+    if !plain_asset(&meta)||!meta.is_file()||meta.len()>limit{return Err(format!("Invalid or oversized export source {}",path.display()))}
+    let mut f=fs::File::open(path).map_err(|e|e.to_string())?;
+    let mut hash=Sha256::new();let mut buf=[0u8;65536];let mut count=0;
+    loop{control.checkpoint()?;let n=f.read(&mut buf).map_err(|e|e.to_string())?;if n==0{break}count+=n as u64;if count>limit{return Err("Export source byte budget exceeded".into())}hash.update(&buf[..n]);}
+    if count!=meta.len(){return Err("Export source changed during read".into())}
+    Ok((count,format!("{:x}",hash.finalize())))
+}
+fn source_fingerprint(repo:&FsAssetRepository,assets:&[crate::domain::asset::AssetInfo],control:&BuildControl)->Result<String,String>{
+    let mut inventory=BTreeMap::new();let mut total=0;
+    for a in assets.iter().filter(|a|!a.is_dir&&!a.editor_only){
+        let path=asset_identity::plain_path(&repo.paths,&a.url)?;
+        let (n,sha)=file_hash(&path,MAX_SOURCE-total,control)?;total+=n;
+        if n!=a.size{return Err(format!("Asset size changed: {}",a.url))}
+        if inventory.insert((a.url.clone(),false),(a.uuid.clone(),n,sha)).is_some(){return Err("Duplicate asset URL".into())}
+        // Native Effect identity and other Cocos import metadata are source inputs.
+        let mut name=path.as_os_str().to_os_string();name.push(".meta");
+        let mp=PathBuf::from(name);
+        if mp.try_exists().map_err(|e|e.to_string())?{
+            let (n,sha)=file_hash(&mp,(MAX_SOURCE-total).min(2*1024*1024),control)?;total+=n;
+            inventory.insert((a.url.clone(),true),(String::new(),n,sha));
+        }
+    }
+    Ok(digest(&serde_json::to_vec(&inventory.into_iter().collect::<Vec<_>>()).map_err(|e|e.to_string())?))
+}
+fn put(root:&Path,records:&mut Vec<FileRecord>,path:&str,bytes:&[u8],total:&mut u64)->Result<(),String>{
+    if bytes.len() as u64>MAX_FILE||records.len()>=8192{return Err("Export artifact exceeds budget".into())}
+    *total=total.checked_add(bytes.len() as u64).filter(|v|*v<=MAX_TOTAL).ok_or("Export exceeds 256 MiB budget")?;
+    let dest=root.join(path);fs::create_dir_all(dest.parent().ok_or("Invalid artifact path")?).map_err(|e|e.to_string())?;
+    use std::io::Write;
+    let mut f=fs::OpenOptions::new().create_new(true).write(true).open(dest).map_err(|e|e.to_string())?;
+    f.write_all(bytes).and_then(|_|f.sync_all()).map_err(|e|e.to_string())?;
+    records.push(FileRecord{path:path.into(),bytes:bytes.len() as u64,sha256:digest(bytes)});Ok(())
+}
+fn plain_dir(path:&Path)->Result<(),String>{
+    fs::create_dir_all(path).map_err(|e|e.to_string())?;
+    let m=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+    if !m.is_dir()||!plain_asset(&m){return Err("Export directory is not plain".into())}Ok(())
+}
+#[cfg(any(test,windows,target_os="linux"))]
+pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result<BuildReport,String>{
+    let started=Instant::now();req.preset.validate()?;control.advance(BuildStage::Enumerating)?;
+    let Request{preset,snapshot,scene_revision,asset_types,bundle_config}=req;
+    let repo=FsAssetRepository{paths:paths.clone(),types:asset_types,max_entries:20_000};
+    let scene_repo=FsSceneRepository{paths:paths.clone()};
+    let url=snapshot.scene_url.clone().ok_or("Saved export scene required")?;
+    let identities=asset_identity::Index::load(&paths.root)?;
+    let assets=repo.scan()?;
+    let scene=assets.iter().filter(|a|a.uuid==preset.scene_uuid).collect::<Vec<_>>();
+    if scene.len()!=1||scene[0].url!=url||scene[0].editor_only||scene[0].is_dir||scene[0].asset_type!="scene"||scene_repo.revision(&url)?!=Some(scene_revision){return Err("Export scene changed since queue submission".into())}
+    let bundle_store=BundleStore::new(paths.root.clone());
+    if bundle_store.load()?.config!=bundle_config{return Err("Bundle settings changed since queue submission".into())}
+    let audit=asset_bundles::build_report(&repo,&bundle_config)?;
+    let pack_plan=crate::application::export_presets::plan_packs(&audit,&preset.bundles)?;
+    let include=pack_plan.included;
+    let source_sha256=source_fingerprint(&repo,&assets,control)?;
+    let settings_sha256=digest(&serde_json::to_vec(&(&preset,&snapshot.runtime_systems,&snapshot.audio_mixer,snapshot.design,&bundle_config)).map_err(|e|e.to_string())?);
+    // All paths below are created only after user requested the export.
+    let build=paths.root.join("build");plain_dir(&build)?;
+    let parent=build.join("exports");plain_dir(&parent)?;
+    let published=parent.join(&preset.id);
+    match fs::symlink_metadata(&published){
+        Ok(m)=>{
+            if !plain_asset(&m)||!m.is_dir(){return Err("Export destination is not a plain directory".into())}
+            let old=crate::infrastructure::web_compilation::read_plain(&published.join("export-receipt.json"),2*1024*1024).map_err(|_|"Existing destination is not an owned GD15 export; choose another preset ID")?;
+            let prior:serde_json::Value=serde_json::from_slice(&old).map_err(|_|"Existing export receipt invalid; retain previous directory")?;
+            if prior["version"]!=1||prior["target"]!="webgl2"||prior["preset"]["id"]!=preset.id{return Err("Existing destination is not an owned GD15 export".into())}
+        }
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+        Err(e)=>return Err(e.to_string())
+    }
+    let tx=StagedOutput::begin(&published)?;let out=tx.stage();
+    // Stage returns detached exact bytes; cannot launch or mutate project.
+    let artifacts=crate::infrastructure::game_runtime_stage::TrustedGameStage::prepare_export(snapshot,&paths.root,&assets,preset.mode==BuildMode::Release,control)?;
+    let mut records=vec![];let mut total=0;
+    for path in artifacts.files(){control.checkpoint()?;put(out,&mut records,path,artifacts.asset(path).ok_or("Missing staged byte record")?,&mut total)?;}
+    let runtime_bytes=total;
+    let mut resources=vec![];
+    for a in audit.assets.iter().filter(|a|include.contains(&a.bundle)){
+        control.checkpoint()?;
+        if crate::application::export_presets::script_asset(a){continue}
+        if !crate::domain::audio_mixer::uuid_valid(&a.uuid)||!crate::application::export_presets::slug(&a.bundle){return Err("Nonportable resource identity".into())}
+        let bytes=repo.read_resource_bytes(&a.url,16*1024*1024)?;
+        if bytes.len() as u64!=a.bytes||repo.identity_for_url(&a.url)?!=a.uuid{return Err("Resource changed during export".into())}
+        let path=format!("resources/{}/{}.bin",a.bundle,a.uuid);
+        put(out,&mut records,&path,&bytes,&mut total)?;
+        resources.push(ResourceRecord{uuid:a.uuid.clone(),url:a.url.clone(),bundle:a.bundle.clone(),path,bytes:bytes.len() as u64,sha256:digest(&bytes)});
+    }
+    let resource_bytes=total-runtime_bytes;
+    let resource_count=resources.len();
+    put(out,&mut records,"resource-manifest.json",&serde_json::to_vec(&resources).map_err(|e|e.to_string())?,&mut total)?;
+    put(out,&mut records,"export-server.mjs",SERVER.as_bytes(),&mut total)?;
+    put(out,&mut records,"run-web.cmd",LAUNCH.as_bytes(),&mut total)?;
+    records.sort_by(|a,b|a.path.cmp(&b.path));
+    let receipt=Receipt{version:1,target:"webgl2",preset:preset.clone(),scene_url:url.clone(),source_sha256:source_sha256.clone(),settings_sha256,files:records,total_bytes:total};
+    let bytes=serde_json::to_vec(&receipt).map_err(|e|e.to_string())?;
+    if bytes.len()>2*1024*1024{return Err("Export receipt exceeds budget".into())}
+    let sha=digest(&bytes);
+    fs::write(out.join("export-receipt.json"),&bytes).map_err(|e|e.to_string())?;
+    // Reconcile current source bytes, identities, saved scene and metadata immediately before publish.
+    if scene_repo.revision(&url)?!=Some(scene_revision)||bundle_store.load()?.config!=bundle_config
+        ||source_fingerprint(&repo,&repo.scan()?,control)?!=source_sha256{return Err("Export inputs changed; previous output retained".into())}
+    for r in &receipt.files{if file_hash(&out.join(&r.path),MAX_FILE,control)?!=(r.bytes,r.sha256.clone()){return Err("Staged artifact changed".into())}}
+    identities.verify_current()?;
+    control.advance(BuildStage::Publishing)?;tx.publish()?;
+    let launch=published.join("run-web.cmd");
+    Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{preset,receipt_sha256:sha,runtime_bytes,resource_bytes,resource_count,total_bytes:total,launch}),warnings:vec!["Managed WebGL2: no arbitrary user scripts/native platform packager. Extra resources are raw sealed files, not runtime-loaded bundles.".into()],..Default::default()})
+}
+#[cfg(not(any(test,windows,target_os="linux")))]
+pub(super) fn run(_: &ProjectPaths,_:Request,_:&BuildControl)->Result<BuildReport,String>{Err("Export presets require supported Editor host".into())}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn bundle_closure_checks_declared_dependencies(){
+        use crate::application::{asset_bundles::{BundleSummary,ReportIssue,BundleReport},export_presets::plan_packs};
+        let mut r=BundleReport{version:1,coverage:String::new(),bundles:vec![
+            BundleSummary{id:"main".into(),root:"db://assets".into(),assets:0,source_bytes:0,declared:vec!["shared".into()]},
+            BundleSummary{id:"shared".into(),root:"db://assets/shared".into(),assets:0,source_bytes:0,declared:vec![]}],
+            assets:vec![],edges:vec![],bundle_edges:vec![],issues:vec![],parsed_sources:0};
+        let selected=BTreeSet::from(["main".into()]);
+        assert_eq!(plan_packs(&r,&selected).unwrap().included,BTreeSet::from(["main".into(),"shared".into()]));
+        r.issues.push(ReportIssue{kind:"cycle".into(),owner:"shared".into(),detail:"cycle".into()});
+        assert!(plan_packs(&r,&selected).is_err());
+    }
+}
+
+/// Explicit independent local launch in a visible console. The server validates
+/// every artifact before opening a loopback port. Refuse changed launcher code.
+pub(crate) fn launch(output:&Path,expected:&str)->Result<(),String>{
+    #[cfg(windows)] {
+        use std::os::windows::process::CommandExt;
+        let meta=fs::symlink_metadata(output).map_err(|e|e.to_string())?;
+        if !meta.is_dir()||!plain_asset(&meta){return Err("Invalid export directory".into())}
+        let receipt=crate::infrastructure::web_compilation::read_plain(&output.join("export-receipt.json"),2*1024*1024)?;
+        if digest(&receipt)!=expected{return Err("Export receipt changed; rebuild before launch".into())}
+        let script=output.join("export-server.mjs");
+        let bytes=crate::infrastructure::web_compilation::read_plain(&script,128*1024)?;
+        if bytes!=SERVER.as_bytes(){return Err("Export launcher changed; rebuild before launch".into())}
+        let node=std::env::var_os("COCOS_MANAGED_GAME_NODE").map(PathBuf::from).filter(|p|p.is_absolute()&&p.is_file()).ok_or("Configure trusted COCOS_MANAGED_GAME_NODE")?;
+        // CREATE_NEW_CONSOLE: interactive console remains visible until user closes it.
+        std::process::Command::new(node).arg(script).arg("--open").arg("--receipt").arg(expected).env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
+            .creation_flags(0x00000010).spawn().map_err(|e|format!("Cannot launch export: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))] {let _=(output,expected);Err("Use the Windows Editor or node export-server.mjs explicitly".into())}
+}
+
+#[cfg(all(test,any(windows,target_os="linux")))]
+mod actual_tests{
+    use super::*;
+    use crate::{application::{EditorContext,profile::EditorProfile,export_presets::{Catalog,Preset,JobState},asset_bundles::{BundleConfig,BundleDefinition},recent_assets::RecentAsset},
+        domain::asset::{AssetTypeDecl,AssetTypeTable,uuid_for_url},infrastructure::{fs_repos::FsSettingsStore,build::FsBuilder,programs::SystemLauncher,host_process::{RunDirectory,wait_controlled_checked}}};
+    #[test]
+    #[ignore="requires paired Engine, Node and actual Chromium"]
+    fn actual_gd15_export_queue(){
+        let root=RunDirectory::create().unwrap();let paths=ProjectPaths{root:root.0.clone()};
+        fs::create_dir_all(root.0.join("assets/extra")).unwrap();
+        fs::create_dir_all(root.0.join("assets/excluded")).unwrap();
+        fs::create_dir_all(root.0.join("assets/Editor")).unwrap();
+        fs::write(root.0.join("assets/extra/data.bin"),[5,4,3,2,1]).unwrap();
+        fs::write(root.0.join("assets/excluded/skip.bin"),b"not packed").unwrap();
+        fs::write(root.0.join("assets/Editor/secret.bin"),b"editor only").unwrap();
+        let types=AssetTypeTable{types:vec![AssetTypeDecl{id:"scene".into(),label:"Scene".into(),extensions:vec!["scene".into()],icon:String::new(),color:None}]};
+        let scene_repo=FsSceneRepository{paths:paths.clone()};
+        let scene=crate::infrastructure::game_runtime_stage::generic_camera_snapshot().scene;
+        let url="db://assets/level.scene";
+        scene_repo.save(url,&scene).unwrap();
+        let source=fs::read(root.0.join("assets/level.scene")).unwrap();
+        let repo=FsAssetRepository{paths:paths.clone(),types:types.clone(),max_entries:100};
+        let store=BundleStore::new(root.0.clone());
+        let cfg=BundleConfig{version:1,main_dependencies:vec![],bundles:vec![BundleDefinition{id:"extra".into(),root:RecentAsset{uuid:uuid_for_url("db://assets/extra"),url:"db://assets/extra".into()},dependencies:vec![]}]};
+        store.save(&store.load().unwrap(),&cfg,&repo).unwrap();
+        let mut ctx=EditorContext::new(EditorProfile::default(),Box::new(scene_repo),Box::new(repo));
+        ctx.asset_types=types;ctx.refresh_assets();ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
+        ctx.set_builder(Box::new(FsBuilder{paths:paths.clone()}),Box::new(SystemLauncher));
+        let make=|id:&str,mode|Preset{id:id.into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid:uuid_for_url(url),mode,bundles:BTreeSet::from(["extra".into()])};
+        let presets=Catalog{version:1,presets:vec![make("debug",BuildMode::Debug),make("release",BuildMode::Release),make("cancelled",BuildMode::Debug)]};
+        ctx.save_export_presets(&Catalog::default(),presets.clone()).unwrap();
+        let project=fs::read(root.0.join("settings/project.json")).unwrap();
+        ctx.queue_exports(&["debug".into(),"release".into(),"cancelled".into()]).unwrap();
+        ctx.cancel_queued_export(2);
+        let deadline=Instant::now()+std::time::Duration::from_secs(600);
+        while ctx.poll_build(){assert!(Instant::now()<deadline,"Export queue deadline");std::thread::sleep(std::time::Duration::from_millis(50));}
+        assert_eq!(ctx.export_history[2].state,JobState::Cancelled);
+        assert!(!root.0.join("build/exports/cancelled").exists());
+        let node=std::env::var_os("COCOS_MANAGED_GAME_NODE").unwrap();
+        let engine=PathBuf::from(std::env::var_os("COCOS_MANAGED_GAME_ENGINE").unwrap());
+        let mut sizes=vec![];
+        for row in &ctx.export_history[..2]{
+            assert_eq!(row.state,JobState::Complete,"{}: {}",row.preset.id,row.message);
+            let output=row.output.as_ref().unwrap();
+            let manifest:serde_json::Value=serde_json::from_slice(&fs::read(output.join("resource-manifest.json")).unwrap()).unwrap();
+            assert_eq!(manifest.as_array().unwrap().len(),1);
+            let item=&manifest[0];
+            assert_eq!(item["url"],"db://assets/extra/data.bin");
+            assert_eq!(fs::read(output.join(item["path"].as_str().unwrap())).unwrap(),[5,4,3,2,1]);
+            sizes.push(fs::metadata(output.join("engine/cc.js")).unwrap().len());
+            let mut child=std::process::Command::new(&node).arg(engine.join("scripts/managed-game/qualify-export.mjs")).arg(output)
+                .env_remove("NODE_OPTIONS").env_remove("NODE_PATH").spawn().unwrap();
+            assert!(wait_controlled_checked(&mut child,None,std::time::Duration::from_secs(100),"GD15 actual standalone Web",||Ok(())).unwrap().success());
+        }
+        assert!(sizes[1]<sizes[0],"Release compiler must compress actual Engine bytes");
+        assert_eq!(fs::read(root.0.join("assets/level.scene")).unwrap(),source);
+        assert_eq!(fs::read(root.0.join("settings/project.json")).unwrap(),project);
+        assert_eq!(ctx.profile.project.export_presets,presets);
+        println!("GD15 queue Debug/Release actual Web exports, cancelled third, exact resource packet, compression and immutable project verified");
+    }
+}

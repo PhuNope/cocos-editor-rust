@@ -455,3 +455,13 @@ GD11D: managed root Sprite Button/Toggle/Slider, native mouse/keyboard focus and
 GD11E: nested managed native Node panels, viewport intersection, vertical scroll, panel content layout. See [GD11E plan](docs/GD11E_NESTED_SCROLL_PLAN.md); TextInput and dynamic localization remain unqualified.
 
 GD11F: managed Labels/TextInput, text/IME transport, font fallback and runtime locale switch. See [GD11F plan](docs/GD11F_TEXT_LOCALE_PLAN.md); general native Canvas and custom font shaping outside managed scope.
+
+GD15: Build > Export Presets submits only saved Scene UUID/revision and project
+defaults. Managed WebGL2 stage is separate from legacy artifact/preview builds.
+Debug is uncompressed Engine, Release compressed; no arbitrary project scripts
+or unsupported target claims. Explicit optional raw resource bundle closure,
+no implicit script copying or runtime AssetManager activation. Worker seals
+detached bytes into unique preset directories, rechecks source and identities,
+then atomically publishes; prior unrelated directories refused. Queue cancel
+does not interrupt publishing. Standalone launcher verifies exact receipt and
+inventory, loopback only; no automatic deployment. See docs/GD15_EXPORT_PIPELINE_PLAN.md.
