@@ -118,7 +118,7 @@ impl Registries {
         for v in self.scene_drawers3d.values_mut(){v.retain(|(o,_)|o!=owner);}
         self.menus.retain(|m| m.owner != owner);
         self.extensions.retain(|e| e.name != owner);
-        self.drawers_by_ui.retain(|k, _| !k.starts_with(&format!("{owner}:")));
+        self.drawers_by_ui.retain(|k, _| !k.starts_with(&format!("{owner}:"))&&!(owner.starts_with("sdk.")&&k.starts_with(&format!("{owner}."))));
     }
 
     pub fn settings_page(&self, id: &str) -> Option<&SettingsPage> {
@@ -241,7 +241,7 @@ pub fn activate_all(exts: &[Box<dyn EditorExtension>], reg: &mut Registries, rou
     }
 }
 
-fn summarize(items: &[(String, String)]) -> Vec<String> {
+pub(crate) fn summarize(items: &[(String, String)]) -> Vec<String> {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for (k, _) in items {
         *counts.entry(k.as_str()).or_default() += 1;

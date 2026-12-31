@@ -9,6 +9,8 @@ use windows_sys::Win32::UI::{
 
 /// The chooser runs only in response to a user click on the UI thread.
 /// A cancel is distinct from a dialog failure and leaves the current preview unchanged.
+pub fn choose_plugin_manifest()->Result<Option<PathBuf>,String>{choose(false,"SDK manifest JSON (*.json)\0*.json\0\0","Review Editor plugin manifest\0")}
+
 pub fn choose_layout_file() -> Result<Option<PathBuf>, String> { choose(false,"Layout JSON (*.json)\0*.json\0\0","Open viewer layout\0") }
 
 /// Select a destination only; the subsequent explicit Export button writes.

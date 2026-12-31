@@ -481,7 +481,7 @@ impl EditorContext {
         self.stage_document_close(ids,true)
     }
 
-    pub(super) fn close_confirmation_pending(&self) -> bool { self.documents.pending.is_some() }
+    pub(crate) fn close_confirmation_pending(&self) -> bool { self.documents.pending.is_some() }
 
     pub fn pending_scene_close(&self) -> Option<SceneClosePrompt> {
         let pending = self.documents.pending.as_ref()?;

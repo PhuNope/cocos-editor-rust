@@ -5,7 +5,8 @@ two ways to write one, and they can be mixed.
 
 ## 1. JSON only — `extensions/<name>/package.json`
 
-Restart the editor and it is loaded (see *Extension → Extension Manager*). A complete example
+The bundled legacy example is embedded; loose folders are not auto-activated after GD16.
+For external packages use the reviewed SDK v1 workflow in section 5. A trusted legacy example
 is `extensions/enemy-editor/package.json`.
 
 | key | what it adds |
@@ -75,3 +76,30 @@ Search filters: `t:Sprite` in the Hierarchy (component type), `t:texture` / `t:E
 ## Layers
 `domain` (data) ← `application` (commands, undo, selection, messages, ports) ←
 `infrastructure` (files, manifests) and `extension` (the API) ← `presentation` (egui).
+
+## 5. GD16 reviewed Plugin SDK v1
+
+Open **Extension → Extension Manager → Plugin SDK**, select
+`extensions/sdk-example/package.json` (or paste the JSON), review the exact
+SHA-256 and requested capabilities, then Install (disabled). Enable explicitly.
+The dock, inspector, range slider, selected 2D/3D box gizmos and guard hooks
+appear immediately; Disable/Remove closes the dock and unregisters contributions.
+Authored nodes and their stored values remain in scenes and can be re-edited
+when the matching schema is enabled again. Updates need a different version
+and digest and are installed disabled pending another Enable.
+
+SDK package names are `sdk.<lowercase-id>`; all message/schema/template/drawer/
+store identifiers start with that exact namespace followed by `.`. Declare
+exact permissions `ui`, `store`, `scene-edit`, `import-guard`, `build-guard`
+as implied by contributions. Own flat component templates and scalar/vec/enum
+fields only, bounded declarative widgets, one property-edit batch or native
+template creation per message. Foreign component inspector header/footer may
+add read-only labels and scoped commands; no hidden fields or overriding core
+drawers. Import guard checks actual source bytes in the worker; build guard
+checks component count on current/saved snapshot before Build and GD15 queue.
+A started core import retains only its immutable admitted data rules, never a
+plugin callback or executable job. The plugin catalog is local per project and
+not loaded from assets or synchronized to other machines. Loose extension
+folders and project package hooks are no longer auto-activated; built-in and
+trusted bundled sample remain embedded. Rust compiled-in API remains for
+trusted source builds only. No dynamic DLL/Node/WASM or shell/network hook.

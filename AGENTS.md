@@ -465,3 +465,15 @@ detached bytes into unique preset directories, rechecks source and identities,
 then atomically publishes; prior unrelated directories refused. Queue cancel
 does not interrupt publishing. Standalone launcher verifies exact receipt and
 inventory, loopback only; no automatic deployment. See docs/GD15_EXPORT_PIPELINE_PLAN.md.
+
+GD16: the only dynamically installed Editor plugin capability is reviewed
+SDK v1 JSON, exact manifest bytes/hash and declared permissions, machine-local
+per-project checked catalog. Install/update disabled; explicit enable.
+Never auto-load loose or project packages, JS/DLL/WASM or shell hooks.
+Namespaced owned schemas/templates/messages/store/range drawers, custom dock,
+inspector headers/sections and selected-only scene gizmos, pure bounded
+import source-size and build scene count guards. Disable/remove drops owned
+panel instances, routes, queued events, schemas/templates/shortcuts/store/hooks
+without touching authored scene values, source assets or History. Legacy core
+and sample are embedded. Executable sandbox remains a separate security design.
+See docs/GD16_PLUGIN_SDK_PLAN.md.

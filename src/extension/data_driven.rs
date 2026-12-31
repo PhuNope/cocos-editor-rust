@@ -101,6 +101,7 @@ impl EditorExtension for DataExtension {
 pub struct SimplePanel {
     widgets: Rc<Vec<Widget>>,
 }
+impl SimplePanel{pub(crate) fn new(widgets:Rc<Vec<Widget>>)->Self{Self{widgets}}}
 
 struct PanelHost<'a> {
     ctx: &'a mut EditorContext,

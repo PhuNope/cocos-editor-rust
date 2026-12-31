@@ -49,6 +49,8 @@ impl TemplateRegistry {
         self.items.sort_by(|a, b| (a.order, &a.menu).cmp(&(b.order, &b.menu)));
     }
 
+    pub(crate) fn remove_owner(&mut self,owner:&str){self.items.retain(|t|t.source!=owner);}
+
     pub fn get(&self, id: &str) -> Option<&NodeTemplate> {
         self.items.iter().find(|t| t.id == id)
     }

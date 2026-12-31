@@ -96,3 +96,4 @@ pub mod asset_import;
 
 pub mod asset_bundles;
 pub(crate) mod audio_preview;
+pub(crate) mod plugin_catalog;

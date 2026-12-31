@@ -177,6 +177,19 @@ impl Workbench {
         }
     }
 
+    #[cfg(test)] pub(crate) fn has_instance(&self,id:&str)->bool{self.instances.contains_key(id)}
+    pub(crate) fn unload_panels(&mut self,ids:&[String]){
+        if ids.is_empty(){return}
+        self.exit_scene_focus();
+        for id in ids{
+            if let Some(mut panel)=self.instances.remove(id){panel.on_hidden();}
+            self.layout.close(id);self.floating.retain(|f|f!=id);
+            if let Some(custom)=&mut self.custom{custom.layout.close(id);custom.floating.retain(|f|f!=id);if custom.focused.as_ref()==Some(id){custom.focused=None;}}
+            if self.focused.as_ref()==Some(id){self.focused=Some("scene".into());}
+        }
+        self.dirty=true;
+    }
+
     pub fn handle_requests(&mut self, ctx: &mut EditorContext, reg: &Registries) {
         let mut keep = Vec::new();
         for r in std::mem::take(&mut ctx.ui_requests) {

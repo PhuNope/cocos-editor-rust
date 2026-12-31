@@ -50,9 +50,10 @@ fn exact<'a>(assets:&'a [AssetInfo],id:&str)->Result<&'a AssetInfo,String>{
     Ok(a)
 }
 #[derive(Clone)]
-pub struct ImportService{root:PathBuf,types:AssetTypeTable}
+pub struct ImportService{root:PathBuf,types:AssetTypeTable,hooks:crate::extension::sdk::Hooks}
 impl ImportService{
-    pub fn new(root:PathBuf,types:AssetTypeTable)->Self{Self{root,types}}
+    pub fn new(root:PathBuf,types:AssetTypeTable)->Self{Self{root,types,hooks:Default::default()}}
+    pub(crate) fn with_plugin_hooks(mut self,hooks:crate::extension::sdk::Hooks)->Self{self.hooks=hooks;self}
     fn repo(&self)->FsAssetRepository{FsAssetRepository{paths:ProjectPaths{root:self.root.clone()},types:self.types.clone(),max_entries:10000}}
     pub fn record_path(&self,uuid:&str)->Result<PathBuf,String>{
         if !valid_uuid(uuid){return Err("Invalid import UUID".into())}
@@ -68,7 +69,9 @@ impl ImportService{
         if !repo.identity_migrated()&&a.url!=job.url{return Err("Legacy import source moved; queue again".into())}
         if !supported(a){return Err("Unsupported GD4c importer".into())}
         let path=asset_identity::plain_path(&repo.paths,&a.url)?;
+        self.hooks.check_import(&a.asset_type,a.size)?;
         let source=read_plain(&path,MAX_SOURCE)?;
+        self.hooks.check_import(&a.asset_type,source.len() as u64)?;
         let mut deps=BTreeMap::new();
         let mut ids=BTreeSet::new();
         let mut budget=MAX_DEP_TOTAL;

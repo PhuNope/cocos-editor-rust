@@ -124,6 +124,8 @@ pub struct EditorContext {
     pub ui_requests: Vec<UiRequest>,
     /// Key/value data owned by extensions; data-driven panels bind their widgets here.
     pub store: BTreeMap<String, Json>,
+    pub(crate) plugin_ui:crate::extension::sdk::UiState,
+    pub(crate) plugin_hooks:crate::extension::sdk::Hooks,
     /// Keyboard shortcuts (defaults from extensions + user overrides).
     pub keymap: Keymap,
     outbox: VecDeque<Message>,
@@ -259,6 +261,8 @@ impl EditorContext {
             action_overrides:Default::default(),
             ui_requests: Vec::new(),
             store: BTreeMap::new(),
+            plugin_ui:Default::default(),
+            plugin_hooks:Default::default(),
             keymap: Keymap::default(),
             outbox: VecDeque::new(),
             clipboard: Vec::new(),
@@ -319,6 +323,12 @@ impl EditorContext {
             name: name.to_owned(),
             args,
         });
+    }
+
+    pub(crate) fn purge_plugin_messages(&mut self,owner:&str,panel_ids:&[String]){
+        let prefix=format!("{owner}.");
+        self.outbox.retain(|m|!m.name.starts_with(&prefix)&&!(m.name=="open-panel"&&m.args.get("panel").and_then(Json::as_str).or_else(||m.args.as_str()).is_some_and(|id|panel_ids.iter().any(|p|p==id))));
+        self.ui_requests.retain(|r|!matches!(r,UiRequest::OpenPanel(id)|UiRequest::ClosePanel(id) if panel_ids.contains(id)));
     }
 
     pub fn next_message(&mut self) -> Option<Message> {
@@ -906,6 +916,7 @@ impl EditorContext {
             }
         }
         self.script_interfaces = interfaces;
+        found.retain(|s|!s.id.starts_with("sdk.")); // reserved for approved SDK packages
         let mut ids: Vec<String> = found.iter().map(|s| s.id.clone()).collect();
         ids.sort();
         let changed = ids != self.script_ids;
@@ -2166,6 +2177,7 @@ impl EditorContext {
             self.last_build = Some(Err(error));
             return None;
         }
+        if opts.shader_batches.is_none()&&opts.shader_artifacts.is_none()&&opts.web_modules.is_none()&&let Err(e)=self.plugin_hooks.check_build(&self.scene){self.console.error(e.clone());self.last_build=Some(Err(e));return None;}
         let Some(builder) = &self.builder else {
             self.console.error("No build pipeline configured");
             return None;
@@ -2331,6 +2343,7 @@ impl EditorContext {
             return;
         };
         let snapshot = self.capture_build_snapshot();
+        if opts.shader_batches.is_none()&&opts.shader_artifacts.is_none()&&opts.web_modules.is_none()&&let Err(e)=self.plugin_hooks.check_build(&snapshot.scene){self.console.error(e.clone());self.last_build=Some(Err(e));return;}
         match super::build::BuildJob::start_with_shader_receipt(builder, snapshot, opts, open_browser,receipt) {
             Ok(job) => {
                 self.console.info(if job.preview { "Preview build started" } else { "Build started" });
@@ -2420,6 +2433,7 @@ impl EditorContext {
             let (scene,scene_revision)=self.scenes.load_versioned(&url)?;
             let mut snapshot=self.capture_build_snapshot();
             snapshot.scene=scene;snapshot.scene_url=Some(url);
+            self.plugin_hooks.check_build(&snapshot.scene)?;
             // Project defaults, never machine-local input rebinds.
             snapshot.runtime_systems=self.profile.project.runtime_systems.clone();
             snapshot.runtime_systems.validate()?;

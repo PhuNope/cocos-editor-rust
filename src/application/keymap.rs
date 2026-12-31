@@ -54,6 +54,8 @@ impl Keymap {
         self.defaults.push(b);
     }
 
+    pub(crate) fn remove_owner(&mut self,owner:&str){self.defaults.retain(|b|b.owner!=owner);}
+
     /// Effective bindings, each with its default id.
     pub fn bindings(&self) -> Vec<(String, KeyBinding)> {
         self.defaults

@@ -6,3 +6,6 @@ pub mod data_driven;
 pub mod model;
 pub mod registry;
 pub mod widgets;
+
+pub mod sdk;
+pub(crate) mod sdk_activation;

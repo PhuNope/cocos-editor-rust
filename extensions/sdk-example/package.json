@@ -1,0 +1,48 @@
+{
+  "sdk_version": 1,
+  "name": "sdk.level-tools",
+  "version": "1.0.0",
+  "title": "SDK Level Tools",
+  "description": "Example data-only SDK: Level Marker, custom dock, range drawer, selected gizmos and bounded validation guards.",
+  "permissions": ["ui", "store", "scene-edit", "import-guard", "build-guard"],
+  "panels": {
+    "default": {
+      "title": "SDK Level Tools",
+      "type": "simple-json",
+      "dock": "right",
+      "layout": [
+        {"type":"label","text":"Level marker tools · {selection.count} selected","strong":true},
+        {"type":"button","label":"Spawn Marker","message":"sdk.level-tools.spawn"},
+        {"type":"button","label":"Reset Radius","message":"sdk.level-tools.reset"},
+        {"type":"store-number","key":"sdk.level-tools.preview","label":"Preview","min":0,"max":10,"slider":true}
+      ]
+    }
+  },
+  "contributions": {
+    "components": [
+      {"id":"sdk.level-tools.Marker","display_name":"Level Marker","category":"SDK","disallow_multiple":true,
+       "properties":[{"name":"radius","kind":"float","default":32,"min":1,"max":128,"ui":"sdk.level-tools.range"}]}
+    ],
+    "templates": [
+      {"id":"sdk.level-tools.marker","menu":"SDK/Level Marker","name":"Level Marker",
+       "components":[{"type":"sdk.level-tools.Marker"}]}
+    ],
+    "store":{"sdk.level-tools.preview":1},
+    "messages":{
+      "sdk.level-tools.spawn":[{"action":"create-node","template":"sdk.level-tools.marker"}],
+      "sdk.level-tools.reset":[{"action":"set-property","component":"sdk.level-tools.Marker","property":"radius","value":32}]
+    },
+    "component_inspectors":{
+      "sdk.level-tools.Marker":{"header":[{"type":"label","text":"Marker radius: {prop.radius}"}],
+       "sections":[{"title":"Marker","properties":["radius"]}],
+       "footer":[{"type":"button","label":"Reset radius","message":"sdk.level-tools.reset"}]}
+    },
+    "asset_inspectors":{"texture":{"header":[{"type":"label","text":"SDK texture: {asset.name} · {asset.size} bytes"}]}},
+    "drawers":[{"id":"sdk.level-tools.range"}],
+    "gizmos":[{"component":"sdk.level-tools.Marker","size":64,"color":[65,210,235,255],"view":"two-d"},{"component":"sdk.level-tools.Marker","size":64,"color":[65,210,235,255],"view":"three-d"}],
+    "import_rules":[{"asset_type":"texture","max_bytes":8388608,"message":"Texture exceeds the SDK 8 MiB budget"}],
+    "build_rules":[{"component":"sdk.level-tools.Marker","maximum":100,"message":"Level marker budget exceeded"}],
+    "menu":[{"path":"Extension/SDK Level Tools","label":"Spawn Marker","message":"sdk.level-tools.spawn"}],
+    "shortcuts":[{"message":"sdk.level-tools.spawn","win":"ctrl+alt+m","when":"sdk.level-tools"}]
+  }
+}

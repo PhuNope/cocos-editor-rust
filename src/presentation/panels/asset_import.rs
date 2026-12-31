@@ -67,7 +67,7 @@ impl Panel for AssetImportPanel{
                 let root=env.ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned())).ok_or("Project filesystem unavailable")?;
                 let jobs:Vec<_>=assets.iter().filter(|a|supported(a)&&(all||selected.as_ref().is_some_and(|s|s.uuid==a.uuid&&s.url==a.url)))
                     .map(|a|ImportJob{uuid:a.uuid.clone(),url:a.url.clone(),preset:self.preset,force}).collect();
-                let q=ImportQueue::start(ImportService::new(root,env.ctx.asset_types.clone()),jobs.clone())?;
+                let q=ImportQueue::start(ImportService::new(root,env.ctx.asset_types.clone()).with_plugin_hooks(env.ctx.plugin_hooks.clone()),jobs.clone())?;
                 Ok((q,jobs))
             })();
             match start{

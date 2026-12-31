@@ -1,5 +1,5 @@
 //! Finds and reads data: the editor's own built-in manifest and profile (embedded in the
-//! program so it always works), plus extension folders on disk (`extensions/<name>/package.json`).
+//! program so it always works), plus the immutable bundled legacy example. External package review is handled by GD16.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -77,25 +77,18 @@ pub fn load_workspaces() -> std::collections::BTreeMap<String, LayoutNode> {
     serde_json::from_str(include_str!("../../data/workspaces.json")).expect("embedded workspace layouts")
 }
 
-/// The built-in manifest first, then every extension folder, sorted by name.
+/// Immutable bundled manifests only. Loose packages must be explicitly reviewed.
 pub fn load_manifests(errors: &mut Vec<String>) -> Vec<LoadedManifest> {
     let mut out = Vec::new();
     match serde_json::from_str::<ExtensionManifest>(BUILTIN_MANIFEST) {
         Ok(m) => out.push(LoadedManifest { manifest: m, origin: "built-in".into(), builtin: true }),
         Err(e) => errors.push(format!("built-in manifest: {e}")),
     }
-    if let Some(dir) = locate("extensions") {
-        let mut dirs: Vec<PathBuf> = fs::read_dir(&dir)
-            .map(|r| r.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.join("package.json").is_file()).collect())
-            .unwrap_or_default();
-        dirs.sort();
-        for d in dirs {
-            let file = d.join("package.json");
-            match fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<ExtensionManifest>(&t).map_err(|e| e.to_string())) {
-                Ok(m) => out.push(LoadedManifest { manifest: m, origin: d.display().to_string(), builtin: false }),
-                Err(e) => errors.push(format!("{}: {e}", file.display())),
-            }
-        }
+    // The bundled sample is embedded and immutable. A loose downloaded
+    // package.json never becomes executable editor contributions on startup.
+    match serde_json::from_str::<ExtensionManifest>(include_str!("../../extensions/enemy-editor/package.json")){
+        Ok(m)=>out.push(LoadedManifest{manifest:m,origin:"bundled example".into(),builtin:true}),
+        Err(e)=>errors.push(format!("bundled example manifest: {e}")),
     }
     out
 }

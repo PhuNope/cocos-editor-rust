@@ -1,5 +1,9 @@
 # Godot-inspired Editor roadmap — Windows first
 
+## 2026-12-31 · GD16 · Plugin SDK / Custom Editor
+
+Versioned scoped data-only SDK, reviewed local per-project install/update/remove, explicit enable/disable and owner cleanup. Native dock, inspector, range drawer, 2D/3D selected gizmos, undoable owned edits and import/build guards. Embedded core/sample remain trusted. Executable sandbox optional and deferred. [Plan](GD16_PLUGIN_SDK_PLAN.md). Windows qualification pending. Next GD17 Dashboard / Git / Project Health.
+
 ## 2026-12-31 · GD15 · Export Presets / Build Pipeline
 
 Full GD15: named saved scene UUID presets, Debug/Release WebGL2 Engine output, explicit extra bundle closure and raw resource packs, deterministic SHA-256 receipt and measured output, bounded FIFO worker cancellation, previous output retained on failure, independent verified loopback launcher. Managed native V2 subset only; not arbitrary script, mobile/desktop or production hosting. [GD15 plan](GD15_EXPORT_PIPELINE_PLAN.md). Actual Windows qualification pending. Next GD16 Plugin SDK.

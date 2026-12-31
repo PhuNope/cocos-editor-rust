@@ -34,6 +34,7 @@ pub struct EditorApp {
     reg: Registries,
     router: MessageRouter,
     workbench: Workbench,
+    plugins:crate::extension::sdk_activation::Manager,
     palette: super::palette::PaletteWindow,
     screenshot: Option<ScreenshotJob>,
     title: String,
@@ -73,6 +74,7 @@ impl EditorApp {
         let assets = FsAssetRepository { paths: paths.clone(), types, max_entries: 20_000 };
         let mut ctx = EditorContext::new(profile, Box::new(scenes), Box::new(assets));
         let settings=FsSettingsStore::new(paths.clone());
+        let plugin_store=crate::infrastructure::plugin_catalog::Store::for_project(&settings.user_dir,&paths.root);
         if screenshot.is_none(){
             ctx.set_scene_recovery_store(Box::new(crate::infrastructure::scene_recovery::FsSceneRecoveryStore::for_project(&settings.user_dir,&paths.root)));
         }
@@ -112,6 +114,8 @@ impl EditorApp {
 
         ctx.set_script_parser(Box::new(crate::infrastructure::ts_scripts::TsSchemaParser));
         ctx.refresh_assets();
+        let plugins=crate::extension::sdk_activation::Manager::new(plugin_store,&mut reg,&mut router,&mut ctx);
+        ctx.store_set("__messages",serde_json::to_value(router.listing()).unwrap_or_default());
         if let Some(url) = launch.initial_scene.as_deref() {
             // An explicit URL must resolve exactly to a scanned scene asset.
             // Never fall back to another scene or seed one on a failed request.
@@ -158,7 +162,7 @@ impl EditorApp {
             crate::infrastructure::physics_debug_preview_build::TrustedAuthoredPreviewBuild::from_host_environment()
         };
         let screenshot = screenshot.map(|path| ScreenshotJob { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) });
-        Self { ctx, reg, router, workbench, palette: Default::default(), screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), recovery_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, game: ManagedGameWorkerOwner::default(), physics_debugger, physics_preview_tools,
+        Self { ctx, reg, router, workbench, plugins, palette: Default::default(), screenshot, title, engine_checked: std::time::Instant::now(), project_checked: std::time::Instant::now(), recovery_checked: std::time::Instant::now(), project_root: paths.root.clone(), script_editors_applied: u64::MAX, closing_after_cleanup: false, game: ManagedGameWorkerOwner::default(), physics_debugger, physics_preview_tools,
             physics_preview_mode: AuthoredPreviewMode::Finite }
     }
 
@@ -551,7 +555,8 @@ impl EditorApp {
                 ui.centered_and_justified(|ui|ui.label("Prefab Stage"));
             });
             super::scene_tabs::prefab_close_dialog(&ectx,&mut self.ctx);
-            self.router.pump(&mut self.ctx);
+            self.plugins.pump(&mut self.reg,&mut self.router,&mut self.ctx,&mut self.workbench);
+        self.router.pump(&mut self.ctx);
             ectx.request_repaint();
             return;
         }
