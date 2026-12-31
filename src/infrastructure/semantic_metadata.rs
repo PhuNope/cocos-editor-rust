@@ -19,7 +19,12 @@ impl SemanticMetadataSource for JsonSemanticMetadataSource {
     fn load(&self) -> Result<SemanticIndex, String> {
         let context = |message: String| format!("{}: {message}", self.path.display());
         let meta=std::fs::symlink_metadata(&self.path).map_err(|e|context(e.to_string()))?;
-        if !meta.file_type().is_file()||meta.len()>MAX_METADATA_BYTES{return Err(context("Invalid or oversized semantic metadata".into()))}
+        if !meta.file_type().is_file() {
+            return Err(context("semantic metadata must be a regular file".into()));
+        }
+        if meta.len() > MAX_METADATA_BYTES {
+            return Err(context("semantic metadata exceeds 8 MiB".into()));
+        }
         let file = File::open(&self.path).map_err(|e| context(e.to_string()))?;
         let mut data = Vec::new();
         file.take(MAX_METADATA_BYTES + 1).read_to_end(&mut data)
