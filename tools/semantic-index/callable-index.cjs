@@ -48,7 +48,7 @@ function compileProgram(ts,config,overlay=new Map(),generated=[],system=ts.sys){
  if(issues.length)throw Error('EV2 TypeScript diagnostic: '+issues.map(d=>ts.flattenDiagnosticMessageText(d.messageText,'\n')).slice(0,12).join('\n'));
  return program;
 }
-function analyzeCallables(ts,config,{system=ts.sys}={}){
+function analyzeCallables(ts,config,{system=ts.sys,nativeBuiltins=false}={}){
  config=fs.realpathSync(config);const root=path.dirname(config),program=compileProgram(ts,config,new Map(),[],system),checker=program.getTypeChecker(),engine=resolveEngineSymbols(ts,program,checker);
  if(system.fileExists(path.join(root,GENERATED))||program.getSourceFile(path.join(root,GENERATED)))throw Error('Reserved callable generated path already exists');
  const rel=f=>path.relative(root,f).split(path.sep).join('/');
@@ -178,6 +178,11 @@ function analyzeCallables(ts,config,{system=ts.sys}={}){
   }
   if(insertion){const list=inserts.get(c.file)||[];list.push({end:c.node.end-1,text:insertion});inserts.set(c.file,list);}
  }
+ if(nativeBuiltins){
+  const built=require('./ev4-builtins.cjs').nativeCallableRows();
+  if(built.types.some(c=>classes.has(c.id))||built.methods.some(m=>methodIds.has(m.method.id)||aliasIds.has(m.method.id)))throw Error('EV4 reserved native callable identity');
+  types.push(...built.types);methods.push(...built.methods);
+ }
  const catalog={version:1,typescript:'5.8.3',types:types.sort((a,b)=>sort(a.id,b.id)),methods:methods.sort((a,b)=>sort(a.method.id,b.method.id)),converters:converters.sort((a,b)=>sort(a.id,b.id)),events:events.sort((a,b)=>sort(a.declaration.eventId,b.declaration.eventId))};
  const overlays=[];
  for(const f of files){const file=rel(f.fileName),edits=inserts.get(file);if(!edits)continue;let source=f.text;
@@ -189,10 +194,12 @@ function analyzeCallables(ts,config,{system=ts.sys}={}){
  const imports=new Map(classesUsed.map((c,i)=>[c,'C'+i]));
  const lines=['// EV2 generated callable registry, not authored source.',"import { CallableRegistry } from 'cc';"];
  for(const [c,alias] of imports){let spec=path.posix.relative(path.posix.dirname(GENERATED),c.file.slice(0,-3));if(!spec.startsWith('.'))spec='./'+spec;lines.push('import { '+c.name+' as '+alias+' } from '+JSON.stringify(spec)+';');}
- lines.push('export function createCallableRegistry(): CallableRegistry {');
+ if(nativeBuiltins)lines.push("import type { EventCallableDefinition } from 'cc';");
+ lines.push(nativeBuiltins?'export function createCallableRegistry(native: readonly EventCallableDefinition[] = []): CallableRegistry {':'export function createCallableRegistry(): CallableRegistry {');
  const converterRows=rows.filter(r=>r.converter).sort((a,b)=>sort(a.converter.id,b.converter.id));
  converterRows.forEach((r,i)=>lines.push('    const convert'+i+' = '+imports.get(r.c)+'.'+r.bridgeName+'();'));
  lines.push('    return new CallableRegistry([');
+ if(nativeBuiltins)lines.push('        ...native,');
  for(const r of rows.filter(r=>r.row).sort((a,b)=>sort(a.row.method.id,b.row.method.id))){const {method,kind,aliases}=r.row,alias=imports.get(r.c);
   lines.push('        {method:'+JSON.stringify(method)+',kind:'+JSON.stringify(kind)+',aliases:'+JSON.stringify(aliases)+(kind==='static'?'':',matches: target => target instanceof '+alias)+',invoke:'+alias+'.'+r.bridgeName+'()},');
  }

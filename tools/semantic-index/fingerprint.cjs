@@ -39,8 +39,10 @@ function observeInputs(ts, system = ts.sys) {
     return {sys,observeFile,finish};
 }
 function observeToolInputs(observer, root, compilerEntry) {
-    for(const name of ['index.cjs','symbols.cjs','schema.cjs','binding-fields.cjs','generate.cjs','snapshot.cjs','callable-index.cjs','fingerprint.cjs','toolchain-receipt.cjs','package.json','package-lock.json'])
+    for(const name of ['index.cjs','symbols.cjs','schema.cjs','binding-fields.cjs','generate.cjs','snapshot.cjs','callable-index.cjs','ev4-builtins.cjs','fingerprint.cjs','toolchain-receipt.cjs','package.json','package-lock.json'])
         observer.observeFile(path.join(__dirname,name));
+    observer.observeFile(path.join(__dirname,"../../cocos-shared/engine-features/ev4-builtins.json"));
+    observer.observeFile(path.join(__dirname,"../../cocos-shared/engine-features/ev4-callables.json"));
     observer.observeFile(compilerEntry);
     for(const name of ['package.json','package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','yarn.lock'])
         observer.observeFile(path.join(root,name));

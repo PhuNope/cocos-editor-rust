@@ -182,7 +182,7 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
         registry.enable_managed(semantic.index.clone())?;
         let mut used_host_classes=std::collections::BTreeSet::new();
         for class in semantic.index.classes().filter(|c|!c.is_abstract){
-            let id=registry.class(&class.class_id).map(|c|c.class_id.clone()).unwrap_or_else(||class.class_id.clone());
+            let id=if crate::domain::signals::event_authoring::builtin_host(&class.class_id){class.class_id.clone()}else{registry.class(&class.class_id).map(|c|c.class_id.clone()).unwrap_or_else(||class.class_id.clone())};
             if id.trim().is_empty()||!used_host_classes.insert(id.clone()){return Err("Ambiguous native managed host class mapping".into())}
             artifacts.host_classes.insert(class.class_id.clone(),id);
         }

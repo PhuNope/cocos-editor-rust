@@ -13,6 +13,13 @@ enum Basis{Components(Vec<(NodeId,ComponentId,BTreeMap<String,Value>)>),Asset{ur
 #[derive(Clone,Debug,PartialEq)]
 pub struct Capture{pub request:Request,pub root:PathBuf,pub host:String,pub source:String,pub scope:OwnerScope,epoch:u64,stage:crate::application::context::AuthoringStageId,history:u64,basis:Basis}
 fn owner_source(ctx:&EditorContext,host:&str,scope:OwnerScope,props:&BTreeMap<String,Value>)->Result<String,String>{
+    use crate::domain::signals::event_authoring as ev4;
+    if scope==OwnerScope::Scene&&ev4::builtin_host(host){
+        if !crate::domain::signals::decode(props.get(crate::domain::signals::PROPERTY))?.is_empty(){
+            return Err("Existing legacy Button Signals must be migrated explicitly (EV7)".into())
+        }
+        return Ok(ev4::BUILTIN_SOURCE.into())
+    }
     if let Some(schema)=ctx.schemas.get(host){
         if schema.scriptable!=(scope==OwnerScope::Asset)||schema.serializable&&scope==OwnerScope::Scene{return Err("Script schema does not match owner scope".into())}
         return schema.source.strip_prefix("script:db://").filter(|s|s.starts_with("assets/")&&s.ends_with(".ts")).map(str::to_owned).ok_or("Managed Inspector requires a project TypeScript owner".into())
@@ -86,6 +93,11 @@ impl Capture{
         for reference in checked.report.external_requirements{
             let kind=match reference.kind{ExternalRefKind::Asset=>ExternalKind::Asset,ExternalRefKind::Scriptable=>ExternalKind::Scriptable,ExternalRefKind::Node=>ExternalKind::Node,ExternalRefKind::Component=>ExternalKind::Component};
             let ids=choices.entry((reference.kind,reference.class_id.clone())).or_insert_with(||external_choices(ctx,index,kind,&reference.class_id,self.scope).into_iter().map(|(r,_)|r.id).collect());
+            let overlaps=match &self.basis{
+                Basis::Components(c)=>reference.kind==ExternalRefKind::Component&&c.iter().any(|(_,id,_)|reference.id==format!("component:{}",id.0)),
+                Basis::Asset{uuid,..}=>reference.kind==ExternalRefKind::Scriptable&&reference.id==*uuid
+            };
+            if overlaps{return Err("Use explicit Self for an event on its own owner".into())}
             if !ids.contains(&reference.id){
                 return Err(format!("Unresolved or incompatible external reference {} ({})",reference.id,reference.class_id))
             }

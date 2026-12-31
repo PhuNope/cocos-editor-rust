@@ -3,6 +3,7 @@
 // graph (Map, Record, aliases, cycles) before engine lifecycle.
 import { ManagedGraphCodec, ManagedGraphRegistry, ManagedClassBinding, ManagedFields, ManagedGraphDocument } from './ManagedGraph';
 import { NativeEventScope, nativeEventRuntimeInstalled } from './ManagedEventRuntime';
+import type { EventCallableDefinition } from './CallableRegistry';
 import { parseManagedJson, utf8Size, checkedJsonSize } from './ManagedWireGuard';
 import { ExternalReferenceId, ExternalReferenceKind, ExternalReferenceSchema, externalIdentity, isExternalKind } from './ExternalReference';
 
@@ -17,6 +18,7 @@ export interface NativeManagedPort {
     isKind(value: object, kind: ExternalReferenceKind): boolean;
     assetUuid(value: object): string | undefined;
     isDefaultAsset(value: object): boolean;
+    nativeEventCallables?():readonly EventCallableDefinition[];
     isEventOwnerLive?(carrier:object):boolean;
     isEventTargetLive?(value:object, kind:'component'|'scriptable', carrier:object):boolean;
 }
@@ -186,7 +188,7 @@ export function hydrateNativeManagedOwners(owners: readonly NativeManagedCarrier
             const ownerLive=()=>port.isEventOwnerLive?port.isEventOwnerLive(plan.carrier):true;
             plan.eventScope=new NativeEventScope(()=>plan.host,plan.env.scope,(value,id)=>{
                 const type=port.classForId(id);return !!type&&value instanceof type;
-            },ownerLive,(value,kind)=>port.isEventTargetLive?port.isEventTargetLive(value,kind,value===plan.host?plan.carrier:carriers.get(value)||value):true);
+            },ownerLive,(value,kind)=>port.isEventTargetLive?port.isEventTargetLive(value,kind,value===plan.host?plan.carrier:carriers.get(value)||value):true,port.nativeEventCallables);
             plan.codec=new ManagedGraphCodec(r!.compiled,{scope:plan.env.scope,resolver:{
                 resolve:(kind,id)=>actual.get(externalIdentity({kind,id})),
                 identify:(value,kind)=>{

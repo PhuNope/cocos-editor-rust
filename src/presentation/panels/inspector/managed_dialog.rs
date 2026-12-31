@@ -58,7 +58,7 @@ impl ManagedDialog{
     pub fn ui(&mut self,ui:&mut Ui,ctx:&mut EditorContext){
         self.poll(ctx);if !self.open{return}
         let mut opened=true;let gui=ui.ctx().clone();
-        egui::Window::new("Managed Graph · SerializeReference / Record / Map").id(egui::Id::new("s4-managed-inspector")).open(&mut opened).resizable(true).default_width(680.).default_height(610.).show(&gui,|ui|{
+        egui::Window::new("Managed Graph · Serializable Events / Reference / Record / Map").id(egui::Id::new("s4-managed-inspector")).open(&mut opened).resizable(true).default_width(680.).default_height(610.).show(&gui,|ui|{
             if let Some(c)=&self.capture{ui.strong(format!("{} · {:?}",c.host,c.scope));ui.weak(&c.source);}
             ui.label("Owner-local graph · explicit Apply (one Undo). Prefab/Variant authoring · use S6 Native export + generated runtime; legacy Game View is not supported.");
             ui.horizontal_wrapped(|ui|{
@@ -145,7 +145,7 @@ impl ManagedDialog{
     }
 }
 pub fn slot_raw(props:&std::collections::BTreeMap<String,crate::domain::Value>)->Option<&str>{props.get(SLOT).and_then(crate::domain::Value::as_str)}
-pub fn eligible(ctx:&EditorContext,kind:&str,props:&std::collections::BTreeMap<String,crate::domain::Value>)->bool{props.contains_key(SLOT)||ctx.schemas.get(kind).is_some_and(|s|s.source.starts_with("script:db://assets/"))}
+pub fn eligible(ctx:&EditorContext,kind:&str,props:&std::collections::BTreeMap<String,crate::domain::Value>)->bool{crate::domain::signals::event_authoring::builtin_host(kind)||props.contains_key(SLOT)||ctx.schemas.get(kind).is_some_and(|s|s.source.starts_with("script:db://assets/"))}
 fn nonnull(rule:&S)->S{let mut r=rule.clone();match &mut r{S::Boolean{nullable}|S::Number{nullable}|S::String{nullable}|S::Array{nullable,..}|S::ManagedReference{nullable,..}|S::ExternalReference{nullable,..}|S::Object{nullable,..}|S::Record{nullable,..}|S::Map{nullable,..}|S::Event{nullable,..}=>*nullable=false,_=>{}}r}
 fn label(v:&W)->String{match v{W::Null=>"null".into(),W::Bool(b)=>b.to_string(),W::Int(n)|W::Float(n)=>n.to_string(),W::String(s)=>format!("{:?}",s.chars().take(100).collect::<String>()),W::ManagedRef(id)=>format!("↪ {id}"),W::ExternalRef(r)=>r.id.clone(),W::Object(o)=>o.type_id.clone(),W::Array(a)=>format!("Array [{}]",a.len()),W::Record(a)=>format!("Record [{}]",a.len()),W::Map(a)=>format!("Map [{}]",a.len()),W::Event(e)=>format!("Event [{}]",e.bindings.len())}}
 fn matches_query(q:&str,a:&str,b:&str)->bool{q.is_empty()||a.to_lowercase().contains(q)||b.to_lowercase().contains(q)}
@@ -205,33 +205,7 @@ fn draw(ui:&mut Ui,name:&str,rule:&S,v:&mut W,d:&mut GraphDraft,index:&SemanticI
                 (S::Number{..},W::Int(n)|W::Float(n))=>{let mut val=*n;if ui.add(egui::DragValue::new(&mut val).speed(0.1)).changed(){*v=model::number(val);}},
                 (S::String{..},W::String(s))=>{ui.text_edit_singleline(s);},
                 (S::Event{..},W::Event(document))=>{
-                    ui.label(format!("SerializableEvent · {} listener(s)",document.bindings.len()));
-                    let mut operation=None;
-                    let length=document.bindings.len();
-                    for (i,row) in document.bindings.iter_mut().enumerate().take(64){
-                        ui.push_id(&row.listener_id,|ui|{
-                            ui.horizontal(|ui|{
-                                ui.checkbox(&mut row.enabled,"Enabled");
-                                ui.label(format!("{:?} · {}",row.target.kind,row.method.id));
-                                if ui.add_enabled(i>0,egui::Button::new("Up")).clicked(){operation=Some((i,0));}
-                                if ui.add_enabled(i+1<length,egui::Button::new("Down")).clicked(){operation=Some((i,1));}
-                                if ui.small_button("Remove").clicked(){operation=Some((i,2));}
-                            });
-                            for arg in &mut row.arguments{
-                                use crate::domain::signals::serializable_event::{Argument,Scalar};
-                                if let Argument::Constant{parameter_id,value}=arg{ui.horizontal(|ui|{
-                                    ui.label(parameter_id.as_str());
-                                    match value{
-                                        Scalar::Boolean(v)=>{ui.checkbox(v,"Value");},
-                                        Scalar::Number(v)=>{ui.add(egui::DragValue::new(v).speed(0.1));},
-                                        Scalar::String(v)=>{ui.text_edit_singleline(v);},
-                                    }
-                                });}
-                            }
-                        });
-                    }
-                    if let Some((i,op))=operation{match op{0=>document.bindings.swap(i,i-1),1=>document.bindings.swap(i,i+1),_=>{document.bindings.remove(i);}}}
-                    ui.weak("Method and exact target picker follows EV4; changes are detached until Apply.");
+                    super::event_drawer::draw(ui,document,&d.host,index,ctx,scope,error);
                 },
                 (S::Array{element,..},W::Array(a))=>{
                     let mut remove=None;for i in page(ui,"array",a.len()){ui.push_id(i,|ui|{if ui.small_button("Remove item").clicked(){remove=Some(i);}draw(ui,&format!("[{i}]"),element,&mut a[i],d,index,ctx,scope,error,depth+1);});}

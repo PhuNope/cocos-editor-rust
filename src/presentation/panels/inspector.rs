@@ -7,6 +7,7 @@ mod renderer_asset;
 mod schema_view;
 mod migration_dialog;
 mod managed_dialog;
+mod event_drawer;
 pub(crate) mod resource_dialog;
 pub(crate) mod complex_dialog;
 use std::collections::{BTreeMap, HashMap};
@@ -148,8 +149,8 @@ impl InspectorPanel {
     fn node_ui(&mut self, ui: &mut Ui, env: &mut PanelEnv, nodes: &[NodeId]) {
         let first = env.ctx.scene.node(nodes[0]).cloned().expect("filtered");
         let is_scene_root = first.id == env.ctx.scene.root && env.ctx.prefab_edit_url().is_none();
-        if nodes.len()==1 && first.components.iter().any(|c|c.type_id=="cc.Button"){
-            if ui.small_button("Signals · Button Click").on_hover_text("Open persistent connections for the selected Button").clicked(){
+        if nodes.len()==1 && first.components.iter().any(|c|c.type_id=="cc.Button"&&!c.props.contains_key(crate::domain::semantic::managed_authoring::SLOT)){
+            if ui.small_button("Legacy Signals · Button Click (migration)").on_hover_text("Open persistent connections for the selected Button").clicked(){
                 env.ctx.post("open-panel",serde_json::json!({"panel":"signals"}));
             }
         }
@@ -564,7 +565,7 @@ impl InspectorPanel {
         }
         state.show_body_unindented(ui, |ui| {
             if nodes.len()==1 && managed_dialog::eligible(env.ctx,&comp.type_id,&comp.props){
-                if ui.button("Managed Graph · SerializeReference / Record / Map…").clicked(){self.managed_dialog.open(env.ctx,crate::application::managed_inspector::Request::Components(vec![(*node_id,comp.id)]));}
+                if ui.button(if crate::domain::signals::event_authoring::builtin_host(&comp.type_id){"Serializable Events…"}else{"Managed Graph · Events / Reference / Record / Map…"}).clicked(){self.managed_dialog.open(env.ctx,crate::application::managed_inspector::Request::Components(vec![(*node_id,comp.id)]));}
             }
             if comp.props.contains_key(crate::domain::semantic::managed_authoring::SLOT){
                 ui.weak("Managed document owns these fields. Legacy values retained unchanged for recovery.");

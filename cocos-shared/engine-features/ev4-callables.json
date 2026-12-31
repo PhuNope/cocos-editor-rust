@@ -1,0 +1,7 @@
+[
+  ["cc.Label", "SetText", "string"],
+  ["cc.Label", "SetFontSize", "number"],
+  ["cc.Sprite", "SetGrayscale", "boolean"],
+  ["cc.Sprite", "SetEnabled", "boolean"],
+  ["cc.Button", "SetInteractable", "boolean"]
+]

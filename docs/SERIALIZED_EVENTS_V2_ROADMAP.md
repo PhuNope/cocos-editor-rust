@@ -57,3 +57,7 @@ The semantic generator must infer the tuple and field schema; decorator syntax a
 ## EV3 Native managed event value
 
 [EV3 native serialization plan](EV3_NATIVE_EVENT_SERIALIZATION_PLAN.md): event wire in S6 managed graphs, exact component/SO targets and self, checked callable snapshot, stable listener override/remap, native scope before lifecycle, clone and disposal. EV4 replaces Inspector/built-in events, EV5 production build activation. Existing scalar callable contract is unchanged; unsupported non-scalar arguments remain gated.
+
+## EV4 Event Inspector and built-in notifications
+
+[EV4 Inspector plan](EV4_EVENT_INSPECTOR_PLAN.md): checked detached picker, exact drag/select target, method grouping, arguments and converters, native UI owner fields and once-only authored dispatch. Legacy migration remains EV7; production build integration remains EV5.

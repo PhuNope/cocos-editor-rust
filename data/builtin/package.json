@@ -1505,6 +1505,266 @@
         ]
       },
       {
+        "id": "cc.Toggle",
+        "category": "UI",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "target",
+            "kind": "node"
+          },
+          {
+            "name": "interactable",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "transition",
+            "kind": "enum",
+            "default": 1,
+            "enum_list": [
+              {
+                "name": "NONE",
+                "value": 0
+              },
+              {
+                "name": "COLOR",
+                "value": 1
+              },
+              {
+                "name": "SPRITE",
+                "value": 2
+              },
+              {
+                "name": "SCALE",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "name": "normalColor",
+            "kind": "color",
+            "default": [
+              214,
+              214,
+              214,
+              255
+            ],
+            "visible_if": {
+              "property": "transition",
+              "equals": 1
+            }
+          },
+          {
+            "name": "pressedColor",
+            "kind": "color",
+            "default": [
+              211,
+              211,
+              211,
+              255
+            ],
+            "visible_if": {
+              "property": "transition",
+              "equals": 1
+            }
+          },
+          {
+            "name": "hoverColor",
+            "kind": "color",
+            "default": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "visible_if": {
+              "property": "transition",
+              "equals": 1
+            }
+          },
+          {
+            "name": "disabledColor",
+            "kind": "color",
+            "default": [
+              124,
+              124,
+              124,
+              255
+            ],
+            "visible_if": {
+              "property": "transition",
+              "equals": 1
+            }
+          },
+          {
+            "name": "duration",
+            "kind": "float",
+            "default": 0.1,
+            "min": 0,
+            "step": 0.01,
+            "unit": "s",
+            "visible_if": {
+              "property": "transition",
+              "not_equals": 0
+            }
+          },
+          {
+            "name": "zoomScale",
+            "kind": "float",
+            "default": 1.2,
+            "step": 0.01,
+            "visible_if": {
+              "property": "transition",
+              "equals": 3
+            }
+          },
+          {
+            "name": "isChecked",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "checkMark",
+            "kind": "node",
+            "component_type": "cc.Sprite"
+          }
+        ]
+      },
+      {
+        "id": "cc.Slider",
+        "category": "UI",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "progress",
+            "kind": "float",
+            "default": 0.1
+          },
+          {
+            "name": "handle",
+            "kind": "node",
+            "component_type": "cc.Sprite"
+          }
+        ]
+      },
+      {
+        "id": "cc.ScrollView",
+        "category": "UI",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "content",
+            "kind": "node"
+          },
+          {
+            "name": "horizontal",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "vertical",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "inertia",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "elastic",
+            "kind": "bool",
+            "default": true
+          }
+        ]
+      },
+      {
+        "id": "cc.PageView",
+        "category": "UI",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "content",
+            "kind": "node"
+          },
+          {
+            "name": "horizontal",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "vertical",
+            "kind": "bool",
+            "default": false
+          },
+          {
+            "name": "inertia",
+            "kind": "bool",
+            "default": true
+          },
+          {
+            "name": "elastic",
+            "kind": "bool",
+            "default": true
+          }
+        ]
+      },
+      {
+        "id": "cc.EditBox",
+        "category": "UI",
+        "disallow_multiple": true,
+        "requires": [
+          "cc.UITransform"
+        ],
+        "properties": [
+          {
+            "name": "string",
+            "kind": "string",
+            "default": ""
+          },
+          {
+            "name": "maxLength",
+            "kind": "int",
+            "default": 20
+          },
+          {
+            "name": "textLabel",
+            "kind": "node",
+            "component_type": "cc.Label"
+          },
+          {
+            "name": "placeholderLabel",
+            "kind": "node",
+            "component_type": "cc.Label"
+          }
+        ]
+      },
+      {
+        "id": "cc.ToggleContainer",
+        "category": "UI",
+        "disallow_multiple": true,
+        "properties": [
+          {
+            "name": "allowSwitchOff",
+            "kind": "bool",
+            "default": false
+          }
+        ]
+      },
+      {
         "id": "cc.Button",
         "category": "UI",
         "disallow_multiple": true,

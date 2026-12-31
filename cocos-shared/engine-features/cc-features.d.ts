@@ -271,6 +271,6 @@ declare module 'cc' {
         validate(document:SerializableEventDocument, targets:readonly ManagedEventTarget[]):void;
         hydrate(document:SerializableEventDocument, targets:readonly ManagedEventTarget[]):SerializableEvent<SerializableEventTuple>;
     }
-    export function installNativeEventRuntime(factory:()=>CallableRegistry):void;
+    export function installNativeEventRuntime(factory:(native?:readonly EventCallableDefinition[])=>CallableRegistry):void;
 
 }

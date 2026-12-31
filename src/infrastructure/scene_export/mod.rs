@@ -118,7 +118,10 @@ fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, k
         for component in &node.components {
             let cpath = format!("{path}.component[{}:{}]", component.id.0, component.type_id);
             let managed=component.props.contains_key(crate::domain::semantic::managed_authoring::SLOT);
-            let (class_id, fields) = if managed {
+            let builtin_event=managed&&crate::domain::signals::event_authoring::builtin_host(&component.type_id);
+            let (class_id, fields) = if builtin_event{
+                (component.type_id.clone(),Some(mapping.components.get(&component.type_id).ok_or_else(||error(&cpath,"Unsupported EV4 native component mapping"))?))
+            } else if managed {
                 (managed::runtime_class(resolver,&component.type_id),None)
             } else if let Some(fields) = mapping.components.get(&component.type_id) {
                 (component.type_id.clone(), Some(fields))
@@ -139,7 +142,19 @@ fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, k
             let encoder = Encoder { scene, graph: &graph, resolver };
             // S4 graph is authoritative; legacy props are editor recovery
             // data and are never also applied by native deserialization.
-            let props=if managed{managed::fields(&component.props,&component.type_id,crate::domain::semantic::managed_document::OwnerScope::Scene,Some(component.id),None,Some((scene,&graph)),resolver,&cpath)?}
+            let props=if builtin_event{
+                    use crate::domain::signals;
+                    let mut ordinary=component.props.clone();
+                    ordinary.remove(crate::domain::semantic::managed_authoring::SLOT);
+                    if !signals::decode(ordinary.get(signals::PROPERTY)).map_err(|e|error(&cpath,e))?.is_empty(){
+                        return Err(error(&cpath,"EV4 typed events require explicit EV7 migration of legacy Button Signals"));
+                    }
+                    let mut result=encoder.fields(&ordinary,fields.expect("audited native mapping"),&cpath)?;
+                    for (key,value) in managed::fields(&component.props,&component.type_id,crate::domain::semantic::managed_document::OwnerScope::Scene,Some(component.id),None,Some((scene,&graph)),resolver,&cpath)?{
+                        if result.insert(key,value).is_some(){return Err(error(&cpath,"EV4 native field collision"));}
+                    }
+                    result
+                }else if managed{managed::fields(&component.props,&component.type_id,crate::domain::semantic::managed_document::OwnerScope::Scene,Some(component.id),None,Some((scene,&graph)),resolver,&cpath)?}
                 else{encoder.fields(&component.props,fields.expect("ordinary mapping"),&cpath)?};
             let obj = record.as_object_mut().expect("component record");
             for (key,value) in props {

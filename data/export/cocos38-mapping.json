@@ -194,6 +194,134 @@
         "kind": "color"
       }
     },
+    "cc.Toggle": {
+      "target": {
+        "target": "_target",
+        "kind": "node-ref"
+      },
+      "interactable": {
+        "target": "_interactable",
+        "kind": "bool"
+      },
+      "transition": {
+        "target": "_transition",
+        "kind": "enum"
+      },
+      "normalColor": {
+        "target": "_normalColor",
+        "kind": "color"
+      },
+      "pressedColor": {
+        "target": "_pressedColor",
+        "kind": "color"
+      },
+      "hoverColor": {
+        "target": "_hoverColor",
+        "kind": "color"
+      },
+      "disabledColor": {
+        "target": "_disabledColor",
+        "kind": "color"
+      },
+      "duration": {
+        "target": "_duration",
+        "kind": "float"
+      },
+      "zoomScale": {
+        "target": "_zoomScale",
+        "kind": "float"
+      },
+      "isChecked": {
+        "target": "_isChecked",
+        "kind": "bool"
+      },
+      "checkMark": {
+        "target": "_checkMark",
+        "kind": "component-ref",
+        "component": "cc.Sprite"
+      }
+    },
+    "cc.Slider": {
+      "progress": {
+        "target": "_progress",
+        "kind": "float"
+      },
+      "handle": {
+        "target": "_handle",
+        "kind": "component-ref",
+        "component": "cc.Sprite"
+      }
+    },
+    "cc.ScrollView": {
+      "content": {
+        "target": "_content",
+        "kind": "node-ref"
+      },
+      "horizontal": {
+        "target": "horizontal",
+        "kind": "bool"
+      },
+      "vertical": {
+        "target": "vertical",
+        "kind": "bool"
+      },
+      "inertia": {
+        "target": "inertia",
+        "kind": "bool"
+      },
+      "elastic": {
+        "target": "elastic",
+        "kind": "bool"
+      }
+    },
+    "cc.PageView": {
+      "content": {
+        "target": "_content",
+        "kind": "node-ref"
+      },
+      "horizontal": {
+        "target": "horizontal",
+        "kind": "bool"
+      },
+      "vertical": {
+        "target": "vertical",
+        "kind": "bool"
+      },
+      "inertia": {
+        "target": "inertia",
+        "kind": "bool"
+      },
+      "elastic": {
+        "target": "elastic",
+        "kind": "bool"
+      }
+    },
+    "cc.EditBox": {
+      "string": {
+        "target": "_string",
+        "kind": "string"
+      },
+      "maxLength": {
+        "target": "_maxLength",
+        "kind": "int"
+      },
+      "textLabel": {
+        "target": "_textLabel",
+        "kind": "component-ref",
+        "component": "cc.Label"
+      },
+      "placeholderLabel": {
+        "target": "_placeholderLabel",
+        "kind": "component-ref",
+        "component": "cc.Label"
+      }
+    },
+    "cc.ToggleContainer": {
+      "allowSwitchOff": {
+        "target": "_allowSwitchOff",
+        "kind": "bool"
+      }
+    },
     "cc.Button": {
       "serializedClickSignals": {
         "target": "serializedClickSignals",

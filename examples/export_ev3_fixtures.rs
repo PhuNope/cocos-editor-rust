@@ -3,7 +3,7 @@ use cocos_editor_rs::domain::{Scene,NodeId,ComponentId,Component,Value,
     prefab::{PrefabAsset,PrefabFile,PrefabVariant,diff_prefabs_checked},scriptable::ScriptableAsset,
     semantic::{SemanticDocument,SemanticIndex,SemanticSchema,managed_authoring::{GraphDraft,SLOT},managed_document::{ManagedDocument,WireValue as W,WireObject,RecordEntry,MapEntry},managed_prefab},
     signals::serializable_event as ev};
-use cocos_editor_rs::infrastructure::scene_export::{export_scene_with_policy,LinkPolicy,managed::export_scriptable,prefab::{PrefabCatalog,export_prefab},registry::ProjectRegistry};
+use cocos_editor_rs::infrastructure::scene_export::{export_scene_with_policy,LinkPolicy,managed::export_scriptable,prefab::{PrefabCatalog,ResolvedPrefab,export_prefab},registry::ProjectRegistry};
 use serde_json::{json,Value as J};
 const SO:&str="3e6a0f01-1234-4abc-8abc-000000000001";
 const SCENE:&str="3e6a0f01-1234-4abc-8abc-000000000002";
@@ -85,8 +85,93 @@ fn generate(out:&Path,index:SemanticIndex)->Result<J,Box<dyn Error>>{
  put(out,VARIANT,&export_prefab(&all[VARIANT_URL],"EV3 Variant",VARIANT_URL,&registry,LinkPolicy::Flatten)?.table)?;
  Ok(json!({"scene":SCENE,"prefab":PREFAB,"variant":VARIANT,"config":SO,"importBase":"s6-import"}))
 }
+// EV4 uses the same exact observed TypeChecker snapshot as EV3. Author typed
+// builtin owner values via GraphDraft plus the same picker transaction model.
+fn generate_ev4(out:&Path,index:SemanticIndex)->Result<(),Box<dyn Error>>{
+ use cocos_editor_rs::domain::signals::event_authoring as author;
+ let mut registry:ProjectRegistry=serde_json::from_value(json!({"classes":{"EV3.Receiver":{"classId":"EV3.Receiver","fields":{}}}}))?;
+ registry.enable_managed(index.clone())?;
+ let mut scene=Scene::new("EV4 Native UI");
+ let root=scene.create_node(scene.root,"EV4 Root",None).map_err(|e|e.to_string())?;
+ let twins=scene.create_node(root,"Receivers",None).map_err(|e|e.to_string())?;
+ let _first=comp(&mut scene,twins,"EV3.Receiver",BTreeMap::new());
+ let second=comp(&mut scene,twins,"EV3.Receiver",BTreeMap::new());
+ let selected=format!("component:{}",second.0);
+ let label=scene.create_node(root,"Label target",None).map_err(|e|e.to_string())?;
+ // This smoke runs headless without a builtin render-material setup. Inactive
+ // Label still exercises the actual native setter and exact object reference.
+ scene.node_mut(label).unwrap().active=false;
+ let label_id=comp(&mut scene,label,"cc.Label",BTreeMap::from([("string".into(),Value::String("before".into()))]));
+ let mut ids=vec![];
+ let manifest:J=serde_json::from_str(include_str!("../data/builtin/package.json"))?;
+ for (class,name,field,method,constant) in [
+  ("cc.Button","Button","clickEvent","Add",Some(5.)),
+  ("cc.Toggle","Toggle","checkEvent","Flag",None),
+  ("cc.Slider","Slider","slideEvent","Add",None),
+  ("cc.ScrollView","Scroll","scrollEvent","Text",None),
+  ("cc.PageView","Page","pageEvent","Add",None),
+  ("cc.EditBox","Edit","textChangedEvent","Text",None),
+  ("cc.ToggleContainer","Container","checkEvent","Flag",None)
+ ]{
+  let node=scene.create_node(root,name,None).map_err(|e|e.to_string())?;
+  // EditBox invokes Sprite graphics setup onEnable; this native codec smoke
+  // exercises its actual platform text callback, not visual/IME rendering.
+  if class=="cc.EditBox"{scene.node_mut(node).unwrap().active=false;}
+  comp(&mut scene,node,"cc.UITransform",BTreeMap::new());
+  let schema:cocos_editor_rs::domain::ComponentSchema=serde_json::from_value(manifest["contributions"]["components"].as_array().unwrap().iter().find(|s|s["id"]==class).unwrap().clone())?;
+  let mut ordinary=schema.default_props();
+  if class=="cc.Button"{ordinary.insert("interactable".into(),Value::Bool(true));ordinary.insert("transition".into(),Value::Enum(0));}
+  if class=="cc.ScrollView"||class=="cc.PageView" {
+   let content=scene.create_node(node,"Content",None).map_err(|e|e.to_string())?;
+   comp(&mut scene,content,"cc.UITransform",BTreeMap::new());ordinary.insert("content".into(),Value::Node(Some(content)));
+  }
+  let mut draft=GraphDraft::initialize(&index,class,author::BUILTIN_SOURCE,cocos_editor_rs::domain::semantic::managed_document::OwnerScope::Scene,&ordinary)?;
+  let W::Event(doc)=draft.document.props.get_mut(field).unwrap()else{panic!()};
+  let catalog=index.event_catalog().unwrap();
+  let callable=catalog.candidates("EV3.Receiver",ev::TargetKind::Component).into_iter().find(|m|m.name==method).unwrap();
+  let mut binding=author::replacement(catalog,doc,None,target(ev::TargetKind::Component,&selected),callable)?;
+  if let Some(n)=constant{binding.arguments[0]=ev::Argument::Constant{parameter_id:callable.method.parameters[0].id.clone(),value:ev::Scalar::Number(n)};}
+  else{binding.arguments[0]=author::argument_choices(catalog,&doc.declaration,&callable.method.parameters[0]).into_iter().find(|(_,a)|matches!(a,ev::Argument::Event{..})).unwrap().1;}
+  doc.bindings.push(binding);
+  if class=="cc.Button"{
+   // Also a disabled listener targeting the same exact instance.
+   let mut disabled=author::replacement(catalog,doc,None,target(ev::TargetKind::Component,&selected),callable)?;
+   disabled.enabled=false;doc.bindings.push(disabled);
+   let static_m=catalog.candidates("EV3.Service",ev::TargetKind::Static).into_iter().find(|m|m.name=="Show").unwrap();
+   let mut static_row=author::replacement(catalog,doc,None,target(ev::TargetKind::Static,"EV3.Service"),static_m)?;
+   static_row.arguments[0]=ev::Argument::Constant{parameter_id:static_m.method.parameters[0].id.clone(),value:ev::Scalar::String("button".into())};doc.bindings.push(static_row);
+   let native_m=catalog.candidates("cc.Label",ev::TargetKind::Component).into_iter().find(|m|m.name=="SetText").unwrap();
+   let mut label_row=author::replacement(catalog,doc,None,target(ev::TargetKind::Component,&format!("component:{}",label_id.0)),native_m)?;
+   label_row.arguments[0]=ev::Argument::Constant{parameter_id:"value".into(),value:ev::Scalar::String("native label".into())};doc.bindings.push(label_row);
+
+  }
+  managed_prefab::write(&mut ordinary,&draft)?;
+  ids.push((node,comp(&mut scene,node,class,ordinary)));
+ }
+ let table=export_scene_with_policy(&scene,"EV4",&registry,LinkPolicy::Reject)?;
+ let reopened:Scene=serde_json::from_str(&serde_json::to_string(&scene)?)?;
+ assert_eq!(table.table,export_scene_with_policy(&reopened,"EV4",&registry,LinkPolicy::Reject)?.table);
+ assert!(table.table.iter().any(|r|r["__type__"]=="cc.Button"&&r["_interactable"]==true&&r["_transition"]==0&&r["_managedGraphDocument"].is_string()));
+ const UI_SCENE:&str="3e6a0f04-1234-4abc-8abc-000000000001";
+ const UI_PREFAB:&str="3e6a0f04-1234-4abc-8abc-000000000002";
+ put(out,UI_SCENE,&table.table)?;
+ let base=PrefabAsset::from_subtree_checked(&scene.snapshot(root).unwrap(),None)?;
+ put(out,UI_PREFAB,&export_prefab(&ResolvedPrefab{asset:base,variant_depth:0},"EV4 UI Prefab","db://assets/EV4.prefab",&registry,LinkPolicy::Reject)?.table)?;
+ let mut ordinary_scene=reopened.clone();
+ for (n,id) in &ids{ordinary_scene.node_mut(*n).unwrap().component_by_id_mut(*id).unwrap().props.remove(SLOT);}
+ let ordinary_base=PrefabAsset::from_subtree_checked(&ordinary_scene.snapshot(root).unwrap(),None)?;
+ let ordinary_table=export_prefab(&ResolvedPrefab{asset:ordinary_base,variant_depth:0},"EV4 ordinary UI","db://assets/EV4-ordinary.prefab",&registry,LinkPolicy::Reject)?;
+ fs::write(out.join("ev4-ui.prefab"),serde_json::to_vec_pretty(&ordinary_table.table)?)?;
+ let mut bad=reopened.clone();
+ let (n,id)=ids[0];let p=&mut bad.node_mut(n).unwrap().component_by_id_mut(id).unwrap().props;
+ let legacy=cocos_editor_rs::domain::signals::Binding{id:"legacy".into(),enabled:false,target:None,action:cocos_editor_rs::domain::signals::Action::LabelText,arg:Value::String("old".into())};
+ p.insert(cocos_editor_rs::domain::signals::PROPERTY.into(),cocos_editor_rs::domain::signals::encode(&[legacy]));
+ assert!(export_scene_with_policy(&bad,"EV4",&registry,LinkPolicy::Reject).is_err());
+ fs::write(out.join("ev4.json"),serde_json::to_vec_pretty(&json!({"scene":UI_SCENE,"prefab":UI_PREFAB,"importBase":"s6-import"}))?)?;
+ Ok(())
+}
 fn main()->Result<(),Box<dyn Error>>{
  let dir=PathBuf::from(std::env::args_os().nth(1).ok_or("fixture directory required")?);
  let index=SemanticIndex::try_from(serde_json::from_slice::<SemanticDocument>(&fs::read(dir.join("ev3-semantic.json"))?)?)?;
- let m=generate(&dir,index)?;fs::write(dir.join("ev3.json"),serde_json::to_vec_pretty(&m)?)?;Ok(())
+ let m=generate(&dir,index.clone())?;generate_ev4(&dir,index)?;fs::write(dir.join("ev3.json"),serde_json::to_vec_pretty(&m)?)?;Ok(())
 }

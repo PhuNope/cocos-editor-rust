@@ -6,6 +6,7 @@ const path=require('node:path');
 const {analyze}=require('./index.cjs');
 const {generateBindings,atomicWrite}=require('./generate.cjs');
 const {analyzeCallables}=require('./callable-index.cjs');
+const {appendBuiltinEvents}=require('./ev4-builtins.cjs');
 const {observeInputs,observeToolInputs}=require('./fingerprint.cjs');
 const {captureToolchain,unchanged}=require('./toolchain-receipt.cjs');
 const MAX_BYTES=8*1024*1024;
@@ -24,10 +25,12 @@ function snapshot(config, idFile, stage, ts, compilerEntry, checkOnly=false) {
     const priorText=ts.sys.readFile(idFile);
     const previous=priorText===undefined?{}:JSON.parse(priorText);
     if(!previous||typeof previous!=='object'||Array.isArray(previous))throw Error('Invalid ID mapping');
-    const index=analyze(ts,path.resolve(config),previous,{bindings:true,system:observer.sys});
+    let eventRuntime=false;
+    const index=analyze(ts,path.resolve(config),previous,{bindings:true,system:observer.sys,onEngine:engine=>{eventRuntime=engine.hasEventRuntime;}});
+    if(eventRuntime)appendBuiltinEvents(index);
     const hasEvent=s=>s.kind==='event'||[s.key,s.value,s.element].filter(Boolean).some(hasEvent);
     if(index.classes.some(c=>c.fields.some(f=>hasEvent(f.schema)))) {
-        index.eventArtifacts=analyzeCallables(ts,path.resolve(config),{system:observer.sys});
+        index.eventArtifacts=analyzeCallables(ts,path.resolve(config),{system:observer.sys,nativeBuiltins:eventRuntime});
     }
     const source=generateBindings(index,'temp/generated/serialization-bindings.ts');
     const metadata=JSON.stringify(index,null,2)+'\n';

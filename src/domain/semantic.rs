@@ -212,6 +212,15 @@ impl TryFrom<SemanticDocument> for SemanticIndex {
                     return Err(error(&id, "unsafe or duplicate field"));
                 }
             }
+            use super::signals::event_authoring as ev4;
+            if let Some(expected)=ev4::builtin_declarations(&id){
+                if class.file!=ev4::BUILTIN_SOURCE||class.category!=ClassCategory::Component||class.is_abstract
+                    ||class.serializable||class.managed_eligible||class.fields.len()!=expected.len()
+                    ||class.base_class_ids!=ev4::builtin_bases(&id)||!class.interfaces.is_empty()
+                    ||class.fields.iter().any(|f|!matches!(&f.schema,SemanticSchema::Event{declaration,nullable:false} if expected.get(&f.name)==Some(declaration))){
+                    return Err(error(&id,"Invalid audited EV4 native event schema"));
+                }
+            }else if class.file==ev4::BUILTIN_SOURCE {return Err(error(&id,"Unknown EV4 native host"));}
             if classes.insert(id.clone(), class).is_some() {
                 return Err(error(&id, "duplicate class"));
             }

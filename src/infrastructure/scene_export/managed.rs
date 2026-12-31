@@ -21,6 +21,7 @@ pub(crate) fn native_uuid_valid(value:&str)->bool{
         &&sub.is_none_or(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|c|c.is_ascii_alphanumeric()))
 }
 pub(super) fn runtime_class(resolver:&dyn ExportResolver,host:&str)->String{
+    if crate::domain::signals::event_authoring::builtin_host(host){return host.into()}
     resolver.class(host).map(|c|c.class_id.clone()).unwrap_or_else(||host.into())
 }
 pub(super) fn fields(props:&BTreeMap<String,Value>,host:&str,scope:OwnerScope,owner:Option<ComponentId>,owner_asset:Option<&str>,scene:Option<(&Scene,&Graph)>,
@@ -31,7 +32,7 @@ pub(super) fn fields(props:&BTreeMap<String,Value>,host:&str,scope:OwnerScope,ow
     let (_,checked)=draft.checked(index,scope).map_err(|e|error(path,e))?;
     if scope==OwnerScope::Scene&&checked.document.props.keys().any(|k|matches!(k.as_str(),"node"|"_id"|"_name"|"_objFlags"|"_enabled"|"__prefab"|"enabled"|"uuid"|"internalOnLoad"|"internalPreload"|"internalOnDestroy"|"onLoad"|"onEnable"|"onDisable"|"onDestroy")){return Err(error(path,"Managed owner schema overwrites a reserved native Component field"))}
     let class=runtime_class(resolver,host);
-    if class.trim().is_empty()||host.starts_with("cc."){return Err(error(path,"Invalid managed host class"))}
+    if class.trim().is_empty()||(host.starts_with("cc.")&&!crate::domain::signals::event_authoring::builtin_host(host)){return Err(error(path,"Invalid managed host class"))}
     let mut refs=BTreeMap::<(ExternalRefKind,String),(Json,Json)>::new();
     let mut native_identities=BTreeMap::<String,(ExternalRefKind,String)>::new();
     for req in checked.report.external_requirements{

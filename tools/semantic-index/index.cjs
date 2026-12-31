@@ -8,7 +8,7 @@ const { collectBindingFields } = require('./binding-fields.cjs');
 const VERSION = '5.8.3';
 const sort = (a,b) => a < b ? -1 : a > b ? 1 : 0;
 
-function analyze(ts, config, previous = {}, { bindings = false, system = ts.sys } = {}) {
+function analyze(ts, config, previous = {}, { bindings = false, system = ts.sys, onEngine } = {}) {
     if (ts.version !== VERSION) throw Error(`Expected TypeScript ${VERSION}, got ${ts.version}`);
     const root = path.dirname(path.resolve(config));
     const read = ts.readConfigFile(config, system.readFile);
@@ -27,12 +27,12 @@ function analyze(ts, config, previous = {}, { bindings = false, system = ts.sys 
     if (bindings && program.getSourceFile(generated)) throw Error('Generated binding module must be imported by a separate bootstrap after generation');
     const errors = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)].filter(d=>d.category===ts.DiagnosticCategory.Error);
     if (errors.length) throw Error(format(errors));
-    return indexCheckedProgram(ts, program, root, previous, {bindings});
+    return indexCheckedProgram(ts, program, root, previous, {bindings,onEngine});
 }
 
 // Reuse an already checked Program. Target builds must not silently create a
 // second Program using a different compiler profile or unprepared source.
-function indexCheckedProgram(ts, program, root, previous = {}, {bindings = false, system, assetsOnly = false} = {}) {
+function indexCheckedProgram(ts, program, root, previous = {}, {bindings = false, system, assetsOnly = false,onEngine} = {}) {
     if (ts.version !== VERSION) throw Error('Expected TypeScript ' + VERSION);
     if (!previous || typeof previous !== 'object' || Array.isArray(previous)) throw Error('Invalid ID mapping');
     if (!(program.getCompilerOptions().strictNullChecks ?? program.getCompilerOptions().strict)) throw Error('Semantic index requires strictNullChecks');
@@ -54,6 +54,7 @@ function indexCheckedProgram(ts, program, root, previous = {}, {bindings = false
     const symbol = n=>{ const s=checker.getSymbolAtLocation(n); return s && s.flags&ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s; };
     const fail = (n,msg)=>{const f=n.getSourceFile(), pos=f.getLineAndCharacterOfPosition(n.getStart());throw Error(`${relative(f.fileName)}:${pos.line+1}:${pos.character+1}: ${msg}`);};
     const engine = resolveEngineSymbols(ts, program, checker);
+    if(onEngine)onEngine(engine);
     const decorator = engine.matchesDecorator;
     for (const f of files) for (const n of f.statements) {
         if (!ts.isInterfaceDeclaration(n)) continue;

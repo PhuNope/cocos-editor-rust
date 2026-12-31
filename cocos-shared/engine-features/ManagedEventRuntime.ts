@@ -1,6 +1,6 @@
 // EV3 managed graph event bridge. Native host owns this scope, not the
 // SerializableEvent wire. All targets arrive through already-resolved Cocos refs.
-import { CallableRegistry } from './CallableRegistry';
+import { CallableRegistry, EventCallableDefinition } from './CallableRegistry';
 import { SerializableEvent, SerializableEventDocument, SerializableEventDeclaration, SerializableEventTarget, SerializableEventTuple, validateEventDocument } from './SerializableEvent';
 
 export interface ManagedEventTarget { readonly target: SerializableEventTarget; readonly value: object; }
@@ -9,9 +9,9 @@ export interface ManagedEventPort {
     validate(document:SerializableEventDocument,targets:readonly ManagedEventTarget[]):void;
     hydrate(document:SerializableEventDocument,targets:readonly ManagedEventTarget[]):SerializableEvent<SerializableEventTuple>;
 }
-let nativeFactory:(()=>CallableRegistry)|undefined;
+let nativeFactory:((native?:readonly EventCallableDefinition[])=>CallableRegistry)|undefined;
 /** Explicit generated bootstrap only. New project registry means new player. */
-export function installNativeEventRuntime(factory:()=>CallableRegistry):void {
+export function installNativeEventRuntime(factory:(native?:readonly EventCallableDefinition[])=>CallableRegistry):void {
     if(typeof factory!=='function')throw Error('EV3 invalid callable factory');
     if(nativeFactory&&nativeFactory!==factory)throw Error('EV3 callable runtime already installed');
     nativeFactory=factory;
@@ -36,10 +36,11 @@ export class NativeEventScope implements ManagedEventPort {
     public constructor(private readonly owner:()=>object,private readonly scope:'scene'|'asset',
         private readonly assignable:(target:object,classId:string)=>boolean,
         private readonly ownerLive:()=>boolean,
-        private readonly targetLive:(target:object,kind:'component'|'scriptable')=>boolean){}
+        private readonly targetLive:(target:object,kind:'component'|'scriptable')=>boolean,
+        private readonly nativeCallables?:()=>readonly EventCallableDefinition[]){}
     private getRegistry():CallableRegistry{
         if(this.disposed||!nativeFactory)throw Error('EV3 generated callable registry missing or scope disposed');
-        if(!this.registry)this.registry=nativeFactory();
+        if(!this.registry)this.registry=nativeFactory(this.nativeCallables?.());
         return this.registry;
     }
     public self(kind:'component'|'scriptable',classId:string):object{

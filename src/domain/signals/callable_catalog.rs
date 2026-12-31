@@ -74,7 +74,7 @@ impl CallableCatalog{
         let mut converters=BTreeMap::from([("ev2:bool-to-string".into(),(ScalarType::Boolean,ScalarType::String)),("ev2:number-to-string".into(),(ScalarType::Number,ScalarType::String))]);
         for (i,c) in wire.types.iter().enumerate(){
             stable(&c.id)?;
-            if !source(&c.file)||!label(&c.name)||types.insert(c.id.clone(),i).is_some()||c.base_ids.len()>MAX_TYPES{return Err("Invalid or duplicate callable type".into())}
+            if (!source(&c.file)&&!super::event_authoring::native_type(c))||!label(&c.name)||types.insert(c.id.clone(),i).is_some()||c.base_ids.len()>MAX_TYPES{return Err("Invalid or duplicate callable type".into())}
         }
         // Compiler supplies transitive base IDs. Each must exist, be unique,
         // same category, and never form a self/reciprocal cycle.
@@ -91,7 +91,7 @@ impl CallableCatalog{
             stable(&m.method.id)?;stable(&m.method.signature_id)?;ev::parameters(&m.method.parameters)?;
             let c=&wire.types[*types.get(&m.method.declaring_type_id).ok_or("Unknown declaring callable type")?];
             let kind=match m.kind{TargetKind::Static=>true,TargetKind::Component=>c.kind==ClassKind::Component,TargetKind::Scriptable=>c.kind==ClassKind::Scriptable};
-            if !kind||m.file!=c.file||m.class_name!=c.name||!label(&m.name)||m.parameter_names.len()!=m.method.parameters.len()||m.parameter_names.iter().any(|n|!label(n))
+            if !kind||(m.file==super::event_authoring::BUILTIN_SOURCE&&!super::event_authoring::native_callable(m))||m.file!=c.file||m.class_name!=c.name||!label(&m.name)||m.parameter_names.len()!=m.method.parameters.len()||m.parameter_names.iter().any(|n|!label(n))
                 ||m.aliases.len()>32||matches!(m.exposure,Exposure::Public)&&(m.access!=Access::Public||m.member!=Member::Method||m.return_type!=ReturnType::Void)
                 ||m.member==Member::Setter&&(m.method.parameters.len()!=1||m.return_type!=ReturnType::Void)
                 ||methods.insert(m.method.id.clone(),i).is_some(){return Err("Invalid or duplicate callable method".into())}
@@ -105,7 +105,7 @@ impl CallableCatalog{
         for c in &wire.converters{
             stable(&c.id)?;
             let owner=&wire.types[*types.get(&c.declaring_type_id).ok_or("Unknown converter declaring type")?];
-            if c.file!=owner.file||c.class_name!=owner.name||!label(&c.name)||converters.insert(c.id.clone(),(c.from,c.to)).is_some(){return Err("Duplicate or malformed converter".into())}
+            if c.file==super::event_authoring::BUILTIN_SOURCE||c.file!=owner.file||c.class_name!=owner.name||!label(&c.name)||converters.insert(c.id.clone(),(c.from,c.to)).is_some(){return Err("Duplicate or malformed converter".into())}
         }
         let mut event_ids=BTreeSet::new();
         for e in &wire.events{

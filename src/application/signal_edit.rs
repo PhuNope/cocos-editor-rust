@@ -10,6 +10,7 @@ pub struct SignalEdit {
 impl SignalEdit {
     pub fn open(ctx:&EditorContext,owner:NodeId,source:ComponentId)->Result<Self,String>{
         let c=ctx.scene.node(owner).and_then(|n|n.component_by_id(source)).filter(|c|c.type_id=="cc.Button").ok_or("Select an exact Button component")?;
+        if c.props.contains_key(crate::domain::semantic::managed_authoring::SLOT){return Err("EV4 typed events own this Button; use Serializable Events Inspector".into())}
         let before=c.get(signals::PROPERTY).cloned();
         let bindings=signals::decode(before.as_ref())?;
         Ok(Self{owner,source,bindings,epoch:ctx.scene_document_epoch(),revision:ctx.history.version(),before})
@@ -17,7 +18,7 @@ impl SignalEdit {
     pub fn current(&self,ctx:&EditorContext)->bool{
         self.epoch==ctx.scene_document_epoch()&&self.revision==ctx.history.version()
             &&ctx.scene.node(self.owner).and_then(|n|n.component_by_id(self.source))
-                .is_some_and(|c|c.type_id=="cc.Button"&&c.get(signals::PROPERTY)==self.before.as_ref())
+                .is_some_and(|c|c.type_id=="cc.Button"&&!c.props.contains_key(crate::domain::semantic::managed_authoring::SLOT)&&c.get(signals::PROPERTY)==self.before.as_ref())
     }
     pub fn changed(&self)->bool{signals::decode(self.before.as_ref()).is_ok_and(|b|b!=self.bindings)}
     pub fn apply(&self,ctx:&mut EditorContext)->Result<(),String>{

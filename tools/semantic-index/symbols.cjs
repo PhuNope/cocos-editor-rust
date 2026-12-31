@@ -16,6 +16,8 @@ function resolveEngineSymbols(ts, program, checker) {
     if (modules.size > 1) throw Error('Multiple resolved cc modules; use one engine declaration source');
     const module = [...modules][0];
     const exports = new Map((module ? checker.getExportsOfModule(module) : []).map(s => [s.getName(), unalias(s)]));
+    const runtimeModule=module||checker.getAmbientModules().find(s=>s.name==='"cc"');
+    const runtimeNames=new Set(runtimeModule?checker.getExportsOfModule(runtimeModule).map(s=>s.getName()):[]);
     const decorator = exports.get('_decorator');
     const decoratorType = decorator && checker.getTypeOfSymbolAtLocation(decorator, decorator.valueDeclaration || decorator.declarations[0]);
     function matchingDecorators(n, name) {
@@ -65,6 +67,6 @@ function resolveEngineSymbols(ts, program, checker) {
         }
         return undefined;
     }
-    return { matchesDecorator, matchingDecorators, category, serializable, builtinReference, isQueryOwner: sym => !!sym && (sym === exports.get('Node') || sym === exports.get('Component')), isEngineClass: sym => !!sym && [...exports.values()].includes(sym), isMap: sym => !!sym && sym === exports.get('SerializableMap'), isEvent: sym => !!sym && sym === exports.get('SerializableEvent') };
+    return { hasEventRuntime: runtimeNames.has("CallableRegistry") && runtimeNames.has("SerializableEvent"), matchesDecorator, matchingDecorators, category, serializable, builtinReference, isQueryOwner: sym => !!sym && (sym === exports.get('Node') || sym === exports.get('Component')), isEngineClass: sym => !!sym && [...exports.values()].includes(sym), isMap: sym => !!sym && sym === exports.get('SerializableMap'), isEvent: sym => !!sym && sym === exports.get('SerializableEvent') };
 }
 module.exports = { resolveEngineSymbols };

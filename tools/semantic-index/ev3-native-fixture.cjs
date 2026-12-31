@@ -21,7 +21,8 @@ async function main(){
   write('assets/events.ts',`import {Component,ScriptableObject,ISerializable,_decorator,SerializableEvent,SerializableMap,SerializeEvent,SerializeReference,SerializeRecord,SerializeMap,EventListener,EventConverter} from 'cc';
 const {ccclass}=_decorator;
 @ccclass('EV3.Receiver') export class Receiver extends Component {
- public sum=0; public Add(n:number):void{this.sum+=n;}
+ public sum=0; public flag=false; public text=""; public count=0; public Add(n:number):void{this.sum+=n;}
+ public Flag(v:boolean):void{this.flag=v;this.count++;} public Text(v:string):void{this.text=v;this.count++;}
 }
 @ccclass('EV3.Service') export class Service {
  public static message=''; public static Show(value:string):void{this.message=value;}

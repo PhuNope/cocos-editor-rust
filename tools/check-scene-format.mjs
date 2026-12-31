@@ -81,6 +81,8 @@ const fixtures=Object.fromEntries(["scene-2d.scene","Sprite.prefab","Label.prefa
 // Source-audited Sorting2D extension, kept separate from upstream fixture files.
 fixtures['sorting.prefab'] = read('tests/fixtures/managed-game/sorting.prefab');
 fixtures['serialized-signals.prefab'] = read('tests/fixtures/managed-game/serialized-signals.prefab');
+// Exact Rust export of audited EV4 ordinary native UI fields.
+fixtures['ev4-ui.prefab'] = read('tests/fixtures/managed-game/ev4-ui.prefab');
 console.log(JSON.stringify(checkContract(mapping,read('data/builtin/package.json'),fixtures),null,2));
 // Negative controls: no silent admission of malformed typed argument or
 // a reference to a valid object of the wrong component class.
