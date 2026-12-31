@@ -89,21 +89,21 @@ fn external_valid(x:&str)->bool {
     !x.is_empty()&&x.encode_utf16().count()<=1024&&x.trim_matches(js_space)==x&&!x.chars().any(|c|c<'\u{20}'||c=='\u{7f}')
 }
 fn finite_number(x:f64)->bool {x.is_finite()&&(x.fract()!=0.||x.abs()<=MAX_SAFE_INTEGER)}
-fn numeric_key(s:&str)->bool {
-    let Ok(n)=s.parse::<f64>() else{return false};
-    if !finite_number(n){return false}
+pub(crate) fn canonical_numeric_key(n:f64)->Option<String> {
+    if !finite_number(n){return None}
     // ECMAScript uses decimal for 1e-6 <= |x| < 1e21 and scientific
     // below that. Integers outside the safe range are inadmissible here.
-    if n==0.{return s=="0"}
+    if n==0.{return Some("0".into())}
     // Rust default shortest Display resolves decimal ties upward; JS chooses
     // even, e.g. 1720873269390745.25 -> "1720873269390745.2".
     // Search the shortest precision using correctly rounded formatter.
     for p in 0..=24 {
         let candidate=if n.abs()<1e-6{format!("{n:.p$e}")}else{format!("{n:.p$}")};
-        if candidate.parse::<f64>().ok()==Some(n){return candidate==s;}
+        if candidate.parse::<f64>().ok()==Some(n){return Some(candidate);}
     }
-    false
+    None
 }
+fn numeric_key(s:&str)->bool{s.parse::<f64>().ok().and_then(canonical_numeric_key).as_deref()==Some(s)}
 fn scalar_number(value:&WireValue)->Option<f64>{match value{
     WireValue::Int(x) if finite_number(*x)&&x.fract()==0.=>Some(*x),
     WireValue::Float(x) if finite_number(*x)&&x.fract()!=0.=>Some(*x), _=>None,

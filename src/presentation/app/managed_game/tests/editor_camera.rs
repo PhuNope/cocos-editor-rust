@@ -1827,7 +1827,7 @@ fn actual_gd14_audio_mixer_pcm_native_meters(){
     let pcm=(0..rate*2).map(|i|((f64::from(i)*4000.*std::f64::consts::TAU/f64::from(rate)).sin()*16000.) as i16).flat_map(i16::to_le_bytes).collect::<Vec<_>>();
     let wav=crate::domain::audio_mixer::Wav{channels:1,rate,frames:(rate*2) as usize,pcm:&pcm}.trimmed(0.,2.).unwrap();
     for name in ["dry.wav","filtered.wav","comp.wav","high.wav","delay.wav"]{fs::write(root.0.join("assets").join(name),&wav).unwrap();}
-    let quiet_pcm=(0..rate*2).map(|i|((f64::from(i)*4000.*std::f64::consts::TAU/f64::from(rate)).sin()*128.) as i16).flat_map(i16::to_le_bytes).collect::<Vec<_>>();
+    let quiet_pcm=(0..rate*2).map(|i|((f64::from(i)*4000.*std::f64::consts::TAU/f64::from(rate)).sin()*32.) as i16).flat_map(i16::to_le_bytes).collect::<Vec<_>>();
     let quiet_wav=crate::domain::audio_mixer::Wav{channels:1,rate,frames:(rate*2) as usize,pcm:&quiet_pcm}.trimmed(0.,2.).unwrap();
     fs::write(root.0.join("assets/comp-quiet.wav"),&quiet_wav).unwrap();
     app.ctx.refresh_assets();
@@ -1848,7 +1848,7 @@ fn actual_gd14_audio_mixer_pcm_native_meters(){
     }
     let mut mixer=Mixer::default();let mut a=Bus::new("Dry");a.sends.push(Send{target:"SendBus".into(),gain_db:-6.});
     let mut b=Bus::new("Filtered");b.effects.push(Effect::LowPass{frequency:300.,q:0.707});
-    let mut c=Bus::new("Comp");c.effects.push(Effect::Compressor{threshold:-36.,ratio:20.,attack:0.003,release:0.05});
+    let mut c=Bus::new("Comp");c.effects.push(Effect::Compressor{threshold:-48.,ratio:20.,attack:0.003,release:0.05});
     let mut h=Bus::new("High");h.effects.push(Effect::HighPass{frequency:12000.,q:0.707});
     let mut d=Bus::new("Delay");d.effects.push(Effect::Delay{seconds:1.4,wet:1.});
     mixer.buses.extend([a,b,Bus::new("SendBus"),c,h,d]);
@@ -1889,16 +1889,20 @@ fn actual_gd14_audio_mixer_pcm_native_meters(){
     assert!(port.submit(bus("Filtered",0.,false,false)));wait(&mut app,"clear solo",&|r|r.ack==7&&rms(r,"Dry")>0.15);
     let reduction=|r:&Report|r.audio.as_ref().and_then(|a|a.buses.iter().find(|b|b.id=="Comp")).and_then(|b|b.compressor_reduction_db.first().copied());
     assert!(port.submit(Operation::AudioPlay{source:comp_source.clone(),offset:0.}));
-    let compressed=wait(&mut app,"native compressor reduction",&|r|r.ack==8&&rms(r,"Comp")>0.001&&reduction(r).is_some_and(|db|db< -12.));assert!(compressed.ok);
+    let compressed=wait(&mut app,"native compressor reduction",&|r|r.ack==8&&rms(r,"Comp")>0.001&&r.audio.as_ref().unwrap().sources.iter().any(|s|s.id==comp_source&&s.playing&&s.position>0.25)&&reduction(r).is_some_and(|db|db< -18.));assert!(compressed.ok);
     assert!(port.submit(Operation::AudioStop{source:comp_source}));
     wait(&mut app,"stop loud compressor",&|r|r.ack==9&&rms(r,"Comp")>=0.&&rms(r,"Comp")<0.005);
     assert!(port.submit(Operation::AudioPlay{source:quiet_source.clone(),offset:0.}));
     let quiet_report=wait(&mut app,"quiet compressor dynamics",&|r|r.ack==10&&rms(r,"Comp")>0.001&&r.audio.as_ref().unwrap().sources.iter().any(|s|s.id==quiet_source&&s.playing&&s.position>0.25)&&reduction(r).is_some_and(|db|db> -1.5));
     assert!(quiet_report.ok);
+    // The -48 dB threshold and 32-count quiet PCM isolate the compressor
+    // knee from the quiet fixture. The previous -36 dB case had actual
+    // Chromium reduction ~-11.7 dB and a ~33:1 output ratio (125:1 input);
+    // this fixture exercises a stronger real effect (~-23 dB, ~36:1 vs 500:1).
     // Native makeup gain is fixed for both signals: prove compression by
     // reduction AND measured loud/quiet dynamic range, not absolute RMS.
     let dynamic_ratio=rms(&compressed,"Comp")/rms(&quiet_report,"Comp");
-    assert!(dynamic_ratio>1.&&dynamic_ratio<(16000./128.)/4.,"Native compressor did not reduce dynamic range {dynamic_ratio}");
+    assert!(dynamic_ratio>1.&&dynamic_ratio<(16000./32.)/8.,"Native compressor did not reduce dynamic range {dynamic_ratio}");
     println!("GD14 native compressor reduction {:?}, quiet {:?}, actual dynamic ratio {dynamic_ratio}",reduction(&compressed),reduction(&quiet_report));
     assert!(port.submit(Operation::AudioStop{source:quiet_source}));wait(&mut app,"stop quiet compressor",&|r|r.ack==11&&rms(r,"Comp")>=0.&&rms(r,"Comp")<0.005);
     assert!(port.submit(Operation::AudioPlay{source:high_source,offset:0.}));

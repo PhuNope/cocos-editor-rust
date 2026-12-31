@@ -6,6 +6,7 @@ mod render_features;
 mod renderer_asset;
 mod schema_view;
 mod migration_dialog;
+mod managed_dialog;
 pub(crate) mod resource_dialog;
 pub(crate) mod complex_dialog;
 use std::collections::{BTreeMap, HashMap};
@@ -35,6 +36,7 @@ pub struct InspectorPanel {
     resource_dialog: resource_dialog::ResourceDialog,
     complex_dialog: complex_dialog::ComplexDialog,
     migration_dialog: migration_dialog::MigrationDialog,
+    managed_dialog: managed_dialog::ManagedDialog,
     /// The Add Component search box takes focus on the frame the popup opens.
     add_focus: bool,
     component_clipboard: Option<(String, BTreeMap<String, Value>)>,
@@ -136,6 +138,7 @@ impl Panel for InspectorPanel {
         if let Some(request)=complex_dialog::take(ui){self.complex_dialog.open(env.ctx,request);}
         self.complex_dialog.ui(ui,env.ctx,env.reg);
         self.migration_dialog.ui(ui,env.ctx);
+        self.managed_dialog.ui(ui,env.ctx);
         self.fold_command=None;
         if ui.input(|i|i.pointer.any_released()||i.key_pressed(egui::Key::Enter)||i.key_pressed(egui::Key::Escape)||i.key_pressed(egui::Key::Tab)){env.ctx.history.end_gesture();}
     }
@@ -560,6 +563,14 @@ impl InspectorPanel {
             }
         }
         state.show_body_unindented(ui, |ui| {
+            if nodes.len()==1 && managed_dialog::eligible(env.ctx,&comp.type_id,&comp.props){
+                if ui.button("Managed Graph · SerializeReference / Record / Map…").clicked(){self.managed_dialog.open(env.ctx,crate::application::managed_inspector::Request::Components(vec![(*node_id,comp.id)]));}
+            }
+            if comp.props.contains_key(crate::domain::semantic::managed_authoring::SLOT){
+                ui.weak("Managed document owns these fields. Legacy values retained unchanged for recovery.");
+                if let Some(raw)=managed_dialog::slot_raw(&comp.props){if ui.small_button("Copy managed raw").clicked(){ui.ctx().copy_text(raw.to_string());}}
+                return;
+            }
             if ui.small_button("Schema Diagnostics…").clicked(){
                 self.migration_dialog.open(env.ctx,crate::application::schema_migration::MigrationRequest::Component{nodes:nodes.to_vec(),type_id:comp.type_id.clone(),nth});
             }
@@ -706,7 +717,8 @@ impl InspectorPanel {
             ctx.remove_component(node, comp.id);
             ui.close();
         }
-        if ui.button("Reset").clicked() {
+        let managed=comp.props.contains_key(crate::domain::semantic::managed_authoring::SLOT);
+        if ui.add_enabled(!managed,egui::Button::new("Reset")).clicked() {
             let defaults = ctx
                 .schemas
                 .get(&comp.type_id)
@@ -735,14 +747,14 @@ impl InspectorPanel {
             ui.close();
         }
         ui.separator();
-        if ui.button("Copy Component").clicked() {
+        if ui.add_enabled(!managed,egui::Button::new("Copy Component")).clicked() {
             self.component_clipboard = Some((comp.type_id.clone(), comp.props.clone()));
             ui.close();
         }
         let can_paste = self
             .component_clipboard
             .as_ref()
-            .is_some_and(|(t, _)| *t == comp.type_id);
+            .is_some_and(|(t,p)| !managed&&*t == comp.type_id&&!p.contains_key(crate::domain::semantic::managed_authoring::SLOT));
         if ui
             .add_enabled(can_paste, egui::Button::new("Paste Component Values"))
             .clicked()
@@ -760,7 +772,7 @@ impl InspectorPanel {
         }
         if ui
             .add_enabled(
-                self.component_clipboard.is_some(),
+                self.component_clipboard.as_ref().is_some_and(|(_,p)|!p.contains_key(crate::domain::semantic::managed_authoring::SLOT)),
                 egui::Button::new("Paste Component As New"),
             )
             .clicked()
@@ -1085,6 +1097,14 @@ impl InspectorPanel {
         }
         let original_asset = self.scriptables[url].clone();
         let mut asset = original_asset.clone();
+        if managed_dialog::eligible(env.ctx,&asset.type_id,&asset.props){
+            if ui.button("Managed Graph · SerializeReference / Record / Map…").clicked(){self.managed_dialog.open(env.ctx,crate::application::managed_inspector::Request::Scriptable(url.into()));}
+        }
+        if asset.props.contains_key(crate::domain::semantic::managed_authoring::SLOT){
+            ui.weak("Managed document owns these fields; legacy data preserved.");
+            if let Some(raw)=managed_dialog::slot_raw(&asset.props){if ui.small_button("Copy managed raw").clicked(){ui.ctx().copy_text(raw.to_string());}}
+            return;
+        }
         if ui.small_button("Schema Diagnostics…").clicked(){
             self.migration_dialog.open(env.ctx,crate::application::schema_migration::MigrationRequest::Scriptable{url:url.into()});
         }

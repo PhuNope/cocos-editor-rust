@@ -264,3 +264,7 @@ Owner requests a first-class replacement of authored Cocos event handlers in Eng
 ## S2/S3 Rust managed document and checked S4 edit foundation — 2026-12-31
 
 See [managed editor document model](S2_S3_MANAGED_DOCUMENT_EDITOR_MODEL.md). Version-one TypeScript wire roundtrip, semantic-index checked graph, recursive Record/Map, stable typed references, explicit atomic detached edit batch, shared runtime/Rust fixture. This does not yet activate native persistence, Inspector or prefab integration. Unknown/missing data rejects without editing source; actual native resolver and document-owner Save/Undo remain gated.
+
+
+### S4 Managed Inspector
+Implemented editor owner-local graph draft, explicit schema refresh/verification, typed reference and collection UI, checked scene/SO history, recovery and S5/S6 admission guards. [Plan](S4_MANAGED_INSPECTOR_PLAN.md). Native Windows qualification pending.

@@ -46,6 +46,7 @@ pub fn audit(ctx:&EditorContext)->Result<Report,String>{
         Err(e)=>r.add("warning","Recovery",e,None,Some("scene-safety"))
     }
     // Active unsaved graph is inspected separately from the saved-file audit.
+    if let Err(e)=crate::domain::semantic::managed_authoring::reject_scene(&ctx.scene){r.add("error","Runtime hydration",e,ctx.scene_url.clone(),Some("inspector"));}
     for node in ctx.scene.nodes(){for c in &node.components{if ctx.schemas.get(&c.type_id).is_none(){r.add("warning","Schema",format!("{}: missing component schema {}",node.name,c.type_id),ctx.scene_url.clone(),Some("inspector"));}}}
     if let Ok(refs)=serde_json::to_string(&ctx.scene).map_err(|e|e.to_string()).and_then(|s|source_references("scene",&s)){
         let set:std::collections::BTreeSet<_>=refs.into_iter().collect();

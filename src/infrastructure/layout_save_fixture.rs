@@ -42,7 +42,7 @@ impl LayoutSaveFixture {
 
     pub(crate) fn open(&self) -> EditorContext {
         let paths = ProjectPaths { root: self.root().to_owned() };
-        let types = AssetTypeTable { types: [("scene", "scene"), ("model", "mesh"), ("material", "mtl"), ("advancedmesh","advancedmesh")]
+        let types = AssetTypeTable { types: [("scene", "scene"), ("model", "mesh"), ("material", "mtl"), ("advancedmesh","advancedmesh"),("scriptable","asset")]
             .into_iter().map(|(id, ext)| AssetTypeDecl {
                 id: id.into(), label: id.into(), extensions: vec![ext.into()], icon: String::new(), color: None,
             }).collect() };

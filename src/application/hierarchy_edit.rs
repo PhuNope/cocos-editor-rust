@@ -151,6 +151,7 @@ fn rewrite_reference(value:&mut Value,map:&BTreeMap<NodeId,NodeId>,source:&Scene
 /// used for prefab asset instantiation, whose external/global identity rules
 /// differ. Existing stage-bound Copy/Paste supplies snapshots from this graph.
 pub(super) fn clone_forest(source:&Scene,allocator:&mut Scene,trees:&[Subtree])->Result<(Vec<Subtree>,ReferenceStats),String>{
+    if trees.iter().flat_map(|t|&t.nodes).any(crate::domain::semantic::managed_authoring::node_has_slot){return Err("Managed graph clone/remap requires S5; original nodes unchanged".into())}
     let mut originals=BTreeMap::new();
     let mut ids=BTreeSet::new();
     let mut count=0usize;

@@ -135,3 +135,10 @@ impl SemanticGenerator for NodeSemanticGenerator {
         Ok(self.run(project_root, true)?.fingerprint == fingerprint)
     }
 }
+
+/// Explicit Inspector host. No generation during project open or paint.
+pub struct InspectorSemanticHost;
+impl crate::application::managed_inspector::SemanticHost for InspectorSemanticHost{
+    fn generate(&self,root:&Path,control:&BuildControl)->Result<GeneratedSemanticSnapshot,String>{NodeSemanticGenerator::from_host_environment()?.with_control(control.clone()).generate(root)}
+    fn verify(&self,root:&Path,fingerprint:&str,control:&BuildControl)->Result<bool,String>{NodeSemanticGenerator::from_host_environment()?.with_control(control.clone()).is_current(root,fingerprint)}
+}

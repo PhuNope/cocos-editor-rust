@@ -315,3 +315,5 @@ impl SemanticIndex {
 
 /// S2/S3 detached typed managed-document wire model.
 pub mod managed_document;
+
+pub mod managed_authoring;

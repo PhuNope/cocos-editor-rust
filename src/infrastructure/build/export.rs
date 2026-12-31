@@ -70,6 +70,7 @@ fn plain_dir(path:&Path)->Result<(),String>{
 pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result<BuildReport,String>{
     let started=Instant::now();req.preset.validate()?;control.advance(BuildStage::Enumerating)?;
     let Request{preset,snapshot,scene_revision,asset_types,bundle_config}=req;
+    crate::domain::semantic::managed_authoring::reject_scene(&snapshot.scene)?;
     let repo=FsAssetRepository{paths:paths.clone(),types:asset_types,max_entries:20_000};
     let scene_repo=FsSceneRepository{paths:paths.clone()};
     let url=snapshot.scene_url.clone().ok_or("Saved export scene required")?;
@@ -110,6 +111,7 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
         if crate::application::export_presets::script_asset(a){continue}
         if !crate::domain::audio_mixer::uuid_valid(&a.uuid)||!crate::application::export_presets::slug(&a.bundle){return Err("Nonportable resource identity".into())}
         let bytes=repo.read_resource_bytes(&a.url,16*1024*1024)?;
+        if a.url.rsplit_once('.').is_some_and(|(_,ext)|matches!(ext.to_ascii_lowercase().as_str(),"scene"|"fire"|"prefab"|"asset")){crate::domain::semantic::managed_authoring::reject_payload(&bytes)?;}
         if bytes.len() as u64!=a.bytes||repo.identity_for_url(&a.url)?!=a.uuid{return Err("Resource changed during export".into())}
         let path=format!("resources/{}/{}.bin",a.bundle,a.uuid);
         put(out,&mut records,&path,&bytes,&mut total)?;

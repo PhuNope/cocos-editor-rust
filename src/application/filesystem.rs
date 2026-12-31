@@ -57,29 +57,31 @@ fn collect_value(value:&Value,out:&mut Vec<SourceRef>){
         _=>{}
     }
 }
-fn collect_component(c:&Component,out:&mut Vec<SourceRef>){for v in c.props.values(){collect_value(v,out)}}
-fn collect_node(n:&Node,out:&mut Vec<SourceRef>){
+fn collect_props(p:&std::collections::BTreeMap<String,Value>,out:&mut Vec<SourceRef>)->Result<(),String>{for v in p.values(){collect_value(v,out)}
+    out.extend(crate::domain::semantic::managed_authoring::external_assets(p)?.into_iter().map(SourceRef::Asset));Ok(())}
+fn collect_component(c:&Component,out:&mut Vec<SourceRef>)->Result<(),String>{collect_props(&c.props,out)}
+fn collect_node(n:&Node,out:&mut Vec<SourceRef>)->Result<(),String>{
     if let Some(link)=&n.prefab{out.push(SourceRef::Asset(link.asset.clone()));}
-    for c in &n.components{collect_component(c,out);}
+    for c in &n.components{collect_component(c,out)?;}Ok(())
 }
 /// The single typed saved-document traversal used by owner and bundle reports.
 pub(crate) fn source_references(kind:&str,text:&str)->Result<Vec<SourceRef>,String>{
     let mut out=Vec::new();
     match kind{
-        "scene"=>{let s:Scene=serde_json::from_str(text).map_err(|e|e.to_string())?;for n in s.nodes(){collect_node(n,&mut out);}}
+        "scene"=>{let s:Scene=serde_json::from_str(text).map_err(|e|e.to_string())?;for n in s.nodes(){collect_node(n,&mut out)?;}}
         "prefab"=>match PrefabFile::from_json(text)?{
-            PrefabFile::Prefab(p)=>{if p.kind!="prefab"{return Err("Expected prefab".into())}for n in &p.nodes{collect_node(n,&mut out);}}
+            PrefabFile::Prefab(p)=>{if p.kind!="prefab"{return Err("Expected prefab".into())}for n in &p.nodes{collect_node(n,&mut out)?;}}
             PrefabFile::Variant(v)=>{
                 out.push(SourceRef::Asset(v.base));
                 let o=&v.overrides;
                 for n in o.nodes.values(){
-                    for value in n.components.iter().flat_map(|c|c.props.values()){collect_value(value,&mut out)}
-                    for c in &n.added_components{collect_component(c,&mut out)}
+                    for c in &n.components{collect_props(&c.props,&mut out)?;}
+                    for c in &n.added_components{collect_component(c,&mut out)?;}
                 }
-                for n in o.added.iter().flat_map(|a|a.nodes.iter()){collect_node(n,&mut out)}
+                for n in o.added.iter().flat_map(|a|a.nodes.iter()){collect_node(n,&mut out)?;}
             }
         },
-        "scriptable"=>{let s=ScriptableAsset::from_json(text)?;for v in s.props.values(){collect_value(v,&mut out)}},
+        "scriptable"=>{let s=ScriptableAsset::from_json(text)?;collect_props(&s.props,&mut out)?;},
         "renderer"=>{let s=RendererAsset::parse(text.as_bytes())?;for v in s.features.iter().flat_map(|f|f.props.values()){collect_value(v,&mut out)}},
         "advancedmesh"=>{
             let recipe:crate::domain::advanced_tools::Recipe=serde_json::from_str(text).map_err(|e|e.to_string())?;

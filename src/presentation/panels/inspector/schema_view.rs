@@ -72,6 +72,12 @@ impl InspectorPanel{
             let nth=first[..index].iter().filter(|c|c.type_id==component.type_id).count();
             let targets:Vec<_>=nodes.iter().filter_map(|id|env.ctx.scene.node(*id).and_then(|n|n.components.iter().filter(|c|c.type_id==component.type_id).nth(nth)).map(|c|(*id,c.id,c.enabled))).collect();
             if targets.len()!=nodes.len(){continue}
+            let any_managed=targets.iter().any(|(n,id,_)|env.ctx.scene.node(*n).and_then(|node|node.component_by_id(*id)).is_some_and(|c|c.props.contains_key(crate::domain::semantic::managed_authoring::SLOT)));
+            if super::managed_dialog::eligible(env.ctx,&component.type_id,&component.props)||any_managed{
+                ui.strong(&component.type_id);
+                if ui.button("Managed Graph…").clicked(){self.managed_dialog.open(env.ctx,crate::application::managed_inspector::Request::Components(targets.iter().map(|(n,id,_)|(*n,*id)).collect()));}
+            }
+            if any_managed{ui.weak("Managed fields only via compatible owner graph editor.");continue}
             let Some(mut schema)=env.ctx.schemas.get(&component.type_id).cloned()else{
                 if query.matches_text(&component.type_id){
                     ui.weak(format!("{} · missing schema, read-only",component.type_id));

@@ -62,6 +62,7 @@ pub fn export_scene_with_policy(scene: &Scene, namespace: &str, resolver: &dyn E
 }
 
 fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, kind: AssetKind, links: LinkPolicy) -> Result<SceneExport, Diagnostic> {
+    crate::domain::semantic::managed_authoring::reject_scene(scene).map_err(|e|error("scene.managed_graph",e))?;
     if !scene.runtime_ui.is_empty(){return Err(error("scene.runtime_ui","Managed runtime UI metadata requires supported V2 playback; native export not qualified"));}
     if !scene.animation.is_empty(){return Err(error("scene.animation","Timeline requires managed V2 animation playback; native export is not qualified"));}
     let mut mapping: Mapping = serde_json::from_str(MAPPING).map_err(|e| error("mapping", e.to_string()))?;

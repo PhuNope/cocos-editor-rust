@@ -69,6 +69,26 @@ fn real_generator_roundtrip() {
     let primary = first.index.class("Enemy").unwrap().fields.iter().find(|f| f.name == "primary").unwrap();
     assert!(matches!(primary.schema.constraint(), Some(ReferenceConstraint::Interface(_))));
     assert_eq!(first.index.managed_candidates(primary.schema.constraint().unwrap())[0].class_id, "Attack");
+    // S4 uses the real compiler-produced schema, not a manually selected
+    // pseudo class. Reference reuse across Record and Map shares one ID.
+    {
+        use cocos_editor_rs::domain::semantic::{managed_authoring::{GraphDraft,draft_value},managed_document::{OwnerScope,WireValue,RecordEntry,MapEntry},SemanticSchema};
+        let owner=first.index.class("Enemy").unwrap();
+        let mut d=GraphDraft::initialize(&first.index,&owner.class_id,&owner.file,OwnerScope::Scene,&Default::default()).unwrap();
+        let id=d.create_object(&first.index,&primary.schema,"Attack").unwrap();
+        d.document.props.insert("primary".into(),WireValue::ManagedRef(id.clone()));
+        let stats=owner.fields.iter().find(|f|f.name=="stats").unwrap();
+        let SemanticSchema::Record{value,..}=&stats.schema else{panic!("Expected real Record schema")};
+        let mut v=draft_value(value,&first.index,0);
+        let WireValue::Object(obj)=&mut v else{panic!("Expected inline Stats")};
+        obj.fields.insert("strategy".into(),WireValue::ManagedRef(id.clone()));
+        d.document.props.insert("stats".into(),WireValue::Record(vec![RecordEntry{key:"fire".into(),value:v}]));
+        d.document.props.insert("weights".into(),WireValue::Map(vec![MapEntry{key:WireValue::ManagedRef(id.clone()),value:WireValue::Int(8.)}]));
+        let (raw,checked)=d.checked(&first.index,OwnerScope::Scene).unwrap();
+        assert_eq!(checked.report.managed_objects,1);
+        assert_eq!(GraphDraft::parse(&raw,&owner.class_id,&owner.file).unwrap().ref_counts()[&id],3);
+    }
+
     let source = first.bindings_source.clone();
     let fingerprint = first.fingerprint.clone();
     let ids = project.join("settings/interface-ids.json");

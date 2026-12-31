@@ -46,6 +46,7 @@ impl ManagedGameProfile {
     }
 
     pub(crate) fn validate_scene(self, snapshot: &BuildSnapshot) -> Result<(), String> {
+        crate::domain::semantic::managed_authoring::reject_scene(&snapshot.scene)?;
         snapshot.runtime_systems.validate()?;
         let audio=super::game_audio::describe(snapshot,"validate")?;
         if self==Self::ComponentFree&&(audio.is_some()||super::game_audio::present(&snapshot.scene)){return Err("Audio requires managed Camera profile".into())}

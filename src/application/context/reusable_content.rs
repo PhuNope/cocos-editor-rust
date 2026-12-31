@@ -188,6 +188,7 @@ impl EditorContext{
     }
 
     pub(super) fn validate_reusable_nodes(&self,nodes:&[Node])->Result<(),String>{
+        if nodes.iter().any(crate::domain::semantic::managed_authoring::node_has_slot){return Err("Managed graph prefab remap requires S5".into())}
         let mut catalog=Catalog::new(self.asset_repo.as_ref(),self.asset_repo.scan()?);
         catalog.nested("New reusable content",nodes)
     }

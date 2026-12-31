@@ -343,6 +343,7 @@ impl FsBuilder {
                 ..Default::default()
             });
         }
+        crate::domain::semantic::managed_authoring::reject_scene(input.scene)?;
         control.advance(BuildStage::Enumerating)?;
         let published = self.out_dir(opts)?;
         let transaction = StagedOutput::begin(&published)?;
@@ -398,6 +399,10 @@ impl FsBuilder {
                 write(&out.join("scripts").join(&rel), &code)?;
                 report.scripts += 1;
             } else {
+                if matches!(ext.as_str(),"scene"|"fire"|"prefab"|"asset"){
+                    let raw=crate::infrastructure::web_compilation::read_plain(f,16*1024*1024)?;
+                    crate::domain::semantic::managed_authoring::reject_payload(&raw)?;
+                }
                 let to = out.join("assets").join(&rel);
                 if let Some(d) = to.parent() {
                     fs::create_dir_all(d).map_err(|e| e.to_string())?;

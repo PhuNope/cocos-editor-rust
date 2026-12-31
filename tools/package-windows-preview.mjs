@@ -100,6 +100,12 @@ export async function packageWindowsPreview({repo,exe,out,sha}) {
         'Managed Camera Play V2 requires the matching Engine checkout, Node and Chrome configured explicitly.',
         'Open scripts in your configured external IDE. The Animation panel edits scene-owned clips.',
         'For TS compilation, install the pinned dependencies in tools/semantic-index with npm ci --ignore-scripts --no-audit --no-fund.',
+        'S4 Managed Graph requires the trusted semantic host. In PowerShell from the extracted preview folder:',
+        '$env:COCOS_SEMANTIC_NODE = (Get-Command node).Source',
+        '$env:COCOS_SEMANTIC_TOOL = (Resolve-Path tools/semantic-index/snapshot.cjs).Path',
+        '$env:COCOS_SEMANTIC_TYPESCRIPT = (Resolve-Path tools/semantic-index/node_modules/typescript).Path',
+        'Then run .\\Run-Editor.cmd from that same PowerShell session. Metadata runs only on explicit Inspector refresh.',
+
         'This is a debug preview artifact, not a tagged release, installer, account setup or a complete Engine package.',
         'BuildInfo.json lists exact SHA-256 and size for every packaged file.'
     ].join('\r\n')+'\r\n',{flag:'wx'});

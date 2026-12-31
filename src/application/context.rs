@@ -115,6 +115,7 @@ pub struct EditorContext {
     /// Authoring hint from project configuration; never package admission.
     pub physics_backend: Result<Option<crate::domain::physics::ConfiguredPhysicsBackend>,String>,
     pub schemas: SchemaRegistry,
+    pub managed_semantic_host: Option<super::managed_inspector::HostPort>,
     pub templates: TemplateRegistry,
     pub asset_types: AssetTypeTable,
     pub assets: Vec<AssetInfo>,
@@ -253,6 +254,7 @@ impl EditorContext {
             console,
             profile,
             schemas: SchemaRegistry::default(),
+            managed_semantic_host: None,
             templates: TemplateRegistry::default(),
             asset_types: AssetTypeTable::default(),
             assets: Vec::new(),
@@ -545,6 +547,7 @@ impl EditorContext {
         if roots.len()!=set.len()||roots.iter().any(|node|!self.editor_can_select(*node)){
             self.console.warn("Cannot copy protected or invalid selection");return;
         }
+        if roots.iter().filter_map(|id|self.scene.snapshot(*id)).flat_map(|t|t.nodes).any(|n|crate::domain::semantic::managed_authoring::node_has_slot(&n)){self.console.warn("Managed graph copy/remap requires S5");return;}
         self.clipboard=self.scene.descendants(self.scene.root).into_iter().filter(|id|set.contains(id))
             .filter_map(|id|self.scene.snapshot(id)).collect();
         self.console
@@ -553,6 +556,7 @@ impl EditorContext {
 
     pub fn cut_selected(&mut self) {
         if self.selected_roots().iter().any(|id|self.editor_subtree_locked(*id)||!self.editor_can_select(*id)){self.console.warn("Unlock selected branches before Cut");return;}
+        if self.selected_roots().iter().filter_map(|id|self.scene.snapshot(*id)).flat_map(|t|t.nodes).any(|n|crate::domain::semantic::managed_authoring::node_has_slot(&n)){self.console.warn("Managed graph Cut requires S5");return;}
         self.copy_selected();
         self.delete_selected();
     }
@@ -1266,6 +1270,7 @@ impl EditorContext {
                 return None;
             }
         };
+        if prefab.nodes.iter().any(crate::domain::semantic::managed_authoring::node_has_slot){self.console.warn("Managed graph prefab remap requires S5");return None;}
         let parent=parent.unwrap_or_else(||self.insertion_parent());
         if !self.scene.contains(parent)||self.refuse_editor_locked(parent,false){return None;}
         if let Err(error)=self.validate_reusable_nesting(&asset.uuid,parent){self.console.error(error);return None;}
