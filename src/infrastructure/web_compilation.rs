@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 use crate::application::semantic_generation::valid_fingerprint;
 use crate::domain::semantic::{SemanticDocument, SemanticIndex};
 
+fn is_false(v:&bool)->bool{!*v}
+
 const MAX_JSON: u64 = 8 * 1024 * 1024;
 const MAX_BUNDLE: u64 = 32 * 1024 * 1024;
 const ARTIFACTS: [&str; 5] = ["bundle.mjs", "bundle.mjs.map", "index.json", "ids.json", "report.json"];
@@ -33,6 +35,10 @@ pub struct WebCompileOptions {
     pub declarations: Vec<String>,
     #[serde(default)]
     pub defines: Vec<String>,
+    #[serde(default,rename="nativeEvents",skip_serializing_if="is_false")]
+    pub native_events: bool,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub discovery: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,6 +73,10 @@ pub struct WebCompileReport {
     pub preparation: serde_json::Value,
     pub lowering: serde_json::Value,
     pub external_imports: Vec<String>,
+    #[serde(default,skip_serializing_if="is_false")]
+    pub native_events: bool,
+    #[serde(default,skip_serializing_if="is_false")]
+    pub optimized: bool,
 }
 
 /// Verified in-memory bytes; do not reopen staged paths for publication.
@@ -110,9 +120,11 @@ fn valid_asset_entry(value: &str) -> bool {
 pub(super) fn validate_request(request: &WebCompileRequest) -> Result<(), String> {
     let valid_list = |values: &[String]| values.len() <= 256 && values.iter().all(|s| !s.is_empty());
     if request.version != 1 || request.target != "web" || !request.project_root.is_absolute()
-        || request.entries.is_empty() || request.entries.len() > 2048
+        || (request.entries.is_empty()&&(!request.options.native_events||request.options.discovery.is_empty())) || request.entries.len() > 2048
         || !request.entries.iter().all(|entry| valid_asset_entry(entry))
-        || !valid_list(&request.options.declarations) || !valid_list(&request.options.defines) {
+        || !valid_list(&request.options.declarations) || !valid_list(&request.options.defines)
+        || request.options.discovery.len()>2048||request.options.discovery.iter().any(|s|!valid_asset_entry(s))
+        || (!request.options.native_events&&!request.options.discovery.is_empty()) {
         return Err("Invalid Web compile request v1".into());
     }
     Ok(())
@@ -172,7 +184,10 @@ pub fn verify_web_compilation(stage: &Path, request_bytes: &[u8]) -> Result<Veri
     let report: WebCompileReport = parse(&take("report.json")?, "report")?;
     report.toolchain.validate(true)?;
     if report.version != 1 || report.target != "web" || report.format != "esm" || report.esbuild != "0.25.12"
-        || report.entries.is_empty() || report.entries.iter().any(|entry| !valid_asset_entry(entry))
+        || (!request.options.native_events&&report.entries.is_empty()) || report.entries.iter().any(|entry| !valid_asset_entry(entry))
+        || report.native_events!=request.options.native_events
+        || report.optimized!=(request.options.native_events&&!request.options.defines.iter().any(|d|d=="DEBUG"))
+        || (request.options.native_events&&(index.event_catalog().is_none()||request.entries.iter().any(|e|!report.entries.contains(e))))
         || report.external_imports.as_slice() != ["cc"]
         || report.graph["target"].as_str() != Some("web")
         || report.typecheck["profile"].as_str() != Some("web-strict-v1")
@@ -279,7 +294,7 @@ mod tests {
         fs::write(project.join("types/cc.d.ts"), "declare module 'cc' { export function mark():void; export function registerInterfaces(map:Record<string,string[]>):void; export type ManagedFields=Record<string,unknown>; export interface ManagedClassBinding { classId:string; } export interface ExternalReferenceOptions { scope:string; } export class ManagedGraphCodec { constructor(bindings:readonly ManagedClassBinding[], external?:ExternalReferenceOptions); } }").unwrap();
         let request = WebCompileRequest { version:1,target:"web".into(),project_root:project,
             entries:vec!["assets/main.ts".into()],previous_ids:BTreeMap::from([("assets/main.ts#I".into(),A.into())]),
-            options:WebCompileOptions {declarations:vec!["types/cc.d.ts".into()],defines:vec![]} };
+            options:WebCompileOptions {declarations:vec!["types/cc.d.ts".into()],defines:vec![],..Default::default()} };
         let raw=serde_json::to_vec(&request).unwrap();
         let request_file=f.root.join("request.json");fs::write(&request_file,&raw).unwrap();
         let stage=f.root.join("actual");fs::create_dir(&stage).unwrap();

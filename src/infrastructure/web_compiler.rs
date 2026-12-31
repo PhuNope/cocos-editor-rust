@@ -65,6 +65,12 @@ impl NodeWebCompiler {
         let raw = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         if raw.len() as u64 > MAX_JSON { return Err("Build request exceeds size limit".into()); }
 
+        let compilation=self.execute_request(&root,&raw,control)?;
+        if read_ids(&id_file)? != previous_bytes { return Err("Persistent ID mapping changed during compilation".into()); }
+        control.checkpoint()?;
+        Ok(PendingWebCompilation { compilation, id_file, previous_bytes, request, _lock:lock })
+    }
+    fn execute_request(&self,root:&Path,raw:&[u8],control:&BuildControl)->Result<VerifiedWebCompilation,String>{
         let run = RunDirectory::create()?;
         let stage = run.0.join("stage");
         fs::create_dir(&stage).map_err(|e| e.to_string())?;
@@ -83,9 +89,7 @@ impl NodeWebCompiler {
         if !status.success() { return Err(format!("Web compiler failed ({status}): {}", diagnostics(&stderr))); }
         let compilation = verify_web_compilation(&stage, &raw)?;
         compilation.report.toolchain.verify_host(&self.node,&self.tool,None,true,Some(control))?;
-        if read_ids(&id_file)? != previous_bytes { return Err("Persistent ID mapping changed during compilation".into()); }
-        control.checkpoint()?;
-        Ok(PendingWebCompilation { compilation, id_file, previous_bytes, _lock:lock })
+        Ok(compilation)
     }
 }
 
@@ -103,11 +107,25 @@ pub struct PendingWebCompilation {
     compilation: VerifiedWebCompilation,
     id_file: PathBuf,
     previous_bytes: Option<Vec<u8>>,
+    request:WebCompileRequest,
     _lock: ProjectLock,
 }
 
 impl PendingWebCompilation {
     pub fn compilation(&self) -> &VerifiedWebCompilation { &self.compilation }
+    /// Re-run the checked tool using the already-proposed stable IDs, still
+    /// holding the project lock. No source changes or ID persistence occur.
+    pub fn revalidate(&self,compiler:&NodeWebCompiler,control:&BuildControl)->Result<(),String>{
+        if read_ids(&self.id_file)?!=self.previous_bytes{return Err("Persistent IDs changed before EV5 publication".into())}
+        let mut request=self.request.clone();request.previous_ids=self.compilation.proposed_ids.clone();
+        let raw=serde_json::to_vec(&request).map_err(|e|e.to_string())?;
+        let checked=compiler.execute_request(&request.project_root,&raw,control)?;
+        if checked.fingerprint!=self.compilation.fingerprint||checked.code!=self.compilation.code||checked.metadata_json!=self.compilation.metadata_json||checked.source_map!=self.compilation.source_map{
+            return Err("EV5 compiler inputs changed before publication; previous output retained".into())
+        }
+        Ok(())
+    }
+
 
     /// Reserve identities before later publication. This is intentionally not
     /// an all-or-nothing transaction with the eventual build output.
@@ -162,7 +180,7 @@ mod tests {
             NodeWebCompiler::new(self.node.clone(),Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/semantic-index/build-stage.cjs"),Duration::from_secs(60))
         }
         fn compile(&self, compiler:&NodeWebCompiler, control:&BuildControl) -> Result<PendingWebCompilation,String> {
-            compiler.compile(&self.project,vec!["assets/main.ts".into()],WebCompileOptions{declarations:vec!["types/cc.d.ts".into()],defines:vec![]},control)
+            compiler.compile(&self.project,vec!["assets/main.ts".into()],WebCompileOptions{declarations:vec!["types/cc.d.ts".into()],defines:vec![],..Default::default()},control)
         }
         fn id_file(&self)->PathBuf { self.project.join("settings/interface-ids.json") }
         fn lock_file(&self)->PathBuf { self.project.join("settings/.semantic-generation.lock") }

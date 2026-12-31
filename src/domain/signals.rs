@@ -82,3 +82,4 @@ pub fn validate(scene:&Scene,list:&[Binding])->Result<(),String>{
 pub mod serializable_event;
 pub mod callable_catalog;
 pub mod event_authoring;
+pub mod event_usage;

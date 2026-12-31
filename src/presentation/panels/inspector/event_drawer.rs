@@ -109,6 +109,33 @@ fn arguments(ui:&mut Ui,catalog:&CallableCatalog,decl:&ev::Declaration,row:&mut 
         });
     }
 }
+fn search_uses(ctx:&EditorContext,method:&str)->String{
+    use crate::domain::{signals::event_usage,semantic::managed_authoring::SLOT,Value};
+    let mut rows=Vec::new();let mut skipped=0;
+    for n in ctx.scene.nodes(){for c in &n.components{
+        if let Some(Value::String(raw))=c.props.get(SLOT){
+            match event_usage::draft_usage(raw,&format!("Current document · {} / {} #{}",n.name,c.type_id,c.id.0),method){Ok(r)=>rows.extend(r),Err(_)=>skipped+=1}
+        }
+    }}
+    if let Ok(assets)=ctx.assets_repo().scan(){
+        let mut bytes=0u64;
+        for a in assets.into_iter().filter(|a|!a.is_dir&&!a.editor_only&&(a.asset_type=="scene"||a.asset_type=="prefab"||a.asset_type=="scriptable")).take(4096){
+            if a.size>16*1024*1024||bytes.saturating_add(a.size)>32*1024*1024{skipped+=1;continue}
+            bytes=bytes.saturating_add(a.size);
+            match ctx.assets_repo().read_dependency_text(&a.url,16*1024*1024).and_then(|raw|event_usage::authored_usage(&raw,&a.url,method)){
+                Ok(r)=>rows.extend(r),Err(_)=>skipped+=1
+            }
+            if rows.len()>=10_000{skipped+=1;break}
+        }
+    }else{skipped+=1;}
+    let mut result=format!("{} saved/current use(s); {} unreadable or bounded entries.
+",rows.len(),skipped);
+    for r in rows.iter().take(200){result.push_str(&format!("{} · {} · {} [{}]
+",r.owner,r.field,r.listener,if r.enabled{"enabled"}else{"disabled"}));}
+    if rows.len()>200{result.push_str("First 200 uses displayed.
+");}
+    result
+}
 pub(super) fn draw(ui:&mut Ui,doc:&mut ev::Document,host:&str,index:&SemanticIndex,ctx:&EditorContext,scope:OwnerScope,error:&mut Option<String>){
     let Some(catalog)=index.event_catalog()else{ui.colored_label(egui::Color32::YELLOW,"Refresh exact callable metadata.");return};
     ui.label(format!("SerializableEvent · {} listener(s)",doc.bindings.len()));
@@ -126,6 +153,29 @@ pub(super) fn draw(ui:&mut Ui,doc:&mut ev::Document,host:&str,index:&SemanticInd
                 if ui.add_enabled(i+1<n,egui::Button::new("Down")).clicked(){operation=Some((i,1));}
                 if ui.small_button("Remove").clicked(){operation=Some((i,2));}
             });
+            let usage_id=ui.id().with(("ev5-uses",&row.method.id));
+            if ui.small_button("Find stored uses (current + project assets)").clicked(){
+                let report=search_uses(ctx,&row.method.id);
+                ui.ctx().data_mut(|d|d.insert_temp(usage_id,report));
+            }
+            if let Some(report)=ui.ctx().data(|d|d.get_temp::<String>(usage_id)){
+                ui.collapsing("Usage report",|ui|{
+                    if ui.button("Copy report").clicked(){ui.ctx().copy_text(report.clone());}
+                    egui::ScrollArea::vertical().max_height(140.).show(ui,|ui|{ui.label(report);});
+                });
+            }
+            if catalog.method(&row.method.id).is_none(){
+                if let Some(alias)=catalog.repair_alias(&row.method.id){
+                    ui.colored_label(egui::Color32::YELLOW,format!("Explicit alias repair available: {} · {}",alias.class_name,signature(alias)));
+                    if ui.button("Repair alias (reset arguments; review before Apply)").clicked(){
+                        let static_only=row.target.kind==ev::TargetKind::Static;
+                        let all=if static_only{cache_static.get_or_insert_with(||choices(ctx,index,catalog,host,scope,true))}else{cache_instance.get_or_insert_with(||choices(ctx,index,catalog,host,scope,false))};
+                        let compatible=all.iter().any(|c|c.target==row.target&&catalog.candidates(&c.class,c.target.kind).iter().any(|m|m.method.id==alias.method.id));
+                        if compatible{match model::replacement(catalog,doc,Some(&row),row.target.clone(),alias){Ok(r)=>row=r,Err(e)=>*error=Some(e)}}
+                        else{*error=Some("Alias target unavailable or incompatible; use the explicit target picker".into());}
+                    }
+                }
+            }
             ui.collapsing("Retarget / change method (explicit)",|ui|{
                 let mode_id=ui.id().with("retarget-static");
                 let mut static_only=ui.ctx().data(|d|d.get_temp::<bool>(mode_id)).unwrap_or(row.target.kind==ev::TargetKind::Static);

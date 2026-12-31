@@ -74,7 +74,7 @@ async function bundle(ts, esbuild, root, entry, system, declarations) {
     return bundleGraph(esbuild, root, graph, sources, typecheck);
 }
 
-async function bundleGraph(esbuild, root, graph, sources, typecheck) {
+async function bundleGraph(esbuild, root, graph, sources, typecheck, optimize = false) {
     if (esbuild.version !== ESBUILD_VERSION) throw Error('Expected esbuild ' + ESBUILD_VERSION);
     const plugin = graphPlugin(graph, sources);
     const result = await esbuild.build({
@@ -82,7 +82,7 @@ async function bundleGraph(esbuild, root, graph, sources, typecheck) {
         entryPoints: [graph.entries[0]],
         outfile: 'bundle.mjs',
         bundle: true, write: false, platform: 'browser', format: 'esm',
-        target: 'es2020', splitting: false, treeShaking: false, minify: false,
+        target: 'es2020', splitting: false, treeShaking: optimize, minify: optimize,
         sourcemap: 'linked', sourcesContent: true, metafile: true, legalComments: 'eof',
         tsconfigRaw: { compilerOptions: { experimentalDecorators: true, useDefineForClassFields: false, verbatimModuleSyntax: true } },
         logLevel: 'silent', plugins: [plugin],
@@ -136,7 +136,7 @@ async function bundleGeneratedWeb(ts, esbuild, root, index, options = {}, system
     if (esbuild.version !== ESBUILD_VERSION) throw Error('Expected esbuild ' + ESBUILD_VERSION);
     const bindings = generateBindings(index, 'temp/generated/serialization-bindings.ts');
     const prepared = prepareGeneratedWeb(ts, root, index, bindings, options, system);
-    const result = await bundleGraph(esbuild, root, prepared.graph, prepared.sources, prepared.typecheck);
+    const result = await bundleGraph(esbuild, root, prepared.graph, prepared.sources, prepared.typecheck, options.nativeEvents===true && !(options.defines||[]).includes("DEBUG"));
     return { ...result, preparation: prepared.preparation, lowering: prepared.lowering };
 }
 
@@ -160,11 +160,11 @@ async function compileAnalyzedWeb(ts, esbuild, root, entries, previous, options,
     const result = await bundleGeneratedWeb(ts,esbuild,target.root,target.index,
         { ...options, entryModules:target.entries },observer.sys);
     const extra = structuredClone({profile:'web-generated-v1',esbuild:esbuild.version,emitterAdapter:pinnedAdapter?'pinned-package':'injected-host-adapter',toolchain,
-        entries:target.entries,defines:target.preparation.defines,declarations:options.declarations ?? [],
+        entries:target.entries,defines:target.preparation.defines,declarations:options.declarations ?? [],nativeEvents:!!options.nativeEvents,discovery:options.discovery??[],
         index:target.index});
     const revalidate = () => { unchanged(toolchain,captureToolchain(ts,compilerEntry,'web-generated-v1',installedEmitter)); return observer.finish(extra); };
     const fingerprint = revalidate();
-    return { result:{ ...result, index:target.index, fingerprint, entries:target.entries, ...(pinnedAdapter?{toolchain}:{}) }, revalidate };
+    return { result:{ ...result, index:target.index, fingerprint, entries:target.entries, ...(options.nativeEvents?{nativeEvents:true,optimized:!(options.defines||[]).includes("DEBUG")}:{}), ...(pinnedAdapter?{toolchain}:{}) }, revalidate };
 }
 
 async function bundleAnalyzedWeb(ts, esbuild, root, entries, previous = {}, options = {}, system = ts.sys) {

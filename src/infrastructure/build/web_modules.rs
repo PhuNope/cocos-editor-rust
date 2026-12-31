@@ -182,7 +182,7 @@ mod tests {
         let node=PathBuf::from(std::env::var_os("COCOS_NODE_EXECUTABLE").expect("configured Node executable"));
         let compiler=NodeWebCompiler::new(node,Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/semantic-index/build-stage.cjs"),Duration::from_secs(60));
         let invoke=|control:&BuildControl| publish_web_modules(&root.0,&compiler,vec!["assets/main.ts".into()],
-            WebCompileOptions{declarations:vec!["types/cc.d.ts".into()],defines:vec![]},control);
+            WebCompileOptions{declarations:vec!["types/cc.d.ts".into()],defines:vec![],..Default::default()},control);
         let control=BuildControl::default();let first=invoke(&control).unwrap();
         assert_eq!(control.stage(),BuildStage::Publishing);assert!(!control.cancel());
         assert_eq!(first.out_dir,root.0.join("build/web-modules"));

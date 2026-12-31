@@ -5,6 +5,8 @@ const GENERATED = Object.freeze([
     'temp/generated/serialization-bindings.ts',
     'temp/generated/runtime-bootstrap.ts',
 ]);
+const EVENT_GENERATED = 'temp/generated/event-callables.ts';
+const RESERVED = Object.freeze([...GENERATED,EVENT_GENERATED]);
 
 // Explicit, build-local overlay for compiler resolution. No directory scans or
 // filesystem writes; only three reserved generated files and existing sources.
@@ -50,11 +52,12 @@ function createVirtualModuleSystem(root, generated, overrides, system) {
         }
         virtual.set(k, { absolute, source });
     }
-    if (!Array.isArray(generated) || generated.length !== GENERATED.length || !GENERATED.every(id => generated.some(f => f.id === id)))
-        throw Error('Expected exactly three reserved generated modules');
+    if (!Array.isArray(generated) || ![GENERATED.length,RESERVED.length].includes(generated.length)
+        || !GENERATED.every(id => generated.some(f => f.id === id)) || generated.some(f=>!RESERVED.includes(f.id)))
+        throw Error('Expected exactly three reserved generated modules, plus optional event registry');
     for (const file of generated) add(file.id, file.source, true);
     for (const [id, source] of overrides) {
-        if (GENERATED.includes(id)) continue; // regenerated from the same metadata
+        if (RESERVED.includes(id)) continue; // regenerated from the same metadata
         add(id, source, false);
     }
     return { ...system,
@@ -64,4 +67,4 @@ function createVirtualModuleSystem(root, generated, overrides, system) {
         realpath(file) { return lookup(virtual, file)?.absolute ?? lookup(dirs, file) ?? canonical(file); },
     };
 }
-module.exports = { GENERATED, createVirtualModuleSystem };
+module.exports = { GENERATED, EVENT_GENERATED, RESERVED, createVirtualModuleSystem };

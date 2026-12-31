@@ -138,6 +138,19 @@ export class CallableRegistry {
         const doc=this.validateDocument(input);
         event.configure(doc,this.resolve,this.resolveConversion);
     }
+    /** Populate resolution caches without invoking gameplay or converters. */
+    public prewarmDocument(input:unknown):void {
+        const doc=this.validateDocument(input);
+        for(const row of doc.bindings){
+            if(!row.enabled)continue;
+            this.resolve(row.target,row.method); // unavailable/disabled target remains inert
+            for(const arg of row.arguments)if(arg.source==='converted'){
+                const from=doc.declaration.parameters.find(p=>p.id===arg.eventParameterId)!;
+                const to=row.method.parameters.find(p=>p.id===arg.parameterId)!;
+                this.resolveConversion(arg.converterId,from.type,to.type);
+            }
+        }
+    }
     public validateDocument(input:unknown):SerializableEventDocument{
         if(this.disposed)fail('registry disposed');
         const doc=validateEventDocument(input);

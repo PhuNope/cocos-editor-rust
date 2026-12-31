@@ -61,3 +61,7 @@ The semantic generator must infer the tuple and field schema; decorator syntax a
 ## EV4 Event Inspector and built-in notifications
 
 [EV4 Inspector plan](EV4_EVENT_INSPECTOR_PLAN.md): checked detached picker, exact drag/select target, method grouping, arguments and converters, native UI owner fields and once-only authored dispatch. Legacy migration remains EV7; production build integration remains EV5.
+
+## EV5 Production event module & native package
+
+[EV5 production build plan](EV5_PRODUCTION_EVENT_BUILD_PLAN.md): target-scoped generated registry, minified Release, exact native import closure, prewarm, manifest ABI and hash admission, saved scene/prefab/SO roots, usage/alias repair and transactional rollback. Requires matching compiled Cocos engine host; legacy GD15 not silently activated. EV6 external content and clipping remain separate.

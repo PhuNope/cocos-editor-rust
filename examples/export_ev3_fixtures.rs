@@ -47,12 +47,17 @@ fn generate(out:&Path,index:SemanticIndex)->Result<J,Box<dyn Error>>{
  let selected=format!("component:{}",second.0);let other=format!("component:{}",first.0);
  let hit=declaration(&index,"EV3.Host","hit");let pulse=declaration(&index,"EV3.State","pulse");let rec=declaration(&index,"EV3.Host","record");let map=declaration(&index,"EV3.Host","map");
  let row_hit=|id,class,name,t,constant,convert|row(&index,&hit,id,class,name,t,constant,convert);
- let hit_doc=ev::Document{declaration:hit.clone(),bindings:vec![
+ let mut hit_doc=ev::Document{declaration:hit.clone(),bindings:vec![
   row_hit("target","EV3.Receiver","Add",target(ev::TargetKind::Component,&selected),None,false),
   row_hit("self","EV3.Host","AddOwn",target(ev::TargetKind::Component,"self"),None,false),
   row_hit("asset","EV3.Config","Add",target(ev::TargetKind::Scriptable,"config"),None,false),
   row_hit("static","EV3.Service","Show",target(ev::TargetKind::Static,"EV3.Service"),None,true)
  ]};
+ if index.event_catalog().unwrap().wire().types.iter().any(|t|t.id=="EV5.ListenerOnly"){
+  hit_doc.bindings.push(row_hit("ev5-only","EV5.ListenerOnly","Run",target(ev::TargetKind::Static,"EV5.ListenerOnly"),None,false));
+  let mut convert=row_hit("ev5-converted","EV3.Service","Show",target(ev::TargetKind::Static,"EV3.Service"),None,true);
+  let ev::Argument::Converted{converter_id,..}=&mut convert.arguments[0]else{panic!()};*converter_id="EV5.Format".into();hit_doc.bindings.push(convert);
+ }
  let pulse_doc=ev::Document{declaration:pulse.clone(),bindings:vec![row(&index,&pulse,"nested","EV3.Receiver","Add",target(ev::TargetKind::Component,&selected),Some(5.),false)]};
  let rec_doc=ev::Document{declaration:rec.clone(),bindings:vec![row(&index,&rec,"record","EV3.Receiver","Add",target(ev::TargetKind::Component,&other),Some(7.),false)]};
  let map_doc=ev::Document{declaration:map.clone(),bindings:vec![row(&index,&map,"map","EV3.Receiver","Add",target(ev::TargetKind::Component,&selected),Some(11.),false)]};
@@ -170,8 +175,40 @@ fn generate_ev4(out:&Path,index:SemanticIndex)->Result<(),Box<dyn Error>>{
  fs::write(out.join("ev4.json"),serde_json::to_vec_pretty(&json!({"scene":UI_SCENE,"prefab":UI_PREFAB,"importBase":"s6-import"}))?)?;
  Ok(())
 }
+fn generate_ev5(out:&Path)->Result<(),Box<dyn Error>>{
+ use cocos_editor_rs::infrastructure::native_event_package::{assemble,write_package,PackageInput};
+ let compiler=out.join("ev5-compiler");
+ if !compiler.is_dir(){return Ok(())}
+ let index=SemanticIndex::try_from(serde_json::from_slice::<SemanticDocument>(&fs::read(compiler.join("index.json"))?)?)?;
+ let report:J=serde_json::from_slice(&fs::read(compiler.join("report.json"))?)?;
+ let manifest:J=serde_json::from_slice(&fs::read(compiler.join("manifest.json"))?)?;
+ let native_dir=out.join("ev5-native-tables");fs::create_dir_all(&native_dir)?;
+ let main=generate(&native_dir,index.clone())?;generate_ev4(&native_dir,index.clone())?;
+ let imports_dir=native_dir.join("s6-import");let mut imports=Vec::new();
+ for prefix in fs::read_dir(imports_dir)?{for file in fs::read_dir(prefix?.path())?{
+    let path=file?.path();let id=path.file_stem().unwrap().to_str().unwrap().to_owned();
+    imports.push((id,serde_json::from_slice::<Vec<J>>(&fs::read(path)?)?));
+ }}
+ let host_classes=index.classes().filter(|c|!c.is_abstract).map(|c|(c.class_id.clone(),c.class_id.clone())).collect::<BTreeMap<_,_>>();
+ let code=fs::read_to_string(compiler.join("bundle.mjs"))?;let map=fs::read_to_string(compiler.join("bundle.mjs.map"))?;
+ let startup=main["scene"].as_str().unwrap();let fp=manifest["fingerprint"].as_str().unwrap();
+ let build=|imports:&[(String,Vec<J>)]|assemble(PackageInput{index:&index,fingerprint:fp,optimized:report["optimized"]==true,code:&code,source_map:&map,startup,host_classes:&host_classes,imports});
+ let package=build(&imports)?;
+ // Negative control: valid table with stale method cannot be packaged.
+ let mut stale=imports.clone();let table=&mut stale.iter_mut().find(|(id,_)|id==startup).unwrap().1;
+ let row=table.iter_mut().find(|r|r["__type__"]=="EV3.Host").unwrap();
+ let mut envelope:J=serde_json::from_str(row["_managedGraphDocument"].as_str().unwrap())?;
+ envelope["document"]["props"]["hit"]["v"]["bindings"][0]["method"]["signatureId"]=json!("stale");
+ row["_managedGraphDocument"]=json!(serde_json::to_string(&envelope)?);assert!(build(&stale).is_err());
+ let mut missing=imports.clone();missing.retain(|(id,_)|id!=SO);assert!(build(&missing).is_err());
+ let path=out.join("ev5-package");fs::create_dir_all(&path)?;write_package(&path,&package)?;
+ let mut tampered=package.clone();tampered.get_mut("bundle.mjs").unwrap()[0]^=1;
+ let broken=out.join("ev5-tampered");fs::create_dir_all(&broken)?;write_package(&broken,&tampered)?;
+ fs::write(out.join("ev5.json"),serde_json::to_vec_pretty(&json!({"startup":startup,"config":SO,"prefab":PREFAB,"variant":VARIANT,"uiScene":"3e6a0f04-1234-4abc-8abc-000000000001"}))?)?;
+ Ok(())
+}
 fn main()->Result<(),Box<dyn Error>>{
  let dir=PathBuf::from(std::env::args_os().nth(1).ok_or("fixture directory required")?);
  let index=SemanticIndex::try_from(serde_json::from_slice::<SemanticDocument>(&fs::read(dir.join("ev3-semantic.json"))?)?)?;
- let m=generate(&dir,index.clone())?;generate_ev4(&dir,index)?;fs::write(dir.join("ev3.json"),serde_json::to_vec_pretty(&m)?)?;Ok(())
+ let m=generate(&dir,index.clone())?;generate_ev4(&dir,index)?;generate_ev5(&dir)?;fs::write(dir.join("ev3.json"),serde_json::to_vec_pretty(&m)?)?;Ok(())
 }

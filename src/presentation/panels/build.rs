@@ -111,6 +111,13 @@ impl Panel for BuildPanel {
                 });
             }
             ui.end_row();
+            if ui.button("EV5 Native Event Production").on_hover_text("Build minified Release bundle + checked Scene/Prefab/SO native import package (existing compiled Cocos host required)").clicked(){
+                o.platform="web".into();o.mode=BuildMode::Release;o.preview=false;
+                o.native_scene=true;o.native_prefabs=true;o.semantic_preflight=true;
+                o.shader_artifacts=None;o.shader_batches=None;o.shader_discovery_only=false;
+                if o.web_modules.is_none(){o.web_modules=Some(WebModuleBuildOptions{entries:vec![],declarations:vec![]});}
+            }
+            ui.end_row();
             if let Some(config) = &mut o.web_modules {
                 ui.label("Entry modules");
                 edit_roots(ui, &mut config.entries, "assets/main.ts", 2048);
@@ -154,6 +161,9 @@ impl Panel for BuildPanel {
         } else if shader_mode {
             ui.label(RichText::new("Compiles one explicit Effect request to build/shader-artifacts. Set COCOS_SHADER_NODE, COCOS_SHADER_CLI and COCOS_SHADER_HOST_OPTIONS on the trusted host. Artifact-only; no scene, runtime or browser launch. Debug/Release does not alter explicit shader variants.").small().color(pal.text_weak));
             if let Some(error) = &module_error { ui.colored_label(pal.warn, error); }
+        } else if o.native_event_production(){
+            ui.label(RichText::new("EV5 production: saved native scenes, flattened prefabs, ScriptableObject and checked callable registry. Release minifies; output build/web-native-events. Supply trusted Node host and project cc declaration roots. Requires matching compiled Cocos Engine host; no legacy preview.").small().color(pal.text_weak));
+            if let Some(error)=&module_error{ui.colored_label(pal.warn,error);}
         } else if module_mode {
             ui.label(RichText::new("Compiles explicit Web TypeScript roots to build/web-modules. Requires trusted Node/build-stage.cjs host paths and pinned dependencies. No scene, engine loader or runnable preview.").small().color(pal.text_weak));
             if let Some(error) = &module_error { ui.colored_label(pal.warn, error); }
@@ -319,7 +329,8 @@ impl Panel for BuildPanel {
                         .text(format!("Cache: {} hit / {} miss ({:.0}%)", m.cache_hits, m.cache_misses, ratio * 100.0)));
                     ui.label(RichText::new(&s.manifest_sha256).monospace().small());
                 } else if let Some(module) = &r.web_modules {
-                    ui.label(RichText::new("Semantic module output — runtime not activated").strong());
+                    ui.label(RichText::new(if r.native_scene.is_some(){"EV5 native event production package — compiled host required"}else{"Semantic module output — runtime not activated"}).strong());
+                    if r.native_scene.is_some(){ui.label(format!("{} native scenes · {} prefabs · {} ScriptableObjects",r.scenes,r.native_prefabs.len(),r.native_scriptables.len()));ui.label(format!("Manifest: {}",r.out_dir.join("manifest.json").display()));}
                     ui.label(format!("Bundle: {}", module.bundle.display()));
                     ui.label(format!("Source map: {}", module.source_map.display()));
                     ui.label(format!("{} classes · {} entry modules · {} ms", module.classes, module.entries.len(), r.millis));

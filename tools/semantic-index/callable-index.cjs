@@ -48,8 +48,8 @@ function compileProgram(ts,config,overlay=new Map(),generated=[],system=ts.sys){
  if(issues.length)throw Error('EV2 TypeScript diagnostic: '+issues.map(d=>ts.flattenDiagnosticMessageText(d.messageText,'\n')).slice(0,12).join('\n'));
  return program;
 }
-function analyzeCallables(ts,config,{system=ts.sys,nativeBuiltins=false}={}){
- config=fs.realpathSync(config);const root=path.dirname(config),program=compileProgram(ts,config,new Map(),[],system),checker=program.getTypeChecker(),engine=resolveEngineSymbols(ts,program,checker);
+function analyzeProgramCallables(ts,root,program,{system=ts.sys,nativeBuiltins=false,runtimeIds}={}){
+ root=path.resolve(root);const checker=program.getTypeChecker(),engine=resolveEngineSymbols(ts,program,checker);
  if(system.fileExists(path.join(root,GENERATED))||program.getSourceFile(path.join(root,GENERATED)))throw Error('Reserved callable generated path already exists');
  const rel=f=>path.relative(root,f).split(path.sep).join('/');
  const fail=(n,msg)=>{const f=n.getSourceFile(),p=f.getLineAndCharacterOfPosition(n.getStart());return Error(rel(f.fileName)+':'+(p.line+1)+':'+(p.character+1)+': '+msg);};
@@ -57,8 +57,9 @@ function analyzeCallables(ts,config,{system=ts.sys,nativeBuiltins=false}={}){
  const files=program.getSourceFiles().filter(f=>{
   if(f.isDeclarationFile||program.isSourceFileFromExternalLibrary(f))return false;
   const p=rel(f.fileName);if(!p.startsWith('assets/')||!p.endsWith('.ts')||p.split('/').includes('editor')||p.split('/').includes('node_modules'))return false;
-  const canonical=fs.realpathSync(f.fileName);
-  const fold=x=>ts.sys.useCaseSensitiveFileNames?path.resolve(x):path.resolve(x).toLowerCase();
+  if(runtimeIds&&!runtimeIds.has(p))return false;
+  const canonical=system.realpath?system.realpath(f.fileName):fs.realpathSync(f.fileName);
+  const fold=x=>system.useCaseSensitiveFileNames?path.resolve(x):path.resolve(x).toLowerCase();
   if(fold(canonical)!==fold(f.fileName)||Buffer.byteLength(p)>1024)throw Error('Callable source must be canonical/bounded: '+p);
   for(let d=path.dirname(canonical);d!==root;d=path.dirname(d)){if(system.fileExists(path.join(d,'.editor-only')))return false;if(d===path.dirname(d))throw Error('Callable source escapes project');}
   return true;
@@ -209,10 +210,17 @@ function analyzeCallables(ts,config,{system=ts.sys,nativeBuiltins=false}={}){
  const registry={file:GENERATED,source:lines.join('\n')};
  if(Buffer.byteLength(JSON.stringify(catalog,null,2)+'\n')>MAX_SOURCE)throw Error('Callable catalog exceeds 8 MiB');
  if(Buffer.byteLength(JSON.stringify({catalog,overlays,registry}))>MAX_STAGE)throw Error('Callable stage byte budget exceeded');
- compileProgram(ts,config,new Map(overlays.map(o=>[o.file,o.source])),[[registry.file,registry.source]],system);
- // Compare exact original source text after discovery, generation and typecheck.
+ // The caller checks generated modules in its exact target compiler graph.
+ // Compare exact captured source text after discovery and generation.
  for(const [file,sha] of captures){if(hash(system.readFile(path.join(root,file))??'')!==sha)throw Error('Callable source changed during generation: '+file);}
  return {catalog,overlays,registry};
+}
+function analyzeCallables(ts,config,{system=ts.sys,nativeBuiltins=false}={}){
+ config=fs.realpathSync(config);const root=path.dirname(config),program=compileProgram(ts,config,new Map(),[],system);
+ const captured=analyzeProgramCallables(ts,root,program,{system,nativeBuiltins});
+ compileProgram(ts,config,new Map(captured.overlays.map(o=>[o.file,o.source])),[[captured.registry.file,captured.registry.source]],system);
+ for(const o of captured.overlays)if(hash(system.readFile(path.join(root,o.file))??'')!==o.sourceSha256)throw Error('Callable source changed during generation: '+o.file);
+ return captured;
 }
 function stageCallables(ts,config,stage){
  config=fs.realpathSync(config);stage=fs.realpathSync(stage);const root=path.dirname(config);
@@ -243,5 +251,5 @@ async function bundleCallableFixture(esbuild,root,a,{externalCc=true,entrySource
  if(result.warnings.length||result.outputFiles.length!==1)throw Error('Invalid EV2 fixture bundle');
  return result.outputFiles[0].text;
 }
-module.exports={analyzeCallables,stageCallables,bundleCallableFixture};
+module.exports={analyzeCallables,analyzeProgramCallables,stageCallables,bundleCallableFixture};
 if(require.main===module){try{const [config,stage]=process.argv.slice(2);if(!config||!stage)throw Error('Usage: node callable-index.cjs <tsconfig> <empty-external-stage>');const a=stageCallables(require('typescript'),config,stage);console.log('EV2 indexed '+a.catalog.methods.length+' callable methods');}catch(e){console.error(e.message);process.exitCode=1;}}

@@ -134,13 +134,13 @@ impl CallableCatalog{
     pub fn validate_document(&self,input:&Document)->Result<Document,String>{
         let doc=input.checked()?;
         for row in &doc.bindings{
-            let method=self.method(&row.method.id).ok_or("Unknown callable identity; explicit repair required")?;
-            if method.method!=row.method||method.kind!=row.target.kind{return Err("Callable signature or target kind changed".into())}
+            let method=self.method(&row.method.id).ok_or_else(||format!("Listener {}: unknown callable {}; explicit repair required",row.listener_id,row.method.id))?;
+            if method.method!=row.method||method.kind!=row.target.kind{return Err(format!("Listener {}: callable signature or target kind changed ({})",row.listener_id,row.method.id))}
             for arg in &row.arguments{
                 if let Argument::Converted{parameter_id,event_parameter_id,converter_id}=arg{
                     let from=doc.declaration.parameters.iter().find(|p|p.id==*event_parameter_id).ok_or("Missing event parameter")?;
                     let to=row.method.parameters.iter().find(|p|p.id==*parameter_id).ok_or("Missing method parameter")?;
-                    if self.converters.get(converter_id)!=Some(&(from.scalar_type,to.scalar_type)){return Err("Unknown or incompatible converter".into())}
+                    if self.converters.get(converter_id)!=Some(&(from.scalar_type,to.scalar_type)){return Err(format!("Listener {}: unknown or incompatible converter {}",row.listener_id,converter_id))}
                 }
             }
         }

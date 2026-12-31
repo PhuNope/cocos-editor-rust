@@ -27,6 +27,7 @@ pub(super) fn current_authored_preview_settings(root: &Path) -> Result<(String, 
 }
 mod physics_capability;
 pub mod web_modules;
+mod ev5_production;
 pub mod shader_artifacts;
 
 use std::collections::BTreeMap;
@@ -58,8 +59,8 @@ impl FsBuilder {
         if opts.platform.is_empty() || !opts.platform.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
             return Err("Invalid build platform identifier".into());
         }
-        if opts.platform.eq_ignore_ascii_case("web-modules") {
-            return Err("web-modules is reserved for the semantic module pipeline".into());
+        if opts.platform.eq_ignore_ascii_case("web-modules")||opts.platform.eq_ignore_ascii_case("web-native-events") {
+            return Err("web-modules and web-native-events are reserved for checked compilation".into());
         }
         let name = if opts.preview { format!("{}-preview", opts.platform) } else { opts.platform.clone() };
         Ok(self.paths.root.join("build").join(name))
@@ -158,6 +159,7 @@ fn native_registry(paths: &ProjectPaths, files: &[PathBuf]) -> Result<(ProjectRe
 #[derive(Default)]
 struct NativeArtifacts {
     scene: Option<SceneExport>,
+    startup_uuid: Option<String>,
     prefabs: Vec<(PathBuf, SceneExport)>,
     scriptables:Vec<(PathBuf,String,SceneExport)>,
     managed_imports:Vec<(String,Vec<serde_json::Value>)>,
@@ -173,23 +175,29 @@ fn native_import_uuid(uuid:&str)->Result<(),String>{
 fn bytes_hash(bytes:&[u8])->String{use sha2::{Digest,Sha256};format!("{:x}",Sha256::digest(bytes))}
 
 
-fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], opts: &BuildOptions,semantic:Option<&GeneratedSemanticSnapshot>) -> Result<NativeArtifacts,String> {
+fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], opts: &BuildOptions,semantic:Option<&crate::domain::semantic::SemanticIndex>) -> Result<NativeArtifacts,String> {
     let mut artifacts = NativeArtifacts::default();
     if opts.preview || (!opts.native_scene && !opts.native_prefabs) { return Ok(artifacts); }
     let (mut registry,registry_path,registry_hash)=native_registry(paths,files)?;
     let mut managed_so=vec![];
     if let Some(semantic)=semantic {
-        registry.enable_managed(semantic.index.clone())?;
+        registry.enable_managed(semantic.clone())?;
         let mut used_host_classes=std::collections::BTreeSet::new();
-        for class in semantic.index.classes().filter(|c|!c.is_abstract){
+        for class in semantic.classes().filter(|c|!c.is_abstract){
             let id=if crate::domain::signals::event_authoring::builtin_host(&class.class_id){class.class_id.clone()}else{registry.class(&class.class_id).map(|c|c.class_id.clone()).unwrap_or_else(||class.class_id.clone())};
-            if id.trim().is_empty()||!used_host_classes.insert(id.clone()){return Err("Ambiguous native managed host class mapping".into())}
+            if (opts.native_event_production()&&id!=class.class_id)||id.trim().is_empty()||!used_host_classes.insert(id.clone()){return Err("Ambiguous native managed host class mapping".into())}
             artifacts.host_classes.insert(class.class_id.clone(),id);
         }
         let ids=crate::infrastructure::asset_identity::Index::load(&paths.root)?;
         artifacts.observed.insert(registry_path,registry_hash);
         if opts.native_prefabs{for path in files.iter().filter(|p|p.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("prefab"))){registry.register_native_asset(&ids.resolve(&paths.to_url(path))?,"cc.Prefab")?;}}
-        if opts.native_scene{if let Some(url)=&input.scene_url{if files.iter().any(|p|paths.to_url(p)==*url){registry.register_native_asset(&ids.resolve(url)?,"cc.SceneAsset")?;}}}
+        if opts.native_event_production(){
+            for path in files.iter().filter(|p|p.extension().and_then(|e|e.to_str()).is_some_and(|e|matches!(e.to_ascii_lowercase().as_str(),"scene"|"fire"))){
+                let url=paths.to_url(path);let uuid=registry.register_native_asset(&ids.resolve(&url)?,"cc.SceneAsset")?;native_import_uuid(&uuid)?;
+                if input.scene_url.as_deref()==Some(url.as_str()){artifacts.startup_uuid=Some(uuid);}
+            }
+            if artifacts.startup_uuid.is_none(){return Err("EV5 production requires a saved startup scene in the project".into())}
+        }else if opts.native_scene{if let Some(url)=&input.scene_url{if files.iter().any(|p|paths.to_url(p)==*url){registry.register_native_asset(&ids.resolve(url)?,"cc.SceneAsset")?;}}}
         for path in files.iter().filter(|p|authored_data(p)){
             let b=crate::infrastructure::web_compilation::read_plain(path,16*1024*1024)?;
             artifacts.observed.insert(path.clone(),Some(bytes_hash(&b)));
@@ -207,7 +215,7 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
                     managed_so.push((path.clone(),uuid,editor_id,so));artifacts.managed_sources.insert(path.clone());
                 },
                 "prefab" if opts.native_prefabs=>{artifacts.managed_sources.insert(path.clone());},
-                "scene"|"fire" if opts.native_scene&&input.scene_url.as_deref()==Some(url.as_str())=>{artifacts.managed_sources.insert(path.clone());},
+                "scene"|"fire" if opts.native_scene&&(opts.native_event_production()||input.scene_url.as_deref()==Some(url.as_str()))=>{artifacts.managed_sources.insert(path.clone());},
                 _=>return Err(format!("{url}: managed source has no corresponding native export; enable the correct export or select the scene")),
             }
         }
@@ -248,6 +256,14 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
             }
             artifacts.prefabs.push((rel.to_path_buf(),artifact));
         }
+        if opts.native_event_production(){
+            for path in files.iter().filter(|p|p.extension().and_then(|e|e.to_str()).is_some_and(|e|matches!(e.to_ascii_lowercase().as_str(),"scene"|"fire"))){
+                let b=crate::infrastructure::web_compilation::read_plain(path,16*1024*1024)?;
+                if artifacts.observed.get(path)!=Some(&Some(bytes_hash(&b))){return Err("EV5 scene changed during native preflight".into())}
+                let scene:crate::domain::Scene=serde_json::from_slice(&b).map_err(|e|format!("{}: {e}",paths.to_url(path)))?;scene.validate_loaded_graph()?;
+                for node in scene.nodes(){if let Some(link)=&node.prefab{catalog.validate_link(link).map_err(|e|e.to_string())?;}}
+            }
+        }
         if opts.native_scene {
             for node in input.scene.nodes() {
                 if let Some(link) = &node.prefab {
@@ -256,7 +272,21 @@ fn prepare_native(paths: &ProjectPaths, input: &BuildInput, files: &[PathBuf], o
             }
         }
     }
-    if opts.native_scene {
+    if opts.native_event_production(){
+        let ids=crate::infrastructure::asset_identity::Index::load(&paths.root)?;
+        for path in files.iter().filter(|p|p.extension().and_then(|e|e.to_str()).is_some_and(|e|matches!(e.to_ascii_lowercase().as_str(),"scene"|"fire"))){
+            let url=paths.to_url(path);let b=crate::infrastructure::web_compilation::read_plain(path,16*1024*1024)?;
+            if artifacts.observed.get(path)!=Some(&Some(bytes_hash(&b))){return Err(format!("{url}: EV5 scene changed during preflight"))}
+            let scene:crate::domain::Scene=serde_json::from_slice(&b).map_err(|e|format!("{url}: {e}"))?;scene.validate_loaded_graph()?;
+            let startup=input.scene_url.as_deref()==Some(url.as_str());
+            if startup&&scene!=*input.scene{return Err("EV5 production uses saved scenes; save startup scene and retry".into())}
+            let result=export_scene_with_policy(&scene,&url,&registry,links).map_err(|e|format!("EV5 native scene {url}: {e}"))?;
+            let uuid=registry.asset(&ids.resolve(&url)?,"cc.SceneAsset").ok_or("Missing EV5 scene UUID")?.to_owned();
+            artifacts.managed_imports.push((uuid,result.table.clone()));
+            if startup{artifacts.scene=Some(result);}
+        }
+        if artifacts.scene.is_none(){return Err("EV5 startup scene not exported".into())}
+    }else if opts.native_scene {
         let namespace = input.scene_url.clone().unwrap_or_else(||format!("unsaved:{}",input.scene.name));
         artifacts.scene = Some(export_scene_with_policy(input.scene,&namespace,&registry,links)
             .map_err(|e|format!("Native scene export: {e}"))?);
@@ -272,6 +302,7 @@ fn managed_bootstrap(snapshot:&GeneratedSemanticSnapshot,host_classes:&BTreeMap<
     let mut imports=std::collections::BTreeSet::new();
     let mut interfaces=BTreeMap::<String,Vec<String>>::new();
     for class in snapshot.index.classes(){
+        if crate::domain::signals::event_authoring::builtin_host(&class.class_id){continue}
         let file=&class.file;
         if !file.starts_with("assets/")||!file.ends_with(".ts")||file.ends_with(".d.ts")||file.contains(['\\',':'])||file.split('/').any(|p|p.is_empty()||p=="."||p==".."||p.eq_ignore_ascii_case("editor")){return Err(format!("Unsupported managed class source {file}"))}
         imports.insert(format!("../../{}",file.trim_end_matches(".ts")));
@@ -418,11 +449,15 @@ impl FsBuilder {
                 ..Default::default()
             });
         }
+        if opts.native_event_production(){
+            let compiler=NodeWebCompiler::from_host_environment()?;
+            return ev5_production::publish(self,input,opts,&compiler,control)
+        }
         if let Some(config) = &opts.web_modules {
             let compiler = NodeWebCompiler::from_host_environment()?;
             let defines: Vec<_> = opts.effective_defines().into_iter().collect();
             let module = web_modules::publish_web_modules(&self.paths.root, &compiler,
-                config.entries.clone(), WebCompileOptions { declarations: config.declarations.clone(), defines: defines.clone() }, control)?;
+                config.entries.clone(), WebCompileOptions { declarations: config.declarations.clone(), defines: defines.clone(),..Default::default() }, control)?;
             return Ok(BuildReport {
                 out_dir: module.out_dir.clone(),
                 web_modules: Some(module),
@@ -458,7 +493,7 @@ impl FsBuilder {
             service.refresh(&self.paths.root,generator).map_err(|e|format!("Semantic preflight: {e}"))?;
             Some(service.checked_snapshot(&self.paths.root,generator).map_err(|e|format!("Semantic preflight: {e}"))?.ok_or("Semantic preflight: inputs changed; retry build")?.clone())
         }else{None};
-        let native=match ordinary_native{Some(n)=>n,None=>prepare_native(&self.paths,input,&files,opts,snapshot.as_ref())?};
+        let native=match ordinary_native{Some(n)=>n,None=>prepare_native(&self.paths,input,&files,opts,snapshot.as_ref().map(|s|&s.index))?};
         if let Some(physics)=&physics {
             if let Some(scene) = &native.scene {
                 physics_capability::validate_box2d_web_matrix(scene, "Native scene",physics.collision_matrix.as_ref())?;

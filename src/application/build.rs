@@ -91,6 +91,9 @@ impl Default for BuildOptions {
 }
 
 impl BuildOptions {
+    pub fn native_event_production(&self)->bool{
+        self.web_modules.is_some()&&self.native_scene&&self.native_prefabs&&self.semantic_preflight
+    }
     /// Reject unsupported combinations before starting a worker or touching output.
     pub fn validate_module_mode(&self) -> Result<(), String> {
         if self.shader_discovery_only && self.shader_batches.is_none() {
@@ -118,10 +121,10 @@ impl BuildOptions {
         if self.platform != "web" || self.preview {
             return Err("Semantic module build supports Web Build only, not Browser Preview".into());
         }
-        if self.native_scene || self.native_prefabs || self.semantic_preflight {
-            return Err("Turn off native exports and legacy semantic preflight for module-only build".into());
+        if (self.native_scene || self.native_prefabs || self.semantic_preflight)&&!self.native_event_production() {
+            return Err("For EV5 native production enable all three Native scene, Native prefabs and Semantic preflight flags; otherwise turn all off for module-only build".into());
         }
-        if config.entries.is_empty() || config.entries.len() > 2048 || config.entries.iter().any(|s| s.trim().is_empty())
+        if (!self.native_event_production()&&config.entries.is_empty()) || config.entries.len() > 2048 || config.entries.iter().any(|s| s.trim().is_empty())
             || config.declarations.len() > 256 || config.declarations.iter().any(|s| s.trim().is_empty()) {
             return Err("Provide explicit entry modules and valid declaration roots".into());
         }

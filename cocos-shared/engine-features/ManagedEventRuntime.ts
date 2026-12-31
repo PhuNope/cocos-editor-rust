@@ -70,7 +70,7 @@ export class NativeEventScope implements ManagedEventPort {
             }
         }
         const event=new SerializableEvent<SerializableEventTuple>(undefined,this.ownerLive);
-        registry.configureEvent(event,document);this.events.push(event);return event;
+        registry.configureEvent(event,document);registry.prewarmDocument(document);this.events.push(event);return event;
     }
     public dispose():void{
         this.disposed=true;

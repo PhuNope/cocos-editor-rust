@@ -81,9 +81,9 @@ test('canonical project alias still lowers authored class and interface queries'
     assert.match(result.sources.get('assets/enemy.ts'),/getComponent<Enemy>\(Enemy\)/);
     assert.ok(result.sources.get('assets/enemy.ts').includes(A));
 });
-test('EV3 native event schema cannot silently enter unintegrated Web production pipeline',t=>{
+test('EV5 event schema rejects missing checked registry',t=>{
     const {root,index}=fixture(t);
     index.classes[0].fields=[{name:'events',schema:{kind:'array',element:{kind:'event',declaration:{version:1,eventId:'e',parameters:[]}}}}];
-    assert.throws(()=>prepareGeneratedWeb(ts,root,index,bindings,{declarations:['types/cc.d.ts']}),/EV3 event graph requires native artifact bootstrap/);
+    assert.throws(()=>prepareGeneratedWeb(ts,root,index,bindings,{declarations:['types/cc.d.ts']}),/EV5 event graph requires checked generated callable registry/);
     assert.ok(!fs.existsSync(path.join(root,'temp')));
 });

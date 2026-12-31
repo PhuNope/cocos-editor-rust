@@ -129,17 +129,21 @@ jobs:
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
       - name: EV2 generated catalogue exact Rust adapter validation
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib domain::signals::callable_catalog::tests::generated_fixture_catalog_exact_contract -- --ignored --exact
-      - name: EV3 generated semantic event and Rust native fixture
+      - name: EV3 native events and EV5 compiled production package
         shell: pwsh
         run: |
           $fixture = Join-Path $env:RUNNER_TEMP 'ev3-native-fixture'
           New-Item -ItemType Directory -Path $fixture | Out-Null
+          $env:COCOS_REQUIRE_EV5 = '1'
           node tools/semantic-index/ev3-native-fixture.cjs $fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.100.1-x86_64-pc-windows-msvc run --locked --example export_ev3_fixtures -- $fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:COCOS_EV3_FIXTURE = $fixture
           cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::build::s6_native_build_tests::ev3_native_build_publishes_checked_callable_overlay_and_bootstrap -- --ignored --exact
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:COCOS_EV5_FIXTURE = $fixture
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::build::ev5_production::ev5_actual_production_build_publish_and_rollback -- --ignored --exact
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Actual Windows Job private readiness pipe and live EOF
         shell: pwsh

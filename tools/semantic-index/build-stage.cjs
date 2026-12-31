@@ -21,9 +21,9 @@ function readRequest(file) {
     const request = JSON.parse(raw.toString('utf8'));
     if (!plain(request) || Object.keys(request).some(k=>!['version','target','projectRoot','entries','previousIds','options'].includes(k)) ||
         request.version !== 1 || request.target !== 'web' || typeof request.projectRoot !== 'string' || !path.isAbsolute(request.projectRoot) ||
-        !list(request.entries,2048) || !request.entries.length || !idsValid(request.previousIds) || !plain(request.options) ||
-        Object.keys(request.options).some(k=>!['declarations','defines'].includes(k)) ||
-        !list(request.options.declarations ?? [],256) || !list(request.options.defines ?? [],256)) throw Error('Invalid Web build request v1');
+        !list(request.entries,2048) || (!request.entries.length&&!(request.options?.nativeEvents&&request.options?.discovery?.length)) || !idsValid(request.previousIds) || !plain(request.options) ||
+        Object.keys(request.options).some(k=>!['declarations','defines','nativeEvents','discovery'].includes(k)) ||
+        !list(request.options.declarations ?? [],256) || !list(request.options.defines ?? [],256) || (request.options.nativeEvents!==undefined&&typeof request.options.nativeEvents!=='boolean') || !list(request.options.discovery??[],2048) || (!request.options.nativeEvents&&(request.options.discovery??[]).length)) throw Error('Invalid Web build request v1');
     return {request,raw};
 }
 function inside(root, file) {
@@ -62,7 +62,7 @@ async function stageWebCompilation(requestFile, stage, compile) {
         ['bundle.mjs',code], ['bundle.mjs.map',map], ['index.json',json(result.index)],
         ['ids.json',json(result.index.ids)], ['report.json',json({version:1,target:result.target,format:result.format,
             esbuild:result.esbuild,toolchain:result.toolchain,entries:result.entries,graph:result.graph,typecheck:result.typecheck,
-            preparation:result.preparation,lowering:result.lowering,externalImports:result.externalImports})],
+            preparation:result.preparation,lowering:result.lowering,externalImports:result.externalImports,...(result.nativeEvents?{nativeEvents:true,optimized:result.optimized}:{})})],
     ]);
     const manifest = json({version:1,target:'web',requestSha256:hash(raw),fingerprint:result.fingerprint,
         artifacts:[...artifacts].map(([name,data])=>({name,bytes:data.length,sha256:hash(data)}))});

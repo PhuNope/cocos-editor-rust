@@ -257,6 +257,7 @@ declare module 'cc' {
         constructor(definitions: readonly EventCallableDefinition[], converters?: readonly EventConverterDefinition[]);
         repairAlias(id: string): SerializableEventMethod | undefined;
         validateDocument(input: unknown): SerializableEventDocument;
+        prewarmDocument(input: unknown): void;
         acceptsTarget(target: SerializableEventTarget, method: SerializableEventMethod, value: object): boolean;
         attachTarget(input: EventCallableTarget): SerializableEventSubscription;
         readonly resolve: SerializableEventResolver;
