@@ -113,6 +113,33 @@ export function validateNativeManagedHeader(carrier:NativeManagedCarrier, native
         for(const key of Object.keys(value))pending.push((value as Record<string,unknown>)[key]);
     }
 }
+/** EV6 pre-admission check using trusted prototype-only identities derived
+ * from verified native tables. No constructor, callback or asset load occurs. */
+export function validateNativeManagedContentCarrier(carrier:NativeManagedCarrier,nativeClass:string,
+    host:object,resolveReference:(row:ReferenceRow,index:number)=>object,port:NativeManagedPort):void {
+    validateNativeManagedHeader(carrier,nativeClass);
+    const r=registry!,env=parse(carrier),schema=r.schemas.get(env.host)!;
+    const ctor=port.classForId(env.runtimeClass);
+    if(!ctor||Object.getPrototypeOf(host)!==ctor.prototype)fail('EV6 incompatible host identity');
+    const actual=new Map<string,object>(),reverse=new Map<object,string>(),used=new Set<string>();
+    for(const [i,row] of env.references.entries()){
+        const value=resolveReference(row,i),key=externalIdentity(row);
+        if(!object(value)||value===host||reverse.has(value))fail('EV6 invalid or overlapping native reference');
+        actual.set(key,value);reverse.set(value,key);
+    }
+    const scope=new NativeEventScope(()=>host,env.scope,(value,id)=>{
+        const type=port.classForId(id);return !!type&&value instanceof type;
+    },()=>false,()=>false,port.nativeEventCallables);
+    try{
+        const codec=new ManagedGraphCodec(r.compiled,{scope:env.scope,resolver:{
+            resolve:(kind,id)=>{const key=externalIdentity({kind,id});used.add(key);return actual.get(key);},
+            identify:(value,kind)=>{const key=reverse.get(value);if(!key)return undefined;const [k,id]=JSON.parse(key) as [ExternalReferenceKind,string];return k===kind?id:undefined;},
+            isAssignable:(value,rule)=>{const type=port.classForId(rule.classId);return !!type&&value instanceof type;},
+        }},scope);
+        codec.validate(env.document,schema);
+        if(used.size!==actual.size)fail('EV6 unused or missing native reference');
+    }finally{scope.dispose();}
+}
 interface Plan {
     carrier: NativeManagedCarrier;
     host: object;

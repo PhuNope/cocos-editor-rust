@@ -19,6 +19,7 @@ pub mod semantic_generator;
 
 pub mod web_compilation;
 pub mod native_event_package;
+pub mod native_event_content;
 
 mod host_process;
 pub mod web_compiler;

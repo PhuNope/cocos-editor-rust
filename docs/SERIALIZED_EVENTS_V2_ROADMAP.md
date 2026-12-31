@@ -65,3 +65,7 @@ The semantic generator must infer the tuple and field schema; decorator syntax a
 ## EV5 Production event module & native package
 
 [EV5 production build plan](EV5_PRODUCTION_EVENT_BUILD_PLAN.md): target-scoped generated registry, minified Release, exact native import closure, prewarm, manifest ABI and hash admission, saved scene/prefab/SO roots, usage/alias repair and transactional rollback. Requires matching compiled Cocos engine host; legacy GD15 not silently activated. EV6 external content and clipping remain separate.
+
+## EV6 content ABI and signed admission
+
+[EV6 compatible content bundle plan](EV6_CONTENT_BUNDLE_ABI_PLAN.md).

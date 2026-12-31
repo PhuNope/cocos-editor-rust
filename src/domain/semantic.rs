@@ -9,21 +9,21 @@ const MAX_CLASSES: usize = 10_000;
 const MAX_FIELDS: usize = 4_096;
 const MAX_DEPTH: usize = 32;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize,Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClassCategory { Plain, Scriptable, Component, Node, Asset }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize,Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExternalKind { Asset, Scriptable, Node, Component }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize,Serialize)]
 #[serde(untagged)]
 pub enum LiteralKey { String(String), Number(f64) }
 
 /// The same recursive vocabulary is used for values and collection keys.
 /// Validation enforces the narrower key grammar at each position.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize,Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum SemanticSchema {
     Boolean { #[serde(default)] nullable: bool },
@@ -80,14 +80,14 @@ impl SemanticSchema {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SemanticField {
     pub name: String,
     pub schema: SemanticSchema,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize,Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SemanticClass {
     pub class_id: String,
@@ -103,7 +103,7 @@ pub struct SemanticClass {
     pub fields: Vec<SemanticField>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SemanticInterface {
     pub id: String,
@@ -121,7 +121,7 @@ pub struct EventRegistrySource {pub file:String,pub source:String}
 #[serde(deny_unknown_fields)]
 pub struct EventArtifacts {pub catalog:CallableWire,pub overlays:Vec<EventOverlay>,pub registry:EventRegistrySource}
 /// Unvalidated wire DTO. Consumers should use SemanticIndex::try_from instead.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize,Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SemanticDocument {
     pub version: u32,
@@ -263,6 +263,22 @@ impl SemanticIndex {
     pub fn class(&self, id: &str) -> Option<&SemanticClass> { self.classes.get(id) }
     pub fn interface(&self, id: &str) -> Option<&SemanticInterface> { self.interfaces.get(id) }
     pub fn classes(&self) -> impl Iterator<Item = &SemanticClass> { self.classes.values() }
+    /// EV6 content-only ABI projection. Authored source overlays and executable
+    /// registry are intentionally absent; the base player already owns them.
+    pub fn content_metadata(&self)->SemanticDocument{
+        SemanticDocument{version:METADATA_VERSION,typescript:TYPESCRIPT_VERSION.into(),binding_ready:self.binding_ready,
+            ids:self.interfaces.values().map(|i|(i.key.clone(),i.id.clone())).collect(),
+            interfaces:self.interfaces.values().cloned().collect(),classes:self.classes.values().cloned().collect(),
+            warnings:self.warnings.clone(),event_artifacts:None}
+    }
+    pub fn from_content_metadata(mut doc:SemanticDocument,catalog:CallableWire)->Result<Self,String>{
+        if doc.event_artifacts.is_some(){return Err("EV6 capability data cannot contain executable artifacts".into())}
+        // Reuse strict existing class/schema/catalog validation; discard this
+        // non-executable validation sentinel before returning capability index.
+        doc.event_artifacts=Some(EventArtifacts{catalog,overlays:vec![],registry:EventRegistrySource{
+            file:"temp/generated/event-callables.ts".into(),source:"// EV6 capability-only validation".into()}});
+        let mut index=Self::try_from(doc)?;index.event_artifacts=None;Ok(index)
+    }
 
     /// Discovery candidates only. Actual constructors and target availability
     /// must still be verified by the runtime registration pipeline.

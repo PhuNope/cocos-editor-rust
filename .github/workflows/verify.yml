@@ -42,7 +42,7 @@ jobs:
       - name: Runtime serialization tests
         run: node --test tools/serialization-runtime/runtime.test.cjs tools/serialization-runtime/native-runtime.test.cjs tools/serialization-runtime/s7-regression.test.cjs tools/serialization-runtime/ev3-runtime.test.cjs
       - name: EV1/EV2 typed SerializableEvent and CallableRegistry runtime
-        run: node --test tools/serialized-events/runtime.test.cjs tools/serialized-events/registry.test.cjs tools/semantic-index/callable-index.test.cjs
+        run: node --test tools/serialized-events/runtime.test.cjs tools/serialized-events/registry.test.cjs tools/semantic-index/callable-index.test.cjs tools/native-events/content-signing.test.cjs
       - name: Command Palette and Quick Open menu contract
         run: node --test tools/palette-contract.test.mjs tools/scene-documents-contract.test.mjs
       - name: Static scene-format contract
@@ -85,7 +85,7 @@ jobs:
       - name: EV2 exact TypeChecker and generated runtime fixture
         shell: pwsh
         run: |
-          node --test tools/serialized-events/runtime.test.cjs tools/serialized-events/registry.test.cjs tools/semantic-index/callable-index.test.cjs
+          node --test tools/serialized-events/runtime.test.cjs tools/serialized-events/registry.test.cjs tools/semantic-index/callable-index.test.cjs tools/native-events/content-signing.test.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $fixture = Join-Path $env:RUNNER_TEMP 'ev2-catalog-fixture'
           New-Item -ItemType Directory -Path $fixture | Out-Null
@@ -145,6 +145,18 @@ jobs:
           $env:COCOS_EV5_FIXTURE = $fixture
           cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::build::ev5_production::ev5_actual_production_build_publish_and_rollback -- --ignored --exact
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/native-events/ev6-sign-fixtures.cjs $fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:COCOS_EV6_FIXTURE = $fixture
+          $env:COCOS_SEMANTIC_NODE = $env:COCOS_NODE_EXECUTABLE
+          $env:COCOS_EV6_SIGN_TOOL = Join-Path $env:GITHUB_WORKSPACE "tools/native-events/content-signing.cjs"
+          $env:COCOS_EV6_SIGNING_KEY = Join-Path $env:RUNNER_TEMP "ev6-ephemeral.pem"
+          node -e "const c=require('crypto'),f=require('fs');f.writeFileSync(process.env.COCOS_EV6_SIGNING_KEY,c.generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'}))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::build::ev6_content::tests::signed_publish_and_rollback -- --ignored --exact
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item $env:COCOS_EV6_SIGNING_KEY
+
       - name: Actual Windows Job private readiness pipe and live EOF
         shell: pwsh
         run: |

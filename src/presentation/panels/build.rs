@@ -53,6 +53,21 @@ impl Panel for BuildPanel {
         let defines_text = self.defines_text.get_or_insert_with(|| o.defines.join(", "));
         ui.add_enabled_ui(!build_busy && !package_busy, |ui| {
         egui::Grid::new("build-opts").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            ui.label("EV6 Content");
+            let mut content_mode=o.event_content.is_some();
+            if ui.checkbox(&mut content_mode,"Signed data-only content bundle").changed(){
+                if content_mode {*o=crate::application::build::BuildOptions{event_content:Some(Default::default()),..Default::default()};defines_text.clear();}
+                else{o.event_content=None;}
+            }
+            ui.end_row();
+            if let Some(c)=&mut o.event_content{
+                for (label,value) in [("Archived base",&mut c.base),("Candidate",&mut c.candidate),("Bundle ID",&mut c.bundle_id),("Publisher",&mut c.publisher),("Channel",&mut c.channel)]{
+                    ui.label(label);ui.text_edit_singleline(value);ui.end_row();
+                }
+                ui.label("Sequence");ui.add(egui::DragValue::new(&mut c.sequence).range(1..=9_007_199_254_740_991u64));ui.end_row();
+                ui.label("New asset root UUIDs");edit_roots(ui,&mut c.roots,"scene/prefab/SO UUID",4096);ui.end_row();
+                return;
+            }
             ui.label("Platform");
             let mut shader_mode = o.shader_artifacts.is_some();
             if ui.checkbox(&mut shader_mode, "Shader artifacts (Linux Vulkan)").changed() {
@@ -151,11 +166,15 @@ impl Panel for BuildPanel {
         });
         let batch_mode=o.shader_batches.is_some();
         let shader_mode = o.shader_artifacts.is_some() || batch_mode;
+        let content_mode=o.event_content.is_some();
         let module_mode = o.web_modules.is_some();
         let module_error = o.validate_module_mode().err();
         let mut inspect_options=o.clone();
         inspect_options.shader_discovery_only=true;
-        if batch_mode {
+        if content_mode {
+            ui.label(RichText::new("EV6: immutable new UUIDs; verified dependencies and compiled base registry. Configure COCOS_SEMANTIC_NODE, COCOS_EV6_SIGN_TOOL, COCOS_EV6_SIGNING_KEY on trusted host.").small().color(pal.text_weak));
+            if let Some(error)=&module_error{ui.colored_label(pal.warn,error);}
+        } else if batch_mode {
             ui.label(RichText::new("Scan project assets, discover variants and compile all groups using the recipe. Output: build/shader-batches. Trusted host compiler required. Artifact-only; no playable game.").small().color(pal.text_weak));
             if let Some(error)=&module_error{ui.colored_label(pal.warn,error);}
         } else if shader_mode {
@@ -178,7 +197,7 @@ impl Panel for BuildPanel {
         let recipe_pending=batch_mode&&self.recipe_editor.has_pending_changes();
         ui.separator();
         ui.horizontal(|ui| {
-            let label = if batch_mode { "Compile Shader Batches" } else if shader_mode { "Compile Shaders" } else if module_mode { "Build Modules" } else { "Build" };
+            let label = if content_mode {"Build Signed Content"} else if batch_mode { "Compile Shader Batches" } else if shader_mode { "Compile Shaders" } else if module_mode { "Build Modules" } else { "Build" };
             if ui.add_enabled(!build_busy && !package_busy && !recipe_pending && module_error.is_none(), egui::Button::new(RichText::new(label).strong())).clicked() {
                 env.ctx.post("build", serde_json::Value::Null);
             }
@@ -186,7 +205,7 @@ impl Panel for BuildPanel {
                 self.variant_page=0;self.skipped_page=0;
                 env.ctx.start_build(inspect_options.clone(),false);
             }
-            if ui.add_enabled(!build_busy && !package_busy && !module_mode && !shader_mode, egui::Button::new("🌐 Preview in Browser")).clicked() {
+            if ui.add_enabled(!build_busy && !package_busy && !content_mode && !module_mode && !shader_mode, egui::Button::new("🌐 Preview in Browser")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
             }
             if ui.add_enabled(!shader_mode,egui::Button::new("▶ Preview in Editor")).clicked() {
@@ -328,6 +347,12 @@ impl Panel for BuildPanel {
                     ui.add(egui::ProgressBar::new(ratio.clamp(0.0, 1.0))
                         .text(format!("Cache: {} hit / {} miss ({:.0}%)", m.cache_hits, m.cache_misses, ratio * 100.0)));
                     ui.label(RichText::new(&s.manifest_sha256).monospace().small());
+                } else if let Some(content)=&r.event_content{
+                    ui.label(RichText::new("EV6 signed content bundle").strong());
+                    ui.label(format!("{} / sequence {} • {} assets • {} bytes",content.bundle_id,content.sequence,content.assets,content.bytes));
+                    ui.label(format!("Manifest: {}",content.out_dir.join("manifest.json").display()));
+                    ui.label(RichText::new(&content.manifest_sha256).monospace().small());
+                    ui.label(format!("Publisher key: {}",content.key_id));
                 } else if let Some(module) = &r.web_modules {
                     ui.label(RichText::new(if r.native_scene.is_some(){"EV5 native event production package — compiled host required"}else{"Semantic module output — runtime not activated"}).strong());
                     if r.native_scene.is_some(){ui.label(format!("{} native scenes · {} prefabs · {} ScriptableObjects",r.scenes,r.native_prefabs.len(),r.native_scriptables.len()));ui.label(format!("Manifest: {}",r.out_dir.join("manifest.json").display()));}

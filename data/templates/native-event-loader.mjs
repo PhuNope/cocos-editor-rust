@@ -5,7 +5,7 @@ import * as cc from 'cc';
 const ABI='cocos-native-event-production-v1',UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:@[A-Za-z0-9]{1,64})?$/;
 const SHA=/^[0-9a-f]{64}$/;
 const MAX_FILE=32*1024*1024,MAX_PACKAGE=128*1024*1024;
-const STATIC=new Set(['bundle.mjs','bundle.mjs.map','event-catalog.json','loader.mjs','usage.json']);
+const STATIC=new Set(['bundle.mjs','bundle.mjs.map','event-catalog.json','loader.mjs','usage.json','content-capabilities.json','content-loader.mjs']);
 const decoder=new TextDecoder('utf-8',{fatal:true});
 const parse=bytes=>JSON.parse(decoder.decode(bytes));
 const keys=(set)=>Array.from(set).sort();
@@ -25,9 +25,9 @@ async function bytesAt(root,path,limit,exact){
     const all=new Uint8Array(size);let at=0;for(const part of chunks){all.set(part,at);at+=part.length;}return all;
 }
 function checkManifest(manifest){
-    if(manifest?.version!==1||manifest.abi!==ABI||manifest.registryAbi!==1||!SHA.test(manifest.fingerprint)||manifest.compilerInPlayer!==false||
+    if(manifest?.version!==1||manifest.abi!==ABI||manifest.registryAbi!==1||!SHA.test(manifest.fingerprint)||manifest.compilerInPlayer!==false||!SHA.test(manifest.contentCapabilitySha256)||
        typeof manifest.optimized!=='boolean'||manifest.bootstrapExport!=='initializeNativeManagedRuntime'||!UUID.test(manifest.startupScene)||
-       !Array.isArray(manifest.artifacts)||manifest.artifacts.length>4101||!Array.isArray(manifest.assets)||manifest.assets.length>4096||
+       !Array.isArray(manifest.artifacts)||manifest.artifacts.length>4103||!Array.isArray(manifest.assets)||manifest.assets.length>4096||
        !Array.isArray(manifest.requiredMethods)||!Array.isArray(manifest.requiredConverters)||!Array.isArray(manifest.requiredEvents)||
        !manifest.hostRuntimeClasses||typeof manifest.hostRuntimeClasses!=='object'||Array.isArray(manifest.hostRuntimeClasses))fail('unsupported package ABI');
     for(const [id,actual] of Object.entries(manifest.hostRuntimeClasses))if(!id||actual!==id)fail('host registration mismatch');
@@ -50,6 +50,7 @@ function inspectTable(table,asset,assets,catalog,found,manifest){
     function dependencies(v,depth=0){
         if(depth>64)fail('native table depth');
         if(!v||typeof v!=='object')return;
+        if(Object.hasOwn(v,'__id__')&&(!Number.isSafeInteger(v.__id__)||v.__id__<0||v.__id__>=table.length))fail('invalid native object reference');
         if(Object.hasOwn(v,'__uuid__')&&!assets.has(v.__uuid__))fail('unpackaged native dependency '+v.__uuid__);
         for(const child of Object.values(v))dependencies(child,depth+1);
     }
@@ -92,7 +93,7 @@ export function prepareNativeEventPackage(base=new URL('.',import.meta.url)){
     preparedRoot=root.href;
     prepared=(async()=>{
         if(typeof cc.validateEventDocument!=='function'||typeof cc.installNativeEventRuntime!=='function'||typeof cc.installNativeManagedRuntime!=='function')fail('engine lacks callable ABI');
-        const manifest=parse(await bytesAt(root,'manifest.json',8*1024*1024));
+        const manifestBytes=await bytesAt(root,'manifest.json',8*1024*1024),manifest=parse(manifestBytes),baseHash=await sha(manifestBytes);
         const {files,assets}=checkManifest(manifest);
         const verified=new Map();
         for(const f of files.values()){
@@ -101,6 +102,9 @@ export function prepareNativeEventPackage(base=new URL('.',import.meta.url)){
             verified.set(f.path,bytes);
         }
         const catalog=parse(verified.get('event-catalog.json'));
+        const capabilityBytes=verified.get('content-capabilities.json'),capHash=await sha(capabilityBytes),capability=parse(capabilityBytes);
+        if(capHash!==manifest.contentCapabilitySha256||capability.registryAbi!==1||capability.fingerprint!==manifest.fingerprint||
+            capability.catalogSha256!==await sha(verified.get('event-catalog.json'))||!Array.isArray(capability.nativeTypes)||!Array.isArray(capability.features))fail('content capability ABI mismatch');
         if(catalog.version!==1||!Array.isArray(catalog.methods)||!Array.isArray(catalog.converters))fail('catalog ABI');
         const found={methods:new Set(),converters:new Set(),events:new Set()};
         for(const asset of assets.values())inspectTable(parse(verified.get(asset.path)),asset,assets,catalog,found,manifest);
@@ -116,14 +120,29 @@ export function prepareNativeEventPackage(base=new URL('.',import.meta.url)){
         }finally{URL.revokeObjectURL(url);}
         // Cocos AssetManager resolves actual object-table UUID dependencies from
         // the same immutable package import directory (EV6 covers signed updates).
-        cc.assetManager.init({importBase:new URL('import',root).href});
+        const importBase=new URL('import',root).href;
+        if(typeof cc.mountVerifiedNativeEventImports!=='function'||typeof cc.validateNativeEventContentTables!=='function')fail('Engine lacks EV6 native content route/validation ABI');
+        const baseAssets=new Map(assets),tables=new Map(),tableBytes=new Map();
+        for(const asset of assets.values()){const text=decoder.decode(verified.get(asset.path));tableBytes.set(asset.uuid,text);tables.set(asset.uuid,JSON.parse(text));}
+        cc.validateNativeEventContentTables(Array.from(tables.entries()));
+        cc.assetManager.init({importBase});
+        const mount=cc.mountVerifiedNativeEventImports(importBase,Array.from(tableBytes.entries()));
+        const contentUrl=URL.createObjectURL(new Blob([verified.get('content-loader.mjs')],{type:'text/javascript'}));
+        let content;
+        try{
+            const tool=await import(contentUrl);
+            content=tool.createNativeEventContentSession({baseHash,capHash,capability,baseAssets,allAssets:assets,tableBytes,tables,mount,
+                inspect:(table,asset,all,found)=>inspectTable(table,asset,all,catalog,found,manifest),
+                validate:cc.validateNativeEventContentTables});
+        }finally{URL.revokeObjectURL(contentUrl);}
+
         const loadScene=async(uuid=manifest.startupScene)=>{
             if(assets.get(uuid)?.classId!=='cc.SceneAsset')fail('unknown scene '+uuid);
             const asset=await new Promise((resolve,reject)=>cc.assetManager.loadAny({uuid},(err,value)=>err?reject(err):resolve(value)));
             if(!(asset instanceof cc.SceneAsset)||!asset.validate())fail('invalid native scene');
             return asset;
         };
-        return Object.freeze({manifest,loadScene,runScene:async uuid=>{
+        return Object.freeze({manifest,loadScene,installContentBundle:content.install,activeContentBundle:content.activeBundle,runScene:async uuid=>{
             if(!cc.game.inited)fail('initialize the compiled engine host before running a scene');
             const asset=await loadScene(uuid);cc.director.runSceneImmediate(asset);return asset;
         }});

@@ -202,6 +202,23 @@ fn generate_ev5(out:&Path)->Result<(),Box<dyn Error>>{
  row["_managedGraphDocument"]=json!(serde_json::to_string(&envelope)?);assert!(build(&stale).is_err());
  let mut missing=imports.clone();missing.retain(|(id,_)|id!=SO);assert!(build(&missing).is_err());
  let path=out.join("ev5-package");fs::create_dir_all(&path)?;write_package(&path,&package)?;
+ // EV6 new UUID content only; candidate preserves byte-identical base dependencies.
+ use cocos_editor_rs::infrastructure::native_event_content::{assemble as content,ContentRequest};
+ let remote1="3e6a0f06-1234-4abc-8abc-000000000001";
+ let remote_prefab="3e6a0f06-1234-4abc-8abc-000000000002";
+ let remote2="3e6a0f06-1234-4abc-8abc-000000000003";
+ let mut candidate=imports.clone();
+ for (new,old) in [(remote1,startup),(remote_prefab,PREFAB),(remote2,startup)]{
+    candidate.push((new.into(),imports.iter().find(|(id,_)|id==old).unwrap().1.clone()));
+ }
+ let candidate_path=out.join("ev6-candidate");fs::create_dir_all(&candidate_path)?;write_package(&candidate_path,&build(&candidate)?)?;
+ let make=|roots:&[String],sequence,bundle_id|content(ContentRequest{base:&path,candidate:&candidate_path,roots,bundle_id,publisher:"fixture",channel:"stable",sequence});
+ let one=make(&[remote1.into(),remote_prefab.into()],1,"remote-one")?;
+ let two=make(&[remote2.into()],2,"remote-two")?;
+ for (dir,data) in [("ev6-one",&one),("ev6-two",&two)]{let dest=out.join(dir);fs::create_dir_all(&dest)?;write_package(&dest,data)?;}
+ assert!(make(&[startup.into()],3,"existing").is_err());
+ assert!(make(&["00000000-0000-4000-8000-000000000000".into()],3,"missing").is_err());
+ fs::write(out.join("ev6.json"),serde_json::to_vec(&json!({"remote1":remote1,"remotePrefab":remote_prefab,"remote2":remote2}))?)?;
  let mut tampered=package.clone();tampered.get_mut("bundle.mjs").unwrap()[0]^=1;
  let broken=out.join("ev5-tampered");fs::create_dir_all(&broken)?;write_package(&broken,&tampered)?;
  fs::write(out.join("ev5.json"),serde_json::to_vec_pretty(&json!({"startup":startup,"config":SO,"prefab":PREFAB,"variant":VARIANT,"uiScene":"3e6a0f04-1234-4abc-8abc-000000000001"}))?)?;

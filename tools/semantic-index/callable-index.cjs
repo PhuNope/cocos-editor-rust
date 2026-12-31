@@ -49,7 +49,7 @@ function compileProgram(ts,config,overlay=new Map(),generated=[],system=ts.sys){
  return program;
 }
 function analyzeProgramCallables(ts,root,program,{system=ts.sys,nativeBuiltins=false,runtimeIds}={}){
- root=path.resolve(root);const checker=program.getTypeChecker(),engine=resolveEngineSymbols(ts,program,checker);
+ root=fs.realpathSync(path.resolve(root));const checker=program.getTypeChecker(),engine=resolveEngineSymbols(ts,program,checker);
  if(system.fileExists(path.join(root,GENERATED))||program.getSourceFile(path.join(root,GENERATED)))throw Error('Reserved callable generated path already exists');
  const rel=f=>path.relative(root,f).split(path.sep).join('/');
  const fail=(n,msg)=>{const f=n.getSourceFile(),p=f.getLineAndCharacterOfPosition(n.getStart());return Error(rel(f.fileName)+':'+(p.line+1)+':'+(p.character+1)+': '+msg);};
@@ -58,10 +58,14 @@ function analyzeProgramCallables(ts,root,program,{system=ts.sys,nativeBuiltins=f
   if(f.isDeclarationFile||program.isSourceFileFromExternalLibrary(f))return false;
   const p=rel(f.fileName);if(!p.startsWith('assets/')||!p.endsWith('.ts')||p.split('/').includes('editor')||p.split('/').includes('node_modules'))return false;
   if(runtimeIds&&!runtimeIds.has(p))return false;
-  const canonical=system.realpath?system.realpath(f.fileName):fs.realpathSync(f.fileName);
-  const fold=x=>system.useCaseSensitiveFileNames?path.resolve(x):path.resolve(x).toLowerCase();
+  // TS sys.realpath may return a Windows extended-length/normalized alias
+  // different from Node's canonical path. Observe it, but compare the same
+  // physical resolver used for the root and preserve symlink rejection.
+  if(system.realpath)system.realpath(f.fileName);
+  const canonical=fs.realpathSync(path.resolve(f.fileName));
+  const fold=x=>process.platform==='win32'||system.useCaseSensitiveFileNames===false?path.resolve(x).toLowerCase():path.resolve(x);
   if(fold(canonical)!==fold(f.fileName)||Buffer.byteLength(p)>1024)throw Error('Callable source must be canonical/bounded: '+p);
-  for(let d=path.dirname(canonical);d!==root;d=path.dirname(d)){if(system.fileExists(path.join(d,'.editor-only')))return false;if(d===path.dirname(d))throw Error('Callable source escapes project');}
+  for(let d=path.dirname(canonical);fold(d)!==fold(root);d=path.dirname(d)){if(system.fileExists(path.join(d,'.editor-only')))return false;if(d===path.dirname(d))throw Error('Callable source escapes project');}
   return true;
  }).sort((a,b)=>sort(rel(a.fileName),rel(b.fileName)));
  const classes=new Map(),bySymbol=new Map(),types=[],methods=[],converters=[],events=[],inserts=new Map(),captures=new Map();

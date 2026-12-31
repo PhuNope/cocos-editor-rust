@@ -53,8 +53,35 @@ impl ShaderArtifactBuildOptions {
     }
 }
 
+/// Signed data-only bundle against an archived EV6 production player.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeEventContentBuildOptions {
+    pub base:String, pub candidate:String, pub bundle_id:String, pub publisher:String,
+    pub channel:String, pub sequence:u64, pub roots:Vec<String>,
+}
+impl Default for NativeEventContentBuildOptions {
+    fn default()->Self{Self{base:"build/web-native-base".into(),candidate:"build/web-native-events".into(),
+        bundle_id:"content-001".into(),publisher:"game".into(),channel:"stable".into(),sequence:1,roots:vec![]}}
+}
+impl NativeEventContentBuildOptions {
+    pub fn validate(&self)->Result<(),String>{
+        fn part(s:&str)->bool{!s.is_empty()&&s.len()<=128&&!s.ends_with('.')&&s.as_bytes()[0].is_ascii_alphanumeric()&&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'))&&!matches!(s.split('.').next().unwrap_or("").to_ascii_uppercase().as_str(),"CON"|"PRN"|"AUX"|"NUL"|"COM1"|"COM2"|"COM3"|"COM4"|"COM5"|"COM6"|"COM7"|"COM8"|"COM9"|"LPT1"|"LPT2"|"LPT3"|"LPT4"|"LPT5"|"LPT6"|"LPT7"|"LPT8"|"LPT9")}
+        fn path(s:&str)->bool{s.starts_with("build/")&&s.len()<=512&&s.split('/').all(part)}
+        let out=format!("build/native-event-content/{}",self.bundle_id).to_ascii_lowercase();
+        let overlap=|s:&str|{let s=s.to_ascii_lowercase();s==out||s.starts_with(&format!("{out}/"))||out.starts_with(&format!("{s}/"))};
+        if !path(&self.base)||!path(&self.candidate)||self.base.eq_ignore_ascii_case(&self.candidate)||overlap(&self.base)||overlap(&self.candidate)||![&self.bundle_id,&self.publisher,&self.channel].into_iter().all(|s|part(s))||self.sequence==0||self.sequence>9_007_199_254_740_991||self.roots.is_empty()||self.roots.len()>4096||self.roots.iter().any(|r|r.len()>128||r.trim().is_empty()){
+            return Err("EV6 requires distinct archived build/ package paths, publisher/channel, positive sequence and new root UUIDs".into())
+        } Ok(())
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NativeEventContentReport {pub out_dir:PathBuf,pub manifest_sha256:String,pub bundle_id:String,pub sequence:u64,pub assets:usize,pub bytes:usize,pub key_id:String}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BuildOptions {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub event_content:Option<NativeEventContentBuildOptions>,
     /// Platform id (`web`).
     pub platform: String,
     pub mode: BuildMode,
@@ -86,7 +113,7 @@ pub struct BuildOptions {
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None, shader_artifacts: None, shader_batches: None, shader_discovery_only: false }
+        Self { event_content:None, platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None, shader_artifacts: None, shader_batches: None, shader_discovery_only: false }
     }
 }
 
@@ -96,6 +123,10 @@ impl BuildOptions {
     }
     /// Reject unsupported combinations before starting a worker or touching output.
     pub fn validate_module_mode(&self) -> Result<(), String> {
+        if let Some(config)=&self.event_content{
+            if self.platform!="web"||self.preview||self.web_modules.is_some()||self.native_scene||self.native_prefabs||self.semantic_preflight||self.shader_artifacts.is_some()||self.shader_batches.is_some()||self.shader_discovery_only||!self.defines.is_empty(){return Err("EV6 content-only profile cannot combine with other builds".into())}
+            return config.validate()
+        }
         if self.shader_discovery_only && self.shader_batches.is_none() {
             return Err("Shader discovery requires the shader batch profile".into());
         }
@@ -206,6 +237,8 @@ pub struct WebModuleOutputReport {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BuildReport {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub event_content:Option<NativeEventContentReport>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub export:Option<super::export_presets::ExportReport>,
     pub out_dir: PathBuf,
@@ -398,7 +431,7 @@ impl BuildJob {
                 return Err("Incremental build requires a valid shader batch receipt and compile profile".into());
             }
         }
-        let open_browser = open_browser && opts.web_modules.is_none() && opts.shader_artifacts.is_none() && opts.shader_batches.is_none();
+        let open_browser = open_browser && opts.event_content.is_none() && opts.web_modules.is_none() && opts.shader_artifacts.is_none() && opts.shader_batches.is_none();
         Self::spawn(opts.preview, open_browser, move |control| match receipt {
             Some(sha)=>builder.build_shader_batches_incremental(&opts,&sha,control),
             None=>builder.build_controlled(&snapshot.input(), &opts, control),

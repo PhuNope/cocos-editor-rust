@@ -2171,7 +2171,7 @@ impl EditorContext {
             self.last_build = Some(Err(error));
             return None;
         }
-        if opts.shader_batches.is_none()&&opts.shader_artifacts.is_none()&&(opts.web_modules.is_none()||opts.native_event_production())&&let Err(e)=self.plugin_hooks.check_build(&self.scene){self.console.error(e.clone());self.last_build=Some(Err(e));return None;}
+        if opts.event_content.is_none()&&opts.shader_batches.is_none()&&opts.shader_artifacts.is_none()&&(opts.web_modules.is_none()||opts.native_event_production())&&let Err(e)=self.plugin_hooks.check_build(&self.scene){self.console.error(e.clone());self.last_build=Some(Err(e));return None;}
         let Some(builder) = &self.builder else {
             self.console.error("No build pipeline configured");
             return None;
@@ -2337,7 +2337,7 @@ impl EditorContext {
             return;
         };
         let snapshot = self.capture_build_snapshot();
-        if opts.shader_batches.is_none()&&opts.shader_artifacts.is_none()&&(opts.web_modules.is_none()||opts.native_event_production())&&let Err(e)=self.plugin_hooks.check_build(&snapshot.scene){self.console.error(e.clone());self.last_build=Some(Err(e));return;}
+        if opts.event_content.is_none()&&opts.shader_batches.is_none()&&opts.shader_artifacts.is_none()&&(opts.web_modules.is_none()||opts.native_event_production())&&let Err(e)=self.plugin_hooks.check_build(&snapshot.scene){self.console.error(e.clone());self.last_build=Some(Err(e));return;}
         match super::build::BuildJob::start_with_shader_receipt(builder, snapshot, opts, open_browser,receipt) {
             Ok(job) => {
                 self.console.info(if job.preview { "Preview build started" } else { "Build started" });

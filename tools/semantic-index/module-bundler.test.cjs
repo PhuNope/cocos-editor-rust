@@ -245,6 +245,8 @@ test('analyzed bundle generates target metadata, loads explicit entry and detect
     const second=await bundleAnalyzedWeb(ts,esbuild,root,['assets/main.ts'],first.index.ids,options);
     assert.deepEqual(first.index,second.index);
     assert.equal(first.toolchain.profile,'web-generated-v1');
+    assert.equal(first.index.eventArtifacts,undefined,'EV6 no event roots: generated registry omitted');
+    assert.ok(!JSON.parse(first.sourceMap).sources.some(s=>s.includes('event-callables')),'EV6 no generated event module in ordinary bundle');
     assert.equal(first.fingerprint,second.fingerprint);
     assert.match(first.fingerprint,/^[0-9a-f]{64}$/);
     const context=vm.createContext({}),events=[];
