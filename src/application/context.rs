@@ -120,6 +120,7 @@ pub struct EditorContext {
     pub assets: Vec<AssetInfo>,
     recent_assets: super::recent_assets::RecentAssets,
     favorite_assets: super::filesystem::FavoriteAssets,
+    pub(crate) action_overrides: crate::domain::runtime_systems::Overrides,
     pub ui_requests: Vec<UiRequest>,
     /// Key/value data owned by extensions; data-driven panels bind their widgets here.
     pub store: BTreeMap<String, Json>,
@@ -252,6 +253,7 @@ impl EditorContext {
             assets: Vec::new(),
             recent_assets: Default::default(),
             favorite_assets: Default::default(),
+            action_overrides:Default::default(),
             ui_requests: Vec::new(),
             store: BTreeMap::new(),
             keymap: Keymap::default(),
@@ -2334,7 +2336,7 @@ impl EditorContext {
         let mut interfaces = self.script_interfaces.clone();
         interfaces.extend(implementations.keys().cloned());
         let (scene,url)=self.prefab_edit.as_ref().map(|s|(&s.scene,&s.scene_url)).unwrap_or((&self.scene,&self.scene_url));
-        super::build::BuildSnapshot {
+        super::build::BuildSnapshot { runtime_systems:Default::default(),
             project_name: self.profile.project.name.clone(), scene: scene.clone(),
             scene_url: url.clone(),
             design: (self.profile.project.design_width, self.profile.project.design_height),
@@ -2348,6 +2350,7 @@ impl EditorContext {
     pub(crate) fn game_snapshot(&self,project:bool)->Result<(super::build::BuildSnapshot,bool),String>{
         if self.prefab_edit_url().is_some(){return Err("Exit Prefab Stage before Game".into())}
         let mut snapshot=self.capture_build_snapshot();
+        snapshot.runtime_systems=self.profile.project.runtime_systems.effective(&self.action_overrides)?;
         if !project{return Ok((snapshot,true))}
         let uuid=self.profile.project.game_start_scene.as_deref().ok_or("Choose a startup scene for Play Project (F5)")?;
         let entries=self.asset_repo.scan()?;let mut found=entries.iter().filter(|a|a.uuid==uuid);
@@ -2669,7 +2672,7 @@ impl EditorContext {
     /// Labels are project metadata. Persist before publishing, and never
     /// change the collision matrix, scene history, or runtime category IDs.
     pub fn edit_physics_group_name(&mut self, bit: usize, name: Option<&str>) -> Result<(), String> {
-        if self.build_busy() || self.packages_busy() || self.playing {
+        if self.runtime_reserved() || self.build_busy() || self.packages_busy() || self.playing {
             return Err("Stop play mode and wait for active build/package operations".into());
         }
         let mut project = self.profile.project.clone();
@@ -2772,6 +2775,23 @@ impl EditorContext {
         Ok(saved)
     }
 
+    pub(crate) fn save_runtime_systems(&mut self, base:&crate::domain::runtime_systems::Config, next:crate::domain::runtime_systems::Config)->Result<(),String>{
+        if self.runtime_reserved()||self.playing||self.build_busy()||self.packages_busy(){return Err("Stop runtime and build work before changing project settings".into())}
+        if &self.profile.project.runtime_systems!=base{return Err("Project settings changed; reload draft".into())}
+        next.effective(&self.action_overrides)?;
+        let mut project=self.profile.project.clone();project.runtime_systems=next;
+        let store=self.settings.as_ref().ok_or("Settings store unavailable")?;
+        store.save(SettingsScope::Project,&serde_json::to_value(&project).map_err(|e|e.to_string())?)?;
+        self.profile.project=project;Ok(())
+    }
+    pub(crate) fn save_action_overrides(&mut self,base:&crate::domain::runtime_systems::Overrides,next:crate::domain::runtime_systems::Overrides)->Result<(),String>{
+        if self.runtime_reserved()||self.playing||self.build_busy()||self.packages_busy(){return Err("Stop runtime and build work before rebinding".into())}
+        if &self.action_overrides!=base{return Err("User bindings changed; reload draft".into())}
+        self.profile.project.runtime_systems.effective(&next)?;
+        self.settings.as_ref().ok_or("Settings store unavailable")?.save(SettingsScope::ActionOverrides,&serde_json::to_value(&next).map_err(|e|e.to_string())?)?;
+        self.action_overrides=next;Ok(())
+    }
+
     pub fn set_settings_store(&mut self, s: Box<dyn SettingsStore>) {
         self.settings = Some(s);
     }
@@ -2809,6 +2829,13 @@ impl EditorContext {
             self.recent_assets=super::recent_assets::RecentAssets::from_json(&recent);
         }
         if let Some(favorites)=store.load(SettingsScope::FavoriteAssets){self.favorite_assets=super::filesystem::FavoriteAssets::from_json(&favorites);}
+        self.action_overrides.clear();
+        if let Some(value)=store.load(SettingsScope::ActionOverrides){
+            match serde_json::from_value::<crate::domain::runtime_systems::Overrides>(value){
+                Ok(o) if self.profile.project.runtime_systems.effective(&o).is_ok()=>self.action_overrides=o,
+                _=>self.console.warn("Invalid saved input overrides; using project defaults"),
+            }
+        }
         if let Some(k) = store.load(SettingsScope::Shortcuts) {
             self.keymap.load_overrides(&k);
         }
@@ -2875,6 +2902,7 @@ impl EditorContext {
             SettingsScope::Layout => {}
             SettingsScope::RecentAssets => self.recent_assets.clear(),
             SettingsScope::FavoriteAssets => self.favorite_assets.clear(),
+            SettingsScope::ActionOverrides=>self.action_overrides.clear(),
         }
         self.save_settings(scope);
     }
@@ -2902,6 +2930,7 @@ impl EditorContext {
             SettingsScope::Layout => return,
             SettingsScope::RecentAssets => self.recent_assets.json(),
             SettingsScope::FavoriteAssets => self.favorite_assets.json(),
+            SettingsScope::ActionOverrides=>serde_json::to_value(&self.action_overrides).unwrap_or_default(),
         };
         self.save_setting_value(scope, &value);
     }

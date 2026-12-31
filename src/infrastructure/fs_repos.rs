@@ -404,11 +404,11 @@ impl FsSettingsStore {
             S::Preferences => self.user_dir.join("preferences.json"),
             S::Shortcuts => self.user_dir.join("shortcuts.json"),
             S::Layout => self.user_dir.join("layout.json"),
-            S::RecentAssets | S::FavoriteAssets => {
+            S::RecentAssets | S::FavoriteAssets | S::ActionOverrides => {
                 use sha2::{Digest,Sha256};
                 let root=self.project.root.canonicalize().unwrap_or_else(|_| self.project.root.clone());
                 let digest=Sha256::digest(root.to_string_lossy().as_bytes());
-                self.user_dir.join(if scope==S::RecentAssets {"recent-assets"}else{"favorite-assets"}).join(format!("{digest:x}.json"))
+                self.user_dir.join(match scope{S::RecentAssets=>"recent-assets",S::FavoriteAssets=>"favorite-assets",_=>"action-overrides"}).join(format!("{digest:x}.json"))
             }
             S::Project => self.project.root.join("settings").join("project.json"),
         }
@@ -421,6 +421,7 @@ impl crate::application::ports::SettingsStore for FsSettingsStore {
         if scope==crate::application::settings::SettingsScope::RecentAssets
             && fs::metadata(&path).ok()?.len()>64*1024 {return None;}
         if scope==crate::application::settings::SettingsScope::FavoriteAssets && fs::metadata(&path).ok()?.len()>512*1024{return None;}
+        if scope==crate::application::settings::SettingsScope::ActionOverrides && fs::metadata(&path).ok()?.len()>64*1024{return None;}
         let text = fs::read_to_string(path).ok()?;
         serde_json::from_str(&text).ok()
     }

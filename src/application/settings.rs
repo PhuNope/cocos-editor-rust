@@ -20,6 +20,8 @@ pub enum SettingsScope {
     RecentAssets,
     /// Per user and project: pinned resource identities.
     FavoriteAssets,
+    /// Per user and project: input action rebindings.
+    ActionOverrides,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

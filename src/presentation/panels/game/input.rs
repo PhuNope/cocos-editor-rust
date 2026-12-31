@@ -7,6 +7,38 @@ use crate::application::{
 
 fn key_code(key: Key, text_focus:bool) -> Option<CameraKey> {
     Some(match key {
+        Key::B => CameraKey::KeyB,
+        Key::C => CameraKey::KeyC,
+        Key::E => CameraKey::KeyE,
+        Key::F => CameraKey::KeyF,
+        Key::G => CameraKey::KeyG,
+        Key::H => CameraKey::KeyH,
+        Key::I => CameraKey::KeyI,
+        Key::J => CameraKey::KeyJ,
+        Key::K => CameraKey::KeyK,
+        Key::L => CameraKey::KeyL,
+        Key::M => CameraKey::KeyM,
+        Key::N => CameraKey::KeyN,
+        Key::O => CameraKey::KeyO,
+        Key::P => CameraKey::KeyP,
+        Key::Q => CameraKey::KeyQ,
+        Key::R => CameraKey::KeyR,
+        Key::T => CameraKey::KeyT,
+        Key::U => CameraKey::KeyU,
+        Key::V => CameraKey::KeyV,
+        Key::X => CameraKey::KeyX,
+        Key::Y => CameraKey::KeyY,
+        Key::Z => CameraKey::KeyZ,
+        Key::Num0 => CameraKey::Digit0,
+        Key::Num1 => CameraKey::Digit1,
+        Key::Num2 => CameraKey::Digit2,
+        Key::Num3 => CameraKey::Digit3,
+        Key::Num4 => CameraKey::Digit4,
+        Key::Num5 => CameraKey::Digit5,
+        Key::Num6 => CameraKey::Digit6,
+        Key::Num7 => CameraKey::Digit7,
+        Key::Num8 => CameraKey::Digit8,
+        Key::Num9 => CameraKey::Digit9,
         Key::W => CameraKey::KeyW,
         Key::A => CameraKey::KeyA,
         Key::S => CameraKey::KeyS,
@@ -93,7 +125,7 @@ pub(super) fn capture(ui: &mut Ui, ctx: &mut EditorContext, focused: bool, targe
                 }
                 Event::Key { key, pressed, repeat: false, modifiers, .. } if *captured => {
                     if pressed && (modifiers.command || modifiers.ctrl || modifiers.alt) { continue; }
-                    if text_focus&&matches!(key,Key::W|Key::A|Key::S|Key::D|Key::Space){continue;}
+                    if text_focus&&pressed&&matches!(key,Key::A|Key::B|Key::C|Key::D|Key::E|Key::F|Key::G|Key::H|Key::I|Key::J|Key::K|Key::L|Key::M|Key::N|Key::O|Key::P|Key::Q|Key::R|Key::S|Key::T|Key::U|Key::V|Key::W|Key::X|Key::Y|Key::Z|Key::Num0|Key::Num1|Key::Num2|Key::Num3|Key::Num4|Key::Num5|Key::Num6|Key::Num7|Key::Num8|Key::Num9|Key::Space){continue;}
                     if let Some(code) = key_code(key,text_focus) {
                         // egui delivers Tab with modifiers, not a separate Shift Key.
                         if code==CameraKey::Tab&&pressed&&modifiers.shift{send(CameraEvent::Key{code:CameraKey::ShiftLeft,down:true});}
@@ -129,6 +161,8 @@ mod tests {
         assert_eq!(normalized(image, image.min), (0, 0));
         assert_eq!(normalized(image, image.max), (65535, 65535));
         assert_eq!(key_code(Key::Space,false), Some(CameraKey::Space));
+        assert_eq!(key_code(Key::J,false), Some(CameraKey::KeyJ));
+        assert_eq!(key_code(Key::Num7,false), Some(CameraKey::Digit7));
         assert_eq!(key_code(Key::Tab,false),Some(CameraKey::Tab));assert_eq!(key_code(Key::Enter,false),Some(CameraKey::Enter));
         assert_eq!(key_code(Key::Delete,false), None);
         assert_eq!(key_code(Key::Delete,true), Some(CameraKey::Delete));

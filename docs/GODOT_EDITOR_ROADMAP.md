@@ -227,3 +227,6 @@ Director clock; actual managed pass report with layer filter, stencil, override,
 draw/instance counts and measured compile+link/cache evidence, freeze/export.
 Qualification required; native PBR/Light2D, GPU compute, full Godot Shader
 Language parity and other backend GPU gates remain explicitly deferred.
+
+### GD13 implementation boundary
+See [GD13 full Runtime Systems plan](GD13_RUNTIME_SYSTEMS_PLAN.md). Managed Windows Game View captures project Input Actions, local user rebindings, ordered Director persistent state roots and a baked 2D grid; actual native keyboard, service lifecycle and grid queries have independent Windows qualification. Reuse existing Box2D authoring and real solver preview. General authored scene transitions/script services, physical gamepad hardware, 3D NavMesh/Recast and production exports of these managed settings remain explicit capability limits.

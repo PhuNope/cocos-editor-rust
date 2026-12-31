@@ -69,6 +69,34 @@ impl RenderingReport{fn valid(&self,frame:u64)->bool{
 }}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct ActionReport{pub name:String,pub strength:f64,pub presses:u64,pub releases:u64}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ServiceReport{pub name:String,pub id:String,pub value:i32,pub persistent:bool,pub in_scene:bool}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NavigationReport{pub width:u8,pub height:u8,pub start:[u8;2],pub goal:[u8;2],pub path:Option<Vec<[u8;2]>>}
+impl NavigationReport{
+    fn contains(&self,p:[u8;2])->bool{p[0]<self.width&&p[1]<self.height}
+    fn valid(&self)->bool{
+        if !(1..=32).contains(&self.width)||!(1..=32).contains(&self.height)||!self.contains(self.start)||!self.contains(self.goal){return false}
+        self.path.as_ref().is_none_or(|p|!p.is_empty()&&p.len()<=usize::from(self.width)*usize::from(self.height)&&p.first()==Some(&self.start)&&p.last()==Some(&self.goal)&&
+            p.iter().all(|c|self.contains(*c))&&p.iter().collect::<BTreeSet<_>>().len()==p.len()&&
+            p.windows(2).all(|x|u16::from(x[0][0].abs_diff(x[1][0]))+u16::from(x[0][1].abs_diff(x[1][1]))==1))
+    }
+}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SystemsReport{pub actions:Vec<ActionReport>,pub gamepad:bool,pub services:Vec<ServiceReport>,pub navigation:Option<NavigationReport>}
+impl SystemsReport{fn valid(&self)->bool{
+    let mut actions=BTreeSet::new();let mut services=BTreeSet::new();let mut ids=BTreeSet::new();
+    self.actions.len()<=32&&self.services.len()<=16&&self.actions.iter().all(|a|crate::domain::runtime_systems::valid_name(&a.name)&&actions.insert(a.name.as_str())&&
+        a.strength.is_finite()&&(0. ..=1.).contains(&a.strength)&&a.presses<=SAFE&&a.releases<=a.presses&&a.presses-a.releases==u64::from(a.strength>0.))&&
+    self.services.iter().all(|s|crate::domain::runtime_systems::valid_name(&s.name)&&services.insert(s.name.as_str())&&!s.id.is_empty()&&bounded(&s.id,128)&&ids.insert(s.id.as_str()))&&
+    self.navigation.as_ref().is_none_or(NavigationReport::valid)
+}}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Report{
     pub version:u8,pub session:String,pub serial:u64,pub ack:u64,pub ok:bool,pub message:String,
     pub paused:bool,pub frame:u64,pub breakpoint:Option<u64>,pub break_hit:Option<u64>,
@@ -77,6 +105,7 @@ pub(crate) struct Report{
     #[serde(default)]pub panels:Vec<PanelReport>,
     #[serde(default)]pub texts:Vec<TextReport>,#[serde(default)]pub language:Option<String>,
     #[serde(default)]pub particles:Vec<ParticleReport>,#[serde(default)]pub rendering:Option<RenderingReport>,
+    #[serde(default)]pub systems:Option<SystemsReport>,
 }
 const SAFE:u64=(1<<53)-1;
 fn bounded(s:&str,n:usize)->bool{s.len()<=n&&!s.contains('\0')}
@@ -109,7 +138,7 @@ impl Report{
         }
         if self.particles.len()>8||self.particles.iter().map(|p|usize::from(p.capacity)).sum::<usize>()>256||self.rendering.as_ref().is_some_and(|r|!r.valid(self.frame)){return false}
         let mut particle_ids=BTreeSet::new();for p in &self.particles{if !particle_ids.insert(p.target.as_str())||!self.nodes.iter().any(|n|n.id==p.target&&n.authored&&!n.editable)||!(1..=64).contains(&p.capacity)||p.alive>p.capacity||p.emitted>SAFE||p.dropped>SAFE||p.steps>SAFE{return false}}
-        true
+        self.systems.as_ref().is_none_or(SystemsReport::valid)
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
@@ -117,6 +146,8 @@ impl Report{
 pub(crate) enum Operation{
     Pause,Resume,Step,BreakFrame{frame:Option<u64>},
     Set{node:String,field:Field,expected:RemoteValue,value:RemoteValue},
+    ServiceSet{name:String,expected:i32,value:i32},
+    NavigationQuery{start:[u8;2],goal:[u8;2]},
 }
 #[derive(Clone,Debug,Serialize)]
 pub(crate) struct Request{pub session:String,pub sequence:u64,pub operation:Operation}
@@ -141,6 +172,8 @@ impl DebugPort{
         let valid=match &op{
             Operation::Pause=>!r.paused,Operation::Resume|Operation::Step=>r.paused,
             Operation::BreakFrame{frame}=>frame.is_none_or(|n|n>r.frame&&n<=SAFE),
+            Operation::ServiceSet{name,expected,..}=>r.paused&&r.systems.as_ref().is_some_and(|s|s.services.iter().any(|v|v.name==*name&&v.value==*expected&&v.persistent)),
+            Operation::NavigationQuery{start,goal}=>r.paused&&r.systems.as_ref().and_then(|s|s.navigation.as_ref()).is_some_and(|n|n.contains(*start)&&n.contains(*goal)),
             Operation::Set{node,field,expected,value}=>r.paused&&value.valid(*field)&&expected.valid(*field)&&r.nodes.iter().any(|n|n.id==*node&&n.editable&&n.value(*field)==*expected)
         };
         if !valid||s.next>=SAFE{return false}
@@ -224,7 +257,7 @@ fn field_value(f:Field,v:RemoteValue)->Result<NodeField,String>{
         Report{version:1,session:id.get().to_string(),serial,ack,ok:true,message:String::new(),paused:true,frame:10,breakpoint:None,break_hit:None,
             nodes:vec![RemoteNode{id:"root".into(),parent:None,name:"Scene".into(),authored:true,editable:false,active:true,position:[0.;3],rotation:[0.;3],scale:[1.;3],components:vec![]},
                 RemoteNode{id:node.into(),parent:Some("root".into()),name:"Mesh".into(),authored:true,editable:true,active:true,position,rotation:[0.;3],scale:[1.;3],components:vec!["cc.MeshRenderer".into()]}],
-            metrics:Metrics::default(),errors:vec![],controls:vec![],panels:vec![],texts:vec![],language:None,particles:vec![],rendering:None}
+            metrics:Metrics::default(),errors:vec![],controls:vec![],panels:vec![],texts:vec![],language:None,particles:vec![],rendering:None,systems:None}
     }
     #[test]fn strict_report_ack_and_runtime_apply_conflict_one_undo(){
         let fixture=crate::infrastructure::layout_save_fixture::LayoutSaveFixture::new();let mut ctx=fixture.open();let before=fixture.bytes();

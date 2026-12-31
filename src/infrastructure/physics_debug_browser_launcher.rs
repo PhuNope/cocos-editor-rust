@@ -310,7 +310,7 @@ mod tests {
             assert!(path.is_absolute());
             path
         };
-        let snapshot = BuildSnapshot {
+        let snapshot = BuildSnapshot { runtime_systems:Default::default(),
             project_name: "PhysicsPlayerExport".into(), scene: authored_fixture::authored_scene().unwrap(),
             scene_url: None, design: (640.,480.), interfaces: Default::default(), implementations: Default::default(),
         };

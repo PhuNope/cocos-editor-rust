@@ -112,6 +112,7 @@ pub struct ProjectProfile {
     pub engine_path: String,
     /// Stable scene asset UUID for explicit F5 managed Game launch.
     pub game_start_scene: Option<String>,
+    pub runtime_systems: crate::domain::runtime_systems::Config,
     pub design_width: f64,
     pub design_height: f64,
     pub fit_width: bool,
@@ -209,6 +210,7 @@ impl Default for ProjectProfile {
             name: "sample-project".into(),
             engine_path: String::new(),
             game_start_scene: None,
+            runtime_systems: Default::default(),
             design_width: 1280.0,
             design_height: 720.0,
             fit_width: true,

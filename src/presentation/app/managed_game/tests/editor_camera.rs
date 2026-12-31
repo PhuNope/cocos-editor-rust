@@ -1727,3 +1727,84 @@ fn actual_gd12_full_shader_particles_frame_debugger(){
     assert!(app.stop_managed_game(id).unwrap());let deadline=Instant::now()+Duration::from_secs(25);while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
     assert_eq!(app.game.last_terminal(),Some((id,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
 }
+
+#[test]
+#[ignore="requires paired Engine, Chromium and Windows Job"]
+fn actual_gd13_runtime_systems(){
+    use crate::{application::{ui_authoring as ui,game_debug::{Operation,Report},camera_input::{CameraEvent,CameraKey}},domain::{NodeId,Vec2,Vec3,runtime_ui::{TextSpec,TextKind,Control,ControlKind},ui_authoring::Region,runtime_systems::{Config,Action,Grid,Service,Overrides}}};
+    let (root,gui,mut app)=editor();app.screenshot=None;
+    let url="db://assets/scenes/systems.scene";let path=root.0.join("assets/scenes/systems.scene");fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path,include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/sample-project/assets/scenes/runtime-sprite.scene"))).unwrap();
+    image::RgbaImage::from_pixel(8,8,image::Rgba([255,255,255,255])).save(root.0.join("assets/systems-carrier.png")).unwrap();
+    app.ctx.refresh_assets();assert!(app.ctx.open_scene_document(url));
+    app.ctx.profile.project.design_width=640.;app.ctx.profile.project.design_height=480.;
+    app.ctx.profile.project.game_start_scene=Some(app.ctx.assets_repo().identity_for_url(url).unwrap());
+    let field=NodeId(4);app.ctx.scene.node_mut(field).unwrap().position=Vec3::new(0.,0.,0.);
+    let uuid=app.ctx.assets_repo().identity_for_url("db://assets/systems-carrier.png").unwrap();
+    let src=ui::load_image(&app.ctx,&uuid,"db://assets/systems-carrier.png").unwrap();
+    let crop=ui::export_crop(&mut app.ctx,&src,Region{x:0,y:0,w:8,h:8},Vec2::new(0.5,0.5),"SystemsCarrier").unwrap();
+    app.ctx.selection.select_node(field);ui::assign_crop(&mut app.ctx,&crop,Some(Vec2::new(200.,50.))).unwrap();
+    ui::set_text(&mut app.ctx,Some(TextSpec{kind:TextKind::Input,value:String::new(),placeholder:"Type".into(),..Default::default()})).unwrap();
+    ui::set_control(&mut app.ctx,Some(Control{kind:ControlKind::TextInput,..Default::default()})).unwrap();
+    app.ctx.save_scene();let saved=fs::read(&path).unwrap();let authored=app.ctx.scene.clone();
+    let config=Config{version:1,actions:vec![Action{name:"Jump".into(),dead_zone:0.2,bindings:vec!["Space".into()]}],
+        services:vec![Service{name:"Score".into(),initial:7},Service{name:"Clock".into(),initial:3}],
+        navigation:Some(Grid{width:6,height:5,cell_size:32,blocked:vec![2,4,8,11,14,20],start:[0,1],goal:[4,1]})};
+    let base=app.ctx.profile.project.runtime_systems.clone();app.ctx.save_runtime_systems(&base,config.clone()).unwrap();
+    let prefs=app.ctx.action_overrides.clone();let local=Overrides::from([("Jump".into(),vec!["KeyJ".into()])]);
+    let project_path=root.0.join("settings/project.json");let defaults=fs::read(&project_path).unwrap();
+    app.ctx.save_action_overrides(&prefs,local.clone()).unwrap();
+    assert_eq!(fs::read(&project_path).unwrap(),defaults);
+    app.ctx.load_settings();assert_eq!(app.ctx.profile.project.runtime_systems,config);assert_eq!(app.ctx.action_overrides,local);
+    assert_eq!(app.ctx.game_snapshot(true).unwrap().0.runtime_systems.actions[0].bindings,vec!["KeyJ"]);
+    assert_eq!(app.ctx.game_snapshot(false).unwrap().0.runtime_systems.actions[0].bindings,vec!["KeyJ"]);
+    let wait=|app:&mut EditorApp,condition:&dyn Fn(&Report)->bool|->std::sync::Arc<Report>{
+        let deadline=Instant::now()+Duration::from_secs(180);
+        loop{assert!(app.poll_managed_game(),"GD13 ended: {:?}",app.game.last_terminal());
+            if let Some(port)=&app.ctx.game_debug&&let Some(r)=port.report()&&condition(&r){return r}
+            assert!(Instant::now()<deadline,"GD13 report timeout");thread::sleep(Duration::from_millis(20));}
+    };
+    let check=|r:&Report|{let s=r.systems.as_ref().unwrap();assert_eq!(s.services.iter().map(|v|v.name.as_str()).collect::<Vec<_>>(),vec!["Score","Clock"]);
+        assert!(s.services.iter().all(|v|v.persistent&&v.in_scene));assert_eq!(s.services[0].value,7);assert_eq!(s.services[1].value,3);
+        assert_eq!(s.navigation.as_ref().unwrap().path,config.navigation.as_ref().unwrap().path([0,1],[4,1]));assert_eq!(s.actions[0].presses,0);};
+    for project in [true,false]{
+        app.play_managed_debug(gui.clone(),project).unwrap();let session=app.game.session().unwrap();
+        let first=wait(&mut app,&|r|r.systems.as_ref().is_some_and(|s|s.services.len()==2));check(&first);
+        let state=first.systems.as_ref().unwrap();let ids=state.services.iter().map(|s|s.id.clone()).collect::<Vec<_>>();
+        if project{
+            let input=app.ctx.camera_input.as_ref().unwrap().clone();
+            let key=|code,down|input.submit(session,CameraEvent::Key{code,down});
+            let click=||{for down in [true,false]{input.submit(session,CameraEvent::Button{x:32768,y:5000,down});}};
+            click();key(CameraKey::Space,true);key(CameraKey::Space,false);
+            let isolated=wait(&mut app,&|r|r.serial>=first.serial+2);assert_eq!(isolated.systems.as_ref().unwrap().actions[0].presses,0);
+            key(CameraKey::KeyJ,true);
+            let down=wait(&mut app,&|r|r.systems.as_ref().is_some_and(|s|s.actions[0].strength==1.&&s.actions[0].presses==1));
+            input.submit(session,CameraEvent::Reset);
+            let released=wait(&mut app,&|r|r.serial>down.serial&&r.systems.as_ref().is_some_and(|s|s.actions[0].strength==0.&&s.actions[0].releases==1));
+            key(CameraKey::KeyJ,true);key(CameraKey::KeyJ,false);
+            let blurred=wait(&mut app,&|r|r.serial>=released.serial+2);assert_eq!(blurred.systems.as_ref().unwrap().actions[0].presses,1);
+            click();key(CameraKey::Tab,true);key(CameraKey::Tab,false);
+            let focused=wait(&mut app,&|r|r.texts.iter().any(|t|t.focused&&t.kind==TextKind::Input));
+            input.submit(session,CameraEvent::Text{text:"Vi".into(),composing:true,selection_start:2,selection_end:2});
+            wait(&mut app,&|r|r.serial>focused.serial&&r.texts.iter().any(|t|t.composing));
+            key(CameraKey::KeyJ,true);key(CameraKey::KeyJ,false);
+            input.submit(session,CameraEvent::Text{text:"Việt".into(),composing:false,selection_start:0,selection_end:0});
+            let ime=wait(&mut app,&|r|r.texts.iter().any(|t|!t.composing&&t.value=="Việt"));assert_eq!(ime.systems.as_ref().unwrap().actions[0].presses,1);
+            let port=app.ctx.game_debug.as_ref().unwrap().clone();assert!(port.submit(Operation::Pause));
+            wait(&mut app,&|r|r.paused&&r.ack==1);
+            assert!(port.submit(Operation::ServiceSet{name:"Score".into(),expected:7,value:19}));
+            let changed=wait(&mut app,&|r|r.ack==2);assert!(changed.ok);assert_eq!(changed.systems.as_ref().unwrap().services[0].value,19);
+            assert_eq!(changed.systems.as_ref().unwrap().services.iter().map(|s|s.id.clone()).collect::<Vec<_>>(),ids);
+            assert!(port.submit(Operation::NavigationQuery{start:[0,1],goal:[5,0]}));
+            let blocked=wait(&mut app,&|r|r.ack==3);assert!(blocked.ok);assert!(blocked.systems.as_ref().unwrap().navigation.as_ref().unwrap().path.is_none());
+            println!("GD13 verified Space→J, native press/release, focus reset/IME isolation, ordered roots and live blocked route");
+        }
+        assert!(app.stop_managed_game(session).unwrap());let deadline=Instant::now()+Duration::from_secs(25);
+        while app.poll_managed_game(){assert!(Instant::now()<deadline);thread::sleep(Duration::from_millis(20));}
+        assert_eq!(app.game.last_terminal(),Some((session,GameTerminal::Stopped(GameShutdownOutcome::PauseAndCloseConfirmed))));
+        assert_eq!(app.ctx.scene,authored);assert_eq!(fs::read(&path).unwrap(),saved);assert_eq!(fs::read(&project_path).unwrap(),defaults);
+    }
+    assert_eq!(app.ctx.profile.project.runtime_systems,config);
+    assert_eq!(app.ctx.action_overrides,local);
+    println!("GD13 native startup state fresh after verified Stop/Play Current; authored settings and scene unchanged");
+}

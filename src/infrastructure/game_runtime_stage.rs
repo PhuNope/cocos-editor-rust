@@ -46,6 +46,8 @@ impl ManagedGameProfile {
     }
 
     pub(crate) fn validate_scene(self, snapshot: &BuildSnapshot) -> Result<(), String> {
+        snapshot.runtime_systems.validate()?;
+        if !snapshot.runtime_systems.is_empty()&&self==Self::ComponentFree{return Err("Runtime systems require managed Camera profile".into())}
         snapshot.scene.runtime_ui.validate(&snapshot.scene)?;
         if !self.uses_sprites()&&!snapshot.scene.runtime_ui.is_empty(){return Err("Managed UI requires Sprite profile".into())}
         if self.uses_sprites() {
@@ -177,6 +179,7 @@ impl GameSceneBinding {
             if !switches.is_empty(){packet["locale_switches"]=serde_json::json!(switches);}
             exported.table[0]["uiV1"]=packet;
         }
+        if !snapshot.runtime_systems.is_empty(){exported.table[0]["systemsV1"]=serde_json::to_value(&snapshot.runtime_systems).map_err(|e|e.to_string())?;}
         if !exported.warnings.is_empty() {
             return Err("Managed game native export would lose authored data".into());
         }
@@ -340,6 +343,7 @@ impl TrustedGameStage {
             control.checkpoint()
         })?;
         verify_profile(&artifacts, binding.design, profile)?;
+        if artifacts.asset("runtime-systems.mjs").is_some()!=!snapshot.runtime_systems.is_empty(){return Err("Staged runtime systems module mismatch".into())}
         if artifacts.asset("animation.mjs").is_some()!=!snapshot.scene.animation.is_empty(){return Err("Staged animation runtime mismatch".into())}
         if artifacts.asset("sprite-material.json") != material.as_deref()
             || artifacts.asset("sprite-pass.json").is_some() != material.is_some() {
@@ -442,6 +446,9 @@ impl TrustedGameStage {
         self.check_contract("managed-game-camera-pilot-v1.md",
             include_str!("../../docs/contracts/managed-game-camera-pilot-v1.md"))
             .map_err(|_| crate::application::managed_game_lifecycle::GameFailure::Protocol)?;
+        if !snapshot.runtime_systems.is_empty(){
+            self.check_contract("managed-game-systems-v1.md",include_str!("../../docs/contracts/managed-game-systems-v1.md")).map_err(|_|GameFailure::Protocol)?;
+        }
         if mode==super::game_live_qualification::CameraQualification::GameDebug{
             self.check_contract("managed-game-debug-v1.md",include_str!("../../docs/contracts/managed-game-debug-v1.md")).map_err(|_|GameFailure::Protocol)?;
         }
@@ -482,7 +489,7 @@ mod tests {
     fn snapshot() -> BuildSnapshot {
         let mut scene = Scene::new("Managed Game");
         scene.create_node(scene.root, "Player", None).unwrap();
-        BuildSnapshot {
+        BuildSnapshot { runtime_systems:Default::default(),
             project_name: "game".into(), scene, scene_url: Some("db://assets/main.scene".into()),
             design: (640., 480.), interfaces: Default::default(), implementations: Default::default(),
         }

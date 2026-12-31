@@ -109,7 +109,7 @@ mod tests {
     fn authored_identity_uses_exact_build_snapshot_and_not_name_or_node_count() {
         let mut scene = Scene::new("main");
         let body = scene.create_node(scene.root, "body", None).unwrap();
-        let build = BuildSnapshot {
+        let build = BuildSnapshot { runtime_systems:Default::default(),
             project_name: "game".into(), scene: scene.clone(),
             scene_url: Some("db://assets/main.scene".into()), design: (640., 480.),
             interfaces: BTreeSet::new(), implementations: BTreeMap::new(),

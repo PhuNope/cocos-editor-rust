@@ -245,6 +245,7 @@ pub struct BuildReport {
 
 /// Immutable scene and editor metadata captured at job submission.
 pub struct BuildSnapshot {
+    pub runtime_systems: crate::domain::runtime_systems::Config,
     pub project_name: String,
     pub scene: Scene,
     pub scene_url: Option<String>,
@@ -255,7 +256,7 @@ pub struct BuildSnapshot {
 
 impl BuildSnapshot {
     pub fn capture(input: &BuildInput<'_>) -> Self {
-        Self { project_name: input.project_name.clone(), scene: input.scene.clone(),
+        Self { runtime_systems:Default::default(), project_name: input.project_name.clone(), scene: input.scene.clone(),
             scene_url: input.scene_url.clone(), design: input.design, interfaces: input.interfaces.clone(),
             implementations: input.implementations.clone() }
     }
