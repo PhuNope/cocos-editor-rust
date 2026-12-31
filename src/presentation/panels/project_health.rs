@@ -5,6 +5,16 @@ impl Panel for ProjectHealthPanel{
     fn ui(&mut self,ui:&mut egui::Ui,env:&mut PanelEnv){
         ui.heading("Project Health · GD17");
         ui.weak("Read-only snapshot. Saved dependency audit and active graph are separate; no auto-fix.");
+        ui.collapsing("EV7 · Legacy Event Migration (offline)",|ui|{
+            ui.weak("Save all documents and close the Editor before Apply/Undo. Dry run is read-only for assets. Review exact target and argument mapping; no automatic string coercion.");
+            if let Some(root)=env.ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned())){
+                let exe=std::env::current_exe().map(|p|p.display().to_string()).unwrap_or_else(|_|"cocos_editor_rs.exe".into());
+                let command=format!("& \"{exe}\" --event-migration plan \"{}\"",root.display());
+                ui.monospace(&command);
+                if ui.button("Copy PowerShell dry-run command").clicked(){ui.ctx().copy_text(command);}
+                ui.weak("Apply: --event-migration apply <project> <reviewFingerprint> [repairs.json]. Undo: --event-migration undo <project> <transaction>. See docs/EV7_EVENT_MIGRATION_PLAN.md.");
+            }
+        });
         ui.horizontal_wrapped(|ui|{
             let button=ui.button("Run Health Audit");
             #[cfg(test)] ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("gd17-health-audit"),button.rect));

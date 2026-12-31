@@ -69,3 +69,7 @@ The semantic generator must infer the tuple and field schema; decorator syntax a
 ## EV6 content ABI and signed admission
 
 [EV6 compatible content bundle plan](EV6_CONTENT_BUNDLE_ABI_PLAN.md).
+
+## EV7 offline migration
+
+[EV7 migration plan and qualification](EV7_EVENT_MIGRATION_PLAN.md): reviewed transactional conversion and built-in scalar notification coverage; EV8 retains deletion gate.

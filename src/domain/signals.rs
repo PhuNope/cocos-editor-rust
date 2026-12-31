@@ -83,3 +83,6 @@ pub mod serializable_event;
 pub mod callable_catalog;
 pub mod event_authoring;
 pub mod event_usage;
+
+pub mod event_migration;
+pub mod native_event_migration;

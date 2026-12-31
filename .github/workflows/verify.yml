@@ -129,7 +129,7 @@ jobs:
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --workspace
       - name: EV2 generated catalogue exact Rust adapter validation
         run: cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib domain::signals::callable_catalog::tests::generated_fixture_catalog_exact_contract -- --ignored --exact
-      - name: EV3 native events and EV5 compiled production package
+      - name: EV3–EV7 native event production, signed content and migration
         shell: pwsh
         run: |
           $fixture = Join-Path $env:RUNNER_TEMP 'ev3-native-fixture'
@@ -156,6 +156,15 @@ jobs:
           cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::build::ev6_content::tests::signed_publish_and_rollback -- --ignored --exact
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item $env:COCOS_EV6_SIGNING_KEY
+          $env:COCOS_EV7_FIXTURE = $fixture
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::event_migration::tests::ev7_project_migration_full_transaction -- --ignored --exact
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:COCOS_SEMANTIC_TOOL = Join-Path $env:GITHUB_WORKSPACE "tools/semantic-index/snapshot.cjs"
+          $env:COCOS_SEMANTIC_TYPESCRIPT = Join-Path $env:GITHUB_WORKSPACE "tools/semantic-index/node_modules/typescript"
+          cargo +1.100.1-x86_64-pc-windows-msvc test --locked --lib infrastructure::event_migration::tests::ev7_actual_semantic_preview_and_native_apply -- --ignored --exact
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+
 
       - name: Actual Windows Job private readiness pipe and live EOF
         shell: pwsh

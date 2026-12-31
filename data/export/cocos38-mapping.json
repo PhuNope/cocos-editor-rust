@@ -322,6 +322,26 @@
         "kind": "bool"
       }
     },
+    "cc.VideoPlayer": {
+      "resourceType": {"target":"_resourceType","kind":"enum"},
+      "remoteURL": {"target":"_remoteURL","kind":"string"},
+      "clip": {"target":"_clip","kind":"asset-ref","assetClass":"cc.VideoClip"},
+      "playOnAwake": {"target":"_playOnAwake","kind":"bool"},
+      "volume": {"target":"_volume","kind":"float"},
+      "mute": {"target":"_mute","kind":"bool"},
+      "playbackRate": {"target":"_playbackRate","kind":"float"},
+      "loop": {"target":"_loop","kind":"bool"},
+      "fullScreenOnAwake": {"target":"_fullScreenOnAwake","kind":"bool"},
+      "stayOnBottom": {"target":"_stayOnBottom","kind":"bool"},
+      "keepAspectRatio": {"target":"_keepAspectRatio","kind":"bool"}
+    },
+    "cc.WebView": {"url":{"target":"_url","kind":"string"}},
+    "cc.UICoordinateTracker": {
+      "target":{"target":"_target","kind":"node-ref"},
+      "camera":{"target":"_camera","kind":"component-ref","component":"cc.Camera"},
+      "useScale":{"target":"_useScale","kind":"bool"},
+      "distance":{"target":"_distance","kind":"float"}
+    },
     "cc.Button": {
       "serializedClickSignals": {
         "target": "serializedClickSignals",

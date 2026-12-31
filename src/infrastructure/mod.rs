@@ -103,3 +103,5 @@ pub(crate) mod plugin_catalog;
 pub mod project_git;
 
 mod source_map;
+
+pub mod event_migration;

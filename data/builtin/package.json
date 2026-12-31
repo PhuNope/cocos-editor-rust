@@ -1655,6 +1655,31 @@
         ]
       },
       {
+        "id": "cc.VideoPlayer", "category": "UI", "disallow_multiple": true,
+        "requires": ["cc.UITransform"], "properties": [
+          {"name":"resourceType","kind":"enum","default":1,"enum_list":[{"name":"Remote","value":0},{"name":"Local","value":1}]},
+          {"name":"remoteURL","kind":"string","default":""},
+          {"name":"clip","kind":"asset","asset_type":"video"},
+          {"name":"playOnAwake","kind":"bool","default":true},
+          {"name":"volume","kind":"float","default":1},
+          {"name":"mute","kind":"bool","default":false},
+          {"name":"playbackRate","kind":"float","default":1},
+          {"name":"loop","kind":"bool","default":false},
+          {"name":"fullScreenOnAwake","kind":"bool","default":false},
+          {"name":"stayOnBottom","kind":"bool","default":false},
+          {"name":"keepAspectRatio","kind":"bool","default":true}
+        ]
+      },
+      {
+        "id":"cc.WebView","category":"UI","disallow_multiple":true,
+        "requires":["cc.UITransform"],"properties":[{"name":"url","kind":"string","default":"https://cocos.com"}]
+      },
+      {
+        "id":"cc.UICoordinateTracker","category":"UI","disallow_multiple":true,
+        "properties":[{"name":"target","kind":"node"},{"name":"camera","kind":"node","component_type":"cc.Camera"},
+          {"name":"useScale","kind":"bool","default":true},{"name":"distance","kind":"float","default":1}]
+      },
+      {
         "id": "cc.ScrollView",
         "category": "UI",
         "disallow_multiple": true,

@@ -175,6 +175,53 @@ fn generate_ev4(out:&Path,index:SemanticIndex)->Result<(),Box<dyn Error>>{
  fs::write(out.join("ev4.json"),serde_json::to_vec_pretty(&json!({"scene":UI_SCENE,"prefab":UI_PREFAB,"importBase":"s6-import"}))?)?;
  Ok(())
 }
+fn generate_ev7(out:&Path,index:&SemanticIndex)->Result<(),Box<dyn Error>>{
+ use cocos_editor_rs::domain::signals::{event_migration::{Repairs,Repair},native_event_migration};
+ let id="3e6a0f04-1234-4abc-8abc-000000000001";
+ let path=out.join("s6-import").join(&id[..2]).join(format!("{id}.json"));
+ let mut table:Vec<J>=serde_json::from_slice(&fs::read(path)?)?;
+ let button=table.iter().position(|v|v["__type__"]=="cc.Button").unwrap();
+ let edit=table.iter().position(|v|v["__type__"]=="cc.EditBox").unwrap();
+ let label=table.iter().position(|v|v["__type__"]=="cc.Label").unwrap();
+ let receivers=table.iter().enumerate().filter(|(_,r)|r["__type__"]=="EV3.Receiver").map(|(i,_)|i).collect::<Vec<_>>();
+ let selected=receivers[1];let node=table[selected]["node"]["__id__"].as_u64().unwrap();
+ for i in [button,edit]{table[i].as_object_mut().unwrap().remove("_managedGraphDocument");table[i].as_object_mut().unwrap().remove("_managedGraphReferences");}
+ let raw=json!({"__type__":"cc.ClickEvent","target":{"__id__":node},"_componentId":"EV3.Receiver","handler":"Text","customEventData":"explicit custom"});
+ let old_idx=table.len();table.push(raw);table[button]["clickEvents"]=json!([{"__id__":old_idx}]);
+ table[button]["serializedClickSignals"]=json!([{"__type__":"cc.SerializedSignalBinding","id":"oldlabel","enabled":true,"action":"cc.Label.SetText.v1","target":{"__id__":label},"textValue":"migrated label","numberValue":24,"boolValue":false}]);
+ table[edit]["textChanged"]=json!([{"__type__":"cc.ClickEvent","target":{"__id__":node},"_componentId":"EV3.Receiver","handler":"Text","customEventData":""}]);
+ let source="assets/legacy.scene";
+ let (unchanged,report)=native_event_migration::migrate(index,source,&table,&Repairs::default())?;
+ assert_eq!(unchanged,table);assert!(report.findings.iter().any(|f|f.status=="blocked"));
+ let text_method=index.event_catalog().unwrap().candidates("EV3.Receiver",ev::TargetKind::Component).into_iter().find(|m|m.name=="Text").unwrap();
+ let mut repairs=Repairs::default();
+ for (owner,field,custom) in [(button,"clickEvents",true),(edit,"textChanged",false)]{
+    let f=report.findings.iter().find(|f|f.owner==owner as u64+1&&f.field==field&&f.row==Some(0)).unwrap();
+    let arg=if custom{ev::Argument::Constant{parameter_id:text_method.method.parameters[0].id.clone(),value:ev::Scalar::String("explicit custom".into())}}else{ev::Argument::Event{parameter_id:text_method.method.parameters[0].id.clone(),event_parameter_id:"text".into()}};
+    repairs.rows.push(Repair{asset:source.into(),owner:owner as u64+1,field:field.into(),row:0,legacy_sha256:f.legacy_sha256.clone().unwrap(),target:ev::Target{kind:ev::TargetKind::Component,id:format!("component:{}",selected+1)},method_id:text_method.method.id.clone(),arguments:vec![arg]});
+ }
+ let (migrated,report)=native_event_migration::migrate(index,source,&table,&repairs)?;
+ assert!(report.changed,"{:?}",report.findings);assert_eq!(report.findings.iter().filter(|f|f.status=="blocked").count(),0);
+ assert!(!migrated.iter().any(|r|r["__type__"]=="cc.ClickEvent"));
+ let (same,again)=native_event_migration::migrate(index,source,&migrated,&repairs)?;assert!(!again.changed);assert_eq!(same,migrated);
+ let uuid="3e6a0f07-1234-4abc-8abc-000000000001";put(out,uuid,&migrated)?;
+ // Source-audited ordinary component export from the real Rust schema.
+ let mut media=Scene::new("EV7 Media");let root=media.create_node(media.root,"Media",None).map_err(|e|e.to_string())?;
+ media.node_mut(root).unwrap().active=false;
+ let manifest:J=serde_json::from_str(include_str!("../data/builtin/package.json"))?;
+ for host in ["cc.UITransform","cc.VideoPlayer","cc.WebView","cc.UICoordinateTracker"]{
+    let schema:cocos_editor_rs::domain::ComponentSchema=serde_json::from_value(manifest["contributions"]["components"].as_array().unwrap().iter().find(|r|r["id"]==host).unwrap().clone())?;
+    comp(&mut media,root,host,schema.default_props());
+ }
+ let prefab=PrefabAsset::from_subtree_checked(&media.snapshot(root).unwrap(),None)?;
+ let media_table=export_prefab(&ResolvedPrefab{asset:prefab,variant_depth:0},"EV7 Media","db://assets/EV7Media.prefab",&ProjectRegistry::default(),LinkPolicy::Reject)?.table;
+ let media_uuid="3e6a0f07-1234-4abc-8abc-000000000002";put(out,media_uuid,&media_table)?;
+ fs::write(out.join("ev7-media.prefab"),serde_json::to_vec_pretty(&media_table)?)?;
+ fs::write(out.join("ev7.json"),serde_json::to_vec(&json!({"scene":uuid,"media":media_uuid,"report":report.findings,"legacyRows":3}))?)?;
+ fs::write(out.join("ev7-legacy-native.json"),serde_json::to_vec_pretty(&table)?)?;
+ fs::write(out.join("ev7-repairs.json"),serde_json::to_vec_pretty(&repairs)?)?;
+ Ok(())
+}
 fn generate_ev5(out:&Path)->Result<(),Box<dyn Error>>{
  use cocos_editor_rs::infrastructure::native_event_package::{assemble,write_package,PackageInput};
  let compiler=out.join("ev5-compiler");
@@ -227,5 +274,5 @@ fn generate_ev5(out:&Path)->Result<(),Box<dyn Error>>{
 fn main()->Result<(),Box<dyn Error>>{
  let dir=PathBuf::from(std::env::args_os().nth(1).ok_or("fixture directory required")?);
  let index=SemanticIndex::try_from(serde_json::from_slice::<SemanticDocument>(&fs::read(dir.join("ev3-semantic.json"))?)?)?;
- let m=generate(&dir,index.clone())?;generate_ev4(&dir,index)?;generate_ev5(&dir)?;fs::write(dir.join("ev3.json"),serde_json::to_vec_pretty(&m)?)?;Ok(())
+ let m=generate(&dir,index.clone())?;generate_ev4(&dir,index.clone())?;generate_ev7(&dir,&index)?;generate_ev5(&dir)?;fs::write(dir.join("ev3.json"),serde_json::to_vec_pretty(&m)?)?;Ok(())
 }

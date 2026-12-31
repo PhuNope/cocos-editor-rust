@@ -23,7 +23,10 @@ import type {ISerializable} from 'cc';
 const {ccclass}=_decorator;
 @ccclass('EV3.Receiver') export class Receiver extends Component {
  public sum=0; public flag=false; public text=""; public count=0; public Add(n:number):void{this.sum+=n;}
- public Flag(v:boolean):void{this.flag=v;this.count++;} public Text(v:string):void{this.text=v;this.count++;}
+ public Flag(v:boolean):void{this.flag=v;this.count++;} public Text(v:string):void{this.text=v;this.count++;} public Ping():void{this.count++;}
+}
+@ccclass('EV7.Owner') export class MigrationOwner extends Component {
+ @SerializeEvent() public changed=new SerializableEvent<[text:string]>();
 }
 @ccclass('EV3.Service') export class Service {
  public static message=''; public static Show(value:string):void{this.message=value;}

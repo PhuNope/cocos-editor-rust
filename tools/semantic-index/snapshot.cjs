@@ -10,7 +10,7 @@ const {appendBuiltinEvents}=require('./ev4-builtins.cjs');
 const {observeInputs,observeToolInputs}=require('./fingerprint.cjs');
 const {captureToolchain,unchanged}=require('./toolchain-receipt.cjs');
 const MAX_BYTES=8*1024*1024;
-function snapshot(config, idFile, stage, ts, compilerEntry, checkOnly=false) {
+function snapshot(config, idFile, stage, ts, compilerEntry, checkOnly=false,previewOnly=false) {
     const indexFile=path.join(stage,'index.json'), sourceFile=path.join(stage,'bindings.ts.txt');
     const fingerprintFile=path.join(stage,'fingerprint.txt'),toolchainFile=path.join(stage,'toolchain.json');
     const paths=[config,idFile,indexFile,sourceFile,fingerprintFile,toolchainFile].map(p=>path.resolve(p));
@@ -38,21 +38,21 @@ function snapshot(config, idFile, stage, ts, compilerEntry, checkOnly=false) {
     const fingerprint=observer.finish({config:path.resolve(config),index,source,toolchain});
     unchanged(toolchain,captureToolchain(ts,compilerEntry,'semantic-v1'));
     if(ts.sys.readFile(idFile)!==priorText)throw Error('Persistent interface ID mapping changed during analysis');
-    if(checkOnly && JSON.stringify(index.ids)!==JSON.stringify(Object.fromEntries(Object.entries(previous).sort(([a],[b])=>a<b?-1:a>b?1:0))))
-        throw Error('Interface ID mapping requires regeneration');
+    if((checkOnly||previewOnly) && JSON.stringify(index.ids)!==JSON.stringify(Object.fromEntries(Object.entries(previous).sort(([a],[b])=>a<b?-1:a>b?1:0))))
+        throw Error('Interface ID mapping requires regeneration (run ordinary semantic refresh before EV7 review)');
     fs.writeFileSync(indexFile,metadata,{flag:'wx'});
     fs.writeFileSync(sourceFile,source,{flag:'wx'});
     fs.writeFileSync(fingerprintFile,fingerprint+'\n',{flag:'wx'});
     fs.writeFileSync(toolchainFile,JSON.stringify(toolchain)+'\n',{flag:'wx'});
     // Persist identities only after successful analysis and staging. The caller
     // accepts the snapshot only on successful exit and Rust-side validation.
-    if(!checkOnly)atomicWrite(path.resolve(idFile),JSON.stringify(index.ids,null,2)+'\n');
+    if(!checkOnly&&!previewOnly)atomicWrite(path.resolve(idFile),JSON.stringify(index.ids,null,2)+'\n');
 }
 function main(){
     const [config,idFile,stage,tsModule,mode]=process.argv.slice(2);
     if(!config||!idFile||!stage||!tsModule||!path.isAbsolute(tsModule))throw Error('Usage: node snapshot.cjs <tsconfig.json> <ids.json> <fresh-stage-directory> <absolute-typescript-module>');
-    if(mode!==undefined&&mode!=='--check')throw Error('Unknown snapshot mode');
-    snapshot(config,idFile,stage,require(tsModule),require.resolve(tsModule),mode==='--check');
+    if(mode!==undefined&&mode!=='--check'&&mode!=='--preview')throw Error('Unknown snapshot mode');
+    snapshot(config,idFile,stage,require(tsModule),require.resolve(tsModule),mode==='--check',mode==='--preview');
 }
 module.exports={snapshot};
 if(require.main===module){try{main();}catch(e){console.error(e.message);process.exitCode=1;}}

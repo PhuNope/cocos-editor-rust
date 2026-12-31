@@ -27,12 +27,13 @@ pub struct NodeSemanticGenerator {
     typescript: PathBuf,
     timeout: Duration,
     control: Option<BuildControl>,
+    preview_only:bool,
 }
 
 impl NodeSemanticGenerator {
     /// Executable/tool/compiler paths are trusted host configuration, not game settings.
     pub fn new(node: PathBuf, tool: PathBuf, typescript: PathBuf, timeout: Duration) -> Self {
-        Self { node, tool, typescript, timeout, control: None }
+        Self { node, tool, typescript, timeout, control: None, preview_only:false }
     }
 
     /// Bind cancellation to this invocation's owning build job.
@@ -40,6 +41,9 @@ impl NodeSemanticGenerator {
         self.control = Some(control);
         self
     }
+
+    /// EV7: generate and verify without persisting interface IDs or settings.
+    pub fn preview_only(mut self)->Self{self.preview_only=true;self}
 
     fn checkpoint(&self) -> Result<(), String> {
         self.control.as_ref().map_or(Ok(()), BuildControl::checkpoint)
@@ -83,8 +87,7 @@ impl NodeSemanticGenerator {
         let config = root.join("tsconfig.json");
         if !config.is_file() { return Err("Project tsconfig.json is missing".into()); }
         let settings = root.join("settings");
-        fs::create_dir_all(&settings).map_err(|e| format!("Create project settings: {e}"))?;
-        let _lock = ProjectLock::acquire(settings.join(".semantic-generation.lock"))?;
+        let _lock=if self.preview_only{None}else{fs::create_dir_all(&settings).map_err(|e| format!("Create project settings: {e}"))?;Some(ProjectLock::acquire(settings.join(".semantic-generation.lock"))?)};
         let stage = RunDirectory::create()?;
         let stderr = stage.0.join("diagnostics.log");
         let log = File::create(&stderr).map_err(|e| e.to_string())?;
@@ -95,7 +98,7 @@ impl NodeSemanticGenerator {
             .arg(settings.join("interface-ids.json"))
             .arg(&stage.0)
             .arg(&self.typescript);
-        if check_only { command.arg("--check"); }
+        if self.preview_only {command.arg("--preview");} else if check_only { command.arg("--check"); }
         self.checkpoint()?;
         let mut child = command
             .current_dir(&root)

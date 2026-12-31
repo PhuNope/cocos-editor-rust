@@ -83,6 +83,7 @@ fixtures['sorting.prefab'] = read('tests/fixtures/managed-game/sorting.prefab');
 fixtures['serialized-signals.prefab'] = read('tests/fixtures/managed-game/serialized-signals.prefab');
 // Exact Rust export of audited EV4 ordinary native UI fields.
 fixtures['ev4-ui.prefab'] = read('tests/fixtures/managed-game/ev4-ui.prefab');
+fixtures['ev7-media.prefab'] = read('tests/fixtures/managed-game/ev7-media.prefab');
 console.log(JSON.stringify(checkContract(mapping,read('data/builtin/package.json'),fixtures),null,2));
 // Negative controls: no silent admission of malformed typed argument or
 // a reference to a valid object of the wrong component class.

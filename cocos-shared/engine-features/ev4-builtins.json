@@ -1,9 +1,12 @@
 {
-  "cc.Button": {"clickEvent": []},
-  "cc.Toggle": {"clickEvent": [], "checkEvent": [["checked", "boolean"]]},
-  "cc.Slider": {"slideEvent": [["progress", "number"]]},
-  "cc.ScrollView": {"scrollEvent": [["eventType", "string"]]},
-  "cc.PageView": {"scrollEvent": [["eventType", "string"]], "pageEvent": [["pageIndex", "number"]]},
-  "cc.EditBox": {"editingBeganEvent": [], "textChangedEvent": [["text", "string"]], "editingEndedEvent": [["text", "string"]], "editingReturnEvent": [["text", "string"]]},
-  "cc.ToggleContainer": {"checkEvent": [["checked", "boolean"]]}
+  "cc.Button": {"clickEvent":[]},
+  "cc.Toggle": {"clickEvent":[],"checkEvent":[["checked","boolean"]]},
+  "cc.Slider": {"slideEvent":[["progress","number"]]},
+  "cc.ScrollView": {"scrollEvent":[["eventType","string"]]},
+  "cc.PageView": {"scrollEvent":[["eventType","string"]],"pageEvent":[["pageIndex","number"]]},
+  "cc.EditBox": {"editingBeganEvent":[],"textChangedEvent":[["text","string"]],"editingEndedEvent":[["text","string"]],"editingReturnEvent":[["text","string"]]},
+  "cc.ToggleContainer": {"checkEvent":[["checked","boolean"]]},
+  "cc.VideoPlayer": {"videoEvent":[["eventType","string"]]},
+  "cc.WebView": {"webEvent":[["eventType","string"]]},
+  "cc.UICoordinateTracker": {"syncEvent":[["x","number"],["y","number"],["z","number"],["scale","number"]]}
 }

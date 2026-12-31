@@ -1,0 +1,12 @@
+{
+  "cc.Button": {"clickEvents":{"event":"clickEvent"}},
+  "cc.Toggle": {"clickEvents":{"event":"clickEvent"},"checkEvents":{"event":"checkEvent"}},
+  "cc.Slider": {"slideEvents":{"event":"slideEvent"}},
+  "cc.ScrollView": {"scrollEvents":{"event":"scrollEvent"}},
+  "cc.PageView": {"scrollEvents":{"event":"scrollEvent"},"pageEvents":{"event":"pageEvent"}},
+  "cc.EditBox": {"editingDidBegan":{"event":"editingBeganEvent"},"textChanged":{"event":"textChangedEvent","firstScalar":"text"},"editingDidEnded":{"event":"editingEndedEvent"},"editingReturn":{"event":"editingReturnEvent"}},
+  "cc.ToggleContainer": {"checkEvents":{"event":"checkEvent"}},
+  "cc.VideoPlayer": {"videoPlayerEvent":{"event":"videoEvent"}},
+  "cc.WebView": {"webviewEvents":{"event":"webEvent"}},
+  "cc.UICoordinateTracker": {"syncEvents":{"event":"syncEvent"}}
+}

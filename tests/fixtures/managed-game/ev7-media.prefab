@@ -1,0 +1,170 @@
+[
+  {
+    "__type__": "cc.Prefab",
+    "_name": "EV7 Media",
+    "_native": "",
+    "_objFlags": 0,
+    "asyncLoadAssets": false,
+    "data": {
+      "__id__": 1
+    },
+    "optimizationPolicy": 0,
+    "persistent": false
+  },
+  {
+    "__type__": "cc.Node",
+    "_active": false,
+    "_children": [],
+    "_components": [
+      {
+        "__id__": 2
+      },
+      {
+        "__id__": 3
+      },
+      {
+        "__id__": 4
+      },
+      {
+        "__id__": 5
+      }
+    ],
+    "_euler": {
+      "__type__": "cc.Vec3",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "_id": "",
+    "_layer": 33554432,
+    "_lpos": {
+      "__type__": "cc.Vec3",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "_lrot": {
+      "__type__": "cc.Quat",
+      "w": 1.0,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "_lscale": {
+      "__type__": "cc.Vec3",
+      "x": 1.0,
+      "y": 1.0,
+      "z": 1.0
+    },
+    "_name": "Media",
+    "_objFlags": 0,
+    "_parent": null,
+    "_prefab": {
+      "__id__": 6
+    }
+  },
+  {
+    "__prefab": {
+      "__id__": 7
+    },
+    "__type__": "cc.UITransform",
+    "_anchorPoint": {
+      "__type__": "cc.Vec2",
+      "x": 0.5,
+      "y": 0.5
+    },
+    "_contentSize": {
+      "__type__": "cc.Size",
+      "height": 100.0,
+      "width": 100.0
+    },
+    "_enabled": true,
+    "_id": "",
+    "_name": "",
+    "_objFlags": 0,
+    "node": {
+      "__id__": 1
+    }
+  },
+  {
+    "__prefab": {
+      "__id__": 8
+    },
+    "__type__": "cc.VideoPlayer",
+    "_clip": null,
+    "_enabled": true,
+    "_fullScreenOnAwake": false,
+    "_id": "",
+    "_keepAspectRatio": true,
+    "_loop": false,
+    "_mute": false,
+    "_name": "",
+    "_objFlags": 0,
+    "_playOnAwake": true,
+    "_playbackRate": 1.0,
+    "_remoteURL": "",
+    "_resourceType": 1,
+    "_stayOnBottom": false,
+    "_volume": 1.0,
+    "node": {
+      "__id__": 1
+    }
+  },
+  {
+    "__prefab": {
+      "__id__": 9
+    },
+    "__type__": "cc.WebView",
+    "_enabled": true,
+    "_id": "",
+    "_name": "",
+    "_objFlags": 0,
+    "_url": "https://cocos.com",
+    "node": {
+      "__id__": 1
+    }
+  },
+  {
+    "__prefab": {
+      "__id__": 10
+    },
+    "__type__": "cc.UICoordinateTracker",
+    "_camera": null,
+    "_distance": 1.0,
+    "_enabled": true,
+    "_id": "",
+    "_name": "",
+    "_objFlags": 0,
+    "_target": null,
+    "_useScale": true,
+    "node": {
+      "__id__": 1
+    }
+  },
+  {
+    "__type__": "cc.PrefabInfo",
+    "asset": {
+      "__id__": 0
+    },
+    "fileId": "feb163d9-f4dd-5ace-8053-ef7660c66fd1",
+    "root": {
+      "__id__": 1
+    }
+  },
+  {
+    "__type__": "cc.CompPrefabInfo",
+    "fileId": "3927b8e9-ab91-833f-88a5-ea5cdf97f33e"
+  },
+  {
+    "__type__": "cc.CompPrefabInfo",
+    "fileId": "3927b9e9-ab91-84f2-87a5-e8c9df97f18b"
+  },
+  {
+    "__type__": "cc.CompPrefabInfo",
+    "fileId": "3927bae9-ab91-86a5-86a5-e736df97efd8"
+  },
+  {
+    "__type__": "cc.CompPrefabInfo",
+    "fileId": "3927b7e9-ab91-818c-89a5-ebefdf97f4f1"
+  }
+]

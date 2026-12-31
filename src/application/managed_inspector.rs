@@ -15,8 +15,8 @@ pub struct Capture{pub request:Request,pub root:PathBuf,pub host:String,pub sour
 fn owner_source(ctx:&EditorContext,host:&str,scope:OwnerScope,props:&BTreeMap<String,Value>)->Result<String,String>{
     use crate::domain::signals::event_authoring as ev4;
     if scope==OwnerScope::Scene&&ev4::builtin_host(host){
-        if !crate::domain::signals::decode(props.get(crate::domain::signals::PROPERTY))?.is_empty(){
-            return Err("Existing legacy Button Signals must be migrated explicitly (EV7)".into())
+        if crate::domain::signals::event_migration::looks_legacy(props,host){
+            return Err("Existing EventHandler/ClickEvent data must be migrated explicitly (EV7 project dry-run and repair)".into())
         }
         return Ok(ev4::BUILTIN_SOURCE.into())
     }

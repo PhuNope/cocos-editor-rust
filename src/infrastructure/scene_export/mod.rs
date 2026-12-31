@@ -146,8 +146,8 @@ fn export_graph(scene: &Scene, namespace: &str, resolver: &dyn ExportResolver, k
                     use crate::domain::signals;
                     let mut ordinary=component.props.clone();
                     ordinary.remove(crate::domain::semantic::managed_authoring::SLOT);
-                    if !signals::decode(ordinary.get(signals::PROPERTY)).map_err(|e|error(&cpath,e))?.is_empty(){
-                        return Err(error(&cpath,"EV4 typed events require explicit EV7 migration of legacy Button Signals"));
+                    if signals::event_migration::looks_legacy(&ordinary,&component.type_id){
+                        return Err(error(&cpath,"Typed events require explicit EV7 migration of legacy callback data"));
                     }
                     let mut result=encoder.fields(&ordinary,fields.expect("audited native mapping"),&cpath)?;
                     for (key,value) in managed::fields(&component.props,&component.type_id,crate::domain::semantic::managed_document::OwnerScope::Scene,Some(component.id),None,Some((scene,&graph)),resolver,&cpath)?{
