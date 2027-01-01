@@ -1064,3 +1064,6 @@ GD11F: managed Labels/TextInput, text/IME transport, font fallback and runtime l
 
 ### EV8 — retired authored event runtime
 See docs/EV8_REMOVE_LEGACY_EVENTS_PLAN.md. Typed-only authored dispatch; old GD3d/ClickEvent data admitted only by offline EV7 migration, normal build/export rejects, legacy new authoring removed. Windows-first qualification; EV9 profiling next.
+
+### EV9 — measured event profiling
+See [EV9 plan](docs/EV9_EVENT_PROFILING_PLAN.md) and [guide](docs/EV9_EVENT_PROFILING_GUIDE.md). Full source phase: prepared argument readers and mutation-scoped runtime snapshots, explicit bounded listener capture, stable Inspector identifiers and usage, detached JSON Profiler import and pointer acceptance, pinned EV8 minified same-workload timing and allocation/size budget. Local actual Chromium 136 + EV5 12 + EV6 18 checks passed; Windows CI/capture acceptance separate, no JSB/mobile/PC parity or release claim.

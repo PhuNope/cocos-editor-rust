@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.16.0'
@@ -43,6 +44,25 @@ jobs:
         run: node --test tools/serialization-runtime/runtime.test.cjs tools/serialization-runtime/native-runtime.test.cjs tools/serialization-runtime/s7-regression.test.cjs tools/serialization-runtime/ev3-runtime.test.cjs
       - name: EV1/EV2 typed SerializableEvent and CallableRegistry runtime
         run: node --test tools/serialized-events/runtime.test.cjs tools/serialized-events/registry.test.cjs tools/semantic-index/callable-index.test.cjs tools/native-events/content-signing.test.cjs
+      - name: EV9 minified event module measured qualification
+        shell: pwsh
+        run: |
+          git cat-file -e 49b8c8a647ccf5641340b3373c443c6c9433d1de
+          if ($LASTEXITCODE -ne 0) {
+            git fetch --no-tags --depth=1 origin 49b8c8a647ccf5641340b3373c443c6c9433d1de
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $env:COCOS_EV9_REPORT = Join-Path $env:RUNNER_TEMP 'ev9-event-benchmark.json'
+          node tools/serialized-events/ev9-benchmark.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload EV9 measured evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ev9-event-benchmark-windows
+          path: ${{ runner.temp }}/ev9-event-benchmark.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Command Palette and Quick Open menu contract
         run: node --test tools/palette-contract.test.mjs tools/scene-documents-contract.test.mjs
       - name: Static scene-format contract

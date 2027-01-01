@@ -139,6 +139,7 @@ fn search_uses(ctx:&EditorContext,method:&str)->String{
 pub(super) fn draw(ui:&mut Ui,doc:&mut ev::Document,host:&str,index:&SemanticIndex,ctx:&EditorContext,scope:OwnerScope,error:&mut Option<String>){
     let Some(catalog)=index.event_catalog()else{ui.colored_label(egui::Color32::YELLOW,"Refresh exact callable metadata.");return};
     ui.label(format!("SerializableEvent · {} listener(s)",doc.bindings.len()));
+    ui.horizontal_wrapped(|ui|{ ui.monospace(&doc.declaration.event_id); if ui.small_button("Copy event ID").clicked(){ui.ctx().copy_text(doc.declaration.event_id.clone());} });
     let mut operation=None;
     let n=doc.bindings.len();
     let mut cache_instance=None;let mut cache_static=None;
@@ -152,6 +153,10 @@ pub(super) fn draw(ui:&mut Ui,doc:&mut ev::Document,host:&str,index:&SemanticInd
                 if ui.add_enabled(i>0,egui::Button::new("Up")).clicked(){operation=Some((i,0));}
                 if ui.add_enabled(i+1<n,egui::Button::new("Down")).clicked(){operation=Some((i,1));}
                 if ui.small_button("Remove").clicked(){operation=Some((i,2));}
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.monospace(format!("{} / {}",row.listener_id,row.method.id));
+                if ui.small_button("Copy listener ID").clicked(){ui.ctx().copy_text(row.listener_id.clone());}
             });
             let usage_id=ui.id().with(("ev5-uses",&row.method.id));
             if ui.small_button("Find stored uses (current + project assets)").clicked(){

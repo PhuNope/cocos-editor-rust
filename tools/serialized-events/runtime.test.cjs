@@ -184,3 +184,44 @@ test('persistent replacement during dispatch affects only next invocation; no se
     assert.equal(sub.active,true);
     event.dispose(); assert.equal(sub.active,false);
 });
+
+test('EV9 profile opt-in, outcome counts, detached snapshots, reset and bounded rows', () => {
+    const {startEventProfile,eventProfileSnapshot,stopEventProfile}=require(path.join(tmp,'SerializableEvent.js'));
+    assert.equal(eventProfileSnapshot(),undefined);
+    const raw=golden(), row=raw.bindings[0];
+    raw.bindings=[
+        {...row,listenerId:'ok'},
+        {...row,listenerId:'disabled',enabled:false},
+        {...row,listenerId:'missing',target:{kind:'component',id:'missing'}},
+        {...row,listenerId:'throws',target:{kind:'component',id:'throws'}},
+    ];
+    const e=new SerializableEvent();
+    let called=0;
+    e.configure(raw,t=>t.id==='missing'?undefined:t.id==='throws'?()=>{throw Error('listener');}:()=>called++);
+    e.once(()=>called++);
+    startEventProfile();e.invoke(12,false,'test');e.invoke(12,false,'test');e.invoke('bad',false,'test');
+    const report=eventProfileSnapshot(), rows=Object.fromEntries(report.rows.map(r=>[r.listenerId,r]));
+    assert.equal(called,3);assert.equal(rows.ok.called,2);assert.equal(rows.disabled.disabled,2);
+    assert.equal(rows.missing.unresolved,2);assert.equal(rows.throws.failed,2);assert.equal(rows.$runtime.called,1);assert.equal(rows.$event.arguments,1);
+    assert.ok(report.rows.every(r=>r.totalMs>=r.maxMs&&r.maxMs>=0));
+    rows.ok.called=999;assert.equal(eventProfileSnapshot().rows.find(r=>r.listenerId==='ok').called,2);
+    assert.equal(stopEventProfile().dropped,0);assert.equal(eventProfileSnapshot(),undefined);
+    startEventProfile();
+    for(let i=0;i<300;i++){raw.declaration.eventId='event-'+i;raw.bindings=[row];e.configure(raw,()=>()=>{});e.invoke(1,false,'x');}
+    const bounded=stopEventProfile();assert.equal(bounded.rows.length,256);assert.equal(bounded.dropped,44);
+});
+
+test('EV9 prepared arguments and runtime snapshot survive reentrant reconfigure and mutation', () => {
+    const raw=golden(), row=raw.bindings[0];raw.bindings=[row];
+    const e=new SerializableEvent(), calls=[];
+    let first=true;
+    e.configure(raw,()=> (...args)=>{
+        calls.push(['old',...args]);
+        if(first){first=false;e.configure(raw,()=> (...a)=>calls.push(['new',...a]));e.subscribe(()=>calls.push(['late']));e.invoke(2,false,'nested');}
+    });
+    const sub=e.subscribe(()=>{calls.push(['runtime']);});e.once(()=>calls.push(['once']));
+    e.invoke(1,false,'outer');
+    assert.deepEqual(calls,[['old','outer',1,1,true],['new','nested',2,2,true],['runtime'],['once'],['late'],['runtime']]);
+    sub.dispose();e.invoke(3,false,'next');
+    assert.deepEqual(calls.slice(-2),[['new','next',3,3,true],['late']]);
+});

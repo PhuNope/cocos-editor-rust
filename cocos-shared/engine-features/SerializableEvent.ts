@@ -196,10 +196,61 @@ interface Entry<TArgs extends SerializableEventTuple> {
     consumed: boolean;
 }
 
+type ProfileOutcome = 'called' | 'disabled' | 'unresolved' | 'failed' | 'arguments' | 'depth';
+export interface EventProfileRow {
+    readonly eventId: string;
+    readonly listenerId: string;
+    readonly called: number;
+    readonly disabled: number;
+    readonly unresolved: number;
+    readonly failed: number;
+    readonly arguments: number;
+    readonly depth: number;
+    readonly totalMs: number;
+    readonly maxMs: number;
+}
+export interface EventProfileSnapshot {
+    readonly version: 1;
+    readonly dropped: number;
+    readonly rows: readonly EventProfileRow[];
+}
+type Mutable<T> = { -readonly [P in keyof T]: T[P] };
+interface ProfileCapture { rows: Map<string, Mutable<EventProfileRow>>; dropped: number; }
+let profile: ProfileCapture | undefined;
+const PROFILE_LIMIT = 256;
+const profileClock = (): number => typeof performance !== 'undefined' ? performance.now() : Date.now();
+/** Trusted, explicit debug API; no payloads, target objects or callbacks retained. */
+export function startEventProfile(): void { profile = {rows: new Map(), dropped: 0}; }
+export function eventProfileSnapshot(): EventProfileSnapshot | undefined {
+    return profile && {version: 1, dropped: profile.dropped, rows: Array.from(profile.rows.values(), row => ({...row}))};
+}
+export function stopEventProfile(): EventProfileSnapshot | undefined {
+    const result = eventProfileSnapshot();
+    profile = undefined;
+    return result;
+}
+function observe(capture: ProfileCapture | undefined, eventId: string, listenerId: string, outcome: ProfileOutcome, started: number): void {
+    if (!capture || capture !== profile) return;
+    const key = eventId + '|' + listenerId;
+    let row = capture.rows.get(key);
+    if (!row) {
+        if (capture.rows.size >= PROFILE_LIMIT) { capture.dropped = Math.min(Number.MAX_SAFE_INTEGER, capture.dropped + 1); return; }
+        row = {eventId, listenerId, called: 0, disabled: 0, unresolved: 0, failed: 0, arguments: 0, depth: 0, totalMs: 0, maxMs: 0};
+        capture.rows.set(key, row);
+    }
+    row[outcome] = Math.min(Number.MAX_SAFE_INTEGER, row[outcome] + 1);
+    const elapsed = Math.max(0, profileClock() - started);
+    row.totalMs = Math.min(Number.MAX_SAFE_INTEGER, row.totalMs + elapsed);
+    row.maxMs = Math.max(row.maxMs, elapsed);
+}
+type PreparedArgument = (args: readonly unknown[]) => SerializableEventScalar;
+interface PreparedBinding { readonly row: SerializableEventBinding; readonly readers: readonly PreparedArgument[]; }
+
 export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
     private document?: SerializableEventDocument;
     private resolver?: SerializableEventResolver;
-    private conversions = new Map<SerializableEventArgument,(value: SerializableEventScalar) => SerializableEventScalar>();
+    private prepared: readonly PreparedBinding[] = [];
+    private runtimeSnapshot?: readonly Entry<TArgs>[];
     private readonly entries = new Set<Entry<TArgs>>();
     private depth = 0;
     private reported = 0;
@@ -214,21 +265,26 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
         if (this.disposed) fail('event is disposed');
         if (typeof resolver !== 'function') fail('missing trusted resolver');
         const next = validateEventDocument(input);
-        const prepared = new Map<SerializableEventArgument,(value: SerializableEventScalar) => SerializableEventScalar>();
-        for (const row of next.bindings) for (const arg of row.arguments) if (arg.source === 'converted') {
-            const from = next.declaration.parameters.find(p => p.id === arg.eventParameterId)!.type;
-            const to = row.method.parameters.find(p => p.id === arg.parameterId)!.type;
-            const convert = conversions?.(arg.converterId, from, to);
-            if (typeof convert !== 'function') fail('missing or incompatible converter');
-            prepared.set(arg, value => {
-                const result = convert(value);
-                if (!acceptsEventScalar(to, result)) fail('converter returned incompatible scalar');
-                return result;
-            });
-        }
+        const prepared = next.bindings.map(row => ({
+            row,
+            readers: row.arguments.map((arg): PreparedArgument => {
+                if (arg.source === 'constant') return () => arg.value;
+                const index = next.declaration.parameters.findIndex(p => p.id === arg.eventParameterId);
+                if (arg.source === 'event') return args => args[index] as SerializableEventScalar;
+                const from = next.declaration.parameters[index].type;
+                const to = row.method.parameters.find(p => p.id === arg.parameterId)!.type;
+                const convert = conversions?.(arg.converterId, from, to);
+                if (typeof convert !== 'function') fail('missing or incompatible converter');
+                return args => {
+                    const result = convert(args[index] as SerializableEventScalar);
+                    if (!acceptsEventScalar(to, result)) fail('converter returned incompatible scalar');
+                    return result;
+                };
+            }),
+        }));
         this.document = next;
         this.resolver = resolver;
-        this.conversions = prepared;
+        this.prepared = prepared;
     }
 
     /** Runtime subscriptions never enter the serialized document. */
@@ -241,9 +297,10 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
         if (this.entries.size >= MAX_SUBSCRIPTIONS) fail('runtime subscription budget exceeded');
         const entry: Entry<TArgs> = { listener, once, active: true, consumed: false };
         this.entries.add(entry);
+        this.runtimeSnapshot = undefined;
         return { get active() { return entry.active; }, dispose: () => this.remove(entry) };
     }
-    private remove(entry: Entry<TArgs>): void { entry.active = false; this.entries.delete(entry); }
+    private remove(entry: Entry<TArgs>): void { entry.active = false; this.entries.delete(entry); this.runtimeSnapshot = undefined; }
     /** Remove every registration of this function; duplicates are otherwise distinct. */
     public unsubscribe(listener: Listener<TArgs>): void {
         for (const entry of this.entries) if (entry.listener === listener) this.remove(entry);
@@ -262,37 +319,57 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
     }
     public invoke(...args: [...TArgs]): void {
         if (!this.ownerAlive() || !this.enabled) return;
-        if (this.depth >= MAX_DEPTH) { this.report('depth', this.document?.declaration.eventId ?? 'runtime'); return; }
+        const capture = profile;
+        const eventId = this.document?.declaration.eventId ?? '$runtime';
+        if (this.depth >= MAX_DEPTH) {
+            observe(capture, eventId, '$event', 'depth', capture ? profileClock() : 0);
+            this.report('depth', this.document?.declaration.eventId ?? 'runtime'); return;
+        }
         if (this.depth === 0) this.reported = 0;
         const doc = this.document;
         const resolver = this.resolver;
-        const conversions = this.conversions;
+        const prepared = this.prepared;
         if (doc && (args.length !== doc.declaration.parameters.length
             || !doc.declaration.parameters.every((p, i) => acceptsEventScalar(p.type, args[i])))) {
+            observe(capture, eventId, '$event', 'arguments', capture ? profileClock() : 0);
             this.report('arguments', doc.declaration.eventId);
             return;
         }
         // Ordinary mutation affects the next invocation, including reentrant
         // dispatch. A once registration is consumed before callback invocation.
         // ccbuild Babel loose spreads Sets as concat(Set), not iteration.
-        const runtime = Array.from(this.entries);
+        const runtime = this.runtimeSnapshot ?? (this.runtimeSnapshot = Array.from(this.entries));
         this.depth++;
         try {
-            if (doc && resolver) for (const row of doc.bindings) {
+            if (doc && resolver) for (const {row, readers} of prepared) {
                 if (!this.ownerAlive()) break;
-                if (!row.enabled) continue;
+                const started = capture ? profileClock() : 0;
+                if (!row.enabled) { observe(capture, eventId, row.listenerId, 'disabled', started); continue; }
                 try {
                     const call = resolver(row.target, row.method);
-                    if (typeof call !== 'function') { this.report('unresolved', row.listenerId); continue; }
+                    if (typeof call !== 'function') {
+                        observe(capture, eventId, row.listenerId, 'unresolved', started);
+                        this.report('unresolved', row.listenerId); continue;
+                    }
                     if (!this.ownerAlive()) break;
-                    const actual = row.arguments.map(a => {
-                        if (a.source === 'constant') return a.value;
-                        const value = args[doc.declaration.parameters.findIndex(p => p.id === a.eventParameterId)] as SerializableEventScalar;
-                        return a.source === 'converted' ? conversions.get(a)!(value) : value;
-                    });
+                    // Evaluate in method parameter order, with no per-row mapped array.
+                    const a = readers.length > 0 ? readers[0](args) : undefined;
+                    const b = readers.length > 1 ? readers[1](args) : undefined;
+                    const c = readers.length > 2 ? readers[2](args) : undefined;
+                    const d = readers.length > 3 ? readers[3](args) : undefined;
                     if (!this.ownerAlive()) break;
-                    call(...actual);
-                } catch { this.report('listener-failed', row.listenerId); }
+                    switch (readers.length) {
+                    case 0: call(); break;
+                    case 1: call(a!); break;
+                    case 2: call(a!, b!); break;
+                    case 3: call(a!, b!, c!); break;
+                    case 4: call(a!, b!, c!, d!); break;
+                    }
+                    observe(capture, eventId, row.listenerId, 'called', started);
+                } catch {
+                    observe(capture, eventId, row.listenerId, 'failed', started);
+                    this.report('listener-failed', row.listenerId);
+                }
             }
             for (const entry of runtime) {
                 if (!this.ownerAlive()) break;
@@ -301,7 +378,9 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
                     entry.consumed = true;
                     this.remove(entry);
                 }
-                try { entry.listener(...args); } catch { this.report('listener-failed', 'runtime'); }
+                const started = capture ? profileClock() : 0;
+                try { entry.listener(...args); observe(capture, eventId, '$runtime', 'called', started); }
+                catch { observe(capture, eventId, '$runtime', 'failed', started); this.report('listener-failed', 'runtime'); }
             }
         } finally { this.depth--; }
     }
@@ -311,6 +390,7 @@ export class SerializableEvent<TArgs extends SerializableEventTuple = []> {
         for (const entry of this.entries) this.remove(entry);
         this.document = undefined;
         this.resolver = undefined;
-        this.conversions.clear();
+        this.prepared = [];
+        this.runtimeSnapshot = undefined;
     }
 }

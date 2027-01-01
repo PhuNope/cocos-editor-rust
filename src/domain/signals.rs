@@ -10,3 +10,4 @@ pub mod native_event_migration;
 
 pub mod legacy_offline;
 pub mod retired_admission;
+pub mod event_profile;

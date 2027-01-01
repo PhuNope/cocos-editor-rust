@@ -1,5 +1,7 @@
 # Handoff
 
+EV9 source phase: prepared dynamic/constant/converter bindings, cached runtime subscription snapshots, opt-in event profiler and read-only imported JSON. See EV9_EVENT_PROFILING_PLAN.md and EV9_EVENT_PROFILING_GUIDE.md. Native WebGL2 regression checks include actual Button profile snapshots, baseline and performance evidence separate; Windows CI and human UI acceptance must be reported separately.
+
 ## 2026-12-31 · GD19 · Production readiness (Windows-first)
 
 New follow-on requested after GD18; read-only [Production Readiness](GD19_PRODUCTION_READINESS_PLAN.md) panel audits project, validates GD15 saved export source/settings and exact artifact inventory, distinguishes missing/invalid/stale/unanchored/session-matched. No automatic build, release, or device pass claims. Native Windows qualification pending.

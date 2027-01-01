@@ -77,3 +77,7 @@ The semantic generator must infer the tuple and field schema; decorator syntax a
 ## EV8 sole authored-event runtime
 
 [EV8 removal and admission plan](EV8_REMOVE_LEGACY_EVENTS_PLAN.md): old runtime and new authoring deleted; offline migration and rejection inventory remain. EV9 profiling next.
+
+## EV9 measured qualification
+
+[Implementation](EV9_EVENT_PROFILING_PLAN.md) and [capture / benchmark / migration guide](EV9_EVENT_PROFILING_GUIDE.md): precomputed argument plans, cached runtime snapshot, explicit bounded profile capture, Windows Editor read-only snapshot inspection, measured minified event module against exact EV8. Actual native WebGL2, not JSB/mobile qualification; no release.

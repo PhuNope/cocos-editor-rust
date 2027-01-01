@@ -1,0 +1,369 @@
+{
+  "version": 1,
+  "baselineCommit": "49b8c8a647ccf5641340b3373c443c6c9433d1de",
+  "platform": "linux",
+  "arch": "x64",
+  "node": "v24.24.0",
+  "v8": "13.6.233.17-node.66",
+  "esbuild": "0.25.12",
+  "batches": 9,
+  "coldInvocationsPerBatch": 100,
+  "warmInvocationsPerBatch": 20000,
+  "measurement": "Mixed exact component/static listeners. Cold = first invocation after configure (not process startup); warm = repeated invocation. Allocation sampled separately. Minified standalone registry+event module, not full engine or ZIP.",
+  "baseline": {
+    "hashes": {
+      "SerializableEvent.ts": "660aec569ef2093d02ccd2a0cd2928fddc7d834adedcd5294ef7da7094b438b2",
+      "CallableRegistry.ts": "822ac6c8627e0a128db7c443ada6e70559a0ae0badcdad40a0e6ca3cf72011a0"
+    },
+    "bytes": 12457,
+    "gzipBytes": 4170,
+    "bundleSha256": "0b5f695ad09d3e628d0365bbdd14c100ec41a9975747e527f8b003dc8a8768a7"
+  },
+  "candidate": {
+    "hashes": {
+      "SerializableEvent.ts": "ab37e509fb6d997ff9876170a6e0ab19b798b7862d79d454243fe35bac4640d4",
+      "CallableRegistry.ts": "822ac6c8627e0a128db7c443ada6e70559a0ae0badcdad40a0e6ca3cf72011a0"
+    },
+    "bytes": 14111,
+    "gzipBytes": 4767,
+    "bundleSha256": "f15782c59b16e7461b57fe05cb9db68ec78931af0a81c8fed0f1fe29c5fa744f"
+  },
+  "results": [
+    {
+      "listeners": 0,
+      "baseline": {
+        "cold": {
+          "medianNs": 961.2199999999405,
+          "p95Ns": 2982.889999999969,
+          "samplesNs": [
+            2982.889999999969,
+            961.2199999999405,
+            659.9699999999586,
+            1429.3999999999585,
+            1031.6199999999753,
+            2063.3300000000077,
+            354.21999999996956,
+            290.9200000000567,
+            426.3199999999756
+          ]
+        },
+        "warm": {
+          "medianNs": 90.31200000000013,
+          "p95Ns": 212.74170000000083,
+          "samplesNs": [
+            212.74170000000083,
+            116.81705000000024,
+            91.47470000000055,
+            90.31200000000013,
+            95.67184999999938,
+            86.00809999999939,
+            83.59710000000007,
+            82.09340000000083,
+            79.20760000000087
+          ]
+        },
+        "allocation": {
+          "sampledBytes": 31957128,
+          "bytesPerInvocation": 319.57128,
+          "intervalBytes": 512,
+          "invocations": 100000,
+          "mode": "V8 heap sampling including collected objects requested"
+        }
+      },
+      "candidate": {
+        "cold": {
+          "medianNs": 642.8399999998646,
+          "p95Ns": 3731.4600000001974,
+          "samplesNs": [
+            3731.4600000001974,
+            619.609999999966,
+            642.8399999998646,
+            727.7699999997366,
+            704.7399999999017,
+            1019.5899999996528,
+            423.2200000001285,
+            355.61999999970345,
+            344.3100000004051
+          ]
+        },
+        "warm": {
+          "medianNs": 84.79030000000023,
+          "p95Ns": 177.95880000000182,
+          "samplesNs": [
+            165.14650000000017,
+            177.95880000000182,
+            148.7560000000002,
+            84.79030000000023,
+            78.02084999999863,
+            81.81539999999927,
+            79.46645000000103,
+            81.32870000000025,
+            86.5563499999979
+          ]
+        },
+        "allocation": {
+          "sampledBytes": 15365832,
+          "bytesPerInvocation": 153.65832,
+          "intervalBytes": 512,
+          "invocations": 100000,
+          "mode": "V8 heap sampling including collected objects requested"
+        }
+      }
+    },
+    {
+      "listeners": 1,
+      "candidate": {
+        "cold": {
+          "medianNs": 2267.4200000000155,
+          "p95Ns": 5874.60999999962,
+          "samplesNs": [
+            5874.60999999962,
+            3803.0700000001616,
+            4924.5100000001685,
+            2267.4200000000155,
+            1611.3599999999906,
+            3486.310000000117,
+            1186.9400000000496,
+            1184.8399999996673,
+            1277.9800000004116
+          ]
+        },
+        "warm": {
+          "medianNs": 461.1933999999963,
+          "p95Ns": 525.6704000000013,
+          "samplesNs": [
+            524.7690500000004,
+            525.6704000000013,
+            474.55899999999923,
+            475.4657999999978,
+            441.2411499999991,
+            461.1933999999963,
+            457.5290499999994,
+            455.5926999999997,
+            448.83179999999925
+          ]
+        },
+        "allocation": {
+          "sampledBytes": 56017304,
+          "bytesPerInvocation": 560.17304,
+          "intervalBytes": 512,
+          "invocations": 100000,
+          "mode": "V8 heap sampling including collected objects requested"
+        }
+      },
+      "baseline": {
+        "cold": {
+          "medianNs": 3857.5600000001486,
+          "p95Ns": 6248.959999999215,
+          "samplesNs": [
+            5175.490000000309,
+            4068.9599999996067,
+            6248.959999999215,
+            2059.3200000007528,
+            4305.510000000368,
+            3857.5600000001486,
+            2748.629999999821,
+            2095.0700000003053,
+            1590.4399999999441
+          ]
+        },
+        "warm": {
+          "medianNs": 605.1107999999999,
+          "p95Ns": 841.3732499999982,
+          "samplesNs": [
+            841.3732499999982,
+            637.2634000000005,
+            630.3698499999996,
+            594.4131500000026,
+            591.9905999999969,
+            611.9668499999989,
+            601.9902499999944,
+            600.4038999999921,
+            605.1107999999999
+          ]
+        },
+        "allocation": {
+          "sampledBytes": 106616096,
+          "bytesPerInvocation": 1066.16096,
+          "intervalBytes": 512,
+          "invocations": 100000,
+          "mode": "V8 heap sampling including collected objects requested"
+        }
+      }
+    },
+    {
+      "listeners": 8,
+      "candidate": {
+        "cold": {
+          "medianNs": 13825.459999998202,
+          "p95Ns": 22082.220000002053,
+          "samplesNs": [
+            22082.220000002053,
+            15634.61999999845,
+            12027.4100000006,
+            8351.70000000062,
+            13365.779999999177,
+            11878.990000000158,
+            15295.51999999967,
+            17948.840000003656,
+            13825.459999998202
+          ]
+        },
+        "warm": {
+          "medianNs": 2763.749800000005,
+          "p95Ns": 2858.6650999999847,
+          "samplesNs": [
+            2858.6650999999847,
+            2801.8438999999944,
+            2764.5099500000015,
+            2763.749800000005,
+            2819.612300000017,
+            2746.193500000004,
+            2728.935549999983,
+            2740.002350000009,
+            2739.053450000006
+          ]
+        },
+        "allocation": {
+          "sampledBytes": 300764864,
+          "bytesPerInvocation": 3007.64864,
+          "intervalBytes": 512,
+          "invocations": 100000,
+          "mode": "V8 heap sampling including collected objects requested"
+        }
+      },
+      "baseline": {
+        "cold": {
+          "medianNs": 13997.71000000328,
+          "p95Ns": 24573.179999997592,
+          "samplesNs": [
+            24573.179999997592,
+            13872.420000006969,
+            14514.779999999519,
+            8228.709999993953,
+            13824.359999998705,
+            14733.48999999871,
+            10347.130000000107,
+            17458.809999998266,
+            13997.71000000328
+          ]
+        },
+        "warm": {
+          "medianNs": 3498.93189999998,
+          "p95Ns": 3601.9491000000016,
+          "samplesNs": [
+            3601.9491000000016,
+            3443.642,
+            3553.867800000034,
+            3434.4474500000165,
+            3524.3348500000143,
+            3499.190300000009,
+            3498.93189999998,
+            3443.0726999999933,
+            3491.8324499999926
+          ]
+        },
+        "allocation": {
+          "sampledBytes": 563065768,
+          "bytesPerInvocation": 5630.65768,
+          "intervalBytes": 512,
+          "invocations": 100000,
+          "mode": "V8 heap sampling including collected objects requested"
+        }
+      }
+    },
+    {
+      "listeners": 32,
+      "baseline": {
+        "cold": {
+          "medianNs": 43347.61999998591,
+          "p95Ns": 58103.64999999365,
+          "samplesNs": [
+            58103.64999999365,
+            54096.75000000789,
+            50306.87000000398,
+            29288.82000000158,
+            43540.51000000254,
+            35444.28999999582,
+            41021.60000000367,
+            43347.61999998591,
+            20935.03000000055
+          ]
+        },
+        "warm": {
+          "medianNs": 13855.140200000005,
+          "p95Ns": 25347.606299999916,
+          "samplesNs": [
+            25347.606299999916,
+            13926.43065000002,
+            13855.140200000005,
+            13782.97944999995,
+            13854.39409999999,
+            13834.652499999995,
+            14017.879799999992,
+            22972.477250000065,
+            13660.679849999997
+          ]
+        },
+        "allocation": {
+          "sampledBytes": 2132427320,
+          "bytesPerInvocation": 21324.2732,
+          "intervalBytes": 512,
+          "invocations": 100000,
+          "mode": "V8 heap sampling including collected objects requested"
+        }
+      },
+      "candidate": {
+        "cold": {
+          "medianNs": 41324.730000014824,
+          "p95Ns": 48643.389999997446,
+          "samplesNs": [
+            48643.389999997446,
+            47116.3499999966,
+            27665.820000001982,
+            30534.840000000262,
+            31161.86999999627,
+            41324.730000014824,
+            41859.610000028624,
+            42987.75999999634,
+            18932.27000000479
+          ]
+        },
+        "warm": {
+          "medianNs": 10403.536550000172,
+          "p95Ns": 13743.306099999973,
+          "samplesNs": [
+            13743.306099999973,
+            10403.536550000172,
+            10487.001450000025,
+            10285.626450000018,
+            10513.445850000062,
+            10475.597150000067,
+            10400.706900000114,
+            10333.512449999944,
+            10284.267349999936
+          ]
+        },
+        "allocation": {
+          "sampledBytes": 1160056720,
+          "bytesPerInvocation": 11600.5672,
+          "intervalBytes": 512,
+          "invocations": 100000,
+          "mode": "V8 heap sampling including collected objects requested"
+        }
+      }
+    }
+  ],
+  "budget": {
+    "warmRatio": 2,
+    "warmFloorNs": 400,
+    "coldRatio": 3,
+    "coldFloorNs": 3000,
+    "minifiedRatio": 1.6,
+    "minifiedExtraBytes": 4096,
+    "sampleRatio": 3,
+    "sampleFloorBytesPerInvocation": 96
+  },
+  "failures": [],
+  "status": "pass"
+}

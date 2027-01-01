@@ -92,7 +92,69 @@ impl Panel for RemoteInspectorPanel{
 }
 
 #[derive(Default)]
-pub struct GameProfilerPanel{session:String,break_frame:u64,trace:bool,frozen:Option<RenderingReport>,selected_pass:usize}
+pub struct GameProfilerPanel{session:String,break_frame:u64,trace:bool,frozen:Option<RenderingReport>,selected_pass:usize,
+    event_profile_input:String,event_profile_search:String,event_profile:Option<crate::domain::signals::event_profile::Snapshot>,event_profile_error:Option<String>}
+impl GameProfilerPanel {
+    fn event_profile_ui(&mut self,ui:&mut Ui) {
+        let pane=ui.collapsing("EV9 · Serializable Event listener profiler", |ui| {
+            ui.weak("Imported snapshot from a matching player debug session (not live). Capture is opt-in; no payloads or target objects. Clone IDs aggregate; elapsed time includes nested work.");
+            ui.add(egui::TextEdit::multiline(&mut self.event_profile_input).hint_text("Paste JSON from stopEventProfile()").char_limit(256*1024).desired_rows(3));
+            ui.horizontal(|ui| {
+                let inspect=ui.button("Inspect event profile");
+                #[cfg(test)] ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ev9-inspect"),inspect.rect));
+                if inspect.clicked() {
+                    match crate::domain::signals::event_profile::Snapshot::parse(&self.event_profile_input) {
+                        Ok(report)=>{self.event_profile=Some(report);self.event_profile_error=None;},
+                        Err(e)=>{self.event_profile_error=Some(e);self.event_profile=None;}
+                    }
+                }
+                let clear=ui.button("Clear event profile");
+                #[cfg(test)] ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ev9-clear"),clear.rect));
+                if clear.clicked(){self.event_profile_input.clear();self.event_profile_search.clear();self.event_profile=None;self.event_profile_error=None;}
+                if let Some(report)=&self.event_profile {if ui.button("Copy event profile JSON").clicked(){if let Ok(json)=serde_json::to_string_pretty(report){ui.ctx().copy_text(json);}}}
+            });
+            if let Some(e)=&self.event_profile_error{ui.colored_label(Color32::LIGHT_RED,e);}
+            if let Some(report)=&self.event_profile {
+                ui.label(format!("{} observed rows · {} dropped observations",report.rows.len(),report.dropped));
+                if report.dropped>0{ui.colored_label(Color32::YELLOW,"Capture truncated; counts are incomplete.");}
+                ui.add(egui::TextEdit::singleline(&mut self.event_profile_search).hint_text("Filter event or listener stable ID").char_limit(128));
+                let query=self.event_profile_search.to_lowercase();
+                egui::ScrollArea::vertical().id_salt("ev9-listener-profile").max_height(240.).show(ui,|ui|{
+                    for row in report.rows.iter().filter(|r|r.event_id.to_lowercase().contains(&query)||r.listener_id.to_lowercase().contains(&query)){
+                        ui.group(|ui|{ui.monospace(format!("{} / {}",row.event_id,row.listener_id));
+                            ui.label(format!("Called {} · Disabled {} · Unresolved {} · Failed {} · Bad args {} · Depth {}",row.called,row.disabled,row.unresolved,row.failed,row.arguments,row.depth));
+                            ui.label(format!("Inclusive total {:.3} ms · Max {:.3} ms",row.total_ms,row.max_ms));});
+                    }
+                });
+            }
+        });
+        #[cfg(test)] ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ev9-header"),pane.header_response.rect));
+        let _=pane;
+    }
+}
+#[cfg(test)]
+#[test]
+fn ev9_profile_panel_pointer_acceptance() {
+    let gui=egui::Context::default();
+    gui.global_style_mut(|s|s.animation_time=0.);
+    let mut panel=GameProfilerPanel::default();
+    panel.event_profile_input=r#"{"version":1,"dropped":0,"rows":[{"eventId":"test","listenerId":"a","called":2,"disabled":0,"unresolved":1,"failed":0,"arguments":0,"depth":0,"totalMs":1.0,"maxMs":0.5}]}"#.into();
+    let frame=|agent:&mut GameProfilerPanel,events:Vec<egui::Event>|{
+        let mut output=gui.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.,800.))),focused:true,events,..Default::default()},|ui|agent.event_profile_ui(ui));
+        output.textures_delta.clear();
+    };
+    let click=|agent:&mut GameProfilerPanel,id:&str|{
+        let pos=gui.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(id))).expect("EV9 UI drawn").center();
+        frame(agent,vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true,false]{frame(agent,vec![egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE}]);}
+        frame(agent,vec![]);
+    };
+    frame(&mut panel,vec![]);frame(&mut panel,vec![]);
+    click(&mut panel,"ev9-header");for _ in 0..20 {frame(&mut panel,vec![]);}
+    click(&mut panel,"ev9-inspect");assert_eq!(panel.event_profile.as_ref().unwrap().rows[0].called,2);
+    panel.event_profile_input="invalid".into();frame(&mut panel,vec![]);frame(&mut panel,vec![]);click(&mut panel,"ev9-inspect");assert!(panel.event_profile.is_none()&&panel.event_profile_error.is_some());
+    click(&mut panel,"ev9-clear");assert!(panel.event_profile_input.is_empty()&&panel.event_profile.is_none()&&panel.event_profile_error.is_none());
+}
 fn time(v:Option<f64>)->String{v.map_or("Unavailable".into(),|n|format!("{n:.2} ms"))}
 fn count(v:Option<u64>)->String{v.map_or("Unavailable".into(),|n|n.to_string())}
 fn memory(v:Option<u64>)->String{v.map_or("Unavailable".into(),|n|format!("{:.2} MiB",n as f64/1048576.))}
@@ -113,6 +175,7 @@ fn chart(ui:&mut Ui,samples:&[Metrics]){
 impl Panel for GameProfilerPanel{
     fn ui(&mut self,ui:&mut Ui,env:&mut PanelEnv){
         ui.heading("Native Profiler / Frame Debugger");
+        self.event_profile_ui(ui);
         let Some(port)=env.ctx.game_debug.clone()else{self.session.clear();ui.weak("Launch managed Game via F5/F6.");return};
         let Some(r)=port.report()else{ui.spinner();return};
         if self.session!=r.session{self.session=r.session.clone();self.break_frame=r.frame.saturating_add(60);self.trace=false;self.frozen=None;self.selected_pass=0;}

@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+EV9: typed event profiling is opt-in, bounded and read-only. Prepared arguments and runtime snapshot caching preserve reentrant mutation and exact resolver checks. Compare same minified module to pinned EV8, verify real native dispatch; never infer zero allocation or device parity from samples. UI imports detached profile JSON, no implicit invocation or authored mutation. See docs/EV9_EVENT_PROFILING_GUIDE.md.
+
 GD19: Production Readiness is read-only and explicitly triggered. Verify saved GD15 receipt source, settings and bounded inventory with common export algorithms; session-match is integrity evidence only, not release/device/Engine provenance. See docs/GD19_PRODUCTION_READINESS_PLAN.md.
 
 GD18: detached advanced geometry drafts, actual managed .mesh format and exclusive publication; separate explicit place (one scene Undo), checked UUID/material/source and bounded geometry. Offline triangle navigation, static vertex-color lighting, planar IK only; no fake runtime lightmap/skin/NavMesh. Full phase before tests. See docs/GD18_ADVANCED_TOOLS_PLAN.md.
