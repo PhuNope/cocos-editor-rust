@@ -1070,3 +1070,6 @@ See [EV9 plan](docs/EV9_EVENT_PROFILING_PLAN.md) and [guide](docs/EV9_EVENT_PROF
 
 ### FC1b — project feature discovery
 Engine-owned conservative saved-project union, exact byte and stable asset references, TS import/alias and dynamic review, prefab/variant/SO managed event evidence, local content preserve and advisory planner. Project Health async report and CLI. [Plan](docs/FC1B_PROJECT_FEATURE_DISCOVERY_PLAN.md), [guide](docs/FC1B_PROJECT_FEATURE_DISCOVERY_GUIDE.md). No build qualification, physical clipping, tag/release or Dashboard repin.
+
+### Full FC1 — semantic and selected-root feature discovery
+FC1a/FC1b retained. Full v2 captured TypeChecker semantic/module graph, exact package browser exports and missing branch detection, stable registry/interface/converter dependencies and asset/content reachability. Advisory candidate only. [Plan](docs/FC1_FULL_PROJECT_DISCOVERY_PLAN.md) / [guide](docs/FC1_FULL_PROJECT_DISCOVERY_GUIDE.md). Local sample flagged missing declarations; typed fixture and actual generated EV5 declaration registry verified. Windows paired gate and ZIP pending; FC0b/FC2/FC3 physical build not qualified.

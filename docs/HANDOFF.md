@@ -1,5 +1,7 @@
 # Handoff
 
+Full FC1: v2 report adds actual captured semantic origin/classes/interface IDs/converters, installed package browser and type edges, selected scene/entry/preserve/additive/content closure. Sample 43 files, 13 open including missing cc declarations; generated EV5 fixture 8 authored classes/2 converters, no open findings. Physical mapping/FC2/FC3 pending; paired Windows UI/CLI and generated EV5 gate. See FC1_FULL_PROJECT_DISCOVERY_PLAN.md.
+
 FC1b source phase: conservative project-wide saved inventory, typed managed/ordinary assets, AST cc import/alias edges, dynamic/reflection and local content findings, explicit preserve reviews. Native Windows UI/CLI gate in paired Engine CI; local sample report 43 files/12 direct roots/4 findings, no physical clipping. See FC1B_PROJECT_FEATURE_DISCOVERY_PLAN.md.
 
 EV9 source phase: prepared dynamic/constant/converter bindings, cached runtime subscription snapshots, opt-in event profiler and read-only imported JSON. See EV9_EVENT_PROFILING_PLAN.md and EV9_EVENT_PROFILING_GUIDE.md. Native WebGL2 regression checks include actual Button profile snapshots, baseline and performance evidence separate; Windows CI and human UI acceptance must be reported separately.

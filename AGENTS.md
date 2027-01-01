@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+Full FC1: preserve FC1b conservative roots; captured TypeScript Program/TypeChecker uses real provided declarations and package metadata, no project execution or generated ID mutation. Candidate reachability is evidence only, never permission to remove assets/features. Missing declarations, package conditions and unresolved dynamic roots stay visible. See docs/FC1_FULL_PROJECT_DISCOVERY_GUIDE.md.
+
 FC1b: the trusted machine-configured Engine host scans captured saved runtime project assets, exact source/class/UUID and TS import witnesses, with preserve reviews bound to source sha256. Project Health and CLI are advisory read-only; never convert this report into a build authorization or treat unknown dynamic/package roots as unused. See docs/FC1B_PROJECT_FEATURE_DISCOVERY_GUIDE.md.
 
 EV9: typed event profiling is opt-in, bounded and read-only. Prepared arguments and runtime snapshot caching preserve reentrant mutation and exact resolver checks. Compare same minified module to pinned EV8, verify real native dispatch; never infer zero allocation or device parity from samples. UI imports detached profile JSON, no implicit invocation or authored mutation. See docs/EV9_EVENT_PROFILING_GUIDE.md.

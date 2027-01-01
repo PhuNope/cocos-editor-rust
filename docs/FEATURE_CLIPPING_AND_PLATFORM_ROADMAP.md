@@ -47,3 +47,6 @@ Owner requests selectable Web Engine build output. [WEB_RUNTIME_PROFILES_ROADMAP
 
 ## FC1b — whole saved-project conservative discovery
 [Implementation plan](FC1B_PROJECT_FEATURE_DISCOVERY_PLAN.md) and [guide](FC1B_PROJECT_FEATURE_DISCOVERY_GUIDE.md). Engine-owned exact source/demand inventory, scoped TypeScript AST, explicit dynamic review and content preserves, deterministic advisory closure and conflict report. Project Health/CLI consume trusted host tool. Complete runtime/module/package and physical clipping gates remain FC0b/FC2/FC3+; do not authorize builds from FC1b.
+
+## Full FC1 — typed semantic and selected-root graph
+[Plan](FC1_FULL_PROJECT_DISCOVERY_PLAN.md) / [guide](FC1_FULL_PROJECT_DISCOVERY_GUIDE.md). FC1a packet validation and FC1b broad conservative union plus captured TypeChecker origin/registry, installed package module exports, explicit scene/entry/additive/preserve/content roots and typed resource dependency closure. Candidate reachability is advisory only. Missing declarations/external/dynamic/unsupported inputs remain findings. FC0b physical module mapping and FC2/FC3 actual build integration not qualified.

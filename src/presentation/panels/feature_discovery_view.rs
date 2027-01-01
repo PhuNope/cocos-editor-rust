@@ -8,7 +8,7 @@ pub(super) struct FeatureDiscoveryView{
 }
 impl FeatureDiscoveryView{
     pub(super) fn ui(&mut self,ui:&mut egui::Ui,env:&mut PanelEnv){
-        let collapse=ui.collapsing("FC1b · Project Feature Discovery",|ui|{
+        let collapse=ui.collapsing("FC1 · Project Feature Discovery",|ui|{
             ui.weak("Saved-project union, including unused and disabled authored assets. Advisory only; does not strip or authorize build. Save All before scanning.");
             let root=env.ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned()));
             if self.root!=root{self.result=None;self.pending=None;self.message=None;self.root=root.clone();}
@@ -44,12 +44,25 @@ impl FeatureDiscoveryView{
             if let Some(e)=&self.message{ui.colored_label(egui::Color32::YELLOW,e);}
             if let Some(snapshot)=&self.result{
                 let r=&snapshot.report;
-                let open=r.issues.iter().filter(|i|!i.reviewed).count();
+                let open=r.issues.iter().filter(|i|!i.reviewed&&!i.resolved).count();
                 ui.label(format!("{} files · {} exclusions · {} evidence rows · {} unreviewed findings",r.files.len(),r.excluded.len(),r.witnesses.len(),open));
                 ui.monospace(&r.fingerprint);
                 if let Some(c)=&r.conflict{ui.colored_label(egui::Color32::LIGHT_RED,format!("Feature plan conflict: {c}"));}
                 ui.label(format!("Required: {}",r.required.join(", ")));
                 ui.label(format!("Preserved: {}",r.preserve.join(", ")));
+                if let (Some(s),Some(c))=(&r.semantic,&r.closure){
+                    ui.separator();ui.strong("FC1 semantic graph / candidate closure (advisory only)");
+                    ui.label(format!("{} checked symbol witnesses · {} registered classes · {} semantic module edges · {} packages",s.symbols.len(),s.classes.len(),s.edges.len(),s.packages.len()));
+                    ui.label(format!("{} explicit converters · {} persisted interface IDs",s.converters.len(),s.interface_ids.len()));
+                    ui.label(format!("{} reachable / {} not reached in candidate · {}",c.reachable.len(),c.not_reached.len(),c.status));
+                    ui.weak("Not reached does not mean removable. Missing project declarations and dynamic or external package findings are visible.");
+                    ui.label(format!("Candidate roots: {}",c.candidate_required.join(", ")));
+                    if let Some(e)=&c.candidate_conflict{ui.colored_label(egui::Color32::YELLOW,format!("Candidate conflict: {e}"));}
+                    ui.collapsing("Semantic classes and selected reachability",|ui|{
+                        for cls in s.classes.iter().take(100){ui.monospace(format!("{} · {}",cls.id,cls.source));}
+                        for root in c.roots.iter().take(100){ui.label(format!("{} · {}",root.kind,root.file));}
+                    });
+                }
                 if let Some(plan)=&r.plan {
                     let included=plan["included"].as_array().map(|a|a.iter().filter_map(|x|x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
                     ui.label(format!("Advisory dependency closure: {included}"));
@@ -58,7 +71,7 @@ impl FeatureDiscoveryView{
                 let q=self.query.to_lowercase();
                 egui::ScrollArea::vertical().id_salt("fc1b-evidence").max_height(300.).show(ui,|ui|{
                     for i in r.issues.iter().filter(|i|format!("{} {} {}",i.code,i.source,i.detail).to_lowercase().contains(&q)).take(200){
-                        ui.colored_label(if i.reviewed{egui::Color32::LIGHT_BLUE}else{egui::Color32::YELLOW},format!("{} {} · {} · {}",if i.reviewed{"Reviewed"}else{"Open"},i.code,i.source,i.detail));
+                        ui.colored_label(if i.reviewed||i.resolved{egui::Color32::LIGHT_BLUE}else{egui::Color32::YELLOW},format!("{} {} · {} · {}",if i.resolved{"Resolved"}else if i.reviewed{"Reviewed"}else{"Open"},i.code,i.source,i.detail));
                     }
                     for w in r.witnesses.iter().filter(|w|format!("{} {} {}",w.feature,w.source,w.location).to_lowercase().contains(&q)).take(200){
                         ui.horizontal_wrapped(|ui|{ui.strong(&w.feature);ui.label(format!("{} · {}",w.source,w.location));
@@ -106,6 +119,6 @@ fn fc1b_native_panel_actual_host(){
     let start=std::time::Instant::now();
     while panel.pending.is_some()&&start.elapsed()<Duration::from_secs(120){std::thread::sleep(Duration::from_millis(20));frame(&mut ctx,&mut panel,vec![]);}
     let report=panel.result.expect(&format!("FC1b host: {:?}",panel.message)).report;
-    assert!(report.required.iter().any(|f|f=="input-ui"));assert!(report.required.iter().any(|f|f=="serialized-events"));assert!(!report.complete&&!report.build_qualified&&report.conflict.is_none());
+    assert_eq!(report.version,2);assert!(report.semantic.is_some()&&report.closure.is_some());assert!(report.required.iter().any(|f|f=="input-ui"));assert!(report.required.iter().any(|f|f=="serialized-events"));assert!(!report.complete&&!report.build_qualified&&report.conflict.is_none());
     assert_eq!(std::fs::read_to_string(scene).unwrap(),raw);assert!(!root.0.join("settings").exists());assert_eq!(ctx.scene,before);assert!(ctx.history.is_empty());
 }
