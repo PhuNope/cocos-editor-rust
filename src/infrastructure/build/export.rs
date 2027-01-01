@@ -5,6 +5,7 @@ use std::{collections::BTreeMap,fs,io::Read,path::{Path,PathBuf},time::Instant};
 use serde::{Deserialize,Serialize};
 pub(crate) mod readiness;
 mod resources;
+mod installed;
 use sha2::{Digest,Sha256};
 use crate::{application::{asset_bundles::{self},build::{BuildControl,BuildMode,BuildReport,BuildStage},export_presets::{Request,ExportReport},ports::{AssetRepository,SceneRepository}},
     infrastructure::{asset_bundles::BundleStore,asset_identity::{self,plain_asset},fs_repos::{FsAssetRepository,FsSceneRepository,ProjectPaths}}};
@@ -117,7 +118,7 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     for path in artifacts.files(){control.checkpoint()?;let bytes=artifacts.asset(path).ok_or("Missing staged byte record")?;
         if resource_plan.is_some(){resources::reject_native(path,bytes)?;}
         put(out,&mut records,path,bytes,&mut total)?;}
-    let runtime_bytes=total;
+    let mut runtime_bytes=total;
     let mut resources=vec![];
     if let Some(plan)=&resource_plan{
         let mut objects=BTreeMap::new();
@@ -152,7 +153,24 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     let resource_bytes=total-runtime_bytes;
     let resource_count=resources.len();
     if let Some(plan)=&resource_plan{put(out,&mut records,"fc4-plan.json",plan.raw.as_bytes(),&mut total)?;}
-    put(out,&mut records,"resource-manifest.json",&serde_json::to_vec(&resources).map_err(|e|e.to_string())?,&mut total)?;
+    let manifest=serde_json::to_vec(&resources).map_err(|e|e.to_string())?;
+    put(out,&mut records,"resource-manifest.json",&manifest,&mut total)?;
+    if let Some(plan)=&resource_plan{
+        let intent=feature_profile.as_ref().ok_or("FC5 clipping intent missing")?;
+        let physical:serde_json::Value=serde_json::from_slice(artifacts.asset("fc3-receipt.json").ok_or("FC5 missing FC3 receipt")?).map_err(|e|e.to_string())?;
+        let installed=installed::make(&physical,&plan.plan,&records,&digest(&manifest),&digest(plan.raw.as_bytes()),&intent.profile_id,&intent.cache_key)?;
+        let raw=serde_json::to_vec(&installed).map_err(|e|e.to_string())?;
+        if raw.len()>4*1024*1024{return Err("FC5 installed manifest quota".into())}
+        if installed["enabled"]==true{
+            let config=installed::config_with_pin(artifacts.asset("config.json").ok_or("FC5 config missing")?,&installed,&raw)?;
+            let index=records.iter_mut().find(|r|r.path=="config.json").ok_or("FC5 config record missing")?;
+            total=total-index.bytes+config.len() as u64;runtime_bytes=runtime_bytes-index.bytes+config.len() as u64;
+            if total>MAX_TOTAL{return Err("FC5 configuration byte budget".into())}
+            fs::write(out.join("config.json"),&config).map_err(|e|e.to_string())?;
+            index.bytes=config.len() as u64;index.sha256=digest(&config);
+        }
+        put(out,&mut records,"fc5-installed.json",&raw,&mut total)?;
+    }
     put(out,&mut records,"export-server.mjs",SERVER.as_bytes(),&mut total)?;
     put(out,&mut records,"run-web.cmd",LAUNCH.as_bytes(),&mut total)?;
     records.sort_by(|a,b|a.path.cmp(&b.path));
@@ -246,7 +264,7 @@ mod actual_tests{
         ctx.set_builder(Box::new(FsBuilder{paths:paths.clone()}),Box::new(SystemLauncher));
         let preset=Preset{id:"clipped".into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid:uuid_for_url(url),mode:BuildMode::Release,bundles:BTreeSet::new()};
         ctx.save_export_presets(&Catalog::default(),Catalog{version:1,presets:vec![preset.clone()]}).unwrap();
-        let c=Host.catalog().unwrap();let mut p=c.new_profile("fc3".into()).unwrap();p.target="web-webgl2".into();p.architecture="browser".into();p.distribution="static-web".into();p.mode="release".into();
+        let c=Host.catalog().unwrap();let mut p=c.new_profile("fc3".into()).unwrap();p.target="web-webgl2".into();p.architecture="browser".into();p.distribution="static-web".into();p.mode="release".into();p.selection.insert("remote-content".into(),"preserve".into());
         let original=Host.load(&root.0).unwrap();let draft=Profiles{version:1,profiles:vec![p.clone()],selected:Some(p.id.clone())};
         let saved=Host.save(&root.0,&original,&draft,&c).unwrap();let snapshot=Host.evaluate(&root.0,&p,&c,None).unwrap();
         assert_eq!(snapshot.receipt.discovery.open_findings,0,"{}",snapshot.raw);
@@ -260,6 +278,12 @@ mod actual_tests{
         let out=ctx.export_history[0].output.as_ref().unwrap().clone();
         let physical:serde_json::Value=serde_json::from_slice(&fs::read(out.join("fc3-receipt.json")).unwrap()).unwrap();
         assert_eq!(physical["cacheKey"],intent.cache_key);assert_eq!(physical["strictConsumerDiagnostics"],0);
+        let installed_raw=fs::read(out.join("fc5-installed.json")).unwrap();
+        let installed:serde_json::Value=serde_json::from_slice(&installed_raw).unwrap();
+        let config:serde_json::Value=serde_json::from_slice(&fs::read(out.join("config.json")).unwrap()).unwrap();
+        assert_eq!(installed["enabled"],true);assert_eq!(config["fc5InstalledSha256"],digest(&installed_raw));
+        assert_eq!(installed["capabilities"]["logical"].as_array().unwrap().iter().any(|x|x=="remote-content"),true);
+        assert!(out.join("fc5-resource-loader.mjs").is_file());
         let raw=fs::read_to_string(out.join("fc4-plan.json")).unwrap();
         let report:serde_json::Value=serde_json::from_str(&raw).unwrap();
         let manifest:Vec<ResourceRecord>=serde_json::from_slice(&fs::read(out.join("resource-manifest.json")).unwrap()).unwrap();
@@ -291,6 +315,7 @@ mod actual_tests{
             let path=PathBuf::from(path);fs::write(&path,raw).unwrap();
             fs::write(path.with_file_name("fc4-export-receipt.json"),&old).unwrap();
             fs::write(path.with_file_name("fc4-resource-manifest.json"),serde_json::to_vec(&manifest).unwrap()).unwrap();
+            fs::write(path.with_file_name("fc5-installed-editor.json"),installed_raw).unwrap();
         }
         if let Some(path)=std::env::var_os("COCOS_FC3_EDITOR_EVIDENCE"){fs::write(path,serde_json::to_vec(&physical).unwrap()).unwrap();}
     }

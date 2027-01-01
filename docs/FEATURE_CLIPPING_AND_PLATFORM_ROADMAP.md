@@ -59,3 +59,6 @@ Owner requests selectable Web Engine build output. [WEB_RUNTIME_PROFILES_ROADMAP
 
 ## FC4 — physical managed WebGL2 resource closure
 [Implementation plan](FC4_PHYSICAL_RESOURCE_PLAN.md) / [guide](FC4_PHYSICAL_RESOURCE_GUIDE.md). Exact selected scene and dependency closure, explicit packs and preserve assets, actual content-addressed objects, source/hash/alias/receipt verification and streaming. Reached shader variants/font glyphs remain conservative full sources; unused whole shader/font assets and pages are physically omitted. Native/JSB/WASM targets and intra-file variants/glyphs await the corresponding runtime and platform tooling; no native qualification.
+
+## FC5 — physical installed compatibility and signed resource patches
+[Plan](FC5_CONTENT_COMPATIBILITY_PLAN.md) / [guide](FC5_CONTENT_COMPATIBILITY_GUIDE.md). Installed FC3/FC4 WebGL2 manifest binds compiler/toolchain/catalog, selected logical and actual module/export sets, data UUID graph and exact resource/engine bytes. Explicit remote preserve/local future roots; Ed25519 data-only patches with immutable new UUIDs, dependency closure, content reuse, persistent generation floor and atomic admission. Native EV6 remains its separate qualified route; arbitrary managed gameplay modules, hot scene activation, native and durable content cache/deployment remain CP/native milestones.

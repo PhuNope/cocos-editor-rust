@@ -15,7 +15,7 @@ struct Edge{from:String,to:String}
 pub(super) struct Reason{kind:String,via:Option<String>,root:Option<String>}
 #[derive(Clone,Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Row{pub path:String,pub uuid:String,pub bundle:String,pub bytes:u64,pub sha256:String,pub kind:String,pub decision:String,pub reason:Reason,pub artifact:Option<String>}
+pub(super) struct Row{pub path:String,pub uuid:String,pub bundle:String,pub bytes:u64,pub sha256:String,pub kind:String,pub decision:String,pub reason:Reason,pub artifact:Option<String>,#[serde(default)]pub dependencies:Vec<String>}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(super) struct Summary{pub source_bytes:u64,pub retained_bytes:u64,pub physical_bytes:u64,pub pruned_bytes:u64,pub deduplicated_bytes:u64,pub source_count:usize,pub retained_count:usize,pub object_count:usize}
@@ -51,7 +51,7 @@ fn summary(rows:&[Row])->Result<Summary,String>{
     let physical=objects.values().sum::<u64>();
     Ok(Summary{source_bytes:source,retained_bytes:retained,physical_bytes:physical,pruned_bytes:source-retained,deduplicated_bytes:retained-physical,source_count:rows.len(),retained_count:count,object_count:objects.len()})
 }
-fn parse(raw:&str)->Result<Plan,String>{
+pub(super) fn parse(raw:&str)->Result<Plan,String>{
     if raw.len()>4*1024*1024{return Err("FC4 plan quota".into())}
     let plan:Plan=serde_json::from_str(raw).map_err(|e|format!("FC4 malformed receipt: {e}"))?;
     let suffix=format!(",\"fingerprint\":\"{}\"}}",plan.fingerprint);
@@ -59,7 +59,7 @@ fn parse(raw:&str)->Result<Plan,String>{
     if !sha(&plan.fingerprint)||digest(format!("{body}}}").as_bytes())!=plan.fingerprint{return Err("FC4 receipt fingerprint mismatch".into())}
     if plan.version!=1||plan.status!="physical-resource-plan"||plan.target!="web-webgl2"||!sha(&plan.cache_key)||!sha(&plan.discovery_fingerprint)
         ||plan.rows.len()>4096||plan.rows.windows(2).any(|w|w[0].path.encode_utf16().cmp(w[1].path.encode_utf16()).is_ge())||plan.packs.windows(2).any(|w|w[0]>=w[1])||!plan.packs.iter().all(|p|slug(p))
-        ||plan.policies!=serde_json::json!({"shaderVariants":"retain-all-within-reached-source","fontGlyphs":"retain-all-within-reached-font","native":"unqualified-no-native-artifacts","remote":"unqualified-preserve-declared-roots"}){
+        ||plan.policies!=serde_json::json!({"shaderVariants":"retain-all-within-reached-source","fontGlyphs":"retain-all-within-reached-font","native":"unqualified-no-native-artifacts","remote":"data-only-preserve-declared-roots"}){
         return Err("FC4 plan schema or policies mismatch".into())
     }
     let mut uuids=BTreeSet::new();
@@ -71,6 +71,8 @@ fn parse(raw:&str)->Result<Plan,String>{
             if row.artifact.as_deref()!=Some(format!("resources/shared/{}.bin",row.sha256).as_str())||row.bytes>16*1024*1024||row.reason.root.is_none()||row.reason.kind=="unreachable"{return Err("FC4 kept row invalid".into())}
         }else if row.decision!="prune"||row.artifact.is_some()||row.reason.kind!="unreachable"||row.reason.root.is_some()||row.reason.via.is_some()||plan.conservative||plan.packs.contains(&row.bundle){return Err("FC4 pruned row invalid".into())}
     }
+    let kept:BTreeSet<_>=plan.rows.iter().filter(|r|r.decision=="keep").map(|r|r.uuid.as_str()).collect();
+    if plan.rows.iter().any(|r|r.dependencies.len()>4096||r.dependencies.windows(2).any(|w|w[0]>=w[1])||r.dependencies.iter().any(|d|!kept.contains(d.as_str()))||r.decision=="prune"&&!r.dependencies.is_empty()){return Err("FC5 resource dependency closure mismatch".into())}
     if !plan.rows.iter().any(|r|r.path==plan.scene&&r.decision=="keep")||summary(&plan.rows)?!=plan.summary||plan.summary.physical_bytes>128*1024*1024{return Err("FC4 measured resource summary mismatch".into())}
     Ok(plan)
 }
@@ -88,7 +90,7 @@ pub(super) fn evaluate(root:&Path,snapshot:&Snapshot,audit:&BundleReport,url:&st
     for issue in &audit.issues{
         if selected_bundles.contains(issue.owner.as_str())||audit.assets.iter().any(|a|a.url==issue.owner&&kept.contains(a.uuid.as_str())){return Err(format!("FC4 required resource audit: {}: {}",issue.kind,issue.detail))}
     }
-    for edge in &audit.edges{if kept.contains(edge.from.as_str())&&!kept.contains(edge.to.as_str()){return Err("FC4 retained resource lost typed dependency".into())}}
+    for edge in &audit.edges{if kept.contains(edge.from.as_str())&&(!kept.contains(edge.to.as_str())||!plan.rows.iter().find(|r|r.uuid==edge.from).is_some_and(|r|r.dependencies.contains(&edge.to))){return Err("FC4 retained resource lost typed dependency".into())}}
     Ok(Checked{raw,plan})
 }
 /// Only exact byte aliases are shared. UUID and source bundle remain intact.
@@ -130,7 +132,7 @@ mod tests{
         let body=serde_json::json!({"version":1,"status":"physical-resource-plan","target":"web-webgl2","profileId":"fc4","cacheKey":key,"discoveryFingerprint":"b".repeat(64),"scene":"assets/live.scene","packs":[],"conservative":false,
             "rows":[{"path":"assets/live.scene","uuid":id,"bundle":"main","bytes":3,"sha256":hash,"kind":"asset","decision":"keep","reason":{"kind":"selected-scene","via":null,"root":"assets/live.scene"},"artifact":path}],
             "summary":{"sourceBytes":3,"retainedBytes":3,"physicalBytes":3,"prunedBytes":0,"deduplicatedBytes":0,"sourceCount":1,"retainedCount":1,"objectCount":1},
-            "policies":{"shaderVariants":"retain-all-within-reached-source","fontGlyphs":"retain-all-within-reached-font","native":"unqualified-no-native-artifacts","remote":"unqualified-preserve-declared-roots"}});
+            "policies":{"shaderVariants":"retain-all-within-reached-source","fontGlyphs":"retain-all-within-reached-font","native":"unqualified-no-native-artifacts","remote":"data-only-preserve-declared-roots"}});
         let raw=sealed(&body);
         let m=ResourceRecord{uuid:id.into(),url:"db://assets/live.scene".into(),bundle:"main".into(),path:path.clone(),bytes:3,sha256:hash.clone()};
         let f=FileRecord{path,bytes:3,sha256:hash};

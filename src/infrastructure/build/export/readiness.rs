@@ -1,6 +1,6 @@
 //! Inspect GD15 output without executing launcher/engine or mutating a project.
 //! SHA equality means integrity relative to that digest, never release signing.
-use super::{digest,file_hash,source_fingerprint,settings_fingerprint,Receipt,ResourceRecord,resources,MAX_FILE,MAX_TOTAL,SERVER,LAUNCH};
+use super::{digest,file_hash,source_fingerprint,settings_fingerprint,Receipt,ResourceRecord,resources,installed,MAX_FILE,MAX_TOTAL,SERVER,LAUNCH};
 use crate::{
  application::{asset_bundles::{self,BundleConfig},build::BuildControl,production_readiness::{Evidence,ExportEvidence,Request,State},
      export_presets::{Preset,plan_packs},ports::{AssetRepository,SceneRepository},profile::ProjectProfile},
@@ -132,7 +132,14 @@ fn receipt(root:&Path,expected_sha:Option<&str>,control:&BuildControl)->Result<(
         let plan=file(&checked_path(root,"fc4-plan.json")?,4*1024*1024)?;
         let manifest:Vec<ResourceRecord>=serde_json::from_slice(&file(&checked_path(root,"resource-manifest.json")?,4*1024*1024)?).map_err(|_|"Invalid FC4 alias manifest")?;
         resources::verify_inventory(std::str::from_utf8(&plan).map_err(|_|"Invalid FC4 receipt UTF-8")?,&manifest,&r.files,&intent.profile_id,&intent.cache_key,&r.scene_url)?;
-    }else if seen.contains("fc3-receipt.json")||seen.contains("fc4-plan.json"){return Err("Unexpected FC3 artifact in independent export".into())}
+        if !seen.contains("fc5-installed.json"){return Err("FC5 installed manifest missing; rebuild clipped preset".into())}
+        let installed_raw=file(&checked_path(root,"fc5-installed.json")?,4*1024*1024)?;
+        let actual:serde_json::Value=serde_json::from_slice(&installed_raw).map_err(|_|"Invalid FC5 installed metadata")?;
+        let p=resources::parse(std::str::from_utf8(&plan).map_err(|_|"FC5 invalid plan")?)?;
+        let expected=installed::make(&physical,&p,&r.files,&digest(&file(&checked_path(root,"resource-manifest.json")?,4*1024*1024)?),&digest(&plan),&intent.profile_id,&intent.cache_key)?;
+        let cfg:serde_json::Value=serde_json::from_slice(&file(&checked_path(root,"config.json")?,4096)?).map_err(|_|"Invalid FC5 config")?;
+        if actual!=expected||(if actual["enabled"]==true{cfg["fc5InstalledSha256"]!=digest(&installed_raw)}else{cfg.get("fc5InstalledSha256").is_some()}){return Err("FC5 installed ABI/config pin mismatch".into())}
+    }else if seen.contains("fc3-receipt.json")||seen.contains("fc4-plan.json")||seen.contains("fc5-installed.json"){return Err("Unexpected FC3 artifact in independent export".into())}
     inventory(root,&seen,control)?;
     for f in &r.files{
         control.checkpoint()?;

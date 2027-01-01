@@ -48,6 +48,21 @@ function verifyFc4(files,receipt){
     const metrics={sourceBytes,retainedBytes,physicalBytes,prunedBytes:sourceBytes-retainedBytes,deduplicatedBytes:retainedBytes-physicalBytes,sourceCount:p.rows.length,retainedCount:expected.size,objectCount:objects.size};
     if(Object.keys(metrics).some(k=>p.summary?.[k]!==metrics[k]))fail('FC4 measured size mismatch');
 }
+function verifyFc5(files,receipt){
+    const raw=files.get('fc5-installed.json');if(!raw)return;
+    if(raw.length>4*1024*1024||!receipt.feature_profile||!files.has('fc4-plan.json')||!files.has('fc3-receipt.json'))fail('FC5 installed package incomplete');
+    const i=JSON.parse(raw),p=JSON.parse(files.get('fc4-plan.json')),c=JSON.parse(files.get('fc3-receipt.json')),config=JSON.parse(files.get('config.json'));
+    const canon=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
+    const actual=path=>{const b=files.get(path);if(!b)fail('Missing FC5 artifact '+path);return {path,bytes:b.length,sha256:digest(b)};};
+    const enabled=c.requested.includes('remote-content');
+    const expected={version:1,abi:'cocos-fc5-installed-v1',enabled,profileId:c.profileId,cacheKey:c.cacheKey,discoveryFingerprint:c.discoveryFingerprint,
+      toolchain:Object.fromEntries(['target','architecture','distribution','mode','catalogFingerprint','mappingSha256','compilerSourceSha256','ccConfigSha256','engineToolVersion','typescriptVersion','flags'].map(k=>[k,c[k]])),
+      capabilities:{logical:c.requested,compiler:c.features,exports:c.publicExports},engine:actual('engine/cc.js'),
+      loaders:enabled?[actual('fc5-contract.mjs'),actual('fc5-resource-loader.mjs')]:[],resourceManifestSha256:digest(files.get('resource-manifest.json')),resourcePlanSha256:digest(files.get('fc4-plan.json')),
+      resources:p.rows.filter(r=>r.decision==='keep').map(r=>({uuid:r.uuid,source:r.path,bundle:r.bundle,bytes:r.bytes,sha256:r.sha256,dependencies:r.dependencies})).sort((a,b)=>a.uuid<b.uuid?-1:1)};
+    if(canon(expected)!==canon(i)||c.remoteContent!==enabled||canon(c.engineFile)!==canon(expected.engine)||i.profileId!==receipt.feature_profile.profile_id||i.cacheKey!==receipt.feature_profile.cache_key||
+      (enabled?config.fc5InstalledSha256!==digest(raw):Object.hasOwn(config,'fc5InstalledSha256')||files.has('fc5-resource-loader.mjs')||files.has('fc5-contract.mjs')))fail('FC5 installed ABI or exact config pin mismatch');
+}
 export async function loadExport(root,expectedReceipt){
     const dir=await lstat(root);if(!dir.isDirectory()||dir.isSymbolicLink())fail('Invalid export root');
     const raw=await plain(join(root,'export-receipt.json'),2*1024*1024);
@@ -75,6 +90,7 @@ export async function loadExport(root,expectedReceipt){
     }
     await walk(root);if(seen.size!==files.size+1||receipt.total_bytes!==total)fail('Export inventory mismatch');
     verifyFc4(files,receipt);
+    verifyFc5(files,receipt);
     return {files,receipt,receiptSha256:digest(raw)};
 }
 const types={html:'text/html; charset=utf-8',mjs:'text/javascript; charset=utf-8',js:'text/javascript; charset=utf-8',json:'application/json',wasm:'application/wasm',png:'image/png',wav:'audio/wav',bin:'application/octet-stream'};

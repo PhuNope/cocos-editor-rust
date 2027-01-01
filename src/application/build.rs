@@ -59,19 +59,20 @@ impl ShaderArtifactBuildOptions {
 pub struct NativeEventContentBuildOptions {
     pub base:String, pub candidate:String, pub bundle_id:String, pub publisher:String,
     pub channel:String, pub sequence:u64, pub roots:Vec<String>,
+    #[serde(default)]pub feature_content:bool,
 }
 impl Default for NativeEventContentBuildOptions {
     fn default()->Self{Self{base:"build/web-native-base".into(),candidate:"build/web-native-events".into(),
-        bundle_id:"content-001".into(),publisher:"game".into(),channel:"stable".into(),sequence:1,roots:vec![]}}
+        bundle_id:"content-001".into(),publisher:"game".into(),channel:"stable".into(),sequence:1,roots:vec![],feature_content:false}}
 }
 impl NativeEventContentBuildOptions {
     pub fn validate(&self)->Result<(),String>{
         fn part(s:&str)->bool{!s.is_empty()&&s.len()<=128&&!s.ends_with('.')&&s.as_bytes()[0].is_ascii_alphanumeric()&&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'))&&!matches!(s.split('.').next().unwrap_or("").to_ascii_uppercase().as_str(),"CON"|"PRN"|"AUX"|"NUL"|"COM1"|"COM2"|"COM3"|"COM4"|"COM5"|"COM6"|"COM7"|"COM8"|"COM9"|"LPT1"|"LPT2"|"LPT3"|"LPT4"|"LPT5"|"LPT6"|"LPT7"|"LPT8"|"LPT9")}
         fn path(s:&str)->bool{s.starts_with("build/")&&s.len()<=512&&s.split('/').all(part)}
-        let out=format!("build/native-event-content/{}",self.bundle_id).to_ascii_lowercase();
+        let folder=if self.feature_content{"feature-content"}else{"native-event-content"};let out=format!("build/{folder}/{}",self.bundle_id).to_ascii_lowercase();
         let overlap=|s:&str|{let s=s.to_ascii_lowercase();s==out||s.starts_with(&format!("{out}/"))||out.starts_with(&format!("{s}/"))};
         if !path(&self.base)||!path(&self.candidate)||self.base.eq_ignore_ascii_case(&self.candidate)||overlap(&self.base)||overlap(&self.candidate)||![&self.bundle_id,&self.publisher,&self.channel].into_iter().all(|s|part(s))||self.sequence==0||self.sequence>9_007_199_254_740_991||self.roots.is_empty()||self.roots.len()>4096||self.roots.iter().any(|r|r.len()>128||r.trim().is_empty()){
-            return Err("EV6 requires distinct archived build/ package paths, publisher/channel, positive sequence and new root UUIDs".into())
+            return Err("Content requires distinct archived build/ package paths, publisher/channel, positive sequence and new root UUIDs".into())
         } Ok(())
     }
 }

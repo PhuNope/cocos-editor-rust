@@ -62,7 +62,7 @@ impl Panel for BuildPanel {
         let defines_text = self.defines_text.get_or_insert_with(|| o.defines.join(", "));
         ui.add_enabled_ui(!build_busy && !package_busy, |ui| {
         egui::Grid::new("build-opts").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-            ui.label("EV6 Content");
+            ui.label("EV6 / FC5 Content");
             let mut content_mode=o.event_content.is_some();
             if ui.checkbox(&mut content_mode,"Signed data-only content bundle").changed(){
                 if content_mode {*o=crate::application::build::BuildOptions{event_content:Some(Default::default()),..Default::default()};defines_text.clear();}
@@ -70,11 +70,16 @@ impl Panel for BuildPanel {
             }
             ui.end_row();
             if let Some(c)=&mut o.event_content{
+                ui.label("Clipped WebGL2 patch");
+                if ui.checkbox(&mut c.feature_content,"FC5 installed ABI / resource objects").changed(){
+                    if c.feature_content{c.base="build/exports/base".into();c.candidate="build/exports/candidate".into();}
+                    else{c.base="build/web-native-base".into();c.candidate="build/web-native-events".into();}
+                }ui.end_row();
                 for (label,value) in [("Archived base",&mut c.base),("Candidate",&mut c.candidate),("Bundle ID",&mut c.bundle_id),("Publisher",&mut c.publisher),("Channel",&mut c.channel)]{
                     ui.label(label);ui.text_edit_singleline(value);ui.end_row();
                 }
                 ui.label("Sequence");ui.add(egui::DragValue::new(&mut c.sequence).range(1..=9_007_199_254_740_991u64));ui.end_row();
-                ui.label("New asset root UUIDs");edit_roots(ui,&mut c.roots,"scene/prefab/SO UUID",4096);ui.end_row();
+                ui.label("New asset root UUIDs");edit_roots(ui,&mut c.roots,if c.feature_content{"new resource UUID"}else{"scene/prefab/SO UUID"},4096);ui.end_row();
                 return;
             }
             ui.label("Platform");
@@ -181,7 +186,7 @@ impl Panel for BuildPanel {
         let mut inspect_options=o.clone();
         inspect_options.shader_discovery_only=true;
         if content_mode {
-            ui.label(RichText::new("EV6: immutable new UUIDs; verified dependencies and compiled base registry. Configure COCOS_SEMANTIC_NODE, COCOS_EV6_SIGN_TOOL, COCOS_EV6_SIGNING_KEY on trusted host.").small().color(pal.text_weak));
+            ui.label(RichText::new(if o.event_content.as_ref().is_some_and(|c|c.feature_content){"FC5: archived clipped base + candidate; new immutable data UUIDs only. Preserve remote-content in base. Configure trusted Engine/Node and COCOS_FC5_SIGNING_KEY outside project. No deploy."}else{"EV6: immutable new UUIDs; verified dependencies and compiled base registry. Configure COCOS_SEMANTIC_NODE, COCOS_EV6_SIGN_TOOL, COCOS_EV6_SIGNING_KEY on trusted host."}).small().color(pal.text_weak));
             if let Some(error)=&module_error{ui.colored_label(pal.warn,error);}
         } else if batch_mode {
             ui.label(RichText::new("Scan project assets, discover variants and compile all groups using the recipe. Output: build/shader-batches. Trusted host compiler required. Artifact-only; no playable game.").small().color(pal.text_weak));
@@ -217,7 +222,7 @@ impl Panel for BuildPanel {
             if ui.add_enabled(!build_busy && !package_busy && !content_mode && !module_mode && !shader_mode, egui::Button::new("🌐 Preview in Browser")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "browser" }));
             }
-            if ui.add_enabled(!shader_mode,egui::Button::new("▶ Preview in Editor")).clicked() {
+            if ui.add_enabled(!shader_mode&&!content_mode,egui::Button::new("▶ Preview in Editor")).clicked() {
                 env.ctx.post("preview", serde_json::json!({ "target": "editor" }));
             }
         });
@@ -357,7 +362,7 @@ impl Panel for BuildPanel {
                         .text(format!("Cache: {} hit / {} miss ({:.0}%)", m.cache_hits, m.cache_misses, ratio * 100.0)));
                     ui.label(RichText::new(&s.manifest_sha256).monospace().small());
                 } else if let Some(content)=&r.event_content{
-                    ui.label(RichText::new("EV6 signed content bundle").strong());
+                    ui.label(RichText::new("Signed data-only content bundle").strong());
                     ui.label(format!("{} / sequence {} • {} assets • {} bytes",content.bundle_id,content.sequence,content.assets,content.bytes));
                     ui.label(format!("Manifest: {}",content.out_dir.join("manifest.json").display()));
                     ui.label(RichText::new(&content.manifest_sha256).monospace().small());

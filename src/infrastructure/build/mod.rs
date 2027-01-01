@@ -28,6 +28,7 @@ pub(super) fn current_authored_preview_settings(root: &Path) -> Result<(String, 
 mod physics_capability;
 pub mod web_modules;
 mod ev6_content;
+mod fc5_content;
 mod ev5_production;
 pub mod shader_artifacts;
 
@@ -428,7 +429,7 @@ impl FsBuilder {
         control.checkpoint()?;
         opts.validate_module_mode()?;
         let started = Instant::now();
-        if let Some(config)=&opts.event_content{return ev6_content::publish(&self.paths.root,config,control)}
+        if let Some(config)=&opts.event_content{return if config.feature_content{fc5_content::publish(&self.paths.root,config,control)}else{ev6_content::publish(&self.paths.root,config,control)}}
         if let Some(config) = &opts.shader_batches {
             if opts.shader_discovery_only {
                 let inspection=shader_batch_profile::inspect_recipe(&self.paths,config,control)?;
