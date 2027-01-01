@@ -1073,3 +1073,6 @@ Engine-owned conservative saved-project union, exact byte and stable asset refer
 
 ### Full FC1 — semantic and selected-root feature discovery
 FC1a/FC1b retained. Full v2 captured TypeChecker semantic/module graph, exact package browser exports and missing branch detection, stable registry/interface/converter dependencies and asset/content reachability. Advisory candidate only. [Plan](docs/FC1_FULL_PROJECT_DISCOVERY_PLAN.md) / [guide](docs/FC1_FULL_PROJECT_DISCOVERY_GUIDE.md). Local sample flagged missing declarations; typed fixture and actual generated EV5 declaration registry verified. Windows paired gate and ZIP pending; FC0b/FC2/FC3 physical build not qualified.
+
+### Full FC2 — Build Profiles and feature tree
+Engine-owned candidate target/architecture/distribution, template, quality and feature state. Saved named profiles with checked draft revision, exact full FC1 union and source/global preservation, conflicts/dependency reasons, immutable snapshot/freshness key, explicit advisory clipping intent rejects Build, GD15 queue and game preview. [Plan](docs/FC2_FEATURE_BUILD_PROFILES_PLAN.md) / [guide](docs/FC2_FEATURE_BUILD_PROFILES_GUIDE.md). Local tests and actual host passed; Windows CI/ZIP pending. No physical clipping, tag/release or Dashboard repin.

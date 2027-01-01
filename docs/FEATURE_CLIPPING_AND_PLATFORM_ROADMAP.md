@@ -50,3 +50,6 @@ Owner requests selectable Web Engine build output. [WEB_RUNTIME_PROFILES_ROADMAP
 
 ## Full FC1 — typed semantic and selected-root graph
 [Plan](FC1_FULL_PROJECT_DISCOVERY_PLAN.md) / [guide](FC1_FULL_PROJECT_DISCOVERY_GUIDE.md). FC1a packet validation and FC1b broad conservative union plus captured TypeChecker origin/registry, installed package module exports, explicit scene/entry/additive/preserve/content roots and typed resource dependency closure. Candidate reachability is advisory only. Missing declarations/external/dynamic/unsupported inputs remain findings. FC0b physical module mapping and FC2/FC3 actual build integration not qualified.
+
+## FC2 — Feature Build Profiles
+[Plan](FC2_FEATURE_BUILD_PROFILES_PLAN.md) / [guide](FC2_FEATURE_BUILD_PROFILES_GUIDE.md). Engine-owned versioned candidates, feature tree and dependency reason chain, named explicit profile drafts/checked saves, preserved FC1 roots, cache key and freshness verification, and Build/Preview intent gate against advisory-only receipt. Existing normal builds independent. Actual target/module mapping, FC3 physical clipping and FC4+ asset pruning/device qualification remain later phases.

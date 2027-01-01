@@ -1,5 +1,7 @@
 # Architecture
 
+FC2 domain/feature_profiles holds versioned Engine catalog and planning receipt, checks profile and cache key/fingerprint; application host port and infrastructure atomic profile file/trusted Node entry. Presentation Feature Build Profiles binds explicit drafts and reason tree, while BuildOptions.feature_profile_snapshot always rejects advisory intent before output. FC1 conservative discovery retained; no duplicate Rust closure policy. See FC2_FEATURE_BUILD_PROFILES_GUIDE.md.
+
 Full FC1 extends the same Engine catalog/FC1b read-only capture, TypeScript Program/TypeChecker reads only captured files plus hashed compiler libraries, independently verifies conditional package runtime exports, maps registered class/derived/interface/converter roots to source modules. Editor validates v2 provenance chains and candidate plan without build authority; old v1 remains readable. See FC1_FULL_PROJECT_DISCOVERY_GUIDE.md.
 
 FC1b: Engine scripts/feature-clipping owns catalog and project demand map; pinned TypeScript AST consumes detached hashed source bytes. Editor domain/feature_discovery validates bounded compact report/fingerprint; application host port routes trusted Node child; Project Health asynchronously presents read-only evidence and copy/Locate. No project-selected executable, compiler or runtime invocation. See FC1B_PROJECT_FEATURE_DISCOVERY_GUIDE.md.

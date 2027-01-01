@@ -106,3 +106,4 @@ mod source_map;
 
 pub mod event_migration;
 pub mod feature_discovery;
+pub mod feature_profiles;

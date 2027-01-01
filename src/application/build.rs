@@ -80,6 +80,9 @@ pub struct NativeEventContentReport {pub out_dir:PathBuf,pub manifest_sha256:Str
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BuildOptions {
+    /// Explicit FC2 clipping intent. Rejected until physical compiler qualification.
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub feature_profile_snapshot:Option<crate::domain::feature_profiles::BuildIntent>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub event_content:Option<NativeEventContentBuildOptions>,
     /// Platform id (`web`).
@@ -113,7 +116,7 @@ pub struct BuildOptions {
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { event_content:None, platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None, shader_artifacts: None, shader_batches: None, shader_discovery_only: false }
+        Self { feature_profile_snapshot:None,event_content:None, platform: "web".into(), mode: BuildMode::Debug, preview: false, defines: Vec::new(), native_scene: false, native_prefabs: false, semantic_preflight: false, web_modules: None, shader_artifacts: None, shader_batches: None, shader_discovery_only: false }
     }
 }
 
@@ -123,6 +126,7 @@ impl BuildOptions {
     }
     /// Reject unsupported combinations before starting a worker or touching output.
     pub fn validate_module_mode(&self) -> Result<(), String> {
+        if let Some(intent)=&self.feature_profile_snapshot{return Err(intent.reject())}
         if let Some(config)=&self.event_content{
             if self.platform!="web"||self.preview||self.web_modules.is_some()||self.native_scene||self.native_prefabs||self.semantic_preflight||self.shader_artifacts.is_some()||self.shader_batches.is_some()||self.shader_discovery_only||!self.defines.is_empty(){return Err("EV6 content-only profile cannot combine with other builds".into())}
             return config.validate()

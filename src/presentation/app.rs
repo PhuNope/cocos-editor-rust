@@ -75,6 +75,7 @@ impl EditorApp {
         let mut ctx = EditorContext::new(profile, Box::new(scenes), Box::new(assets));
         ctx.managed_semantic_host=Some(std::sync::Arc::new(crate::infrastructure::semantic_generator::InspectorSemanticHost));
         ctx.feature_discovery_host=Some(std::sync::Arc::new(crate::infrastructure::feature_discovery::Host));
+        ctx.feature_profiles_host=Some(std::sync::Arc::new(crate::infrastructure::feature_profiles::Host));
         let settings=FsSettingsStore::new(paths.clone());
         let plugin_store=crate::infrastructure::plugin_catalog::Store::for_project(&settings.user_dir,&paths.root);
         if screenshot.is_none(){

@@ -32,6 +32,7 @@ impl Panel for SettingsPanel {
             ui.label(format!("No settings page '{}'", self.page_id));
             return;
         };
+        if self.page_id=="project-settings"&&ui.button("Feature Build Profiles (FC2)").clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("feature-build-profiles".into()));}
         let pal = theme::palette(ui);
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search settings").desired_width(220.0));

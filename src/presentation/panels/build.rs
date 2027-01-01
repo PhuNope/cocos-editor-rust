@@ -44,6 +44,15 @@ fn edit_roots(ui: &mut Ui, values: &mut Vec<String>, hint: &str, max: usize) {
 
 impl Panel for BuildPanel {
     fn ui(&mut self, ui: &mut Ui, env: &mut PanelEnv) {
+        ui.horizontal_wrapped(|ui|{
+            if ui.button("FC2 · Feature Build Profiles").clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("feature-build-profiles".into()));}
+            if let Some(intent)=&env.ctx.build_options.feature_profile_snapshot{ui.label(format!("Clipping intent: {}",intent.profile_id));}
+        });
+        if let Some(intent)=&env.ctx.build_options.feature_profile_snapshot{
+            ui.colored_label(egui::Color32::YELLOW,intent.reject());
+            if ui.button("Clear clipping intent / return to independent Build").clicked(){env.ctx.build_options.feature_profile_snapshot=None;}
+            else{return}
+        }
         self.export_panel.show(ui,env.ctx);
         ui.separator();
         let pal = theme::palette(ui);

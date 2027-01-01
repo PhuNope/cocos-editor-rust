@@ -1,5 +1,7 @@
 # Handoff
 
+FC2 source: Build Profiles from Engine catalog, 38 features/8 candidates/6 templates, quality separate, exact root reasons and conflicts, profile draft/save/verify and no-fallback Build intent. Local sample 12 direct roots/14 advisory closure/13 open findings; UI fixture 13 included, conflict fixture plan:null. Native Windows CI pending; compiler mapping/FC3 later. See FC2_FEATURE_BUILD_PROFILES_PLAN.md.
+
 Full FC1: v2 report adds actual captured semantic origin/classes/interface IDs/converters, installed package browser and type edges, selected scene/entry/preserve/additive/content closure. Sample 43 files, 13 open including missing cc declarations; generated EV5 fixture 8 authored classes/2 converters, no open findings. Physical mapping/FC2/FC3 pending; paired Windows UI/CLI and generated EV5 gate. See FC1_FULL_PROJECT_DISCOVERY_PLAN.md.
 
 FC1b source phase: conservative project-wide saved inventory, typed managed/ordinary assets, AST cc import/alias edges, dynamic/reflection and local content findings, explicit preserve reviews. Native Windows UI/CLI gate in paired Engine CI; local sample report 43 files/12 direct roots/4 findings, no physical clipping. See FC1B_PROJECT_FEATURE_DISCOVERY_PLAN.md.

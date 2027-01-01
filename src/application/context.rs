@@ -117,6 +117,7 @@ pub struct EditorContext {
     pub schemas: SchemaRegistry,
     pub managed_semantic_host: Option<super::managed_inspector::HostPort>,
     pub feature_discovery_host: Option<super::feature_discovery::HostPort>,
+    pub feature_profiles_host: Option<super::feature_profiles::HostPort>,
     pub templates: TemplateRegistry,
     pub asset_types: AssetTypeTable,
     pub assets: Vec<AssetInfo>,
@@ -257,6 +258,7 @@ impl EditorContext {
             schemas: SchemaRegistry::default(),
             managed_semantic_host: None,
             feature_discovery_host: None,
+            feature_profiles_host: None,
             templates: TemplateRegistry::default(),
             asset_types: AssetTypeTable::default(),
             assets: Vec::new(),
@@ -2166,6 +2168,9 @@ impl EditorContext {
         &mut self,
         opts: &super::build::BuildOptions,
     ) -> Option<super::build::BuildReport> {
+        if let Some(intent)=self.build_options.feature_profile_snapshot.as_ref().or(opts.feature_profile_snapshot.as_ref()){
+            let e=intent.reject();self.console.error(e.clone());self.last_build=Some(Err(e));return None;
+        }
         if !self.allow_runtime_operation() { return None; }
         if self.build_busy() || self.packages_busy() {
             let error = "Wait for the active build or package operation to finish".to_owned();
@@ -2329,6 +2334,7 @@ impl EditorContext {
     }
 
     fn start_build_with_receipt(&mut self, opts: super::build::BuildOptions, open_browser: bool, receipt:Option<String>) {
+        if let Some(intent)=self.build_options.feature_profile_snapshot.as_ref().or(opts.feature_profile_snapshot.as_ref()){let e=intent.reject();self.console.error(e.clone());self.last_build=Some(Err(e));return;}
         if !self.allow_runtime_operation() { return; }
         if self.build_busy() || self.packages_busy() {
             self.console.warn("Wait for the active build or package operation to finish");
@@ -2414,6 +2420,7 @@ impl EditorContext {
         self.profile.project=project;Ok(())
     }
     pub(crate) fn queue_exports(&mut self,ids:&[String])->Result<(),String>{
+        if let Some(intent)=&self.build_options.feature_profile_snapshot{return Err(intent.reject())}
         use super::export_presets::{JobRow,JobState,Request};
         if self.asset_identity_busy()||self.prefab_edit_url().is_some(){return Err("Exit runtime, Prefab Stage and other build work before exporting".into())}
         if self.builder.is_none(){return Err("No build pipeline configured".into())}

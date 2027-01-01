@@ -98,3 +98,4 @@ pub(crate) mod production_readiness;
 
 pub mod managed_inspector;
 pub mod feature_discovery;
+pub mod feature_profiles;

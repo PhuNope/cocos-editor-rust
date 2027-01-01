@@ -93,6 +93,7 @@ fn activate_core(h: &mut ExtensionHost, runtime_debugger: Option<crate::presenta
         h.register_panel("advanced-tools","Advanced Authoring",DockHint::Float,Rc::new(||Box::new(crate::presentation::panels::advanced_tools::AdvancedToolsPanel::default())));
         h.register_panel("project-health","Project Health",DockHint::Float,Rc::new(||Box::new(crate::presentation::panels::project_health::ProjectHealthPanel::default())));
         h.register_panel("build", "Build", DockHint::Float, Rc::new(|| Box::new(BuildPanel::default())));
+        h.register_panel("feature-build-profiles","Feature Build Profiles",DockHint::Float,Rc::new(||Box::new(crate::presentation::panels::feature_build_profiles::FeatureBuildProfilesPanel::default())));
         h.register_panel("shortcuts", "Shortcuts", DockHint::Float, Rc::new(|| Box::new(ShortcutsPanel::default())));
 
         h.register_kind_drawer(ValueKind::Bool, Rc::new(BoolDrawer));

@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+FC2: Engine owns feature catalog and target/template/quality/profile policy. Named detached profiles save exact checked settings revision. Advisory snapshot key binds canonical profile, catalog/schema/tool and full FC1 union. Explicit clipping intent rejects all normal Build/Preview/GD15 queue/game launch until real compiler qualification; clear explicitly for independent builds. No implicit fallback or target qualification. See docs/FC2_FEATURE_BUILD_PROFILES_GUIDE.md.
+
 Full FC1: preserve FC1b conservative roots; captured TypeScript Program/TypeChecker uses real provided declarations and package metadata, no project execution or generated ID mutation. Candidate reachability is evidence only, never permission to remove assets/features. Missing declarations, package conditions and unresolved dynamic roots stay visible. See docs/FC1_FULL_PROJECT_DISCOVERY_GUIDE.md.
 
 FC1b: the trusted machine-configured Engine host scans captured saved runtime project assets, exact source/class/UUID and TS import witnesses, with preserve reviews bound to source sha256. Project Health and CLI are advisory read-only; never convert this report into a build authorization or treat unknown dynamic/package roots as unused. See docs/FC1B_PROJECT_FEATURE_DISCOVERY_GUIDE.md.

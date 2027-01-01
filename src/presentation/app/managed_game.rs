@@ -59,6 +59,7 @@ impl EditorApp {
 
     #[cfg(any(windows, target_os = "linux"))]
     fn play_camera(&mut self, gui: egui::Context) -> Result<(), String> {
+        if let Some(intent)=&self.ctx.build_options.feature_profile_snapshot{return Err(intent.reject());}
         use crate::infrastructure::game_runtime_stage::TrustedGameStage;
         let snapshot = self.ctx.capture_build_snapshot();
         let stage = TrustedGameStage::editor_tools(&snapshot, &self.project_root, &self.ctx.assets)
@@ -74,6 +75,7 @@ impl EditorApp {
 
     #[cfg(any(windows,target_os="linux"))]
     fn play_managed_debug(&mut self,gui:egui::Context,project:bool)->Result<(),String>{
+        if let Some(intent)=&self.ctx.build_options.feature_profile_snapshot{return Err(intent.reject());}
         use crate::{application::game_debug::DebugSource,infrastructure::game_runtime_stage::TrustedGameStage};
         self.check_runtime_admission().map_err(|e|format!("Game unavailable: {e:?}"))?;
         let (snapshot,may_apply)=self.ctx.game_snapshot(project)?;
