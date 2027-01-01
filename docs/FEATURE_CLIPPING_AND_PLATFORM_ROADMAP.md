@@ -56,3 +56,6 @@ Owner requests selectable Web Engine build output. [WEB_RUNTIME_PROFILES_ROADMAP
 
 ## FC3 — selected WebGL2 compiler and actual managed export
 [Plan](FC3_PHYSICAL_WEB_BUILD_PLAN.md) / [guide](FC3_PHYSICAL_WEB_BUILD_GUIDE.md). Physical selected ccbuild ESM, source-derived declaration facade, exact FC2 saved profile recheck, explicit GD15 Build Queue and sealed output. Shared Builtin host roots retained; other targets and unavailable semantics block. FC4 physical resource/native clipping and device/runtime qualification separate.
+
+## FC4 — physical managed WebGL2 resource closure
+[Implementation plan](FC4_PHYSICAL_RESOURCE_PLAN.md) / [guide](FC4_PHYSICAL_RESOURCE_GUIDE.md). Exact selected scene and dependency closure, explicit packs and preserve assets, actual content-addressed objects, source/hash/alias/receipt verification and streaming. Reached shader variants/font glyphs remain conservative full sources; unused whole shader/font assets and pages are physically omitted. Native/JSB/WASM targets and intra-file variants/glyphs await the corresponding runtime and platform tooling; no native qualification.

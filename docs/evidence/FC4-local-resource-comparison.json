@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "status": "actual-local-minimal-WebGL2-resource-objects-and-Chromium",
+  "scope": "managed-camera-fixture",
+  "rawResourceOnly": true,
+  "notTotalGameReduction": true,
+  "sourceBytes": 69813,
+  "retainedLogicalBytes": 151,
+  "physicalResourceBytes": 121,
+  "prunedSourceBytes": 69662,
+  "deduplicatedBytes": 30,
+  "sourceCount": 5,
+  "retainedAliases": 3,
+  "physicalObjectCount": 2,
+  "objects": [
+    {
+      "path": "resources/shared/71144fec871daa3ac62b7ae5bd8881c2feae6498715d956cab59f3048bde6490.bin",
+      "bytes": 30,
+      "sha256": "71144fec871daa3ac62b7ae5bd8881c2feae6498715d956cab59f3048bde6490"
+    },
+    {
+      "path": "resources/shared/bcda0005a6c5a8af64e3358ad1407f91cdef184dcd54b30f1f0f9849f6c3f9e4.bin",
+      "bytes": 91,
+      "sha256": "bcda0005a6c5a8af64e3358ad1407f91cdef184dcd54b30f1f0f9849f6c3f9e4"
+    }
+  ],
+  "planSha256": "97e40f9e2d3f9b73c024c14b3a948e17f8ecabe81f11e992f71a37efb08e6f72",
+  "manifestSha256": "90a28099bf1d9ec71a70de38e0accdc9e15dc2ecd46b9976dc9c93e84154ca05",
+  "exportReceiptSha256": "eb131876dd2a8850ea1367b249a2d22fba0a3d921cff1b8284822fcbf5173803",
+  "actualExportBytes": 4579500,
+  "actualEngineFile": {
+    "path": "engine/cc.js",
+    "bytes": 1694782,
+    "sha256": "a69a663e2efe984321eb2f27fe72f9633163e80effcf4c45234efb78074c9f5b"
+  },
+  "typescriptStrictConsumerDiagnostics": 0,
+  "policies": {
+    "shaderVariants": "retain-all-within-reached-source",
+    "fontGlyphs": "retain-all-within-reached-font",
+    "native": "unqualified-no-native-artifacts",
+    "remote": "unqualified-preserve-declared-roots"
+  }
+}

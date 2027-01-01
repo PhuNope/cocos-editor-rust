@@ -1,0 +1,11 @@
+# FC4 — physical resource closure and content objects
+Existing approved FC roadmap: implement at FC3's actual managed WebGL2 boundary, not pretend the missing platform packager exists.
+1. Engine reads identical captured FC1 source and exact FC2 cache key; selected preset scene, typed refs, Rust audit refs, explicit extra packs, additive and preserve paths; reviewed unknown roots conservatively retain all. Native artifacts in reached assets fail. Report each resource's identity, bytes/hash, reason, class, physical decision and expected content-object path.
+2. Clipped GD15 worker independently binds report to saved preset/inventory; materializes only kept resources with shared SHA-256 objects, preserves UUID/bundle aliases, verifies actual bytes and all retained dependencies. Recheck report and snapshot before atomic publication; normal GD15 unaffected.
+3. Sealed FC4 report, actual resource manifest, server readback, readiness, UI notice and qualification. Whole unused shader/font assets and dependent source/font-page files can be removed. Reached shader variants and font glyphs remain full: dynamic variants/localization and text input are not proven static. No inside-file atlas/font rewrite, or native linker/SDK or ABI device qualification; fail closed on native target and reachable native/wasm payloads.
+4. Test full phase once, including real Engine/Editor paired export and actual Chromium; measured resource bytes and alias dedup, not estimated savings.
+
+## Remaining FC4 qualification (not counted as complete)
+- Shader variants: integrate the SP compiled artifact catalog into a real target player, preserve dynamic material/macro roots, prune actual unused compiled stages/pipelines and prove the kept variants render. The available SP compiled-stage v1 contract targets linux-vulkan, not the managed WebGL2 host.
+- Font glyphs: require a qualified project font loader, static/dynamic text usage and locale coverage, shaping/fallback/IME closure, and compare rendered glyphs and actual font/atlas bytes. A reached font stays intact until that proof is available.
+- Native: real target compiler, CMake/SDK/JSB link graph and per-ABI selected library inventory, actual linker-map/symbol evidence and target smoke tests. Do not equate absent WebGL2 native libraries or logical features with proof of a clipped native player.

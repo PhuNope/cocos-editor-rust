@@ -24,8 +24,8 @@ impl ExportPanel{
             ui.weak("Exports saved scenes and project defaults only (not unsaved edits or local input rebinds). No arbitrary game scripts. Extra packs are raw resources.");
             let clipping=ctx.build_options.feature_profile_snapshot.is_some();
             if let Some(i)=&ctx.build_options.feature_profile_snapshot{
-                ui.colored_label(egui::Color32::YELLOW,format!("FC3 active: {} · preset mode must match saved profile. Verified again on worker; no fallback.",i.profile_id));
-                ui.weak("Save presets BEFORE evaluating the profile. The output includes selected Engine ESM, declarations and fc3-receipt.json.");
+                ui.colored_label(egui::Color32::YELLOW,format!("FC3/FC4 active: {} · preset mode must match saved profile. Verified again on worker; no fallback.",i.profile_id));
+                ui.weak("Save presets BEFORE evaluating the profile. Selected Engine ESM + declarations + FC4 resource closure. Scene dependencies are kept automatically; checked extra packs preserve all members. See fc4-plan.json for reasons and measured bytes.");
             }
             ui.add_enabled_ui(!busy,|ui|{
                 ui.horizontal_wrapped(|ui|{

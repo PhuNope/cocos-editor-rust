@@ -2490,7 +2490,8 @@ impl EditorContext {
                 Ok(report) if report.export.is_some()=>{
                     let export=report.export.as_ref().unwrap();
                     row.state=JobState::Complete;row.output=Some(report.out_dir.clone());row.receipt_sha256=Some(export.receipt_sha256.clone());
-                    row.message=format!("{} runtime bytes + {} resource bytes · {} · {} ms",export.runtime_bytes,export.resource_bytes,export.receipt_sha256,report.millis);
+                    row.message=format!("{} runtime bytes + {} resource bytes · {} aliases · {} · {} ms",export.runtime_bytes,export.resource_bytes,export.resource_count,export.receipt_sha256,report.millis);
+                    for warning in &report.warnings{row.message.push_str(" · ");row.message.push_str(warning);}
                 }
                 Ok(_)=>{row.state=JobState::Failed;row.message="Missing export report".into();}
                 Err(e)=>{row.state=if cancelled&&e=="Build cancelled"{JobState::Cancelled}else{JobState::Failed};row.message=e.clone();}

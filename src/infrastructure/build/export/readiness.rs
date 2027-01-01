@@ -1,6 +1,6 @@
 //! Inspect GD15 output without executing launcher/engine or mutating a project.
 //! SHA equality means integrity relative to that digest, never release signing.
-use super::{digest,file_hash,source_fingerprint,settings_fingerprint,Receipt,MAX_FILE,MAX_TOTAL,SERVER,LAUNCH};
+use super::{digest,file_hash,source_fingerprint,settings_fingerprint,Receipt,ResourceRecord,resources,MAX_FILE,MAX_TOTAL,SERVER,LAUNCH};
 use crate::{
  application::{asset_bundles::{self,BundleConfig},build::BuildControl,production_readiness::{Evidence,ExportEvidence,Request,State},
      export_presets::{Preset,plan_packs},ports::{AssetRepository,SceneRepository},profile::ProjectProfile},
@@ -128,7 +128,11 @@ fn receipt(root:&Path,expected_sha:Option<&str>,control:&BuildControl)->Result<(
         let raw=file(&checked_path(root,"fc3-receipt.json")?,1024*1024)?;
         let physical:serde_json::Value=serde_json::from_slice(&raw).map_err(|_|"Invalid FC3 physical receipt")?;
         if physical["status"]!="compiled-selected-webgl2"||physical["cacheKey"]!=intent.cache_key||physical["profileId"]!=intent.profile_id{return Err("FC3 physical receipt identity mismatch".into())}
-    }else if seen.contains("fc3-receipt.json"){return Err("Unexpected FC3 artifact in independent export".into())}
+        if !seen.contains("fc4-plan.json"){return Err("FC4 resource receipt missing; rebuild clipped preset".into())}
+        let plan=file(&checked_path(root,"fc4-plan.json")?,4*1024*1024)?;
+        let manifest:Vec<ResourceRecord>=serde_json::from_slice(&file(&checked_path(root,"resource-manifest.json")?,4*1024*1024)?).map_err(|_|"Invalid FC4 alias manifest")?;
+        resources::verify_inventory(std::str::from_utf8(&plan).map_err(|_|"Invalid FC4 receipt UTF-8")?,&manifest,&r.files,&intent.profile_id,&intent.cache_key,&r.scene_url)?;
+    }else if seen.contains("fc3-receipt.json")||seen.contains("fc4-plan.json"){return Err("Unexpected FC3 artifact in independent export".into())}
     inventory(root,&seen,control)?;
     for f in &r.files{
         control.checkpoint()?;
@@ -166,11 +170,16 @@ fn inspect_one(request:&Request,preset:&Preset,inputs:&Inputs,control:&BuildCont
             row.state=State::Stale;row.detail="Artifact bytes match their receipt, but scene identity, saved preset, project assets or export settings changed.".into();
         }else if let Err(e)=(FsSceneRepository{paths:ProjectPaths{root:request.root.clone()}}).load_versioned(&r.scene_url){
             row.state=State::Invalid;row.detail=format!("Saved scene cannot be loaded: {e}");
-        }else if let Err(e)=plan_packs(&inputs.bundle_report,&preset.bundles){
+        }else if let Err(e)=if r.feature_profile.is_some(){resources::selected_packs(&inputs.bundle_report,&preset.bundles).map(|_|())}else{plan_packs(&inputs.bundle_report,&preset.bundles).map(|_|())}{
             row.state=State::Invalid;row.detail=format!("Current resource closure blocked: {e}");
         }else if let Some(intent)=&r.feature_profile{
             match crate::infrastructure::feature_profiles::verify_build_intent(&request.root,intent,preset.mode,control){
-                Ok(_)=>{if expected.is_some(){row.state=State::SessionMatched;}row.detail="FC3 profile snapshot, saved input and sealed inventory match; device qualification separate.".into();}
+                Ok(snapshot)=>{
+                    let packs=resources::selected_packs(&inputs.bundle_report,&preset.bundles)?;
+                    let plan=resources::evaluate(&request.root,&snapshot,&inputs.bundle_report,&r.scene_url,&packs,control)?;
+                    if file(&checked_path(&output,"fc4-plan.json")?,4*1024*1024)?!=plan.raw.as_bytes(){row.state=State::Stale;row.detail="FC4 resource closure differs from current snapshot.".into();}
+                    else{if expected.is_some(){row.state=State::SessionMatched;}row.detail="FC3 compiler and FC4 physical resource snapshot, saved input and sealed inventory match; device qualification separate.".into();}
+                }
                 Err(e)=>{row.state=State::Stale;row.detail=format!("FC3 snapshot cannot be reverified: {e}");}
             }
         }else if expected.is_some(){

@@ -4,6 +4,7 @@ use std::{collections::BTreeMap,fs,io::Read,path::{Path,PathBuf},time::Instant};
 #[cfg(test)] use std::collections::BTreeSet;
 use serde::{Deserialize,Serialize};
 pub(crate) mod readiness;
+mod resources;
 use sha2::{Digest,Sha256};
 use crate::{application::{asset_bundles::{self},build::{BuildControl,BuildMode,BuildReport,BuildStage},export_presets::{Request,ExportReport},ports::{AssetRepository,SceneRepository}},
     infrastructure::{asset_bundles::BundleStore,asset_identity::{self,plain_asset},fs_repos::{FsAssetRepository,FsSceneRepository,ProjectPaths}}};
@@ -17,7 +18,8 @@ fn digest(b:&[u8])->String{format!("{:x}",Sha256::digest(b))}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(deny_unknown_fields)]
 struct FileRecord{path:String,bytes:u64,sha256:String}
-#[derive(Serialize)]
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ResourceRecord{uuid:String,url:String,bundle:String,path:String,bytes:u64,sha256:String}
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,8 +92,8 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     let bundle_store=BundleStore::new(paths.root.clone());
     if bundle_store.load()?.config!=bundle_config{return Err("Bundle settings changed since queue submission".into())}
     let audit=asset_bundles::build_report(&repo,&bundle_config)?;
-    let pack_plan=crate::application::export_presets::plan_packs(&audit,&preset.bundles)?;
-    let include=pack_plan.included;
+    let include=if clipping.is_some(){resources::selected_packs(&audit,&preset.bundles)?}else{crate::application::export_presets::plan_packs(&audit,&preset.bundles)?.included};
+    let resource_plan=clipping.as_ref().map(|s|resources::evaluate(&paths.root,s,&audit,&url,&include,control)).transpose()?;
     let source_sha256=source_fingerprint(&repo,&assets,control)?;
     let settings_sha256=settings_fingerprint(&preset,&snapshot.runtime_systems,&snapshot.audio_mixer,snapshot.design,&bundle_config)?;
     // All paths below are created only after user requested the export.
@@ -112,22 +114,44 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     // Stage returns detached exact bytes; cannot launch or mutate project.
     let artifacts=crate::infrastructure::game_runtime_stage::TrustedGameStage::prepare_export_with_features(snapshot,&paths.root,&assets,preset.mode==BuildMode::Release,control,clipping.clone())?;
     let mut records=vec![];let mut total=0;
-    for path in artifacts.files(){control.checkpoint()?;put(out,&mut records,path,artifacts.asset(path).ok_or("Missing staged byte record")?,&mut total)?;}
+    for path in artifacts.files(){control.checkpoint()?;let bytes=artifacts.asset(path).ok_or("Missing staged byte record")?;
+        if resource_plan.is_some(){resources::reject_native(path,bytes)?;}
+        put(out,&mut records,path,bytes,&mut total)?;}
     let runtime_bytes=total;
     let mut resources=vec![];
-    for a in audit.assets.iter().filter(|a|include.contains(&a.bundle)){
-        control.checkpoint()?;
-        if crate::application::export_presets::script_asset(a){continue}
-        if !crate::domain::audio_mixer::uuid_valid(&a.uuid)||!crate::application::export_presets::slug(&a.bundle){return Err("Nonportable resource identity".into())}
-        let bytes=repo.read_resource_bytes(&a.url,16*1024*1024)?;
-        if a.url.rsplit_once('.').is_some_and(|(_,ext)|matches!(ext.to_ascii_lowercase().as_str(),"scene"|"fire"|"prefab"|"asset")){crate::domain::semantic::managed_authoring::reject_payload(&bytes)?;}
-        if bytes.len() as u64!=a.bytes||repo.identity_for_url(&a.url)?!=a.uuid{return Err("Resource changed during export".into())}
-        let path=format!("resources/{}/{}.bin",a.bundle,a.uuid);
-        put(out,&mut records,&path,&bytes,&mut total)?;
-        resources.push(ResourceRecord{uuid:a.uuid.clone(),url:a.url.clone(),bundle:a.bundle.clone(),path,bytes:bytes.len() as u64,sha256:digest(&bytes)});
+    if let Some(plan)=&resource_plan{
+        let mut objects=BTreeMap::new();
+        for row in plan.plan.rows.iter().filter(|r|r.decision=="keep"){
+            control.checkpoint()?;
+            let url=format!("db://{}",row.path);
+            let bytes=repo.read_resource_bytes(&url,16*1024*1024)?;
+            if bytes.len() as u64!=row.bytes||digest(&bytes)!=row.sha256||repo.identity_for_url(&url)?!=row.uuid{return Err("FC4 resource changed since admission".into())}
+            resources::reject_native(&row.path,&bytes)?;
+            if row.path.rsplit_once('.').is_some_and(|(_,ext)|matches!(ext.to_ascii_lowercase().as_str(),"scene"|"fire"|"prefab"|"asset")){crate::domain::semantic::managed_authoring::reject_payload(&bytes)?;}
+            let path=row.artifact.clone().ok_or("FC4 missing kept object")?;
+            if let Some(n)=objects.insert(path.clone(),row.bytes){if n!=row.bytes{return Err("FC4 object collision".into())}}
+            else{put(out,&mut records,&path,&bytes,&mut total)?;}
+            resources.push(ResourceRecord{uuid:row.uuid.clone(),url,bundle:row.bundle.clone(),path,bytes:row.bytes,sha256:row.sha256.clone()});
+        }
+        let intent=feature_profile.as_ref().ok_or("FC4 clipping intent missing")?;
+        resources::verify_inventory(&plan.raw,&resources,&records,&intent.profile_id,&intent.cache_key,&url)?;
+        if total-runtime_bytes!=plan.plan.summary.physical_bytes{return Err("FC4 measured physical bytes mismatch".into())}
+    }else{
+        for a in audit.assets.iter().filter(|a|include.contains(&a.bundle)){
+            control.checkpoint()?;
+            if crate::application::export_presets::script_asset(a){continue}
+            if !crate::domain::audio_mixer::uuid_valid(&a.uuid)||!crate::application::export_presets::slug(&a.bundle){return Err("Nonportable resource identity".into())}
+            let bytes=repo.read_resource_bytes(&a.url,16*1024*1024)?;
+            if a.url.rsplit_once('.').is_some_and(|(_,ext)|matches!(ext.to_ascii_lowercase().as_str(),"scene"|"fire"|"prefab"|"asset")){crate::domain::semantic::managed_authoring::reject_payload(&bytes)?;}
+            if bytes.len() as u64!=a.bytes||repo.identity_for_url(&a.url)?!=a.uuid{return Err("Resource changed during export".into())}
+            let path=format!("resources/{}/{}.bin",a.bundle,a.uuid);
+            put(out,&mut records,&path,&bytes,&mut total)?;
+            resources.push(ResourceRecord{uuid:a.uuid.clone(),url:a.url.clone(),bundle:a.bundle.clone(),path,bytes:bytes.len() as u64,sha256:digest(&bytes)});
+        }
     }
     let resource_bytes=total-runtime_bytes;
     let resource_count=resources.len();
+    if let Some(plan)=&resource_plan{put(out,&mut records,"fc4-plan.json",plan.raw.as_bytes(),&mut total)?;}
     put(out,&mut records,"resource-manifest.json",&serde_json::to_vec(&resources).map_err(|e|e.to_string())?,&mut total)?;
     put(out,&mut records,"export-server.mjs",SERVER.as_bytes(),&mut total)?;
     put(out,&mut records,"run-web.cmd",LAUNCH.as_bytes(),&mut total)?;
@@ -145,10 +169,13 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     if let Some(intent)=&feature_profile{
         let latest=crate::infrastructure::feature_profiles::verify_build_intent(&paths.root,intent,preset.mode,control)?;
         if clipping.as_ref().is_none_or(|before|before.raw!=latest.raw){return Err("FC3 inputs changed during compilation; previous output retained".into())}
+        let audit_now=asset_bundles::build_report(&repo,&bundle_store.load()?.config)?;
+        let latest_plan=resources::evaluate(&paths.root,&latest,&audit_now,&url,&include,control)?;
+        if resource_plan.as_ref().is_none_or(|before|before.raw!=latest_plan.raw){return Err("FC4 resource closure changed; previous output retained".into())}
     }
     control.advance(BuildStage::Publishing)?;tx.publish()?;
     let launch=published.join("run-web.cmd");
-    Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{preset,receipt_sha256:sha,runtime_bytes,resource_bytes,resource_count,total_bytes:total,launch}),warnings:vec![if feature_profile.is_some(){"FC3 selected WebGL2 ESM and source-derived declarations compiled; no device, native or FC4 asset pruning qualification.".into()}else{"Managed WebGL2: no arbitrary user scripts/native platform packager. Extra resources are raw sealed files, not runtime-loaded bundles.".into()}],..Default::default()})
+    Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{preset,receipt_sha256:sha,runtime_bytes,resource_bytes,resource_count,total_bytes:total,launch}),warnings:vec![if feature_profile.is_some(){format!("FC4: {} kept aliases, {} unique bytes, {} unreachable source bytes, {} deduplicated bytes. Reached shader variants/font glyphs retained; native targets unqualified.",resource_count,resource_bytes,resource_plan.as_ref().map_or(0,|p|p.plan.summary.pruned_bytes),resource_plan.as_ref().map_or(0,|p|p.plan.summary.deduplicated_bytes))}else{"Managed WebGL2: no arbitrary user scripts/native platform packager. Extra resources are raw sealed files, not runtime-loaded bundles.".into()}],..Default::default()})
 }
 #[cfg(not(any(test,windows,target_os="linux")))]
 pub(super) fn run(_: &ProjectPaths,_:Request,_:&BuildControl)->Result<BuildReport,String>{Err("Export presets require supported Editor host".into())}
@@ -200,6 +227,15 @@ mod actual_tests{
         use crate::{application::feature_profiles::FeatureProfilesHost,domain::feature_profiles::{Profiles,BuildIntent},infrastructure::feature_profiles::Host};
         let root=RunDirectory::create().unwrap();let paths=ProjectPaths{root:root.0.clone()};
         fs::create_dir_all(root.0.join("assets")).unwrap();
+        fs::create_dir_all(root.0.join("settings")).unwrap();
+        let png:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,2,0,0,0,144,119,83,222,0,0,0,12,73,68,65,84,120,156,99,208,136,218,2,0,1,228,1,55,224,116,100,228,0,0,0,0,73,69,78,68,174,66,96,130];
+        let unused_png:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,2,0,0,0,144,119,83,222,0,0,0,12,73,68,65,84,120,156,99,184,36,39,7,0,2,212,1,15,177,149,141,209,0,0,0,0,73,69,78,68,174,66,96,130];
+        for name in ["live.png","alias.png","page.png"]{fs::write(root.0.join("assets").join(name),png).unwrap();}
+        fs::write(root.0.join("assets/unused.png"),unused_png).unwrap();
+        fs::write(root.0.join("assets/font.fnt"),b"info face=\"FC4\" size=16\npage id=0 file=\"page.png\"\nchars count=1\nchar id=65 x=0 y=0 width=1 height=1\n").unwrap();
+        fs::write(root.0.join("assets/keep.chunk"),b"// preserved shader chunk\n").unwrap();
+        fs::write(root.0.join("assets/drop.chunk"),b"// unused shader chunk\n").unwrap();
+        fs::write(root.0.join("settings/feature-discovery.json"),br#"{"version":1,"preserveAssets":["assets/live.png","assets/alias.png","assets/font.fnt","assets/keep.chunk"]}"#).unwrap();
         let types=AssetTypeTable{types:vec![AssetTypeDecl{id:"scene".into(),label:"Scene".into(),extensions:vec!["scene".into()],icon:String::new(),color:None}]};
         let scene_repo=FsSceneRepository{paths:paths.clone()};let url="db://assets/level.scene";
         let scene=crate::infrastructure::game_runtime_stage::generic_camera_snapshot().scene;
@@ -224,15 +260,38 @@ mod actual_tests{
         let out=ctx.export_history[0].output.as_ref().unwrap().clone();
         let physical:serde_json::Value=serde_json::from_slice(&fs::read(out.join("fc3-receipt.json")).unwrap()).unwrap();
         assert_eq!(physical["cacheKey"],intent.cache_key);assert_eq!(physical["strictConsumerDiagnostics"],0);
+        let raw=fs::read_to_string(out.join("fc4-plan.json")).unwrap();
+        let report:serde_json::Value=serde_json::from_str(&raw).unwrap();
+        let manifest:Vec<ResourceRecord>=serde_json::from_slice(&fs::read(out.join("resource-manifest.json")).unwrap()).unwrap();
+        for name in ["level.scene","live.png","alias.png","font.fnt","page.png","keep.chunk"]{assert!(manifest.iter().any(|r|r.url==format!("db://assets/{name}")),"Missing {name}");}
+        for name in ["unused.png","drop.chunk"]{assert!(!manifest.iter().any(|r|r.url==format!("db://assets/{name}")),"Unpruned {name}");}
+        let object=|name:&str|manifest.iter().find(|r|r.url==format!("db://assets/{name}")).unwrap().path.clone();
+        assert_eq!(object("live.png"),object("alias.png"));assert_eq!(object("live.png"),object("page.png"));
+        assert_eq!(report["summary"]["deduplicatedBytes"],2*png.len());
+        assert!(report["summary"]["prunedBytes"].as_u64().unwrap()>0);
+        assert_eq!(fs::read(out.join(object("live.png"))).unwrap(),png);
+        assert!(!out.join(format!("resources/shared/{}.bin",digest(unused_png))).exists());
         let old=fs::read(out.join("export-receipt.json")).unwrap();
         let node=std::env::var_os("COCOS_MANAGED_GAME_NODE").unwrap();let engine=PathBuf::from(std::env::var_os("COCOS_MANAGED_GAME_ENGINE").unwrap());
         let mut child=std::process::Command::new(node).arg(engine.join("scripts/managed-game/qualify-export.mjs")).arg(&out)
             .env_remove("NODE_OPTIONS").env_remove("NODE_PATH").spawn().unwrap();
         assert!(wait_controlled_checked(&mut child,None,std::time::Duration::from_secs(120),"FC3 actual selected WebGL2",||Ok(())).unwrap().success());
+        // Even a change to a pruned source invalidates the exact capture.
+        fs::write(root.0.join("assets/unused.png"),png).unwrap();
+        ctx.queue_exports(&["clipped".into()]).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Failed);
+        assert!(ctx.export_history[0].message.contains("stale"));
+        assert_eq!(fs::read(out.join("export-receipt.json")).unwrap(),old);
+        fs::write(root.0.join("assets/unused.png"),unused_png).unwrap();
         let mut changed=draft.clone();changed.profiles[0].label="Changed".into();Host.save(&root.0,&saved,&changed,&c).unwrap();
         ctx.queue_exports(&["clipped".into()]).unwrap();wait(&mut ctx);
         assert_eq!(ctx.export_history[0].state,JobState::Failed);assert!(ctx.export_history[0].message.contains("stale"));
         assert_eq!(fs::read(out.join("export-receipt.json")).unwrap(),old);
+        if let Some(path)=std::env::var_os("COCOS_FC4_EDITOR_EVIDENCE"){
+            let path=PathBuf::from(path);fs::write(&path,raw).unwrap();
+            fs::write(path.with_file_name("fc4-export-receipt.json"),&old).unwrap();
+            fs::write(path.with_file_name("fc4-resource-manifest.json"),serde_json::to_vec(&manifest).unwrap()).unwrap();
+        }
         if let Some(path)=std::env::var_os("COCOS_FC3_EDITOR_EVIDENCE"){fs::write(path,serde_json::to_vec(&physical).unwrap()).unwrap();}
     }
     #[test]

@@ -23,7 +23,7 @@ fn invoke(run:&RunDirectory,node:PathBuf,tool:PathBuf,args:&[&std::ffi::OsStr],l
     let out=run.0.join("report.json");let err=run.0.join("stderr.txt");
     let mut child=Command::new(node).arg(&tool).args(args).current_dir(tool.parent().ok_or("FC2 tool parent missing")?).stdin(Stdio::null())
         .stdout(File::create(&out).map_err(|e|e.to_string())?).stderr(File::create(&err).map_err(|e|e.to_string())?)
-        .spawn().map_err(|e|format!("Start FC2 trusted Engine planner: {e}"))?;
+        .env_remove("NODE_OPTIONS").env_remove("NODE_PATH").spawn().map_err(|e|format!("Start FC2 trusted Engine planner: {e}"))?;
     let status=wait_controlled_checked(&mut child,control,Duration::from_secs(120),"FC2 planner",||{
         if fs::metadata(&out).map_err(|e|e.to_string())?.len()>limit as u64||fs::metadata(&err).map_err(|e|e.to_string())?.len()>1024*1024{return Err("FC2 planner output quota exceeded".into())}Ok(())
     })?;
@@ -98,6 +98,22 @@ pub(crate) fn verify_build_intent(root:&Path,intent:&model::BuildIntent,mode:cra
     }
     if Host.load(root)?.revision!=doc.revision{return Err("FC3 profile settings changed during verification".into())}
     control.checkpoint()?;Ok(snapshot)
+}
+
+/// FC4 uses the same trusted paths as verify_build_intent, and a checked
+/// cache key. The Engine captures and checks the exact project twice.
+pub(crate) fn evaluate_resources(root:&Path,request:&serde_json::Value,key:&str,control:&crate::application::build::BuildControl)->Result<String,String>{
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    let node=trusted("COCOS_SEMANTIC_NODE",false)?.canonicalize().map_err(|e|e.to_string())?;
+    let tool=trusted("COCOS_FEATURE_PLAN_TOOL",false)?.canonicalize().map_err(|e|e.to_string())?;
+    let engine=trusted("COCOS_MANAGED_GAME_ENGINE",true)?.canonicalize().map_err(|e|e.to_string())?;
+    if tool!=engine.join("scripts/feature-clipping/plan-project-cli.mjs").canonicalize().map_err(|e|e.to_string())?||node!=trusted("COCOS_MANAGED_GAME_NODE",false)?.canonicalize().map_err(|e|e.to_string())?{return Err("FC4 trusted planner/Engine mismatch".into())}
+    let compiler=trusted("COCOS_SEMANTIC_TYPESCRIPT",true)?;
+    let run=RunDirectory::create()?;let path=run.0.join("fc4-request.json");
+    let bytes=serde_json::to_vec(request).map_err(|e|e.to_string())?;if bytes.len()>4*1024*1024{return Err("FC4 request quota".into())}
+    fs::write(&path,bytes).map_err(|e|e.to_string())?;
+    let raw=invoke(&run,node,tool,&[std::ffi::OsStr::new("--resources"),root.as_os_str(),compiler.as_os_str(),path.as_os_str(),std::ffi::OsStr::new(key)],4*1024*1024,Some(control))?;
+    Ok(raw.trim_end_matches(['\r','\n']).into())
 }
 
 pub fn cli(args:&[String])->Result<String,String>{
