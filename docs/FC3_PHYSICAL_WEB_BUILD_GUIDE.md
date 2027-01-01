@@ -8,3 +8,5 @@
 Trusted COCOS_FEATURE_PLAN_TOOL, COCOS_SEMANTIC_NODE, COCOS_SEMANTIC_TYPESCRIPT (5.8.3), COCOS_MANAGED_GAME_NODE, COCOS_MANAGED_GAME_ENGINE must point to same trusted Engine/Node host. Install Engine locked dependencies and generate debug info as in CI. Other targets, unresolved dynamic roots, unqualified mappings or disabling retained modules produce explicit errors. FC4+ resource/native pruning and device qualification separate.
 
 An untouched default Master audio mixer does not force audio code into a build. Any customized mixer, clip, audio source, routes or explicit preserve still retains audio. The host retains shared 2D/3D/UI/text core/serialization and input code; unsupported logical capabilities are not silently switched to a different implementation. Re-evaluate any snapshot created before this FC3 compiler update.
+
+The FC3 receipt binds the pinned ccbuild effective flags exactly: `DEBUG` matches the selected preset and `NATIVE_CODE_BUNDLE_MODE: 2` is ccbuild 2.3.16’s `both` option. This does not enable native modules; the selected WebGL2 feature list still controls what is compiled. Unknown or altered flags fail admission.

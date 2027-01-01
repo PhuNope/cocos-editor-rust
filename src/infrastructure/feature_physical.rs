@@ -14,6 +14,11 @@ struct Receipt{
     strict_consumer_diagnostics:usize,source_declaration_files:usize,typescript_version:String,compress:bool,
     flags:serde_json::Value,fingerprint:String,
 }
+// ccbuild 2.3.16 applies nativeCodeBundleMode="both" as the numeric flag 2,
+// including for this WebGL2 selection without physical native solver modules.
+fn valid_effective_flags(flags:&serde_json::Value,debug:bool)->bool{
+    *flags==serde_json::json!({"DEBUG":debug,"NATIVE_CODE_BUNDLE_MODE":2})
+}
 pub(crate) fn verify(artifacts:&VerifiedGameArtifacts,snapshot:&Snapshot)->Result<(),String>{
     let bytes=artifacts.asset("fc3-receipt.json").ok_or("FC3 physical receipt missing; no fallback")?;
     if bytes.len()>1024*1024{return Err("FC3 receipt exceeds quota".into())}
@@ -26,11 +31,12 @@ pub(crate) fn verify(artifacts:&VerifiedGameArtifacts,snapshot:&Snapshot)->Resul
     let plan=s.plan.as_ref().ok_or("FC3 missing plan")?;
     let requested:Vec<String>=serde_json::from_value(plan["included"].clone()).map_err(|_|"FC3 invalid included plan")?;
     let debug=s.profile.mode=="debug";
+    if !valid_effective_flags(&r.flags,debug){return Err("FC3 compiler effective flags mismatch (expected exact DEBUG and native bundle mode 2)".into())}
     if r.version!=1||r.status!="compiled-selected-webgl2"||r.build_qualified||r.scope!="managed-camera-webgl2"||
         r.profile_id!=s.profile.id||r.cache_key!=s.cache_key||r.profile_sha256!=s.profile_sha256||
         r.discovery_fingerprint!=s.discovery.fingerprint||r.catalog_fingerprint!=s.catalog_fingerprint||
         Some(r.plan_fingerprint.as_str())!=plan["fingerprint"].as_str()||r.requested!=requested||r.mode!=s.profile.mode||
-        r.compress==debug||r.flags!=serde_json::json!({"DEBUG":debug})||r.typescript_version!="5.8.3"||
+        r.compress==debug||r.typescript_version!="5.8.3"||
         r.features.is_empty()||r.features.len()>128||!r.features.iter().any(|x|x=="gfx-webgl2")||
         r.features.windows(2).any(|x|x[0]>=x[1])||r.strict_consumer_diagnostics!=0||
         r.source_declaration_files==0||r.source_declaration_files>4096||
@@ -49,4 +55,21 @@ pub(crate) fn verify(artifacts:&VerifiedGameArtifacts,snapshot:&Snapshot)->Resul
         return Err("FC3 selected output inventory differs".into())
     }
     verify(&r.engine_file)?;for item in &r.typed_files{verify(item)?}Ok(())
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn actual_ccbuild_effective_flags_are_exact_and_no_extra_flags_admitted(){
+        let measured:serde_json::Value=serde_json::from_str(include_str!("../../docs/evidence/FC3-local-comparison.json")).unwrap();
+        for id in ["minimal","expanded"]{
+            assert!(valid_effective_flags(&measured["receipts"][id]["flags"],false));
+        }
+        assert!(valid_effective_flags(&serde_json::json!({"DEBUG":true,"NATIVE_CODE_BUNDLE_MODE":2}),true));
+        for bad in [serde_json::json!({"DEBUG":false}),serde_json::json!({"DEBUG":false,"NATIVE_CODE_BUNDLE_MODE":1}),
+            serde_json::json!({"DEBUG":true,"NATIVE_CODE_BUNDLE_MODE":2}),serde_json::json!({"DEBUG":false,"NATIVE_CODE_BUNDLE_MODE":2,"OTHER":true})]{
+            assert!(!valid_effective_flags(&bad,false));
+        }
+    }
 }
