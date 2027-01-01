@@ -99,7 +99,7 @@ fn inventory(root:&Path,expected:&BTreeSet<String>,control:&BuildControl)->Resul
     if &seen!=expected{return Err("Export inventory missing declared files".into())}
     Ok(())
 }
-fn receipt(root:&Path,expected_sha:Option<&str>,control:&BuildControl)->Result<(String,Receipt),String>{
+pub(super) fn receipt(root:&Path,expected_sha:Option<&str>,control:&BuildControl)->Result<(String,Receipt),String>{
     let raw=file(&root.join(RECEIPT),MAX_RECEIPT)?;
     let sha=digest(&raw);
     if let Some(expected)=expected_sha{if !hash_ok(expected)||expected!=sha{return Err("Receipt changed since this session's publication".into())}}

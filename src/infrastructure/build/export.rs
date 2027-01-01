@@ -7,6 +7,7 @@ pub(crate) mod readiness;
 mod resources;
 mod installed;
 mod size_report;
+pub(crate) mod production_package;
 use sha2::{Digest,Sha256};
 use crate::{application::{asset_bundles::{self},build::{BuildControl,BuildMode,BuildReport,BuildStage},export_presets::{Request,ExportReport},ports::{AssetRepository,SceneRepository}},
     infrastructure::{asset_bundles::BundleStore,asset_identity::{self,plain_asset},fs_repos::{FsAssetRepository,FsSceneRepository,ProjectPaths}}};
@@ -372,7 +373,7 @@ mod actual_tests{
         let baseline=ctx.export_history[0].receipt_sha256.clone().unwrap();
         let base_size=ctx.export_history[0].size_report.as_ref().unwrap().totals.installed_bytes;
         assert!(ctx.export_history[0].size_report.as_ref().unwrap().report_path.as_ref().unwrap().is_file());
-        clip.size.baseline_sha256=Some(baseline);clip.size.max_increase_bytes.insert("installedBytes".into(),0);clip.size.limits.insert("native.rawBytes".into(),0);
+        clip.size.baseline_sha256=Some(baseline.clone());clip.size.max_increase_bytes.insert("installedBytes".into(),0);clip.size.limits.insert("native.rawBytes".into(),0);
         let next=Catalog{version:1,presets:vec![full.clone(),clip.clone()]};ctx.save_export_presets(&saved,next.clone()).unwrap();saved=next;
         evaluate(&mut ctx);ctx.queue_exports(&["clip".into()]).unwrap();wait(&mut ctx);
         assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);
@@ -381,6 +382,17 @@ mod actual_tests{
         assert!(report.comparison.as_ref().unwrap().deltas["installedBytes"]<0);
         let evidence=fs::read(report.report_path.as_ref().unwrap()).unwrap();
         let out=ctx.export_history[0].output.as_ref().unwrap().clone();let old=fs::read(out.join("export-receipt.json")).unwrap();
+        let pin=ctx.export_history[0].receipt_sha256.clone().unwrap();
+        let candidate=production_package::package_production(&root.0,"clip",&pin).unwrap();
+        assert!(candidate.path.join("game/engine/cc.js").is_file());
+        assert_eq!(fs::read(candidate.path.join("game/export-receipt.json")).unwrap(),old);
+        let manifest=fs::read(candidate.path.join("package.json")).unwrap();
+        assert_eq!(digest(&manifest),candidate.manifest_sha256);
+        assert!(production_package::package_production(&root.0,"clip",&"0".repeat(64)).is_err());
+        assert_eq!(fs::read(candidate.path.join("package.json")).unwrap(),manifest);
+        assert!(production_package::package_production(&root.0,"full",&baseline).is_err());
+        assert_eq!(production_package::production_matrix().unwrap()["targets"].as_array().unwrap().len(),8);
+        if let Some(path)=std::env::var_os("COCOS_FC8_EDITOR_EVIDENCE"){fs::write(path,manifest).unwrap();}
         clip.size.limits.insert("installedBytes".into(),1);
         ctx.save_export_presets(&saved,Catalog{version:1,presets:vec![full,clip]}).unwrap();
         evaluate(&mut ctx);ctx.queue_exports(&["clip".into()]).unwrap();wait(&mut ctx);

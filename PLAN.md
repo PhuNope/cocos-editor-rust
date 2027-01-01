@@ -1078,3 +1078,6 @@ FC1a/FC1b retained. Full v2 captured TypeChecker semantic/module graph, exact pa
 Engine-owned candidate target/architecture/distribution, template, quality and feature state. Saved named profiles with checked draft revision, exact full FC1 union and source/global preservation, conflicts/dependency reasons, immutable snapshot/freshness key, explicit advisory clipping intent rejects Build, GD15 queue and game preview. [Plan](docs/FC2_FEATURE_BUILD_PROFILES_PLAN.md) / [guide](docs/FC2_FEATURE_BUILD_PROFILES_GUIDE.md). Local tests and actual host passed; Windows CI/ZIP pending. No physical clipping, tag/release or Dashboard repin.
 
 - FC3 selected WebGL2 managed engine compiler and staged export: [plan](docs/FC3_PHYSICAL_WEB_BUILD_PLAN.md), [guide](docs/FC3_PHYSICAL_WEB_BUILD_GUIDE.md).
+
+### FC8 local production packaging
+See [FC8 guide](docs/FC8_PRODUCTION_PACKAGING_GUIDE.md). Full managed WebGL2 candidate packaging phase: SDK/device matrix, exact receipt pin, capability/policy and ABI checks, independent staging/readback/rollback, local-only manifest and optional offline signing. Native targets and shipping qualification remain gated; Windows Editor only.

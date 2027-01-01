@@ -1,10 +1,15 @@
 //! Native Build panel, GD15. Draft edits are inert until explicit save/queue.
 use crate::application::{EditorContext,build::BuildMode,export_presets::{Catalog,Preset,JobState,Target,MAX_PRESETS}};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet,sync::mpsc, time::Duration};
+enum ProductionResult{Matrix(serde_json::Value),Package(crate::infrastructure::build::ProductionPackage)}
+
 #[derive(Default)]
 pub(super) struct ExportPanel{
     base:Option<Catalog>,draft:Catalog,selected:usize,new_id:String,marked:BTreeSet<String>,message:String,
     bundles:Vec<String>,
+    production_job:Option<mpsc::Receiver<Result<ProductionResult,String>>>,
+    production_matrix:Option<serde_json::Value>,
+    production_output:Option<crate::infrastructure::build::ProductionPackage>,
 }
 impl ExportPanel{
     fn reload(&mut self,ctx:&EditorContext){
@@ -18,7 +23,18 @@ impl ExportPanel{
     pub(super) fn show(&mut self,ui:&mut egui::Ui,ctx:&mut EditorContext){
         if self.base.is_none(){self.reload(ctx);}
         egui::CollapsingHeader::new("GD15 · Export Presets & Build Queue").default_open(true).show(ui,|ui|{
-            let busy=ctx.asset_identity_busy();
+            if let Some(job)=&self.production_job{
+                match job.try_recv(){
+                    Ok(result)=>{self.production_job=None;match result{
+                        Ok(ProductionResult::Matrix(report))=>self.production_matrix=Some(report),
+                        Ok(ProductionResult::Package(report))=>{self.message=format!("FC8 local candidate: {} payload bytes · {}",report.bytes,report.manifest_sha256);self.production_output=Some(report);},
+                        Err(e)=>self.message=e,
+                    }},
+                    Err(mpsc::TryRecvError::Disconnected)=>{self.production_job=None;self.message="FC8 worker stopped without a result; inspect package lock before retry.".into();},
+                    Err(mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(Duration::from_millis(150)),
+                }
+            }
+            let busy=ctx.asset_identity_busy()||self.production_job.is_some();
             let dirty=self.base.as_ref()!=Some(&self.draft);
             ui.label("Web / HTML5 · WebGL2 · managed V2. Desktop/mobile export backends are not enabled here.");
             ui.weak("Exports saved scenes and project defaults only (not unsaved edits or local input rebinds). No arbitrary game scripts. Extra packs are raw resources.");
@@ -36,6 +52,29 @@ impl ExportPanel{
                     ]{ui.label(case);ui.weak(scope);ui.end_row();}
                 });
                 ui.weak("Consult the paired Engine FC7 evidence for pass/fail; this table describes test scope only.");
+            });
+            ui.collapsing("FC8 · Production packaging & SDK/device matrix",|ui|{
+                ui.label("Local candidate only · browser / static-web / Release / clipped · unsigned.");
+                ui.weak("Exact successful receipt required. Package is staged separately, read back and verified; failed publication retains the earlier package. No upload, tag, release or deployment. Offline Ed25519 signing uses the Engine CLI.");
+                if ui.add_enabled(!busy,egui::Button::new("Inspect SDK / device matrix")).clicked(){
+                    let (send,recv)=mpsc::channel();self.production_job=Some(recv);
+                    std::thread::spawn(move||{let _=send.send(crate::infrastructure::build::production_matrix().map(ProductionResult::Matrix));});
+                }
+                if let Some(report)=&self.production_matrix{
+                    if let Some(rows)=report["targets"].as_array(){for row in rows{
+                        ui.label(format!("{} · {}",row["target"].as_str().unwrap_or("?"),row["packager"].as_str().unwrap_or("?")));
+                        let list=|field:&str|row["profile"][field].as_array().map(|xs|xs.iter().filter_map(|v|v.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                        ui.weak(format!("  Architecture: {} · distribution: {}",list("architectures"),list("distributions")));
+                        if let Some(sdk)=row["sdk"].as_array(){for item in sdk{ui.weak(format!("  {}: {}",item["name"].as_str().unwrap_or("?"),item["state"].as_str().unwrap_or("?")));}}
+                        ui.weak("Device not qualified; configured SDK paths are not evidence.");
+                        if let Some(needs)=row["requiredEvidence"].as_array(){for item in needs{ui.weak(format!("  Required: {}",item.as_str().unwrap_or("?")));}}
+                    }}
+                }
+                if let Some(result)=&self.production_output{
+                    ui.label(format!("Latest local manifest: {}",result.manifest_sha256));
+                    if ui.button("Open production package").clicked(){ctx.open_path(&result.path);}
+                }
+                if self.production_job.is_some(){ui.spinner();}
             });
             let clipping=ctx.build_options.feature_profile_snapshot.is_some();
             if let Some(i)=&ctx.build_options.feature_profile_snapshot{
@@ -141,7 +180,7 @@ impl ExportPanel{
                 if dirty{ui.weak("Save or discard the draft before starting a build.");}
             });
             if !self.message.is_empty(){ui.label(&self.message);}
-            let mut cancel=None;let mut folder=None;let mut launch=None;let mut report_file=None;
+            let mut cancel=None;let mut folder=None;let mut launch=None;let mut report_file=None;let mut production=None;
             for (i,row) in ctx.export_history.iter().enumerate(){
                 ui.group(|ui|{
                     ui.horizontal_wrapped(|ui|{
@@ -153,6 +192,8 @@ impl ExportPanel{
                         if let Some(out)=&row.output{
                             if ui.small_button("Open output").clicked(){folder=Some(out.clone());}
                             if row.state==JobState::Complete&&ui.add_enabled(!busy,egui::Button::new("Launch Web (local)")).clicked(){if let Some(sha)=&row.receipt_sha256{launch=Some((out.clone(),sha.clone()));}}
+                            if row.state==JobState::Complete&&row.preset.mode==BuildMode::Release&&!row.preset.size.full_baseline&&row.size_report.as_ref().is_some_and(|s|s.kind=="clipped")
+                                &&ui.add_enabled(!busy,egui::Button::new("Package FC8 (local)")).clicked(){if let Some(sha)=&row.receipt_sha256{production=Some((row.preset.id.clone(),sha.clone()));}}
                         }
                     });
                     ui.small(&row.message);
@@ -170,6 +211,12 @@ impl ExportPanel{
                         });
                     }
                 });
+            }
+            if let Some((id,sha))=production{
+                if let Some(root)=ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned())){
+                    let (send,recv)=mpsc::channel();self.production_job=Some(recv);self.message="FC8 packaging exact local Release receipt…".into();
+                    std::thread::spawn(move||{let _=send.send(crate::infrastructure::build::package_production(&root,&id,&sha).map(ProductionResult::Package));});
+                }else{self.message="FC8 project path unavailable".into();}
             }
             if let Some(i)=cancel{ctx.cancel_queued_export(i);}
             if let Some(p)=folder{ctx.open_path(&p);}

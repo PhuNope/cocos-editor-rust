@@ -6,6 +6,7 @@ pub mod ts_transform;
 mod output;
 mod export;
 pub(crate) use export::launch;
+pub(crate) use export::production_package::{production_matrix,package_production,ProductionPackage};
 pub(crate) use export::readiness::inspect_exports;
 mod physics_web;
 pub use physics_web::{configured_physics_backend, FsCollisionMatrixStore};
