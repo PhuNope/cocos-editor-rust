@@ -233,6 +233,7 @@ pub struct TrustedGameStage {
     material: Option<super::game_material::MaterialSource>,
     audio:Option<super::game_audio::AudioPacket>,
     renderer_project: Option<(PathBuf, Vec<crate::domain::asset::AssetInfo>)>,
+    clipping:Option<crate::domain::feature_profiles::Snapshot>,
 }
 
 impl TrustedGameStage {
@@ -240,7 +241,7 @@ impl TrustedGameStage {
         if !node.is_absolute() || !engine.is_absolute() {
             return Err("Managed game stage requires absolute trusted Node and Engine paths".into());
         }
-        Ok(Self { node, engine, mesh: None, sprite: None, material: None, audio:None, renderer_project: None })
+        Ok(Self { node, engine, mesh: None, sprite: None, material: None, audio:None, renderer_project: None, clipping:None })
     }
 
     pub fn from_host_environment() -> Result<Self, String> {
@@ -325,6 +326,13 @@ impl TrustedGameStage {
             fs::write(&sprite_path, &packet).map_err(|e| e.to_string())?;
             Some(packet)
         } else { None };
+        let feature_path=root.join("fc3-profile.json");
+        let feature_ts=if let Some(s)=&self.clipping{
+            fs::write(&feature_path,s.raw.as_bytes()).map_err(|e|e.to_string())?;
+            let p=PathBuf::from(std::env::var_os("COCOS_SEMANTIC_TYPESCRIPT").ok_or("FC3 requires trusted TypeScript")?);
+            if !p.is_absolute()||!p.exists(){return Err("Invalid FC3 trusted TypeScript path".into())}
+            Some(p)
+        }else{None};
         let stdout = root.join("stage.stdout");
         let stderr = root.join("stage.stderr");
         control.advance(BuildStage::WritingArtifacts)?;
@@ -342,13 +350,14 @@ impl TrustedGameStage {
                 command.arg("--camera");
             }
             if audio.is_some(){command.arg("--audio").arg(&audio_path);}
+            if let Some(ts)=&feature_ts{command.arg("--feature-profile").arg(&feature_path).arg(ts);}
             if release{command.arg("--export-release");}
             let mut child = command.current_dir(&self.engine).stdin(Stdio::null())
                 .stdout(File::create(&stdout).map_err(|e| e.to_string())?)
                 .stderr(File::create(&stderr).map_err(|e| e.to_string())?)
                 .env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
                 .spawn().map_err(|e| format!("Start managed game stage: {e}"))?;
-            let status = wait_controlled_checked(&mut child, Some(control), TIMEOUT, "Managed game stage", || {
+            let status = wait_controlled_checked(&mut child, Some(control), if self.clipping.is_some(){Duration::from_secs(600)}else{TIMEOUT}, "Managed game stage", || {
                 for path in [&stdout, &stderr] {
                     if fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_LOG {
                         return Err("Managed game stage diagnostic budget exceeded".into());
@@ -360,6 +369,8 @@ impl TrustedGameStage {
             control.checkpoint()
         })?;
         verify_profile(&artifacts, binding.design, profile)?;
+        if let Some(s)=&self.clipping{super::feature_physical::verify(&artifacts,s)?;}
+        else if artifacts.asset("fc3-receipt.json").is_some(){return Err("Unrequested FC3 physical output".into())}
         if artifacts.asset("audio.wavpack")!=audio.as_deref()||artifacts.asset("runtime-audio.mjs").is_some()!=audio.is_some(){return Err("Staged audio packet/module mismatch".into())}
         if artifacts.asset("runtime-systems.mjs").is_some()!=!snapshot.runtime_systems.is_empty(){return Err("Staged runtime systems module mismatch".into())}
         if artifacts.asset("animation.mjs").is_some()!=!snapshot.scene.animation.is_empty(){return Err("Staged animation runtime mismatch".into())}
@@ -402,8 +413,12 @@ impl TrustedGameStage {
         Ok(stage)
     }
 
-    pub(crate) fn prepare_export(mut snapshot:BuildSnapshot,root:&Path,assets:&[crate::domain::asset::AssetInfo],release:bool,control:&BuildControl)->Result<VerifiedGameArtifacts,String>{
+    pub(crate) fn prepare_export(snapshot:BuildSnapshot,root:&Path,assets:&[crate::domain::asset::AssetInfo],release:bool,control:&BuildControl)->Result<VerifiedGameArtifacts,String>{
+        Self::prepare_export_with_features(snapshot,root,assets,release,control,None)
+    }
+    pub(crate) fn prepare_export_with_features(mut snapshot:BuildSnapshot,root:&Path,assets:&[crate::domain::asset::AssetInfo],release:bool,control:&BuildControl,clipping:Option<crate::domain::feature_profiles::Snapshot>)->Result<VerifiedGameArtifacts,String>{
         let mut stage=Self::from_host_environment()?;
+        stage.clipping=clipping;
         stage.check_contract("managed-game-export-v1.md",include_str!("../../docs/contracts/managed-game-export-v1.md"))?;
         if !snapshot.runtime_systems.is_empty(){stage.check_contract("managed-game-systems-v1.md",include_str!("../../docs/contracts/managed-game-systems-v1.md"))?;}
         if super::game_renderer_asset::selection(&snapshot.scene)?.is_some(){

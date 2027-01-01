@@ -1,4 +1,4 @@
-//! FC2 named drafts and Engine-owned feature tree. No profile can authorize a build.
+//! FC2 named drafts and Engine-owned feature tree; explicit FC3 saved export intent.
 use crate::{domain::feature_profiles::{self as model,Catalog,Profile,Profiles,ProfilesDocument,Snapshot},extension::api::{Panel,PanelEnv}};
 use std::{path::PathBuf,sync::mpsc::{self,Receiver},time::Duration};
 enum Work{Catalog(Catalog),Plan(Snapshot,bool)}
@@ -26,8 +26,8 @@ impl FeatureBuildProfilesPanel{
 }
 impl Panel for FeatureBuildProfilesPanel{
     fn ui(&mut self,ui:&mut egui::Ui,env:&mut PanelEnv){
-        ui.heading("FC2 · Feature Build Profiles");
-        ui.weak("Engine catalog is authoritative. Planning only: actual compiler mapping, stripping and device qualification are not available. Independent GD15 builds are unchanged unless clipping intent is selected.");
+        ui.heading("FC2 / FC3 · Feature Build Profiles");
+        ui.weak("Engine catalog is authoritative. FC3 supports a checked WebGL2 managed export subset. Device and asset/native clipping are separate. Save a GD15 export preset before evaluating.");
         let root=env.ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned()));
         if self.root!=root{
             *self=Self::default();self.root=root.clone();
@@ -43,6 +43,7 @@ impl Panel for FeatureBuildProfilesPanel{
         if let Some(intent)=&env.ctx.build_options.feature_profile_snapshot{
             ui.colored_label(egui::Color32::YELLOW,intent.reject());ui.monospace(&intent.cache_key);
             if ui.button("Clear clipping intent").clicked(){env.ctx.build_options.feature_profile_snapshot=None;}
+            if ui.button("Open saved Build Queue").clicked(){env.ctx.ui_requests.push(crate::application::UiRequest::OpenPanel("build".into()));}
         }
         let available=env.ctx.feature_profiles_host.is_some()&&self.pending.is_none()&&!env.ctx.asset_identity_busy();
         ui.horizontal_wrapped(|ui|{
@@ -116,12 +117,14 @@ impl Panel for FeatureBuildProfilesPanel{
         if let Some(s)=&plan{
             let r=&s.receipt;ui.separator();
             ui.label(format!("{} captured files · {} open FC1 findings · {} planner conflicts",r.discovery.files,r.discovery.open_findings,r.conflicts.len()));
+            if r.discovery.open_findings!=0{ui.colored_label(egui::Color32::YELLOW,"FC3 compilation will reject unresolved FC1 findings.");}
+            if r.profile.target!="web-webgl2"{ui.weak("FC3 only compiles WebGL2 browser; other candidates remain advisory.");}
             ui.monospace(&r.cache_key);ui.weak(if self.verified{"Verified against the most recent explicit scan (may change on disk later)."}else{"Detached snapshot. Verify after asset, settings or tool changes."});
             if let Some(e)=&r.conflict{ui.colored_label(egui::Color32::LIGHT_RED,e);}
             for issue in r.conflicts.iter().take(80){ui.label(format!("{}: {}",issue.root,issue.message));}
             ui.horizontal_wrapped(|ui|{
                 if ui.button("Copy advisory snapshot JSON").clicked(){ui.ctx().copy_text(s.raw.clone());}
-                let button=ui.add_enabled(available&&!dirty&&r.plan.is_some()&&self.verified,egui::Button::new("Select clipping intent (Build gated)"));
+                let button=ui.add_enabled(available&&!dirty&&r.plan.is_some()&&self.verified,egui::Button::new("Select clipping intent (FC3 saved export)"));
                 #[cfg(test)] ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("fc2-intent"),button.rect));
                 if button.clicked(){env.ctx.build_options.feature_profile_snapshot=Some(s.intent());}
             });

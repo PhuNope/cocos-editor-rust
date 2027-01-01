@@ -22,6 +22,11 @@ impl ExportPanel{
             let dirty=self.base.as_ref()!=Some(&self.draft);
             ui.label("Web / HTML5 · WebGL2 · managed V2. Desktop/mobile export backends are not enabled here.");
             ui.weak("Exports saved scenes and project defaults only (not unsaved edits or local input rebinds). No arbitrary game scripts. Extra packs are raw resources.");
+            let clipping=ctx.build_options.feature_profile_snapshot.is_some();
+            if let Some(i)=&ctx.build_options.feature_profile_snapshot{
+                ui.colored_label(egui::Color32::YELLOW,format!("FC3 active: {} · preset mode must match saved profile. Verified again on worker; no fallback.",i.profile_id));
+                ui.weak("Save presets BEFORE evaluating the profile. The output includes selected Engine ESM, declarations and fc3-receipt.json.");
+            }
             ui.add_enabled_ui(!busy,|ui|{
                 ui.horizontal_wrapped(|ui|{
                     if ui.button(if dirty{"Discard Draft / Reload"}else{"Reload Presets"}).clicked(){self.reload(ctx)}
@@ -74,7 +79,7 @@ impl ExportPanel{
                     if ui.checkbox(&mut on,format!("{} · {:?}",p.id,p.mode)).changed(){if on{self.marked.insert(p.id.clone());}else{self.marked.remove(&p.id);}}
                 }
                 let can_queue=self.base.as_ref()==Some(&self.draft)&&!self.marked.is_empty();
-                if ui.add_enabled(can_queue,egui::Button::new("Build Selected Presets")).clicked(){
+                if ui.add_enabled(can_queue,egui::Button::new(if clipping{"Build Clipped Selected Presets"}else{"Build Selected Presets"})).clicked(){
                     let ids:Vec<_>=ctx.profile.project.export_presets.presets.iter().filter(|p|self.marked.contains(&p.id)).map(|p|p.id.clone()).collect();
                     match ctx.queue_exports(&ids){Ok(())=>self.message="Export queue started".into(),Err(e)=>self.message=e}
                 }

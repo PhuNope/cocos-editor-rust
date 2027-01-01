@@ -1,5 +1,7 @@
 # Handoff
 
+FC3: explicit saved GD15 WebGL2 export intent invokes selected ccbuild ESM, checked source-derived declaration facade, strict consumer oracle and sealed receipt. Shared Builtin CRP host roots retained; all FC1 findings and unsupported mappings block. Reverify exact snapshot before publication, never normal Build/Preview fallback. See docs/FC3_PHYSICAL_WEB_BUILD_GUIDE.md.
+
 FC2 source: Build Profiles from Engine catalog, 38 features/8 candidates/6 templates, quality separate, exact root reasons and conflicts, profile draft/save/verify and no-fallback Build intent. Local sample 12 direct roots/14 advisory closure/13 open findings; UI fixture 13 included, conflict fixture plan:null. Native Windows CI pending; compiler mapping/FC3 later. See FC2_FEATURE_BUILD_PROFILES_PLAN.md.
 
 Full FC1: v2 report adds actual captured semantic origin/classes/interface IDs/converters, installed package browser and type edges, selected scene/entry/preserve/additive/content closure. Sample 43 files, 13 open including missing cc declarations; generated EV5 fixture 8 authored classes/2 converters, no open findings. Physical mapping/FC2/FC3 pending; paired Windows UI/CLI and generated EV5 gate. See FC1_FULL_PROJECT_DISCOVERY_PLAN.md.

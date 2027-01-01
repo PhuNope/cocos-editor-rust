@@ -53,3 +53,6 @@ Owner requests selectable Web Engine build output. [WEB_RUNTIME_PROFILES_ROADMAP
 
 ## FC2 — Feature Build Profiles
 [Plan](FC2_FEATURE_BUILD_PROFILES_PLAN.md) / [guide](FC2_FEATURE_BUILD_PROFILES_GUIDE.md). Engine-owned versioned candidates, feature tree and dependency reason chain, named explicit profile drafts/checked saves, preserved FC1 roots, cache key and freshness verification, and Build/Preview intent gate against advisory-only receipt. Existing normal builds independent. Actual target/module mapping, FC3 physical clipping and FC4+ asset pruning/device qualification remain later phases.
+
+## FC3 — selected WebGL2 compiler and actual managed export
+[Plan](FC3_PHYSICAL_WEB_BUILD_PLAN.md) / [guide](FC3_PHYSICAL_WEB_BUILD_GUIDE.md). Physical selected ccbuild ESM, source-derived declaration facade, exact FC2 saved profile recheck, explicit GD15 Build Queue and sealed output. Shared Builtin host roots retained; other targets and unavailable semantics block. FC4 physical resource/native clipping and device/runtime qualification separate.

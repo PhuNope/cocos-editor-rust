@@ -19,12 +19,12 @@ fn trusted(var:&str,dir:bool)->Result<PathBuf,String>{
     let p=PathBuf::from(std::env::var_os(var).ok_or_else(||format!("Set {var} to trusted absolute host path"))?);
     if !p.is_absolute()||!(p.is_file()||dir&&p.is_dir()){return Err(format!("Invalid trusted host path: {var}"))}Ok(p)
 }
-fn invoke(run:&RunDirectory,node:PathBuf,tool:PathBuf,args:&[&std::ffi::OsStr],limit:usize)->Result<String,String>{
+fn invoke(run:&RunDirectory,node:PathBuf,tool:PathBuf,args:&[&std::ffi::OsStr],limit:usize,control:Option<&crate::application::build::BuildControl>)->Result<String,String>{
     let out=run.0.join("report.json");let err=run.0.join("stderr.txt");
     let mut child=Command::new(node).arg(&tool).args(args).current_dir(tool.parent().ok_or("FC2 tool parent missing")?).stdin(Stdio::null())
         .stdout(File::create(&out).map_err(|e|e.to_string())?).stderr(File::create(&err).map_err(|e|e.to_string())?)
         .spawn().map_err(|e|format!("Start FC2 trusted Engine planner: {e}"))?;
-    let status=wait_controlled_checked(&mut child,None,Duration::from_secs(120),"FC2 planner",||{
+    let status=wait_controlled_checked(&mut child,control,Duration::from_secs(120),"FC2 planner",||{
         if fs::metadata(&out).map_err(|e|e.to_string())?.len()>limit as u64||fs::metadata(&err).map_err(|e|e.to_string())?.len()>1024*1024{return Err("FC2 planner output quota exceeded".into())}Ok(())
     })?;
     if !status.success(){return Err(format!("FC2 planner failed: {}",diagnostics(&err)))}
@@ -33,7 +33,7 @@ fn invoke(run:&RunDirectory,node:PathBuf,tool:PathBuf,args:&[&std::ffi::OsStr],l
 }
 fn catalog_raw()->Result<String,String>{
     let run=RunDirectory::create()?;
-    let raw=invoke(&run,trusted("COCOS_SEMANTIC_NODE",false)?,trusted("COCOS_FEATURE_PLAN_TOOL",false)?,&[std::ffi::OsStr::new("--catalog")],model::MAX_CATALOG_BYTES)?;
+    let raw=invoke(&run,trusted("COCOS_SEMANTIC_NODE",false)?,trusted("COCOS_FEATURE_PLAN_TOOL",false)?,&[std::ffi::OsStr::new("--catalog")],model::MAX_CATALOG_BYTES,None)?;
     Catalog::parse(&raw)?;Ok(raw.trim_end_matches(['\r','\n']).into())
 }
 impl FeatureProfilesHost for Host{
@@ -59,17 +59,47 @@ impl FeatureProfilesHost for Host{
         Ok(ProfilesDocument{config:draft.clone(),revision:Some(model::hash(bytes))})
     }
     fn evaluate(&self,root:&Path,profile:&Profile,catalog:&Catalog,expected:Option<&str>)->Result<Snapshot,String>{
+        self.evaluate_controlled(root,profile,catalog,expected,None)
+    }
+}
+impl Host{
+    fn evaluate_controlled(&self,root:&Path,profile:&Profile,catalog:&Catalog,expected:Option<&str>,control:Option<&crate::application::build::BuildControl>)->Result<Snapshot,String>{
         catalog.validate_profile(profile)?;
         let root=root.canonicalize().map_err(|e|e.to_string())?;if !root.join("assets").is_dir(){return Err("Missing project assets".into())}
         let compiler=trusted("COCOS_SEMANTIC_TYPESCRIPT",true)?;
         let run=RunDirectory::create()?;let request=run.0.join("profile.json");fs::write(&request,serde_json::to_vec(profile).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         let mut args=vec![std::ffi::OsStr::new("--profile"),root.as_os_str(),compiler.as_os_str(),request.as_os_str()];
         if let Some(key)=expected{args.push(std::ffi::OsStr::new(key));}
-        let raw=invoke(&run,trusted("COCOS_SEMANTIC_NODE",false)?,trusted("COCOS_FEATURE_PLAN_TOOL",false)?,&args,model::MAX_RECEIPT_BYTES)?;
+        let raw=invoke(&run,trusted("COCOS_SEMANTIC_NODE",false)?,trusted("COCOS_FEATURE_PLAN_TOOL",false)?,&args,model::MAX_RECEIPT_BYTES,control)?;
         let result=Snapshot::parse(&raw,profile,catalog)?;
         if expected.is_some_and(|key|key!=result.receipt.cache_key){return Err("FC2 stale profile snapshot".into())}Ok(result)
     }
 }
+/// Recompute the saved exact snapshot against the same trusted Engine used by
+/// the player compiler. No project executable or profile-supplied command.
+pub(crate) fn verify_build_intent(root:&Path,intent:&model::BuildIntent,mode:crate::application::build::BuildMode,
+    control:&crate::application::build::BuildControl)->Result<Snapshot,String>{
+    intent.validate()?;control.checkpoint()?;
+    let engine=trusted("COCOS_MANAGED_GAME_ENGINE",true)?.canonicalize().map_err(|e|e.to_string())?;
+    let planner=trusted("COCOS_FEATURE_PLAN_TOOL",false)?.canonicalize().map_err(|e|e.to_string())?;
+    if planner!=engine.join("scripts/feature-clipping/plan-project-cli.mjs").canonicalize().map_err(|e|e.to_string())?{
+        return Err("FC3 planner and selected compiler must use the same trusted Engine checkout".into())
+    }
+    let node=trusted("COCOS_SEMANTIC_NODE",false)?.canonicalize().map_err(|e|e.to_string())?;
+    if node!=trusted("COCOS_MANAGED_GAME_NODE",false)?.canonicalize().map_err(|e|e.to_string())?{return Err("FC3 planner and compiler must use the same trusted Node host".into())}
+    let doc=Host.load(root)?;
+    let p=doc.config.profiles.iter().find(|p|p.id==intent.profile_id).ok_or("FC3 saved profile removed")?;
+    if p.target!="web-webgl2"||p.architecture!="browser"||p.mode!=if mode==crate::application::build::BuildMode::Release{"release"}else{"debug"}{
+        return Err("FC3 preset must match saved WebGL2 profile and Debug/Release".into())
+    }
+    let c=Host.catalog()?;let snapshot=Host.evaluate_controlled(root,p,&c,Some(&intent.cache_key),Some(control))?;
+    if snapshot.receipt.plan.is_none()||snapshot.receipt.discovery.open_findings!=0||snapshot.receipt.discovery.closure_status!="captured-closure-checked"{
+        return Err("FC3 requires all FC1 findings and FC2 conflicts resolved".into())
+    }
+    if Host.load(root)?.revision!=doc.revision{return Err("FC3 profile settings changed during verification".into())}
+    control.checkpoint()?;Ok(snapshot)
+}
+
 pub fn cli(args:&[String])->Result<String,String>{
     match args.get(1).map(String::as_str){
         Some("--feature-profile-catalog") if args.len()==2=>catalog_raw(),

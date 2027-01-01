@@ -2420,7 +2420,8 @@ impl EditorContext {
         self.profile.project=project;Ok(())
     }
     pub(crate) fn queue_exports(&mut self,ids:&[String])->Result<(),String>{
-        if let Some(intent)=&self.build_options.feature_profile_snapshot{return Err(intent.reject())}
+        let feature_profile=self.build_options.feature_profile_snapshot.clone();
+        if let Some(intent)=&feature_profile{intent.validate()?;if ids.is_empty(){return Err(intent.reject())}}
         use super::export_presets::{JobRow,JobState,Request};
         if self.asset_identity_busy()||self.prefab_edit_url().is_some(){return Err("Exit runtime, Prefab Stage and other build work before exporting".into())}
         if self.builder.is_none(){return Err("No build pipeline configured".into())}
@@ -2441,7 +2442,7 @@ impl EditorContext {
             snapshot.runtime_systems=self.profile.project.runtime_systems.clone();
             snapshot.runtime_systems.validate()?;
             snapshot.audio_mixer=self.profile.project.audio_mixer.clone();snapshot.audio_mixer.validate()?;
-            requests.push(Request{preset,snapshot,scene_revision,asset_types:self.asset_types.clone(),bundle_config:bundles.clone()});
+            requests.push(Request{feature_profile:feature_profile.clone(),preset,snapshot,scene_revision,asset_types:self.asset_types.clone(),bundle_config:bundles.clone()});
         }
         // Submission is all or nothing; no filesystem publication here.
         self.export_history.clear();

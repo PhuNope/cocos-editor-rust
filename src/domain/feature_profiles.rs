@@ -79,12 +79,14 @@ pub struct Discovery{pub fingerprint:String,pub files:usize,pub witnesses:usize,
 pub struct Receipt{pub version:u32,pub status:String,pub build_qualified:bool,pub qualification:String,pub profile:Profile,pub profile_sha256:String,pub catalog_sha256:String,pub schema_sha256:String,pub tool_sha256:String,pub catalog_fingerprint:String,pub discovery:Discovery,pub global:GlobalPolicy,pub inputs:Inputs,pub rows:Vec<Row>,pub plan:Option<serde_json::Value>,pub conflict:Option<String>,pub conflicts:Vec<Conflict>,pub cache_key:String,pub limitations:Vec<String>,pub fingerprint:String}
 #[derive(Clone,Debug)]
 pub struct Snapshot{pub receipt:Receipt,pub raw:String}
-/// A selected clipping attempt can NEVER enter a normal Build/Preview path
-/// while physical compiler/admission qualification is unavailable.
+/// FC3 intent can enter only the checked GD15 saved export worker. Never normal Build/Preview.
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildIntent{pub profile_id:String,pub cache_key:String}
-impl BuildIntent{pub fn reject(&self)->String{format!("FC2 clipping profile '{}' is advisory only. FC3 physical clipping is not qualified; clear clipping intent to use an independent build.",self.profile_id)}}
+impl BuildIntent{
+    pub fn validate(&self)->Result<(),String>{if !slug(&self.profile_id)||!sha(&self.cache_key){return Err("FC3 invalid clipping intent".into())}Ok(())}
+    pub fn reject(&self)->String{format!("FC3 clipping profile '{}' requires an explicit saved WebGL2 export preset. Use Export Presets or clear clipping intent; normal Build/Preview cannot fall back.",self.profile_id)}
+}
 pub fn hash(bytes:impl AsRef<[u8]>)->String{format!("{:x}",Sha256::digest(bytes.as_ref()))}
 fn sha(s:&str)->bool{s.len()==64&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn bounded(s:&str,n:usize)->bool{!s.trim().is_empty()&&s.chars().count()<=n&&!s.chars().any(char::is_control)}

@@ -21,7 +21,7 @@ struct FileRecord{path:String,bytes:u64,sha256:String}
 struct ResourceRecord{uuid:String,url:String,bundle:String,path:String,bytes:u64,sha256:String}
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt{version:u32,target:String,preset:crate::application::export_presets::Preset,scene_url:String,source_sha256:String,settings_sha256:String,files:Vec<FileRecord>,total_bytes:u64}
+struct Receipt{version:u32,target:String,#[serde(default,skip_serializing_if="Option::is_none")]feature_profile:Option<crate::domain::feature_profiles::BuildIntent>,preset:crate::application::export_presets::Preset,scene_url:String,source_sha256:String,settings_sha256:String,files:Vec<FileRecord>,total_bytes:u64}
 fn file_hash(path:&Path,limit:u64,control:&BuildControl)->Result<(u64,String),String>{
     let meta=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
     if !plain_asset(&meta)||!meta.is_file()||meta.len()>limit{return Err(format!("Invalid or oversized export source {}",path.display()))}
@@ -69,13 +69,22 @@ fn plain_dir(path:&Path)->Result<(),String>{
 #[cfg(any(test,windows,target_os="linux"))]
 pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result<BuildReport,String>{
     let started=Instant::now();req.preset.validate()?;control.advance(BuildStage::Enumerating)?;
-    let Request{preset,snapshot,scene_revision,asset_types,bundle_config}=req;
+    let Request{feature_profile,preset,snapshot,scene_revision,asset_types,bundle_config}=req;
     crate::domain::semantic::managed_authoring::reject_scene(&snapshot.scene)?;
     let repo=FsAssetRepository{paths:paths.clone(),types:asset_types,max_entries:20_000};
     let scene_repo=FsSceneRepository{paths:paths.clone()};
     let url=snapshot.scene_url.clone().ok_or("Saved export scene required")?;
     let identities=asset_identity::Index::load(&paths.root)?;
     let assets=repo.scan()?;
+    let clipping=if let Some(intent)=&feature_profile{
+        // Existing managed V2 runtime does not execute arbitrary project
+        // scripts. Never silently drop an authored script in a clipped game.
+        if assets.iter().any(|a|!a.is_dir&&!a.editor_only&&
+            a.url.rsplit_once('.').is_some_and(|(_,ext)|matches!(ext.to_ascii_lowercase().as_str(),"ts"|"tsx"|"js"|"jsx"|"mjs"|"cjs")&&!a.url.ends_with(".d.ts"))){
+            return Err("FC3 managed player cannot execute arbitrary gameplay scripts; M/E integration required".into())
+        }
+        Some(crate::infrastructure::feature_profiles::verify_build_intent(&paths.root,intent,preset.mode,control)?)
+    }else{None};
     let scene=assets.iter().filter(|a|a.uuid==preset.scene_uuid).collect::<Vec<_>>();
     if scene.len()!=1||scene[0].url!=url||scene[0].editor_only||scene[0].is_dir||scene[0].asset_type!="scene"||scene_repo.revision(&url)?!=Some(scene_revision){return Err("Export scene changed since queue submission".into())}
     let bundle_store=BundleStore::new(paths.root.clone());
@@ -101,7 +110,7 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     }
     let tx=StagedOutput::begin(&published)?;let out=tx.stage();
     // Stage returns detached exact bytes; cannot launch or mutate project.
-    let artifacts=crate::infrastructure::game_runtime_stage::TrustedGameStage::prepare_export(snapshot,&paths.root,&assets,preset.mode==BuildMode::Release,control)?;
+    let artifacts=crate::infrastructure::game_runtime_stage::TrustedGameStage::prepare_export_with_features(snapshot,&paths.root,&assets,preset.mode==BuildMode::Release,control,clipping.clone())?;
     let mut records=vec![];let mut total=0;
     for path in artifacts.files(){control.checkpoint()?;put(out,&mut records,path,artifacts.asset(path).ok_or("Missing staged byte record")?,&mut total)?;}
     let runtime_bytes=total;
@@ -123,7 +132,7 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     put(out,&mut records,"export-server.mjs",SERVER.as_bytes(),&mut total)?;
     put(out,&mut records,"run-web.cmd",LAUNCH.as_bytes(),&mut total)?;
     records.sort_by(|a,b|a.path.cmp(&b.path));
-    let receipt=Receipt{version:1,target:"webgl2".into(),preset:preset.clone(),scene_url:url.clone(),source_sha256:source_sha256.clone(),settings_sha256,files:records,total_bytes:total};
+    let receipt=Receipt{version:1,target:"webgl2".into(),feature_profile:feature_profile.clone(),preset:preset.clone(),scene_url:url.clone(),source_sha256:source_sha256.clone(),settings_sha256,files:records,total_bytes:total};
     let bytes=serde_json::to_vec(&receipt).map_err(|e|e.to_string())?;
     if bytes.len()>2*1024*1024{return Err("Export receipt exceeds budget".into())}
     let sha=digest(&bytes);
@@ -133,9 +142,13 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
         ||source_fingerprint(&repo,&repo.scan()?,control)?!=source_sha256{return Err("Export inputs changed; previous output retained".into())}
     for r in &receipt.files{if file_hash(&out.join(&r.path),MAX_FILE,control)?!=(r.bytes,r.sha256.clone()){return Err("Staged artifact changed".into())}}
     identities.verify_current()?;
+    if let Some(intent)=&feature_profile{
+        let latest=crate::infrastructure::feature_profiles::verify_build_intent(&paths.root,intent,preset.mode,control)?;
+        if clipping.as_ref().is_none_or(|before|before.raw!=latest.raw){return Err("FC3 inputs changed during compilation; previous output retained".into())}
+    }
     control.advance(BuildStage::Publishing)?;tx.publish()?;
     let launch=published.join("run-web.cmd");
-    Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{preset,receipt_sha256:sha,runtime_bytes,resource_bytes,resource_count,total_bytes:total,launch}),warnings:vec!["Managed WebGL2: no arbitrary user scripts/native platform packager. Extra resources are raw sealed files, not runtime-loaded bundles.".into()],..Default::default()})
+    Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{preset,receipt_sha256:sha,runtime_bytes,resource_bytes,resource_count,total_bytes:total,launch}),warnings:vec![if feature_profile.is_some(){"FC3 selected WebGL2 ESM and source-derived declarations compiled; no device, native or FC4 asset pruning qualification.".into()}else{"Managed WebGL2: no arbitrary user scripts/native platform packager. Extra resources are raw sealed files, not runtime-loaded bundles.".into()}],..Default::default()})
 }
 #[cfg(not(any(test,windows,target_os="linux")))]
 pub(super) fn run(_: &ProjectPaths,_:Request,_:&BuildControl)->Result<BuildReport,String>{Err("Export presets require supported Editor host".into())}
@@ -181,6 +194,47 @@ mod actual_tests{
     use super::*;
     use crate::{application::{EditorContext,profile::EditorProfile,export_presets::{Catalog,Preset,JobState},asset_bundles::{BundleConfig,BundleDefinition},recent_assets::RecentAsset},
         domain::asset::{AssetTypeDecl,AssetTypeTable,uuid_for_url},infrastructure::{fs_repos::FsSettingsStore,build::FsBuilder,programs::SystemLauncher,host_process::{RunDirectory,wait_controlled_checked}}};
+    #[test]
+    #[ignore="requires paired Engine, exact FC2 planner, locked ccbuild, pinned TS and actual Chromium"]
+    fn actual_fc3_clipped_export_queue(){
+        use crate::{application::feature_profiles::FeatureProfilesHost,domain::feature_profiles::{Profiles,BuildIntent},infrastructure::feature_profiles::Host};
+        let root=RunDirectory::create().unwrap();let paths=ProjectPaths{root:root.0.clone()};
+        fs::create_dir_all(root.0.join("assets")).unwrap();
+        let types=AssetTypeTable{types:vec![AssetTypeDecl{id:"scene".into(),label:"Scene".into(),extensions:vec!["scene".into()],icon:String::new(),color:None}]};
+        let scene_repo=FsSceneRepository{paths:paths.clone()};let url="db://assets/level.scene";
+        let scene=crate::infrastructure::game_runtime_stage::generic_camera_snapshot().scene;
+        scene_repo.save(url,&scene).unwrap();
+        let repo=FsAssetRepository{paths:paths.clone(),types:types.clone(),max_entries:100};
+        let mut ctx=EditorContext::new(EditorProfile::default(),Box::new(scene_repo),Box::new(repo));
+        ctx.asset_types=types;ctx.refresh_assets();ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
+        ctx.set_builder(Box::new(FsBuilder{paths:paths.clone()}),Box::new(SystemLauncher));
+        let preset=Preset{id:"clipped".into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid:uuid_for_url(url),mode:BuildMode::Release,bundles:BTreeSet::new()};
+        ctx.save_export_presets(&Catalog::default(),Catalog{version:1,presets:vec![preset.clone()]}).unwrap();
+        let c=Host.catalog().unwrap();let mut p=c.new_profile("fc3".into()).unwrap();p.target="web-webgl2".into();p.architecture="browser".into();p.distribution="static-web".into();p.mode="release".into();
+        let original=Host.load(&root.0).unwrap();let draft=Profiles{version:1,profiles:vec![p.clone()],selected:Some(p.id.clone())};
+        let saved=Host.save(&root.0,&original,&draft,&c).unwrap();let snapshot=Host.evaluate(&root.0,&p,&c,None).unwrap();
+        assert_eq!(snapshot.receipt.discovery.open_findings,0,"{}",snapshot.raw);
+        assert!(!snapshot.receipt.inputs.required.iter().any(|id|id=="audio"),"Default mixer alone is not runtime demand");
+        let intent=BuildIntent{profile_id:p.id.clone(),cache_key:snapshot.receipt.cache_key.clone()};
+        ctx.build_options.feature_profile_snapshot=Some(intent.clone());
+        assert!(ctx.build_options.validate_module_mode().is_err(),"ordinary Build must never fall back");
+        let wait=|ctx:&mut EditorContext|{let deadline=Instant::now()+std::time::Duration::from_secs(720);while ctx.poll_build(){assert!(Instant::now()<deadline,"FC3 queue timeout");std::thread::sleep(std::time::Duration::from_millis(50));}};
+        ctx.queue_exports(&["clipped".into()]).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);
+        let out=ctx.export_history[0].output.as_ref().unwrap().clone();
+        let physical:serde_json::Value=serde_json::from_slice(&fs::read(out.join("fc3-receipt.json")).unwrap()).unwrap();
+        assert_eq!(physical["cacheKey"],intent.cache_key);assert_eq!(physical["strictConsumerDiagnostics"],0);
+        let old=fs::read(out.join("export-receipt.json")).unwrap();
+        let node=std::env::var_os("COCOS_MANAGED_GAME_NODE").unwrap();let engine=PathBuf::from(std::env::var_os("COCOS_MANAGED_GAME_ENGINE").unwrap());
+        let mut child=std::process::Command::new(node).arg(engine.join("scripts/managed-game/qualify-export.mjs")).arg(&out)
+            .env_remove("NODE_OPTIONS").env_remove("NODE_PATH").spawn().unwrap();
+        assert!(wait_controlled_checked(&mut child,None,std::time::Duration::from_secs(120),"FC3 actual selected WebGL2",||Ok(())).unwrap().success());
+        let mut changed=draft.clone();changed.profiles[0].label="Changed".into();Host.save(&root.0,&saved,&changed,&c).unwrap();
+        ctx.queue_exports(&["clipped".into()]).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Failed);assert!(ctx.export_history[0].message.contains("stale"));
+        assert_eq!(fs::read(out.join("export-receipt.json")).unwrap(),old);
+        if let Some(path)=std::env::var_os("COCOS_FC3_EDITOR_EVIDENCE"){fs::write(path,serde_json::to_vec(&physical).unwrap()).unwrap();}
+    }
     #[test]
     #[ignore="requires paired Engine, Node and actual Chromium"]
     fn actual_gd15_export_queue(){

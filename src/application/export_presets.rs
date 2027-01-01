@@ -43,6 +43,7 @@ impl Catalog{
     }
 }
 pub struct Request {
+    pub feature_profile:Option<crate::domain::feature_profiles::BuildIntent>,
     pub preset:Preset,
     pub snapshot:super::build::BuildSnapshot,
     pub scene_revision:super::ports::SceneRevision,

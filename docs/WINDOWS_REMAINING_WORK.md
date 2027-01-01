@@ -25,3 +25,5 @@ Each subsequent implementation is selected against its real dependencies. Do not
 activate optional executable extensions, downloaded code or an alternative runtime
 merely because a manifest/planner exists. Do not claim the whole project is
 finished until the relevant active Windows acceptance gates are verified.
+
+FC3: actual selected managed WebGL2 compiler/export with exact snapshot recheck. Windows paired native queue, Chromium and ZIP qualification required; FC4 asset/native pruning, arbitrary gameplay and other target devices separate.

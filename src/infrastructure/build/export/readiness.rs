@@ -122,6 +122,13 @@ fn receipt(root:&Path,expected_sha:Option<&str>,control:&BuildControl)->Result<(
     for required in ["index.html","scene.json","config.json","game-entry.mjs","engine/cc.js","resource-manifest.json","export-server.mjs","run-web.cmd"]{
         if !seen.contains(required){return Err(format!("Missing required artifact {required}"))}
     }
+    if let Some(intent)=&r.feature_profile{
+        intent.validate()?;
+        if !["fc3-receipt.json","types/cc.d.ts","types/engine-types.json","types/unpack.mjs"].iter().all(|p|seen.contains(*p)){return Err("Incomplete FC3 physical receipt inventory".into())}
+        let raw=file(&checked_path(root,"fc3-receipt.json")?,1024*1024)?;
+        let physical:serde_json::Value=serde_json::from_slice(&raw).map_err(|_|"Invalid FC3 physical receipt")?;
+        if physical["status"]!="compiled-selected-webgl2"||physical["cacheKey"]!=intent.cache_key||physical["profileId"]!=intent.profile_id{return Err("FC3 physical receipt identity mismatch".into())}
+    }else if seen.contains("fc3-receipt.json"){return Err("Unexpected FC3 artifact in independent export".into())}
     inventory(root,&seen,control)?;
     for f in &r.files{
         control.checkpoint()?;
@@ -161,6 +168,11 @@ fn inspect_one(request:&Request,preset:&Preset,inputs:&Inputs,control:&BuildCont
             row.state=State::Invalid;row.detail=format!("Saved scene cannot be loaded: {e}");
         }else if let Err(e)=plan_packs(&inputs.bundle_report,&preset.bundles){
             row.state=State::Invalid;row.detail=format!("Current resource closure blocked: {e}");
+        }else if let Some(intent)=&r.feature_profile{
+            match crate::infrastructure::feature_profiles::verify_build_intent(&request.root,intent,preset.mode,control){
+                Ok(_)=>{if expected.is_some(){row.state=State::SessionMatched;}row.detail="FC3 profile snapshot, saved input and sealed inventory match; device qualification separate.".into();}
+                Err(e)=>{row.state=State::Stale;row.detail=format!("FC3 snapshot cannot be reverified: {e}");}
+            }
         }else if expected.is_some(){
             row.state=State::SessionMatched;row.detail="Exact session publication digest, declared inputs and sealed inventory match. Runtime/device and Engine provenance remain unqualified.".into();
         }
@@ -231,7 +243,7 @@ mod tests{
                 super::super::put(&out,&mut files,p,b,&mut total).unwrap();
             }
             files.sort_by(|a,b|a.path.cmp(&b.path));
-            let r=Receipt{version:1,target:"webgl2".into(),preset:preset.clone(),scene_url:url.into(),source_sha256,settings_sha256,files,total_bytes:total};
+            let r=Receipt{version:1,target:"webgl2".into(),feature_profile:None,preset:preset.clone(),scene_url:url.into(),source_sha256,settings_sha256,files,total_bytes:total};
             let raw=serde_json::to_vec(&r).unwrap();
             fs::write(out.join(RECEIPT),&raw).unwrap();
             Self{request:Request{root:root.0.clone(),asset_types:types,profile,expected:Default::default()},out,_root:root,receipt_sha:digest(&raw)}
