@@ -781,3 +781,14 @@ mod s6_native_build_tests{
     }
 
 }
+
+/// FC6 explicit local action: pin the existing archived outer receipt. The
+/// worker independently verifies its sealed inventory before applying a cap.
+pub(crate) fn pin_size_baseline(root:&std::path::Path,id:&str)->Result<String,String>{
+    if !crate::application::export_presets::slug(id){return Err("FC6 invalid baseline id".into())}
+    let path=root.join("build/exports").join(id);
+    for d in [root.join("build"),root.join("build/exports"),path.clone()]{
+        if !std::fs::symlink_metadata(d).is_ok_and(|m|m.is_dir()&&super::asset_identity::plain_asset(&m)){return Err("FC6 baseline archive is missing or not plain".into())}
+    }
+    super::web_compilation::read_plain(&path.join("export-receipt.json"),2*1024*1024).map(crate::domain::feature_profiles::hash)
+}

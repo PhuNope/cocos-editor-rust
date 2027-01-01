@@ -2,7 +2,7 @@
 //! immutable signed object inventory and reversible same-filesystem publish.
 use std::{collections::{BTreeMap,BTreeSet},fs,path::{Path,PathBuf},process::{Command,Stdio},time::{Duration,Instant}};
 use serde_json::{Value as J,json};
-use crate::{application::build::{BuildControl,BuildStage,BuildReport,NativeEventContentBuildOptions,NativeEventContentReport},infrastructure::{asset_identity::plain_asset,native_event_package::hash,host_process::{RunDirectory,wait_controlled_checked,diagnostics}}};
+use crate::{application::build::{BuildControl,BuildStage,BuildReport,NativeEventContentBuildOptions,NativeEventContentReport},infrastructure::{asset_identity::plain_asset,native_event_package::hash,host_process::{RunDirectory,wait_controlled_checked,diagnostics,node_entry_path}}};
 use super::output::StagedOutput;
 fn dir(root:&Path,relative:&str,create:bool)->Result<PathBuf,String>{
     let mut path=root.to_path_buf();for part in relative.split('/'){
@@ -51,14 +51,16 @@ pub(super) fn publish(project:&Path,config:&NativeEventContentBuildOptions,contr
     let run=RunDirectory::create()?;let request=run.0.join("request.json");let stdout=run.0.join("result.json");let stderr=run.0.join("stderr.txt");
     fs::write(&request,serde_json::to_vec(&json!({"bundleId":config.bundle_id,"publisher":config.publisher,"channel":config.channel,"sequence":config.sequence,"roots":config.roots})).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
     let request=request.canonicalize().map_err(|e|e.to_string())?;let stage=tx.stage().canonicalize().map_err(|e|e.to_string())?;
-    let mut child=Command::new(node).arg(tool).arg("build").arg(&base).arg(&candidate).arg(&stage).arg(&request).arg(key)
+    let mut child=Command::new(node).arg(node_entry_path(&tool)?).arg("build").arg(&base).arg(&candidate).arg(&stage).arg(&request).arg(key)
         .current_dir(&run.0).env_remove("NODE_OPTIONS").env_remove("NODE_PATH").stdin(Stdio::null())
         .stdout(fs::File::create(&stdout).map_err(|e|e.to_string())?).stderr(fs::File::create(&stderr).map_err(|e|e.to_string())?).spawn().map_err(|e|format!("FC5 content host: {e}"))?;
     let status=wait_controlled_checked(&mut child,Some(control),Duration::from_secs(180),"FC5 signed content",||{
         if fs::metadata(&stdout).map_or(0,|m|m.len())>64*1024||fs::metadata(&stderr).map_or(0,|m|m.len())>1024*1024{return Err("FC5 host report quota".into())}Ok(())
     })?;
     if !status.success(){return Err(format!("FC5 patch rejected: {}",diagnostics(&stderr)))}
-    let result:J=serde_json::from_slice(&read(&stdout,64*1024)?).map_err(|e|e.to_string())?;
+    let result_bytes=read(&stdout,64*1024)?;
+    if result_bytes.is_empty(){return Err(format!("FC5 signer returned empty stdout: {}",diagnostics(&stderr)))}
+    let result:J=serde_json::from_slice(&result_bytes).map_err(|e|format!("FC5 invalid signer report: {e}"))?;
     let manifest_bytes=read(&stage.join("manifest.json"),4*1024*1024)?;let manifest:J=serde_json::from_slice(&manifest_bytes).map_err(|e|e.to_string())?;
     let signature:J=serde_json::from_slice(&read(&stage.join("signature.json"),4096)?).map_err(|e|e.to_string())?;
     let digest=hash(&manifest_bytes);let key_id=field(&result,"keyId")?.to_string();

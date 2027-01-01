@@ -2431,6 +2431,7 @@ impl EditorContext {
         let mut requests=Vec::new();
         for id in ids{
             let preset=self.profile.project.export_presets.presets.iter().find(|p|&p.id==id).ok_or("Saved export preset missing")?.clone();
+            if (preset.size.full_baseline||preset.size.compare_to.is_some())&&feature_profile.is_none(){return Err("FC6 comparisons require an explicit saved clipped WebGL2 intent".into())}
             let matching:Vec<_>=entries.iter().filter(|a|a.uuid==preset.scene_uuid).collect();
             if matching.len()!=1||matching[0].is_dir||matching[0].editor_only||matching[0].asset_type!="scene"{return Err(format!("Missing saved scene for {id}"))}
             let url=matching[0].url.clone();
@@ -2447,7 +2448,7 @@ impl EditorContext {
         // Submission is all or nothing; no filesystem publication here.
         self.export_history.clear();
         for (i,request) in requests.into_iter().enumerate(){
-            self.export_history.push(JobRow{preset:request.preset.clone(),state:JobState::Queued,message:"Saved scene snapshot queued".into(),output:None,receipt_sha256:None});
+            self.export_history.push(JobRow{preset:request.preset.clone(),state:JobState::Queued,message:"Saved scene snapshot queued".into(),output:None,receipt_sha256:None,size_report:None});
             self.export_pending.push_back((i,request));
         }
         self.start_next_export();
@@ -2489,7 +2490,7 @@ impl EditorContext {
             match &result{
                 Ok(report) if report.export.is_some()=>{
                     let export=report.export.as_ref().unwrap();
-                    row.state=JobState::Complete;row.output=Some(report.out_dir.clone());row.receipt_sha256=Some(export.receipt_sha256.clone());
+                    row.state=JobState::Complete;row.output=Some(report.out_dir.clone());row.receipt_sha256=Some(export.receipt_sha256.clone());row.size_report=export.size_report.clone();
                     row.message=format!("{} runtime bytes + {} resource bytes · {} aliases · {} · {} ms",export.runtime_bytes,export.resource_bytes,export.resource_count,export.receipt_sha256,report.millis);
                     for warning in &report.warnings{row.message.push_str(" · ");row.message.push_str(warning);}
                 }

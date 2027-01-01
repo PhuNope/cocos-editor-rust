@@ -234,6 +234,7 @@ pub struct TrustedGameStage {
     audio:Option<super::game_audio::AudioPacket>,
     renderer_project: Option<(PathBuf, Vec<crate::domain::asset::AssetInfo>)>,
     clipping:Option<crate::domain::feature_profiles::Snapshot>,
+    full_baseline:bool,
 }
 
 impl TrustedGameStage {
@@ -241,7 +242,7 @@ impl TrustedGameStage {
         if !node.is_absolute() || !engine.is_absolute() {
             return Err("Managed game stage requires absolute trusted Node and Engine paths".into());
         }
-        Ok(Self { node, engine, mesh: None, sprite: None, material: None, audio:None, renderer_project: None, clipping:None })
+        Ok(Self { node, engine, mesh: None, sprite: None, material: None, audio:None, renderer_project: None, clipping:None,full_baseline:false })
     }
 
     pub fn from_host_environment() -> Result<Self, String> {
@@ -351,6 +352,7 @@ impl TrustedGameStage {
             }
             if audio.is_some(){command.arg("--audio").arg(&audio_path);}
             if let Some(ts)=&feature_ts{command.arg("--feature-profile").arg(&feature_path).arg(ts);}
+            if self.full_baseline{command.arg("--full-baseline");}
             if release{command.arg("--export-release");}
             let mut child = command.current_dir(&self.engine).stdin(Stdio::null())
                 .stdout(File::create(&stdout).map_err(|e| e.to_string())?)
@@ -369,7 +371,7 @@ impl TrustedGameStage {
             control.checkpoint()
         })?;
         verify_profile(&artifacts, binding.design, profile)?;
-        if let Some(s)=&self.clipping{super::feature_physical::verify(&artifacts,s)?;}
+        if let Some(s)=&self.clipping{super::feature_physical::verify(&artifacts,s,self.full_baseline)?;}
         else if artifacts.asset("fc3-receipt.json").is_some(){return Err("Unrequested FC3 physical output".into())}
         if artifacts.asset("audio.wavpack")!=audio.as_deref()||artifacts.asset("runtime-audio.mjs").is_some()!=audio.is_some(){return Err("Staged audio packet/module mismatch".into())}
         if artifacts.asset("runtime-systems.mjs").is_some()!=!snapshot.runtime_systems.is_empty(){return Err("Staged runtime systems module mismatch".into())}
@@ -414,11 +416,12 @@ impl TrustedGameStage {
     }
 
     pub(crate) fn prepare_export(snapshot:BuildSnapshot,root:&Path,assets:&[crate::domain::asset::AssetInfo],release:bool,control:&BuildControl)->Result<VerifiedGameArtifacts,String>{
-        Self::prepare_export_with_features(snapshot,root,assets,release,control,None)
+        Self::prepare_export_with_features(snapshot,root,assets,release,control,None,false)
     }
-    pub(crate) fn prepare_export_with_features(mut snapshot:BuildSnapshot,root:&Path,assets:&[crate::domain::asset::AssetInfo],release:bool,control:&BuildControl,clipping:Option<crate::domain::feature_profiles::Snapshot>)->Result<VerifiedGameArtifacts,String>{
+    pub(crate) fn prepare_export_with_features(mut snapshot:BuildSnapshot,root:&Path,assets:&[crate::domain::asset::AssetInfo],release:bool,control:&BuildControl,clipping:Option<crate::domain::feature_profiles::Snapshot>,full_baseline:bool)->Result<VerifiedGameArtifacts,String>{
         let mut stage=Self::from_host_environment()?;
-        stage.clipping=clipping;
+        stage.clipping=clipping;stage.full_baseline=full_baseline;
+        if full_baseline&&stage.clipping.is_none(){return Err("FC6 full baseline requires checked clipping profile".into())}
         stage.check_contract("managed-game-export-v1.md",include_str!("../../docs/contracts/managed-game-export-v1.md"))?;
         if !snapshot.runtime_systems.is_empty(){stage.check_contract("managed-game-systems-v1.md",include_str!("../../docs/contracts/managed-game-systems-v1.md"))?;}
         if super::game_renderer_asset::selection(&snapshot.scene)?.is_some(){

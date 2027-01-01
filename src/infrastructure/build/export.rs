@@ -6,6 +6,7 @@ use serde::{Deserialize,Serialize};
 pub(crate) mod readiness;
 mod resources;
 mod installed;
+mod size_report;
 use sha2::{Digest,Sha256};
 use crate::{application::{asset_bundles::{self},build::{BuildControl,BuildMode,BuildReport,BuildStage},export_presets::{Request,ExportReport},ports::{AssetRepository,SceneRepository}},
     infrastructure::{asset_bundles::BundleStore,asset_identity::{self,plain_asset},fs_repos::{FsAssetRepository,FsSceneRepository,ProjectPaths}}};
@@ -93,9 +94,11 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     let bundle_store=BundleStore::new(paths.root.clone());
     if bundle_store.load()?.config!=bundle_config{return Err("Bundle settings changed since queue submission".into())}
     let audit=asset_bundles::build_report(&repo,&bundle_config)?;
-    let include=if clipping.is_some(){resources::selected_packs(&audit,&preset.bundles)?}else{crate::application::export_presets::plan_packs(&audit,&preset.bundles)?.included};
+    if (preset.size.full_baseline||preset.size.compare_to.is_some())&&clipping.is_none(){return Err("FC6 measurement baseline/comparison requires clipped WebGL2 intent".into())}
+    let include=if clipping.is_some(){let selected=if preset.size.full_baseline{audit.bundles.iter().map(|b|b.id.clone()).collect()}else{preset.bundles.clone()};resources::selected_packs(&audit,&selected)?}else{crate::application::export_presets::plan_packs(&audit,&preset.bundles)?.included};
     let resource_plan=clipping.as_ref().map(|s|resources::evaluate(&paths.root,s,&audit,&url,&include,control)).transpose()?;
     let source_sha256=source_fingerprint(&repo,&assets,control)?;
+    let comparison_settings=size_report::comparison_settings(&preset,&snapshot,&bundle_config)?;
     let settings_sha256=settings_fingerprint(&preset,&snapshot.runtime_systems,&snapshot.audio_mixer,snapshot.design,&bundle_config)?;
     // All paths below are created only after user requested the export.
     let build=paths.root.join("build");plain_dir(&build)?;
@@ -113,12 +116,13 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     }
     let tx=StagedOutput::begin(&published)?;let out=tx.stage();
     // Stage returns detached exact bytes; cannot launch or mutate project.
-    let artifacts=crate::infrastructure::game_runtime_stage::TrustedGameStage::prepare_export_with_features(snapshot,&paths.root,&assets,preset.mode==BuildMode::Release,control,clipping.clone())?;
+    let artifacts=crate::infrastructure::game_runtime_stage::TrustedGameStage::prepare_export_with_features(snapshot,&paths.root,&assets,preset.mode==BuildMode::Release,control,clipping.clone(),preset.size.full_baseline)?;
     let mut records=vec![];let mut total=0;
     for path in artifacts.files(){control.checkpoint()?;let bytes=artifacts.asset(path).ok_or("Missing staged byte record")?;
         if resource_plan.is_some(){resources::reject_native(path,bytes)?;}
         put(out,&mut records,path,bytes,&mut total)?;}
     let mut runtime_bytes=total;
+    let fc6_context=size_report::context(&preset,&url,&comparison_settings,&source_sha256,clipping.as_ref(),&artifacts,&records)?;
     let mut resources=vec![];
     if let Some(plan)=&resource_plan{
         let mut objects=BTreeMap::new();
@@ -171,6 +175,7 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
         }
         put(out,&mut records,"fc5-installed.json",&raw,&mut total)?;
     }
+    put(out,&mut records,"fc6-context.json",&fc6_context,&mut total)?;
     put(out,&mut records,"export-server.mjs",SERVER.as_bytes(),&mut total)?;
     put(out,&mut records,"run-web.cmd",LAUNCH.as_bytes(),&mut total)?;
     records.sort_by(|a,b|a.path.cmp(&b.path));
@@ -191,9 +196,29 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
         let latest_plan=resources::evaluate(&paths.root,&latest,&audit_now,&url,&include,control)?;
         if resource_plan.as_ref().is_none_or(|before|before.raw!=latest_plan.raw){return Err("FC4 resource closure changed; previous output retained".into())}
     }
+    let mut measured=size_report::measure(&paths.root,out,&preset,&receipt,&bytes,control)?;
+    // The analyzer can take time; don't publish an output tied to changed
+    // sources or tampered staged bytes after the measured budget gate.
+    if source_fingerprint(&repo,&repo.scan()?,control)?!=source_sha256||scene_repo.revision(&url)?!=Some(scene_revision)||bundle_store.load()?.config!=bundle_config{return Err("FC6 source changed during measurement; previous output retained".into())}
+    for r in &receipt.files{if file_hash(&out.join(&r.path),MAX_FILE,control)?!=(r.bytes,r.sha256.clone()){return Err("FC6 staged artifact changed during measurement".into())}}
+    if fs::read(out.join("export-receipt.json")).map_err(|e|e.to_string())?!=bytes{return Err("FC6 staged receipt changed".into())}
+    identities.verify_current()?;
+    if let Some(intent)=&feature_profile{
+        let latest=crate::infrastructure::feature_profiles::verify_build_intent(&paths.root,intent,preset.mode,control)?;
+        if clipping.as_ref().is_none_or(|s|s.raw!=latest.raw){return Err("FC6 profile changed during size measurement; previous output retained".into())}
+    }
+    if let Some(c)=&measured.summary.comparison{
+        let baseline=preset.size.compare_to.as_ref().ok_or("FC6 missing baseline id")?;
+        let actual=crate::infrastructure::web_compilation::read_plain(&parent.join(baseline).join("export-receipt.json"),2*1024*1024)?;
+        if digest(&actual)!=c.baseline_receipt_sha256{return Err("FC6 baseline changed before publication".into())}
+    }
     control.advance(BuildStage::Publishing)?;tx.publish()?;
+    let mut size_warnings=vec![];
+    if let Err(e)=measured.save(&paths.root,&preset,&sha){size_warnings.push(format!("FC6 package published; report sidecar could not be saved: {e}"))}
+    size_warnings.push(format!("FC6 measured installed {} B; raw/gzip/Brotli served bodies {}/{}/{} B.",measured.summary.totals.installed_bytes,measured.summary.totals.raw_transfer_bytes,measured.summary.totals.gzip_transfer_bytes,measured.summary.totals.brotli_transfer_bytes));
+
     let launch=published.join("run-web.cmd");
-    Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{preset,receipt_sha256:sha,runtime_bytes,resource_bytes,resource_count,total_bytes:total,launch}),warnings:vec![if feature_profile.is_some(){format!("FC4: {} kept aliases, {} unique bytes, {} unreachable source bytes, {} deduplicated bytes. Reached shader variants/font glyphs retained; native targets unqualified.",resource_count,resource_bytes,resource_plan.as_ref().map_or(0,|p|p.plan.summary.pruned_bytes),resource_plan.as_ref().map_or(0,|p|p.plan.summary.deduplicated_bytes))}else{"Managed WebGL2: no arbitrary user scripts/native platform packager. Extra resources are raw sealed files, not runtime-loaded bundles.".into()}],..Default::default()})
+    Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{preset,receipt_sha256:sha,runtime_bytes,resource_bytes,resource_count,total_bytes:total,launch,size_report:Some(measured.summary)}),warnings:[size_warnings,vec![if feature_profile.is_some(){format!("FC4: {} kept aliases, {} unique bytes, {} unreachable source bytes, {} deduplicated bytes. Reached shader variants/font glyphs retained; native targets unqualified.",resource_count,resource_bytes,resource_plan.as_ref().map_or(0,|p|p.plan.summary.pruned_bytes),resource_plan.as_ref().map_or(0,|p|p.plan.summary.deduplicated_bytes))}else{"Managed WebGL2: no arbitrary user scripts/native platform packager. Extra resources are raw sealed files, not runtime-loaded bundles.".into()}]].concat(),..Default::default()})
 }
 #[cfg(not(any(test,windows,target_os="linux")))]
 pub(super) fn run(_: &ProjectPaths,_:Request,_:&BuildControl)->Result<BuildReport,String>{Err("Export presets require supported Editor host".into())}
@@ -262,7 +287,7 @@ mod actual_tests{
         let mut ctx=EditorContext::new(EditorProfile::default(),Box::new(scene_repo),Box::new(repo));
         ctx.asset_types=types;ctx.refresh_assets();ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
         ctx.set_builder(Box::new(FsBuilder{paths:paths.clone()}),Box::new(SystemLauncher));
-        let preset=Preset{id:"clipped".into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid:uuid_for_url(url),mode:BuildMode::Release,bundles:BTreeSet::new()};
+        let preset=Preset{id:"clipped".into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid:uuid_for_url(url),mode:BuildMode::Release,bundles:BTreeSet::new(),size:Default::default()};
         ctx.save_export_presets(&Catalog::default(),Catalog{version:1,presets:vec![preset.clone()]}).unwrap();
         let c=Host.catalog().unwrap();let mut p=c.new_profile("fc3".into()).unwrap();p.target="web-webgl2".into();p.architecture="browser".into();p.distribution="static-web".into();p.mode="release".into();p.selection.insert("remote-content".into(),"preserve".into());
         let original=Host.load(&root.0).unwrap();let draft=Profiles{version:1,profiles:vec![p.clone()],selected:Some(p.id.clone())};
@@ -320,6 +345,50 @@ mod actual_tests{
         if let Some(path)=std::env::var_os("COCOS_FC3_EDITOR_EVIDENCE"){fs::write(path,serde_json::to_vec(&physical).unwrap()).unwrap();}
     }
     #[test]
+    #[ignore="requires paired Engine, exact FC2 planner, locked compiler and trusted FC6 analyzer"]
+    fn actual_fc6_full_baseline_budget_queue(){
+        use crate::{application::{feature_profiles::FeatureProfilesHost,export_presets::SizeOptions},domain::feature_profiles::{Profiles,BuildIntent},infrastructure::feature_profiles::Host};
+        let root=RunDirectory::create().unwrap();let paths=ProjectPaths{root:root.0.clone()};
+        fs::create_dir_all(root.0.join("assets")).unwrap();fs::create_dir_all(root.0.join("settings")).unwrap();
+        fs::write(root.0.join("assets/keep.txt"),b"same content").unwrap();
+        fs::write(root.0.join("assets/alias.txt"),b"same content").unwrap();
+        fs::write(root.0.join("assets/unused.txt"),"unreferenced raw resource ".repeat(4096)).unwrap();
+        fs::write(root.0.join("settings/feature-discovery.json"),br#"{"version":1,"preserveAssets":["assets/keep.txt","assets/alias.txt"]}"#).unwrap();
+        let types=AssetTypeTable{types:vec![AssetTypeDecl{id:"scene".into(),label:"Scene".into(),extensions:vec!["scene".into()],icon:String::new(),color:None}]};
+        let scene_repo=FsSceneRepository{paths:paths.clone()};let url="db://assets/level.scene";scene_repo.save(url,&crate::infrastructure::game_runtime_stage::generic_camera_snapshot().scene).unwrap();
+        let repo=FsAssetRepository{paths:paths.clone(),types:types.clone(),max_entries:100};
+        let mut ctx=EditorContext::new(EditorProfile::default(),Box::new(scene_repo),Box::new(repo));
+        ctx.asset_types=types;ctx.refresh_assets();ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
+        ctx.set_builder(Box::new(FsBuilder{paths:paths.clone()}),Box::new(SystemLauncher));
+        let full=Preset{id:"full".into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid:uuid_for_url(url),mode:BuildMode::Release,bundles:BTreeSet::new(),size:SizeOptions{full_baseline:true,..Default::default()}};
+        let mut clip=Preset{id:"clip".into(),size:SizeOptions{compare_to:Some("full".into()),..Default::default()},..full.clone()};
+        let mut saved=Catalog{version:1,presets:vec![full.clone(),clip.clone()]};ctx.save_export_presets(&Catalog::default(),saved.clone()).unwrap();
+        let c=Host.catalog().unwrap();let mut p=c.new_profile("fc6".into()).unwrap();p.target="web-webgl2".into();p.architecture="browser".into();p.distribution="static-web".into();p.mode="release".into();
+        Host.save(&root.0,&Host.load(&root.0).unwrap(),&Profiles{version:1,profiles:vec![p.clone()],selected:Some(p.id.clone())},&c).unwrap();
+        let evaluate=|ctx:&mut EditorContext|{let s=Host.evaluate(&root.0,&p,&c,None).unwrap();assert_eq!(s.receipt.discovery.open_findings,0,"{}",s.raw);ctx.build_options.feature_profile_snapshot=Some(BuildIntent{profile_id:p.id.clone(),cache_key:s.receipt.cache_key});};
+        let wait=|ctx:&mut EditorContext|{let deadline=Instant::now()+std::time::Duration::from_secs(720);while ctx.poll_build(){assert!(Instant::now()<deadline,"FC6 queue timeout");std::thread::sleep(std::time::Duration::from_millis(50));}};
+        evaluate(&mut ctx);ctx.queue_exports(&["full".into()]).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);
+        let baseline=ctx.export_history[0].receipt_sha256.clone().unwrap();
+        let base_size=ctx.export_history[0].size_report.as_ref().unwrap().totals.installed_bytes;
+        assert!(ctx.export_history[0].size_report.as_ref().unwrap().report_path.as_ref().unwrap().is_file());
+        clip.size.baseline_sha256=Some(baseline);clip.size.max_increase_bytes.insert("installedBytes".into(),0);clip.size.limits.insert("native.rawBytes".into(),0);
+        let next=Catalog{version:1,presets:vec![full.clone(),clip.clone()]};ctx.save_export_presets(&saved,next.clone()).unwrap();saved=next;
+        evaluate(&mut ctx);ctx.queue_exports(&["clip".into()]).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);
+        let report=ctx.export_history[0].size_report.as_ref().unwrap();assert!(report.totals.installed_bytes<base_size);
+        assert_eq!(report.comparison.as_ref().unwrap().baseline_kind,"full-baseline");
+        assert!(report.comparison.as_ref().unwrap().deltas["installedBytes"]<0);
+        let evidence=fs::read(report.report_path.as_ref().unwrap()).unwrap();
+        let out=ctx.export_history[0].output.as_ref().unwrap().clone();let old=fs::read(out.join("export-receipt.json")).unwrap();
+        clip.size.limits.insert("installedBytes".into(),1);
+        ctx.save_export_presets(&saved,Catalog{version:1,presets:vec![full,clip]}).unwrap();
+        evaluate(&mut ctx);ctx.queue_exports(&["clip".into()]).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Failed);assert!(ctx.export_history[0].message.contains("size budget exceeded"),"{}",ctx.export_history[0].message);
+        assert_eq!(fs::read(out.join("export-receipt.json")).unwrap(),old);
+        if let Some(path)=std::env::var_os("COCOS_FC6_EDITOR_EVIDENCE"){fs::write(path,evidence).unwrap();}
+    }
+    #[test]
     #[ignore="requires paired Engine, Node and actual Chromium"]
     fn actual_gd15_export_queue(){
         let root=RunDirectory::create().unwrap();let paths=ProjectPaths{root:root.0.clone()};
@@ -342,7 +411,7 @@ mod actual_tests{
         let mut ctx=EditorContext::new(EditorProfile::default(),Box::new(scene_repo),Box::new(repo));
         ctx.asset_types=types;ctx.refresh_assets();ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));
         ctx.set_builder(Box::new(FsBuilder{paths:paths.clone()}),Box::new(SystemLauncher));
-        let make=|id:&str,mode|Preset{id:id.into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid:uuid_for_url(url),mode,bundles:BTreeSet::from(["extra".into()])};
+        let make=|id:&str,mode|Preset{id:id.into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid:uuid_for_url(url),mode,bundles:BTreeSet::from(["extra".into()]),size:Default::default()};
         let presets=Catalog{version:1,presets:vec![make("debug",BuildMode::Debug),make("release",BuildMode::Release),make("cancelled",BuildMode::Debug)]};
         ctx.save_export_presets(&Catalog::default(),presets.clone()).unwrap();
         let project=fs::read(root.0.join("settings/project.json")).unwrap();

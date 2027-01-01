@@ -42,7 +42,7 @@ impl ExportPanel{
                     ui.add(egui::TextEdit::singleline(&mut self.new_id).hint_text("web-release").desired_width(120.));
                     if ui.add_enabled(!scenes.is_empty()&&self.draft.presets.len()<MAX_PRESETS&&crate::application::export_presets::slug(&self.new_id)&&!self.draft.presets.iter().any(|p|p.id==self.new_id),egui::Button::new("Add Preset")).clicked(){
                         let uuid=scenes.iter().find(|(_,u)|Some(u.as_str())==ctx.scene_url.as_deref()).unwrap_or(&scenes[0]).0.clone();
-                        self.draft.presets.push(Preset{id:std::mem::take(&mut self.new_id),target:Target::Webgl2,scene_uuid:uuid,mode:BuildMode::Debug,bundles:BTreeSet::new()});self.selected=self.draft.presets.len()-1;
+                        self.draft.presets.push(Preset{id:std::mem::take(&mut self.new_id),target:Target::Webgl2,scene_uuid:uuid,mode:BuildMode::Debug,bundles:BTreeSet::new(),size:Default::default()});self.selected=self.draft.presets.len()-1;
                     }
                 });
                 if !self.draft.presets.is_empty(){
@@ -50,6 +50,7 @@ impl ExportPanel{
                     egui::ComboBox::from_id_salt("gd15-preset").selected_text(&self.draft.presets[self.selected].id).show_ui(ui,|ui|{
                         for (i,p) in self.draft.presets.iter().enumerate(){ui.selectable_value(&mut self.selected,i,&p.id);}
                     });
+                    let compare_ids:Vec<_>=self.draft.presets.iter().enumerate().filter(|(i,_)|*i!=self.selected).map(|(_,p)|p.id.clone()).collect();
                     let p=&mut self.draft.presets[self.selected];
                     ui.horizontal(|ui|{ui.label("Preset ID");ui.text_edit_singleline(&mut p.id);});
                     ui.label("Saved startup scene");
@@ -70,6 +71,45 @@ impl ExportPanel{
                             Err(e)=>e,
                         };
                     }
+                    egui::CollapsingHeader::new("FC6 · Size Analyzer & budgets").default_open(true).show(ui,|ui|{
+                        ui.weak("Measured raw and gzip/Brotli bodies, installed bytes. Full baseline = all admitted managed WebGL2 modules and raw assets, not native/legacy. Same scene, source, mode, quality and compiler are required for comparison.");
+                        if ui.checkbox(&mut p.size.full_baseline,"Full managed baseline (measurement only)").changed()&&p.size.full_baseline{
+                            p.size.compare_to=None;p.size.baseline_sha256=None;p.size.max_increase_bytes.clear();p.size.max_increase_bps.clear();
+                        }
+                        ui.add_enabled_ui(!p.size.full_baseline,|ui|{
+                            let old=p.size.compare_to.clone();
+                            egui::ComboBox::from_id_salt("fc6-baseline").selected_text(p.size.compare_to.as_deref().unwrap_or("No comparison")).show_ui(ui,|ui|{
+                                ui.selectable_value(&mut p.size.compare_to,None,"No comparison");
+                                for id in &compare_ids{ui.selectable_value(&mut p.size.compare_to,Some(id.clone()),id);}
+                            });
+                            if p.size.compare_to!=old{p.size.baseline_sha256=None;p.size.max_increase_bytes.clear();p.size.max_increase_bps.clear();}
+                            if let Some(id)=p.size.compare_to.clone(){
+                                ui.horizontal(|ui|{
+                                    ui.label("Baseline SHA-256");
+                                    let mut hash=p.size.baseline_sha256.clone().unwrap_or_default();
+                                    if ui.add(egui::TextEdit::singleline(&mut hash).hint_text("Exact archived export receipt").desired_width(240.)).changed(){p.size.baseline_sha256=(!hash.is_empty()).then_some(hash);}
+                                    if ui.small_button("Pin current archive").clicked(){
+                                        let result=ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned())).ok_or("Project path unavailable".to_owned()).and_then(|root|{
+                                            crate::infrastructure::build::pin_size_baseline(&root,&id)
+                                        });
+                                        match result{Ok(h)=>{p.size.baseline_sha256=Some(h);self.message="Pinned measured baseline receipt; save presets and re-evaluate profile.".into()},Err(e)=>self.message=e}
+                                    }
+                                });
+                            }
+                        });
+                        ui.weak("Caps are bytes, not MiB. Disabled = no cap. 0 = enforce zero. Regression caps require pinned comparable baseline.");
+                        egui::Grid::new("fc6-size-budget").num_columns(3).striped(true).show(ui,|ui|{
+                            ui.label("Metric");ui.label("Absolute max (B)");ui.label("Max increase (B)");ui.end_row();
+                            for key in crate::application::export_presets::SIZE_METRICS{
+                                ui.label(*key);
+                                ui.horizontal(|ui|{let mut on=p.size.limits.contains_key(*key);if ui.checkbox(&mut on,"").changed(){if on{p.size.limits.insert((*key).into(),0);}else{p.size.limits.remove(*key);}}if let Some(v)=p.size.limits.get_mut(*key){ui.add(egui::DragValue::new(v).range(0..=1024*1024*1024u64));}});
+                                ui.add_enabled_ui(p.size.compare_to.is_some()&&p.size.baseline_sha256.is_some(),|ui|{
+                                    let mut on=p.size.max_increase_bytes.contains_key(*key);if ui.checkbox(&mut on,"").changed(){if on{p.size.max_increase_bytes.insert((*key).into(),0);}else{p.size.max_increase_bytes.remove(*key);}}if let Some(v)=p.size.max_increase_bytes.get_mut(*key){ui.add(egui::DragValue::new(v).range(0..=1024*1024*1024u64));}
+                                });ui.end_row();
+                            }
+                        });
+                        ui.weak("Percentage regression caps (basis points) can also be set in the saved preset JSON. Saved budget failures retain previous export.");
+                    });
                     if ui.button("Remove Preset (keep outputs)").clicked(){self.marked.remove(&p.id);self.draft.presets.remove(self.selected);self.selected=0;}
                 }
                 ui.separator();
@@ -86,7 +126,7 @@ impl ExportPanel{
                 if dirty{ui.weak("Save or discard the draft before starting a build.");}
             });
             if !self.message.is_empty(){ui.label(&self.message);}
-            let mut cancel=None;let mut folder=None;let mut launch=None;
+            let mut cancel=None;let mut folder=None;let mut launch=None;let mut report_file=None;
             for (i,row) in ctx.export_history.iter().enumerate(){
                 ui.group(|ui|{
                     ui.horizontal_wrapped(|ui|{
@@ -101,10 +141,24 @@ impl ExportPanel{
                         }
                     });
                     ui.small(&row.message);
+                    if let Some(size)=&row.size_report{
+                        ui.label(format!("{} · installed {} B · raw/gzip/Brotli {}/{}/{} B",size.kind,size.totals.installed_bytes,size.totals.raw_transfer_bytes,size.totals.gzip_transfer_bytes,size.totals.brotli_transfer_bytes));
+                        if let Some(path)=&size.report_path{if ui.small_button("Open full FC6 JSON report").clicked(){report_file=Some(path.clone());}}
+                        if let Some(c)=&size.comparison{
+                            ui.label(format!("vs {} · installed delta {:+} B · reusable resource {} B · new unique {} B",c.baseline_kind,c.deltas.get("installedBytes").copied().unwrap_or(0),c.reusable_resource_bytes,c.new_unique_resource_bytes));
+                        }
+                        ui.collapsing(format!("FC6 category breakdown · {}",row.preset.id),|ui|{
+                            egui::Grid::new(("fc6-categories",i)).num_columns(4).striped(true).show(ui,|ui|{
+                                ui.label("Category");ui.label("Installed B");ui.label("gzip B");ui.label("Brotli B");ui.end_row();
+                                for c in &size.categories{ui.label(&c.name);ui.label(c.raw_bytes.to_string());ui.label(c.gzip_transfer_bytes.to_string());ui.label(c.brotli_transfer_bytes.to_string());ui.end_row();}
+                            });
+                        });
+                    }
                 });
             }
             if let Some(i)=cancel{ctx.cancel_queued_export(i);}
             if let Some(p)=folder{ctx.open_path(&p);}
+            if let Some(p)=report_file{ctx.open_path(&p);}
             if let Some((p,sha))=launch{match crate::infrastructure::build::launch(&p,&sha){Ok(())=>self.message="Local server started in a separate console. Close it or Ctrl+C to stop.".into(),Err(e)=>self.message=e}}
             if ctx.export_history.iter().any(|r|r.state==JobState::Running)&&ui.button("Cancel export queue").clicked(){ctx.cancel_build();}
         });

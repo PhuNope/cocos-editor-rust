@@ -37,6 +37,28 @@ impl Drop for RunDirectory {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 
+/// Node ESM normalizes its module URL to an ordinary Windows path, while
+/// Rust canonicalize returns a verbatim path. Preserve the validated target
+/// but avoid silently skipping a CLI guarded by argv[1] == import.meta.url.
+pub(super) fn node_entry_path(path: &Path) -> Result<PathBuf, String> {
+    #[cfg(windows)] {
+        if let Some(s) = path.to_str() {
+            let ordinary = if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+                Some(PathBuf::from(format!(r"\\{unc}")))
+            } else {
+                s.strip_prefix(r"\\?\").map(PathBuf::from)
+            };
+            if let Some(ordinary) = ordinary {
+                if ordinary.canonicalize().map_err(|e| e.to_string())? != path {
+                    return Err("Node entry path identity changed".into());
+                }
+                return Ok(ordinary);
+            }
+        }
+    }
+    Ok(path.to_path_buf())
+}
+
 pub(super) fn diagnostics(path: &Path) -> String {
     let mut bytes = Vec::new();
     if File::open(path).and_then(|f| f.take(MAX_DIAGNOSTIC_BYTES + 1).read_to_end(&mut bytes)).is_err() {

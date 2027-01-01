@@ -182,7 +182,8 @@ fn inspect_one(request:&Request,preset:&Preset,inputs:&Inputs,control:&BuildCont
         }else if let Some(intent)=&r.feature_profile{
             match crate::infrastructure::feature_profiles::verify_build_intent(&request.root,intent,preset.mode,control){
                 Ok(snapshot)=>{
-                    let packs=resources::selected_packs(&inputs.bundle_report,&preset.bundles)?;
+                    let selected=if preset.size.full_baseline{inputs.bundle_report.bundles.iter().map(|b|b.id.clone()).collect()}else{preset.bundles.clone()};
+                    let packs=resources::selected_packs(&inputs.bundle_report,&selected)?;
                     let plan=resources::evaluate(&request.root,&snapshot,&inputs.bundle_report,&r.scene_url,&packs,control)?;
                     if file(&checked_path(&output,"fc4-plan.json")?,4*1024*1024)?!=plan.raw.as_bytes(){row.state=State::Stale;row.detail="FC4 resource closure differs from current snapshot.".into();}
                     else{if expected.is_some(){row.state=State::SessionMatched;}row.detail="FC3 compiler and FC4 physical resource snapshot, saved input and sealed inventory match; device qualification separate.".into();}
@@ -244,7 +245,7 @@ mod tests{
             fs::create_dir_all(root.0.join("settings")).unwrap();
             let url="db://assets/level.scene";fs::write(root.0.join("assets/level.scene"),serde_json::to_vec(&crate::domain::Scene::new("level")).unwrap()).unwrap();
             let types=AssetTypeTable{types:vec![AssetTypeDecl{id:"scene".into(),label:"Scene".into(),extensions:vec!["scene".into()],icon:String::new(),color:None}]};
-            let preset=Preset{id:"release".into(),scene_uuid:uuid_for_url(url),target:Target::Webgl2,mode:BuildMode::Release,bundles:BTreeSet::new()};
+            let preset=Preset{id:"release".into(),scene_uuid:uuid_for_url(url),target:Target::Webgl2,mode:BuildMode::Release,bundles:BTreeSet::new(),size:Default::default()};
             let mut profile=ProjectProfile::default();profile.export_presets=Catalog{version:1,presets:vec![preset.clone()]};
             fs::write(root.0.join("settings/project.json"),serde_json::to_vec(&profile).unwrap()).unwrap();
             let repo=FsAssetRepository{paths:ProjectPaths{root:root.0.clone()},types:types.clone(),max_entries:100};

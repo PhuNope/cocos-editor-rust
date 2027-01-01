@@ -12,14 +12,14 @@ struct Receipt{
     discovery_fingerprint:String,catalog_fingerprint:String,plan_fingerprint:String,mode:String,features:Vec<String>,requested:Vec<String>,
     engine_file:FileRecord,typed_files:Vec<FileRecord>,public_exports:Vec<String>,excluded_exports:Vec<String>,
     strict_consumer_diagnostics:usize,source_declaration_files:usize,typescript_version:String,compress:bool,
-    flags:serde_json::Value,fingerprint:String,
+    flags:serde_json::Value,#[serde(default)]full_baseline:bool,quality:crate::domain::feature_profiles::Quality,fingerprint:String,
 }
 // ccbuild 2.3.16 applies nativeCodeBundleMode="both" as the numeric flag 2,
 // including for this WebGL2 selection without physical native solver modules.
 fn valid_effective_flags(flags:&serde_json::Value,debug:bool)->bool{
     *flags==serde_json::json!({"DEBUG":debug,"NATIVE_CODE_BUNDLE_MODE":2})
 }
-pub(crate) fn verify(artifacts:&VerifiedGameArtifacts,snapshot:&Snapshot)->Result<(),String>{
+pub(crate) fn verify(artifacts:&VerifiedGameArtifacts,snapshot:&Snapshot,full_baseline:bool)->Result<(),String>{
     let bytes=artifacts.asset("fc3-receipt.json").ok_or("FC3 physical receipt missing; no fallback")?;
     if bytes.len()>1024*1024{return Err("FC3 receipt exceeds quota".into())}
     let raw=std::str::from_utf8(bytes).map_err(|_|"FC3 receipt invalid UTF-8")?;
@@ -36,7 +36,7 @@ pub(crate) fn verify(artifacts:&VerifiedGameArtifacts,snapshot:&Snapshot)->Resul
         r.profile_id!=s.profile.id||r.cache_key!=s.cache_key||r.profile_sha256!=s.profile_sha256||
         r.discovery_fingerprint!=s.discovery.fingerprint||r.catalog_fingerprint!=s.catalog_fingerprint||
         Some(r.plan_fingerprint.as_str())!=plan["fingerprint"].as_str()||r.requested!=requested||r.mode!=s.profile.mode||
-        r.compress==debug||r.typescript_version!="5.8.3"||
+        r.full_baseline!=full_baseline||r.quality!=s.profile.quality||r.compress==debug||r.typescript_version!="5.8.3"||
         r.features.is_empty()||r.features.len()>128||!r.features.iter().any(|x|x=="gfx-webgl2")||
         r.features.windows(2).any(|x|x[0]>=x[1])||r.strict_consumer_diagnostics!=0||
         r.source_declaration_files==0||r.source_declaration_files>4096||

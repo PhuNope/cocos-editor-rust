@@ -6,6 +6,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import {gzipSync,brotliCompressSync,constants as zc} from 'node:zlib';
 const digest = b => createHash('sha256').update(b).digest('hex');
 const fail = msg => { throw new Error(msg); };
 const pathOk = p => typeof p==='string' && p.length<=240 && p.split('/').every(s=>/^[a-z0-9][a-z0-9._-]*$/.test(s)&&!s.endsWith('.')&&!/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/.test(s));
@@ -94,13 +95,32 @@ export async function loadExport(root,expectedReceipt){
     return {files,receipt,receiptSha256:digest(raw)};
 }
 const types={html:'text/html; charset=utf-8',mjs:'text/javascript; charset=utf-8',js:'text/javascript; charset=utf-8',json:'application/json',wasm:'application/wasm',png:'image/png',wav:'audio/wav',bin:'application/octet-stream'};
+// FC6 actual encoded representation, fixed settings. A larger compressed
+// representation is never reported or served instead of identity.
+export const compressionPolicy=Object.freeze({gzipLevel:6,brotliQuality:5});
+export function encodeArtifact(bytes,kind){
+    if(kind==='identity')return {encoding:'identity',bytes};
+    const encoded=kind==='gzip'?gzipSync(bytes,{level:compressionPolicy.gzipLevel}):kind==='br'?brotliCompressSync(bytes,{params:{[zc.BROTLI_PARAM_QUALITY]:compressionPolicy.brotliQuality}}):null;
+    if(!encoded)fail('Unknown content encoding');
+    return encoded.length<bytes.length?{encoding:kind,bytes:encoded}:{encoding:'identity',bytes};
+}
+export function servedPath(path){return !['run-web.cmd','export-server.mjs','export-receipt.json'].includes(path);}
+function encodingPreference(header){
+    const scores=new Map();for(const token of String(header??'').split(',')){
+        const [k,...params]=token.trim().toLowerCase().split(';');let q=1;
+        for(const param of params){const m=/^q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(param.trim());if(!m){q=0;break;}q=Number(m[1]);}
+        if(k)scores.set(k,q);
+    }
+    const score=k=>scores.get(k)??scores.get('*')??0;
+    return ['br','gzip'].filter(k=>score(k)>0).sort((a,b)=>score(b)-score(a));
+}
 export async function serveExport(root,expectedReceipt){
     const sealed=await loadExport(root,expectedReceipt);
     const server=createServer((req,res)=>{
         const address=server.address();const host='127.0.0.1:'+address.port;
         const path=req.url==='/'?'index.html':req.url?.slice(1);
         // Literal verified routes only; no decoding, query routing or filesystem lookup.
-        if(req.headers.host!==host||!['GET','HEAD'].includes(req.method)||!req.url?.startsWith('/')||!sealed.files.has(path)||['run-web.cmd','export-server.mjs'].includes(path)){
+        if(req.headers.host!==host||!['GET','HEAD'].includes(req.method)||!req.url?.startsWith('/')||!sealed.files.has(path)||!servedPath(path)){
             res.writeHead(404,{'Cache-Control':'no-store'});res.end();return;
         }
         const bytes=sealed.files.get(path);
@@ -117,10 +137,16 @@ export async function serveExport(root,expectedReceipt){
                 res.writeHead(206,headers);res.end(req.method==='HEAD'?undefined:bytes.subarray(start,end+1));return;
             }
         }
-        res.writeHead(200,headers);res.end(req.method==='HEAD'?undefined:bytes);
+        let encoded={encoding:'identity',bytes};
+        for(const kind of encodingPreference(req.headers['accept-encoding'])){
+            encoded=encodeArtifact(bytes,kind);if(encoded.encoding!=='identity')break;
+        }
+        headers['Vary']='Accept-Encoding';headers['Content-Length']=encoded.bytes.length;
+        if(encoded.encoding!=='identity')headers['Content-Encoding']=encoded.encoding;
+        res.writeHead(200,headers);res.end(req.method==='HEAD'?undefined:encoded.bytes);
     });
     await new Promise((ok,bad)=>{server.once('error',bad);server.listen(0,'127.0.0.1',ok);});
-    return {server,url:'http://127.0.0.1:'+server.address().port+'/',receipt:sealed.receipt};
+    return {server,url:'http://127.0.0.1:'+server.address().port+'/',receipt:sealed.receipt,receiptSha256:sealed.receiptSha256};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
     try{

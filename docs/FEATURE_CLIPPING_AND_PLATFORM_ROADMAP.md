@@ -62,3 +62,6 @@ Owner requests selectable Web Engine build output. [WEB_RUNTIME_PROFILES_ROADMAP
 
 ## FC5 — physical installed compatibility and signed resource patches
 [Plan](FC5_CONTENT_COMPATIBILITY_PLAN.md) / [guide](FC5_CONTENT_COMPATIBILITY_GUIDE.md). Installed FC3/FC4 WebGL2 manifest binds compiler/toolchain/catalog, selected logical and actual module/export sets, data UUID graph and exact resource/engine bytes. Explicit remote preserve/local future roots; Ed25519 data-only patches with immutable new UUIDs, dependency closure, content reuse, persistent generation floor and atomic admission. Native EV6 remains its separate qualified route; arbitrary managed gameplay modules, hot scene activation, native and durable content cache/deployment remain CP/native milestones.
+
+## FC6 — measured artifact size and baseline gate
+[Plan](FC6_SIZE_ANALYZER_PLAN.md) / [guide](FC6_SIZE_ANALYZER_GUIDE.md). Exact raw/gzip/Brotli bodies, installed unpacked bytes, category/resource/feature/cache breakdown, explicit same-source full managed V2 WebGL2 baseline, pinned absolute/regression limits before publication, JSON sidecar and native Build panel. Browser samples actual resident working sets/JS heap separately; GPU allocation and native installed/device metrics remain unqualified (null). No estimated per-feature ESM bytes.
