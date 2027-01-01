@@ -12,6 +12,10 @@ use cocos_editor_rs::presentation::app::{EditorApp, GateApp, LaunchOptions};
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--feature-discovery") {
+        match cocos_editor_rs::infrastructure::feature_discovery::cli(&args){Ok(report)=>println!("{report}"),Err(error)=>{eprintln!("{error}");std::process::exit(1);}}
+        return Ok(());
+    }
     if args.get(1).is_some_and(|a| a == "--event-migration") {
         match cocos_editor_rs::infrastructure::event_migration::cli(&args){
             Ok(report)=>println!("{report}"),Err(error)=>{eprintln!("{error}");std::process::exit(1);}

@@ -105,3 +105,4 @@ pub mod project_git;
 mod source_map;
 
 pub mod event_migration;
+pub mod feature_discovery;

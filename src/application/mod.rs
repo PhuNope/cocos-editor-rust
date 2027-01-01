@@ -97,3 +97,4 @@ pub mod advanced_tools;
 pub(crate) mod production_readiness;
 
 pub mod managed_inspector;
+pub mod feature_discovery;

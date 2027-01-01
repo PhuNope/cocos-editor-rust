@@ -1,9 +1,10 @@
 use crate::{application::{project_health::{audit,Report},Selection,UiRequest},extension::api::{Panel,PanelEnv}};
 #[derive(Default)]
-pub struct ProjectHealthPanel{report:Option<Report>,message:String,filter:String}
+pub struct ProjectHealthPanel{report:Option<Report>,message:String,filter:String,feature_discovery:super::feature_discovery_view::FeatureDiscoveryView}
 impl Panel for ProjectHealthPanel{
     fn ui(&mut self,ui:&mut egui::Ui,env:&mut PanelEnv){
         ui.heading("Project Health · GD17");
+        self.feature_discovery.ui(ui,env);
         ui.weak("Read-only snapshot. Saved dependency audit and active graph are separate; no auto-fix.");
         ui.collapsing("EV7 · Legacy Event Migration (offline)",|ui|{
             ui.weak("Save all documents and close the Editor before Apply/Undo. Dry run is read-only for assets. Review exact target and argument mapping; no automatic string coercion.");

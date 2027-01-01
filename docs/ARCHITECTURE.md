@@ -1,5 +1,7 @@
 # Architecture
 
+FC1b: Engine scripts/feature-clipping owns catalog and project demand map; pinned TypeScript AST consumes detached hashed source bytes. Editor domain/feature_discovery validates bounded compact report/fingerprint; application host port routes trusted Node child; Project Health asynchronously presents read-only evidence and copy/Locate. No project-selected executable, compiler or runtime invocation. See FC1B_PROJECT_FEATURE_DISCOVERY_GUIDE.md.
+
 EV9: the shared use of SerializableEvent.ts keeps exactly one runtime. Configure derives immutable ordered argument readers; subscriptions cache the next-dispatch snapshot until mutation. The bounded opt-in capture exports stable IDs only, aggregated clone rows and inclusive timings. Rust domain/signals/event_profile validates untrusted detached snapshots; presentation/panels/game_debug renders them without scene writes. See EV9_EVENT_PROFILING_GUIDE.md.
 
 ## 2026-12-31 · GD19 · Production readiness (Windows-first)

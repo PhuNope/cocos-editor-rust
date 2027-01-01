@@ -1,5 +1,7 @@
 # Guide for AI agents (and new developers)
 
+FC1b: the trusted machine-configured Engine host scans captured saved runtime project assets, exact source/class/UUID and TS import witnesses, with preserve reviews bound to source sha256. Project Health and CLI are advisory read-only; never convert this report into a build authorization or treat unknown dynamic/package roots as unused. See docs/FC1B_PROJECT_FEATURE_DISCOVERY_GUIDE.md.
+
 EV9: typed event profiling is opt-in, bounded and read-only. Prepared arguments and runtime snapshot caching preserve reentrant mutation and exact resolver checks. Compare same minified module to pinned EV8, verify real native dispatch; never infer zero allocation or device parity from samples. UI imports detached profile JSON, no implicit invocation or authored mutation. See docs/EV9_EVENT_PROFILING_GUIDE.md.
 
 GD19: Production Readiness is read-only and explicitly triggered. Verify saved GD15 receipt source, settings and bounded inventory with common export algorithms; session-match is integrity evidence only, not release/device/Engine provenance. See docs/GD19_PRODUCTION_READINESS_PLAN.md.

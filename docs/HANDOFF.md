@@ -1,5 +1,7 @@
 # Handoff
 
+FC1b source phase: conservative project-wide saved inventory, typed managed/ordinary assets, AST cc import/alias edges, dynamic/reflection and local content findings, explicit preserve reviews. Native Windows UI/CLI gate in paired Engine CI; local sample report 43 files/12 direct roots/4 findings, no physical clipping. See FC1B_PROJECT_FEATURE_DISCOVERY_PLAN.md.
+
 EV9 source phase: prepared dynamic/constant/converter bindings, cached runtime subscription snapshots, opt-in event profiler and read-only imported JSON. See EV9_EVENT_PROFILING_PLAN.md and EV9_EVENT_PROFILING_GUIDE.md. Native WebGL2 regression checks include actual Button profile snapshots, baseline and performance evidence separate; Windows CI and human UI acceptance must be reported separately.
 
 ## 2026-12-31 · GD19 · Production readiness (Windows-first)

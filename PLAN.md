@@ -1067,3 +1067,6 @@ See docs/EV8_REMOVE_LEGACY_EVENTS_PLAN.md. Typed-only authored dispatch; old GD3
 
 ### EV9 — measured event profiling
 See [EV9 plan](docs/EV9_EVENT_PROFILING_PLAN.md) and [guide](docs/EV9_EVENT_PROFILING_GUIDE.md). Full source phase: prepared argument readers and mutation-scoped runtime snapshots, explicit bounded listener capture, stable Inspector identifiers and usage, detached JSON Profiler import and pointer acceptance, pinned EV8 minified same-workload timing and allocation/size budget. Local actual Chromium 136 + EV5 12 + EV6 18 checks passed; Windows CI/capture acceptance separate, no JSB/mobile/PC parity or release claim.
+
+### FC1b — project feature discovery
+Engine-owned conservative saved-project union, exact byte and stable asset references, TS import/alias and dynamic review, prefab/variant/SO managed event evidence, local content preserve and advisory planner. Project Health async report and CLI. [Plan](docs/FC1B_PROJECT_FEATURE_DISCOVERY_PLAN.md), [guide](docs/FC1B_PROJECT_FEATURE_DISCOVERY_GUIDE.md). No build qualification, physical clipping, tag/release or Dashboard repin.
