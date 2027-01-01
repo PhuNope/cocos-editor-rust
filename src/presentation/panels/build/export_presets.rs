@@ -22,6 +22,21 @@ impl ExportPanel{
             let dirty=self.base.as_ref()!=Some(&self.draft);
             ui.label("Web / HTML5 · WebGL2 · managed V2. Desktop/mobile export backends are not enabled here.");
             ui.weak("Exports saved scenes and project defaults only (not unsaved edits or local input rebinds). No arbitrary game scripts. Extra packs are raw resources.");
+            ui.collapsing("FC7 · Platform smoke coverage",|ui|{
+                ui.label("Qualification scope: managed WebGL2 Release fixture, not certification of your project.");
+                egui::Grid::new("fc7-capability-matrix").striped(true).show(ui,|ui|{
+                    for (case,scope) in [
+                        ("3D mesh, Sprite text, CPU UI particles","Actual Chromium fixture"),
+                        ("Keyboard / IME + dynamic preserve","Actual Chromium fixture"),
+                        ("Excluded classes / imports; Release V2","Actual Chromium fixture"),
+                        ("Signed DLC (data only)","Separate FC5 signed install gate"),
+                        ("No-camera overlay / TMP / lit 2D shadows","Not admitted by managed host"),
+                        ("GPU VFX / executable hot update","Not qualified"),
+                        ("WebGPU / Android / iOS / PC native","No physical packager or device evidence"),
+                    ]{ui.label(case);ui.weak(scope);ui.end_row();}
+                });
+                ui.weak("Consult the paired Engine FC7 evidence for pass/fail; this table describes test scope only.");
+            });
             let clipping=ctx.build_options.feature_profile_snapshot.is_some();
             if let Some(i)=&ctx.build_options.feature_profile_snapshot{
                 ui.colored_label(egui::Color32::YELLOW,format!("FC3/FC4 active: {} · preset mode must match saved profile. Verified again on worker; no fallback.",i.profile_id));

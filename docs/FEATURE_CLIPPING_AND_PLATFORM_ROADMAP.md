@@ -65,3 +65,6 @@ Owner requests selectable Web Engine build output. [WEB_RUNTIME_PROFILES_ROADMAP
 
 ## FC6 — measured artifact size and baseline gate
 [Plan](FC6_SIZE_ANALYZER_PLAN.md) / [guide](FC6_SIZE_ANALYZER_GUIDE.md). Exact raw/gzip/Brotli bodies, installed unpacked bytes, category/resource/feature/cache breakdown, explicit same-source full managed V2 WebGL2 baseline, pinned absolute/regression limits before publication, JSON sidecar and native Build panel. Browser samples actual resident working sets/JS heap separately; GPU allocation and native installed/device metrics remain unqualified (null). No estimated per-feature ESM bytes.
+
+## FC7 — clipped Release smoke qualification (2027-01-01)
+Managed WebGL2 fixture gate: exact FC2 source review, actual ccbuild ESM and strict declarations, verified archive and Chromium camera + mesh, Sprite text, CPU UI particles, W keyboard action and Vietnamese IME, excluded class/import/feature rejection and V2 Release admission. Separate FC5 actual signed data-only DLC installation/replay/missing feature gate. Report is receipt-bound fixture evidence, not an arbitrary game or platform certification. Native SDK/device, WebGPU, true no-camera UI, TMP/SDF text, 2D lit/shadows, GPU VFX and executable hot-update are explicitly unqualified; no fallback or fabricated result.
