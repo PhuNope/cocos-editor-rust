@@ -42,3 +42,5 @@ pub mod audio_mixer;
 pub mod advanced_tools;
 pub mod feature_discovery;
 pub mod feature_profiles;
+
+pub mod content_addressables;

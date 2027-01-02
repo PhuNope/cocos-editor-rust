@@ -1,5 +1,8 @@
 # Guide for AI agents (and new developers)
 
+AB0–AB8 planned: Addressables-style content build, YooAsset source review and independent logical bundle -> physical .data grouping (per-bundle default after qualification, all, custom). See docs/ADDRESSABLE_DATA_BUNDLES_ROADMAP.md. Reuse CP/FC/GD15/AssetManager; no loose-file fallback or actual build switch until real archive/load gates. Windows Editor only; no auto publish/release.
+
+
 FC8: explicit local clipped WebGL2 Release packaging uses exact GD15 receipt, trusted Engine policy/SDK matrix and verified staged copy/readback with rollback; separate candidate from device certification, no deploy or auto release. Offline Ed25519 signer pin via Engine CLI. See docs/FC8_PRODUCTION_PACKAGING_GUIDE.md.
 
 

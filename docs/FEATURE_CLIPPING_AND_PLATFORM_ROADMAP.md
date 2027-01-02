@@ -71,3 +71,6 @@ Managed WebGL2 fixture gate: exact FC2 source review, actual ccbuild ESM and str
 
 ## FC8 — local production package (2027-01-01)
 [Guide](FC8_PRODUCTION_PACKAGING_GUIDE.md). Engine-owned SDK/device matrix (path discovery only), exact saved GD15 receipt and FC3/4/5/6 capability and ABI gates, explicit local static-web clipped Release production candidate. Bounded copy into independent staging, sealed manifest, exact readback before and after promotion, exclusive writer lock and previous output restored on failed publication. Offline Ed25519 option with independent SPKI and manifest pins. No native adapters or device qualification, upload, tag, release, or deploy. FC0–FC8 managed WebGL2 slice implementation ends here; broader runtime and platform gates remain explicit.
+
+## AB0–AB8 — Addressable .data archive refinement (2027-01-02)
+[Addressable data bundle roadmap](ADDRESSABLE_DATA_BUNDLES_ROADMAP.md) extends FC4 physical resource closure, FC5 signed data compatibility, FC6 size/budget and FC8 production receipts with real content-packed archives and a generation-bound runtime loader. Pack mode must not alter logical bundle/asset identity or admit clipped features; measure actual bytes/requests, verify staged inventory, retain last good output. No new feature switch in this plan; native/device qualification separate.

@@ -1081,3 +1081,8 @@ Engine-owned candidate target/architecture/distribution, template, quality and f
 
 ### FC8 local production packaging
 See [FC8 guide](docs/FC8_PRODUCTION_PACKAGING_GUIDE.md). Full managed WebGL2 candidate packaging phase: SDK/device matrix, exact receipt pin, capability/policy and ABI checks, independent staging/readback/rollback, local-only manifest and optional offline signing. Native targets and shipping qualification remain gated; Windows Editor only.
+
+### AB0–AB8 · Addressables-style Content Build & .data archive packaging (planned)
+[Detailed roadmap](docs/ADDRESSABLE_DATA_BUNDLES_ROADMAP.md): per-bundle .data default, all selected bundles as one .data or custom group assignments, YooAsset-inspired runtime management and Unity Addressables-like Build Window. Refines CP/FC without alternative runtime. Planning only; WebGL2 actual player and Windows Editor first, no code/release/deploy.
+
+AB0 implementation checkpoint: standalone Rust/Engine shared canonical CCDATA v1 header, index, catalog and root pin contracts; 50 shared golden vectors, actual prior loose WebGL2 cold/reload audit. AB1 is next, archive writer/loader/UI not implemented. See docs/AB0_CONTRACT_AND_SOURCE_AUDIT.md.
