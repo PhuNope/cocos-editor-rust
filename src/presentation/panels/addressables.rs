@@ -12,6 +12,7 @@ struct UpdateForm{
 }
 #[derive(Default)]
 pub struct AddressablesPanel{
+    bf0:super::bundle_feature_capabilities::CapabilityView,
     root:Option<PathBuf>,loaded:Option<BundleDocument>,cfg:BundleConfig,settings:Settings,report:Option<BundleReport>,
     group:String,asset:String,query:String,generated_groups:Vec<String>,new_group:String,new_profile:String,new_archive:String,preset:String,
     entry_address:String,entry_labels:String,collector_kinds:String,collector_labels:String,collector_rule:Option<AddressRule>,
@@ -201,6 +202,7 @@ impl AddressablesPanel{
             if ui.add_enabled(self.settings.profiles.len()>1,egui::Button::new("Remove profile")).clicked(){self.settings.profiles.retain(|p|p.id!=self.settings.selected);self.settings.selected=self.settings.profiles[0].id.clone();}
         });
         if old!=self.settings.selected{self.changed();self.previous=None;self.last=None;}
+        self.bf0.show(ui);
         let ids=self.groups();let group=self.group.clone();let mut warning=None;
         if let Some(p)=self.profile_mut(){
             let prev=p.clone();

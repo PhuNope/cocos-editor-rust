@@ -193,6 +193,7 @@ impl ExportPanel{
 
                 if dirty{ui.weak("Save or discard the draft before starting a build.");}
             });
+            crate::presentation::panels::bundle_feature_capabilities::show_build_summary(ui,ctx);
             if !self.message.is_empty(){ui.label(&self.message);}
             let mut cancel=None;let mut folder=None;let mut launch=None;let mut report_file=None;let mut production=None;
             for (i,row) in ctx.export_history.iter().enumerate(){

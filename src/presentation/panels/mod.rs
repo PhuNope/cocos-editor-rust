@@ -64,3 +64,5 @@ mod feature_discovery_view;
 pub mod feature_build_profiles;
 
 pub mod addressables;
+
+pub(crate) mod bundle_feature_capabilities;

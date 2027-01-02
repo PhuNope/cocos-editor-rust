@@ -60,3 +60,11 @@ unload engine classes, symbols or graphics backends.
 | **BF6 — Addressables Settings / Analyze** | Package/profile Engine Features baseline and per-bundle inherited override (Auto/Include/Strip/Force Boot); feature tree and dependency/size tooltips, explicit include/strip conflicts, versioned settings Save/Discard, physical packing/Preview/Build Queue reads the same saved settings. Unsupported controls disabled with reason tooltip. No separate Build-window authority or fallback. |
 | **BF7 — Installed ABI and signed content updates** | AB6 patch can require only feature chunks shipped/authorized in original app manifest; new executable or missing feature -> NEW_APP_REQUIRED (new player rebuild), never download arbitrary engine JS from data patch. Journal/cache coexist with pinned executable chunks, offline and prior generation handles. |
 | **BF8 — Qualification & budgets** | Same game baseline FC3 vs BF: boot requests/bytes, late bundle/module requests, actual first playable frame/load latency, JS heap/GPU scope, reuse/rollback/missing feature, release artifact and Windows Editor CI. WebGL2 real regression; other targets remain unsupported until explicit evidence. |
+
+### BF0 checkpoint
+[BF0 source capability inventory](BF0_SOURCE_CAPABILITY_INVENTORY.md):
+actual pinned ccbuild StatsQuery feature-unit graph and TypeScript AST,
+boot source overlap/SCCs, source/registry/initialization/backend witnesses,
+read-only Addressables Settings target matrix and disabled hover controls.
+Source candidates only; no executable-split or lazy runtime qualification.
+Next BF1 bundle feature discovery.

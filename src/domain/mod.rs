@@ -44,3 +44,5 @@ pub mod feature_discovery;
 pub mod feature_profiles;
 
 pub mod content_addressables;
+
+pub mod bundle_feature_stripping;
