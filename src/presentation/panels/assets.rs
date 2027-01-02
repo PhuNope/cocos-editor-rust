@@ -60,6 +60,9 @@ impl Panel for AssetsPanel {
             if ui.small_button("Bundles").on_hover_text("Bundle definitions and dependency report").clicked(){
                 env.ctx.post("open-panel",serde_json::json!({"panel":"asset-bundles"}));
             }
+            if ui.small_button("Addressables").on_hover_text("Addressables Groups / Build Window").clicked(){
+                env.ctx.post("open-panel",serde_json::json!({"panel":"addressables"}));
+            }
             let search=ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text("Name / path / UUID / t:type")

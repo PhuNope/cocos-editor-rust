@@ -116,7 +116,7 @@ pub(crate) fn capture(ctx:&EditorContext)->Result<(project_health::Report,Reques
         .ok_or("Project filesystem unavailable")?;
     let profile=ctx.profile.project.clone();
     profile.export_presets.validate()?;
-    let expected=ctx.export_history.iter().filter(|r|r.state==JobState::Complete&&profile.export_presets.presets.contains(&r.preset))
+    let expected=ctx.export_history.iter().filter(|r|!r.archived&&r.state==JobState::Complete&&profile.export_presets.presets.contains(&r.preset))
         .filter_map(|r|r.receipt_sha256.clone().map(|sha|(r.preset.id.clone(),sha))).collect();
     let health=project_health::audit(ctx)?;
     Ok((health,Request{root,asset_types:ctx.asset_types.clone(),profile,expected}))

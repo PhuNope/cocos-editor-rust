@@ -1,0 +1,316 @@
+//! AB5 detached Addressables Build Window. Existing BundleStore and Build
+//! Queue remain the authorities; no UI-only manifest or fake preview.
+use crate::{application::{EditorContext,addressables,asset_bundles::{BundleConfig,BundleDefinition,BundleReport,build_report},addressable_build::{Action,Intent,Output},recent_assets::RecentAsset,Selection},domain::content_addressables::planner::{Settings,Profile,PackingMode,Entry,Collector,AddressRule,ArchiveGroup,DeliveryPolicy,Mode,Scope,Activation,Request},extension::api::{Panel,PanelEnv},infrastructure::{asset_bundles::{BundleDocument,BundleStore},fs_repos::{FsAssetRepository,ProjectPaths}}};
+use std::{path::PathBuf,sync::mpsc,time::Duration};
+#[derive(Clone)]struct GroupDrag(String);
+#[derive(Clone)]struct Analysis{plan:serde_json::Value,request:Request,revision:String}
+enum ResultKind{Analysis(Analysis),Output(Output)}
+type Worker=mpsc::Receiver<Result<ResultKind,String>>;
+#[derive(Default)]
+pub struct AddressablesPanel{
+    root:Option<PathBuf>,loaded:Option<BundleDocument>,cfg:BundleConfig,settings:Settings,report:Option<BundleReport>,
+    group:String,asset:String,query:String,generated_groups:Vec<String>,new_group:String,new_profile:String,new_archive:String,preset:String,
+    entry_address:String,entry_labels:String,collector_kinds:String,collector_labels:String,collector_rule:Option<AddressRule>,
+    selected_entry:String,selected_collector:String,message:String,analysis:Option<Analysis>,worker:Option<Worker>,
+    previous:Option<Output>,last:Option<Output>,observed_build_pin:Option<String>,
+}
+impl AddressablesPanel{
+    fn root(ctx:&EditorContext)->Option<PathBuf>{ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned()))}
+    fn dirty(&self)->bool{self.loaded.as_ref().is_some_and(|d|d.config!=self.cfg||d.addressables.as_ref()!=Some(&self.settings))}
+    fn saved(&self)->bool{self.loaded.as_ref().is_some_and(|d|d.addressables.is_some()&&!self.dirty())}
+    fn changed(&mut self){self.analysis=None;}
+    fn refresh_report(&mut self,ctx:&EditorContext){match build_report(ctx.assets_repo(),&self.cfg){Ok(r)=>self.report=Some(r),Err(e)=>{self.report=None;self.message=e;}}}
+    fn reload(&mut self,ctx:&EditorContext){
+        self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
+        self.previous=None;self.last=None;self.observed_build_pin=None;
+        let Some(root)=&self.root else{self.message="No saved project filesystem.".into();return};
+        match BundleStore::new(root.clone()).load(){
+            Ok(doc)=>{self.cfg=doc.config.clone();self.settings=doc.addressables.clone().unwrap_or_default();self.loaded=Some(doc);self.group="main".into();self.asset.clear();self.message="Detached draft loaded; Save to persist v2 settings.".into();self.refresh_report(ctx);}
+            Err(e)=>self.message=e
+        }
+    }
+    fn save(&mut self,ctx:&EditorContext){
+        let result=(||{let root=Self::root(ctx).ok_or("Project filesystem unavailable")?;if Some(&root)!=self.root.as_ref(){return Err("Project changed; reload".into())}
+            BundleStore::new(root).save_addressables(self.loaded.as_ref().ok_or("Reload before saving")?,&self.cfg,&self.settings,ctx.assets_repo())})();
+        match result{Ok(next)=>{self.loaded=Some(next);self.analysis=None;self.message="Addressables saved; Analyze exact saved inputs before building.".into();self.refresh_report(ctx);},Err(e)=>self.message=e}
+    }
+    fn profile(&self)->Option<&Profile>{self.settings.profiles.iter().find(|p|p.id==self.settings.selected)}
+    fn profile_mut(&mut self)->Option<&mut Profile>{let id=self.settings.selected.clone();self.settings.profiles.iter_mut().find(|p|p.id==id)}
+    fn groups(&self)->Vec<String>{std::iter::once("main".to_owned()).chain(self.cfg.bundles.iter().map(|b|b.id.clone())).collect()}
+    fn set_group(&mut self,id:&str){self.group=id.into();self.asset.clear();self.selected_entry.clear();self.selected_collector.clear();}
+    // Drag is a move of physical membership only: never a filesystem move.
+    fn assign_group(&mut self,bundle:&str,archive:Option<&str>)->Result<(),String>{
+        if !self.groups().iter().any(|b|b==bundle)&&!self.generated_groups.iter().any(|b|b==bundle){return Err("Unknown bundle".into())}
+        if archive.is_some_and(|a|!crate::application::export_presets::slug(a)){return Err("Invalid archive name".into())}
+        let p=self.profile_mut().ok_or("No profile")?;if p.packing_mode!=PackingMode::Custom{return Err("Select Custom first".into())}
+        let mut next=p.archive_groups.clone();for g in &mut next{g.bundle_ids.retain(|b|b!=bundle);}
+        if let Some(id)=archive{if let Some(g)=next.iter_mut().find(|g|g.id==id){g.bundle_ids.push(bundle.into());g.bundle_ids.sort();}else{next.push(ArchiveGroup{id:id.into(),bundle_ids:vec![bundle.into()]});}}
+        next.retain(|g|!g.bundle_ids.is_empty());next.sort_by(|a,b|a.id.cmp(&b.id));p.archive_groups=next;self.changed();Ok(())
+    }
+    fn remove_group(&mut self,ctx:&EditorContext){
+        if self.group=="main"{return}
+        let id=self.group.clone();self.cfg.bundles.retain(|b|b.id!=id);self.cfg.main_dependencies.retain(|b|b!=&id);for b in &mut self.cfg.bundles{b.dependencies.retain(|d|d!=&id)}
+        self.settings.collectors.retain(|c|c.bundle_id!=id);
+        for p in &mut self.settings.profiles{p.selected_bundles.retain(|b|b!=&id);p.policies.retain(|b|b.bundle_id!=id);for g in &mut p.archive_groups{g.bundle_ids.retain(|b|b!=&id)}p.archive_groups.retain(|g|!g.bundle_ids.is_empty());}
+        self.set_group("main");self.refresh_report(ctx);self.changed();
+    }
+    fn parse_list(raw:&str)->Vec<String>{let mut v:Vec<_>=raw.split(',').map(str::trim).filter(|x|!x.is_empty()).map(str::to_owned).collect();v.sort();v.dedup();v}
+    fn analyze(&mut self,ctx:&EditorContext){
+        let Some(root)=self.root.clone()else{return};let Some(revision)=self.loaded.as_ref().and_then(BundleDocument::revision)else{return};let types=ctx.asset_types.clone();
+        let (tx,rx)=mpsc::channel();self.worker=Some(rx);self.analysis=None;
+        std::thread::spawn(move||{let r=(||{let repo=FsAssetRepository{paths:ProjectPaths{root},types,max_entries:20_000};
+            let (plan,raw)=crate::infrastructure::addressables::plan_saved_with_request(&repo)?;
+            let request:Request=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
+            Ok(ResultKind::Analysis(Analysis{plan,request,revision}))})();let _=tx.send(r);});
+    }
+    fn inspect(&mut self,kind:&'static str){
+        let Some(root)=self.root.clone()else{return};let preset=self.preset.clone();let profile=self.settings.selected.clone();let (tx,rx)=mpsc::channel();self.worker=Some(rx);
+        std::thread::spawn(move||{let _=tx.send(crate::infrastructure::build::inspect_addressable_output(&root,&preset,&profile,kind).map(ResultKind::Output));});
+    }
+    fn queue(&mut self,ctx:&mut EditorContext,action:Action){
+        let Some(a)=self.analysis.as_ref()else{return};let pin=if action==Action::UpdatePrevious{self.previous.as_ref().map(|p|p.report_sha256.clone())}else{None};
+        let intent=Intent{action,saved_revision:a.revision.clone(),request:a.request.clone(),previous_pin:pin};
+        match ctx.queue_addressable_export(&self.preset,intent){Ok(())=>self.message=format!("AB5 {} queued on actual GD15/FC4 worker.",action.cli()),Err(e)=>self.message=e}
+    }
+    fn poll(&mut self,ui:&egui::Ui,ctx:&EditorContext){
+        if let Some(w)=&self.worker{match w.try_recv(){
+            Ok(result)=>{self.worker=None;match result{
+                Ok(ResultKind::Analysis(a))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==Some(&a.revision)&&a.request.config==self.settings{self.generated_groups=a.plan["catalog"]["bundles"].as_array().into_iter().flatten().filter_map(|b|b["id"].as_str()).filter(|b|b.starts_with("ab-shared-")).map(str::to_owned).collect();self.analysis=Some(a);self.message="Saved layout checked; actual byte counts measured on build.".into()}},
+                Ok(ResultKind::Output(out))=>{if out.report["presetId"]==self.preset&&out.report["profileId"]==self.settings.selected{if out.player(){self.previous=Some(out.clone())}self.last=Some(out);self.message="Existing output verified. Local unsigned report pin selected.".into()}},
+                Err(e)=>self.message=e
+            }},
+            Err(mpsc::TryRecvError::Disconnected)=>{self.worker=None;self.message="AB5 worker ended without evidence".into()},
+            Err(mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(Duration::from_millis(120)),
+        }}
+        if let Some(out)=ctx.export_history.iter().filter_map(|r|r.archive.as_ref()).find(|r|r.report["presetId"]==self.preset&&r.report["profileId"]==self.settings.selected){
+            if self.observed_build_pin.as_deref()!=Some(&out.report_sha256){self.observed_build_pin=Some(out.report_sha256.clone());self.last=Some(out.clone());if out.player(){self.previous=Some(out.clone());}self.message="AB5 verified local output published.".into();}
+        }
+    }
+    fn group_tree(&mut self,ui:&mut egui::Ui,ctx:&mut EditorContext){
+        ui.heading("Groups / Assets");
+        let groups=self.groups();let mut choose=None;
+        for id in &groups{
+            let count=self.report.as_ref().and_then(|r|r.bundles.iter().find(|b|&b.id==id)).map(|b|b.assets).unwrap_or(0);
+            let resp=ui.add(egui::Button::new(format!("{id}  ({count})")).selected(self.group==*id).sense(egui::Sense::click_and_drag()));resp.dnd_set_drag_payload(GroupDrag(id.clone()));
+            #[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("ab5-group",id)),resp.rect));
+            if resp.clicked(){choose=Some(id.clone())}
+        }
+        if let Some(id)=choose{self.set_group(&id)}
+        ui.horizontal(|ui|{ui.add(egui::TextEdit::singleline(&mut self.new_group).hint_text("new-group").desired_width(120.));
+            let folder=match ctx.selection.current(){Selection::Asset(u)=>ctx.asset(u).filter(|a|a.is_dir&&!a.editor_only&&a.url!="db://assets").cloned(),_=>None};
+            if ui.add_enabled(folder.is_some()&&crate::application::export_presets::slug(&self.new_group),egui::Button::new("Add selected folder")).clicked(){
+                let f=folder.unwrap();let mut next=self.cfg.clone();next.bundles.push(BundleDefinition{id:self.new_group.clone(),root:RecentAsset{uuid:f.uuid,url:f.url},dependencies:vec![]});
+                match next.validate(ctx.assets_repo()){Ok(())=>{self.cfg=next;let id=std::mem::take(&mut self.new_group);self.set_group(&id);self.refresh_report(ctx);self.changed()},Err(e)=>self.message=e}
+            }
+        });
+        if ui.add_enabled(self.group!="main",egui::Button::new("Remove group (keep files)")).clicked(){self.remove_group(ctx)}
+        ui.separator();ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Address / UUID / label / path"));
+        let query=self.query.to_lowercase();let items=self.report.as_ref().map(|r|r.assets.iter().filter(|a|a.bundle==self.group&&!addressables::is_script(a)).filter(|a|{
+            let e=self.settings.entries.iter().find(|e|e.uuid==a.uuid);query.is_empty()||a.url.to_lowercase().contains(&query)||a.uuid.contains(&query)||e.is_some_and(|e|e.address.as_ref().is_some_and(|s|s.to_lowercase().contains(&query))||e.labels.iter().any(|l|l.contains(&query)))
+        }).map(|a|(a.uuid.clone(),a.url.clone(),a.kind.clone())).collect::<Vec<_>>()).unwrap_or_default();
+        egui::ScrollArea::vertical().id_salt("ab5-assets").max_height(270.).show(ui,|ui|{
+            for (id,url,kind) in &items{let entry=self.settings.entries.iter().find(|e|&e.uuid==id);let label=entry.and_then(|e|e.address.as_ref()).map(String::as_str).unwrap_or(url);
+                if ui.selectable_label(self.asset==*id,format!("{}  [{}]",label,kind)).clicked(){self.asset=id.clone();self.selected_entry.clear();}
+                if entry.is_some(){ui.weak(url);}
+            }
+        });
+    }
+    fn inspector(&mut self,ui:&mut egui::Ui,ctx:&mut EditorContext){
+        ui.heading("Inspector");ui.strong(format!("Group: {}",self.group));
+        if let Some(b)=self.cfg.bundles.iter().find(|b|b.id==self.group){ui.weak(&b.root.url);}
+        let ids=self.groups();
+        let deps=if self.group=="main"{Some(&mut self.cfg.main_dependencies)}else{self.cfg.bundles.iter_mut().find(|b|b.id==self.group).map(|b|&mut b.dependencies)};
+        let mut changed=false;
+        if let Some(deps)=deps{ui.label("Declared dependencies");ui.horizontal_wrapped(|ui|{for id in ids.iter().filter(|id|**id!=self.group){let mut on=deps.contains(id);if ui.checkbox(&mut on,id).changed(){if on{deps.push(id.clone());deps.sort()}else{deps.retain(|v|v!=id)}changed=true}}});}
+        if changed{self.refresh_report(ctx);self.changed();}
+        if self.selected_collector!=self.group{
+            self.selected_collector=self.group.clone();let c=self.settings.collectors.iter().find(|c|c.bundle_id==self.group);
+            self.collector_kinds=c.map(|c|c.kinds.join(", ")).unwrap_or_default();self.collector_labels=c.map(|c|c.labels.join(", ")).unwrap_or_default();self.collector_rule=Some(c.map(|c|c.address_rule).unwrap_or(AddressRule::RelativePath));
+        }
+        ui.collapsing("Collector rules",|ui|{
+            ui.label("Kinds (comma-separated; empty = all)");ui.text_edit_singleline(&mut self.collector_kinds);ui.label("Labels");ui.text_edit_singleline(&mut self.collector_labels);
+            let mut rule=self.collector_rule.unwrap_or(AddressRule::RelativePath);
+            ui.horizontal_wrapped(|ui|{for (v,name) in [(AddressRule::RelativePath,"Relative"),(AddressRule::Uuid,"UUID"),(AddressRule::None,"No address")]{ui.radio_value(&mut rule,v,name);}});
+            self.collector_rule=Some(rule);
+            ui.horizontal(|ui|{
+                if ui.button("Apply collector").clicked(){self.settings.collectors.retain(|c|c.bundle_id!=self.group);self.settings.collectors.push(Collector{bundle_id:self.group.clone(),kinds:Self::parse_list(&self.collector_kinds),address_rule:rule,labels:Self::parse_list(&self.collector_labels)});self.changed()}
+                if ui.button("Remove collector").clicked(){self.settings.collectors.retain(|c|c.bundle_id!=self.group);self.selected_collector.clear();self.changed()}
+            });
+        });
+        if let Some(row)=self.report.as_ref().and_then(|r|r.assets.iter().find(|a|a.uuid==self.asset)).cloned(){
+            ui.separator();ui.strong("Addressable asset");ui.label(&row.url);ui.weak(format!("{} · {} B · {}",row.kind,row.bytes,row.uuid));
+            if self.selected_entry!=self.asset{self.selected_entry=self.asset.clone();let e=self.settings.entries.iter().find(|e|e.uuid==self.asset);self.entry_address=e.and_then(|e|e.address.clone()).unwrap_or_default();self.entry_labels=e.map(|e|e.labels.join(", ")).unwrap_or_default();}
+            ui.label("Address");ui.text_edit_singleline(&mut self.entry_address);ui.label("Labels (comma-separated)");ui.text_edit_singleline(&mut self.entry_labels);
+            let apply=ui.button("Apply entry to draft");#[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab5-entry"),apply.rect));if apply.clicked(){let mut next=self.settings.clone();next.entries.retain(|e|e.uuid!=row.uuid);next.entries.push(Entry{uuid:row.uuid.clone(),kind:row.kind.clone(),address:(!self.entry_address.trim().is_empty()).then(||self.entry_address.trim().to_owned()),labels:Self::parse_list(&self.entry_labels)});next.entries.sort_by(|a,b|a.uuid.cmp(&b.uuid));
+                if let Some(r)=&self.report{match addressables::validate_settings(&self.cfg,&next,r){Ok(())=>{self.settings=next;self.changed()},Err(e)=>self.message=e}}}
+            ui.horizontal_wrapped(|ui|{if ui.button("Remove entry").clicked(){self.settings.entries.retain(|e|e.uuid!=row.uuid);self.selected_entry.clear();self.changed()}
+                if ui.button("Locate asset").clicked(){ctx.refresh_assets();ctx.selection.set(Selection::Asset(row.url.clone()));crate::presentation::ping::ping_asset(ui.ctx(),&row.url);}
+            });
+            if let Some(r)=&self.report{ui.weak(format!("{} transitive dependencies",r.reachable(&row.uuid).len()));}
+        }else{ui.weak("Select an asset in this group to edit its address and labels.");}
+    }
+    fn profile_editor(&mut self,ui:&mut egui::Ui){
+        ui.heading("Build profile");
+        let old=self.settings.selected.clone();
+        ui.horizontal_wrapped(|ui|{
+            egui::ComboBox::from_id_salt("ab5-profile").selected_text(&self.settings.selected).show_ui(ui,|ui|{for p in &self.settings.profiles{ui.selectable_value(&mut self.settings.selected,p.id.clone(),&p.id);}});
+            ui.add(egui::TextEdit::singleline(&mut self.new_profile).hint_text("profile-id").desired_width(115.));
+            if ui.add_enabled(self.settings.profiles.len()<16&&crate::application::export_presets::slug(&self.new_profile)&&!self.settings.profiles.iter().any(|p|p.id==self.new_profile),egui::Button::new("Clone profile")).clicked(){
+                let mut p=self.profile().cloned().unwrap_or_default();p.id=std::mem::take(&mut self.new_profile);self.settings.selected=p.id.clone();self.settings.profiles.push(p);
+            }
+            if ui.add_enabled(self.settings.profiles.len()>1,egui::Button::new("Remove profile")).clicked(){self.settings.profiles.retain(|p|p.id!=self.settings.selected);self.settings.selected=self.settings.profiles[0].id.clone();}
+        });
+        if old!=self.settings.selected{self.changed();self.previous=None;self.last=None;}
+        let ids=self.groups();let group=self.group.clone();let mut warning=None;
+        if let Some(p)=self.profile_mut(){
+            let prev=p.clone();
+            ui.horizontal_wrapped(|ui|{ui.label("Package");ui.add(egui::TextEdit::singleline(&mut p.package_id).desired_width(120.));ui.label("Generation");ui.add(egui::DragValue::new(&mut p.generation).range(1..=9_007_199_254_740_991u64));
+                ui.radio_value(&mut p.mode,Mode::Debug,"Debug");ui.radio_value(&mut p.mode,Mode::Release,"Release");});
+            ui.horizontal_wrapped(|ui|{ui.label("Packing");let before=p.packing_mode;
+                let per=ui.radio_value(&mut p.packing_mode,PackingMode::PerBundle,"Per Bundle (default)");#[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab5-per"),per.rect));#[cfg(not(test))]let _=per;
+                let all=ui.radio_value(&mut p.packing_mode,PackingMode::PackAll,"Pack All");#[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab5-all"),all.rect));#[cfg(not(test))]let _=all;
+                let custom=ui.radio_value(&mut p.packing_mode,PackingMode::Custom,"Custom");#[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab5-custom"),custom.rect));#[cfg(not(test))]let _=custom;
+                if p.packing_mode!=PackingMode::Custom&&!p.archive_groups.is_empty(){p.packing_mode=before;warning=Some("Clear custom assignments before changing packing mode.");}
+                if p.packing_mode==PackingMode::PackAll{ui.label("Archive name");ui.add(egui::TextEdit::singleline(&mut p.pack_all_name).desired_width(100.));}
+            });
+            ui.horizontal_wrapped(|ui|{if ui.button("All groups").clicked(){p.selected_bundles.clear()}
+                if ui.button("Choose groups").clicked()&&p.selected_bundles.is_empty(){p.selected_bundles=ids.clone();}
+                ui.label(if p.selected_bundles.is_empty(){"All included"}else{"Explicit selection (main/roots always retained)"});
+            });
+            if !p.selected_bundles.is_empty(){ui.horizontal_wrapped(|ui|{for id in &ids{let mut on=p.selected_bundles.contains(id)||id=="main";if ui.add_enabled(id!="main",egui::Checkbox::new(&mut on,id)).changed(){if on{p.selected_bundles.push(id.clone());p.selected_bundles.sort();p.selected_bundles.dedup()}else{p.selected_bundles.retain(|b|b!=id);if p.selected_bundles.is_empty(){p.selected_bundles.push("main".into());}}}}});}
+            ui.collapsing("Delivery policy for selected group",|ui|{
+                let mut policy=p.policies.iter().find(|p|p.bundle_id==group).cloned().unwrap_or(DeliveryPolicy{bundle_id:group.clone(),scope:Scope::Local,channel:"builtin".into(),activation:if group=="main"{Activation::Boot}else{Activation::OnDemand}});
+                let before=policy.clone();ui.horizontal_wrapped(|ui|{ui.radio_value(&mut policy.scope,Scope::Local,"Local");ui.radio_value(&mut policy.scope,Scope::Remote,"Remote (AB6)");ui.radio_value(&mut policy.activation,Activation::Boot,"Boot");ui.radio_value(&mut policy.activation,Activation::OnDemand,"On demand");ui.label("Channel");ui.text_edit_singleline(&mut policy.channel);});
+                if policy!=before{p.policies.retain(|x|x.bundle_id!=group);p.policies.push(policy);}
+                if ui.small_button("Default policy").clicked(){p.policies.retain(|x|x.bundle_id!=group);}
+            });
+            if *p!=prev{self.changed()}
+        }
+        if let Some(w)=warning{self.message=w.into();}
+        if self.profile().is_some_and(|p|p.packing_mode==PackingMode::Custom){
+            ui.weak("Drag a logical group from the tree onto an archive. Unassigned groups each produce their own .data.");
+            if !self.generated_groups.is_empty(){ui.horizontal_wrapped(|ui|{ui.label("Generated shared groups (physical membership only)");for id in &self.generated_groups{let resp=ui.add(egui::Label::new(id).sense(egui::Sense::click_and_drag()));resp.dnd_set_drag_payload(GroupDrag(id.clone()));}});}
+            let archives=self.profile().unwrap().archive_groups.clone();
+            let mut move_request=None;
+            for a in archives{let resp=ui.add(egui::Button::new(format!("{}.data  ←  {}",a.id,a.bundle_ids.join(", "))).sense(egui::Sense::click()));
+                #[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("ab5-archive",&a.id)),resp.rect));
+                if let Some(d)=crate::presentation::dnd::released::<GroupDrag>(&resp){move_request=Some((d.0.clone(),Some(a.id.clone())))}
+                if resp.clicked(){move_request=Some((self.group.clone(),Some(a.id.clone())))}
+            }
+            ui.horizontal_wrapped(|ui|{ui.add(egui::TextEdit::singleline(&mut self.new_archive).hint_text("archive-name").desired_width(125.));
+                let resp=ui.add_enabled(crate::application::export_presets::slug(&self.new_archive),egui::Button::new("Create archive with selected group"));
+                if resp.clicked(){move_request=Some((self.group.clone(),Some(self.new_archive.clone())))}
+                if let Some(d)=crate::presentation::dnd::released::<GroupDrag>(&resp){move_request=Some((d.0.clone(),Some(self.new_archive.clone())))}
+                let resp=ui.button("Unassign selected");if resp.clicked(){move_request=Some((self.group.clone(),None))}if let Some(d)=crate::presentation::dnd::released::<GroupDrag>(&resp){move_request=Some((d.0.clone(),None))}
+                if ui.button("Clear grouping").clicked(){if let Some(p)=self.profile_mut(){p.archive_groups.clear();}self.changed();}
+            });
+            if let Some((b,a))=move_request{if let Err(e)=self.assign_group(&b,a.as_deref()){self.message=e}}
+        }
+    }
+}
+impl Panel for AddressablesPanel{
+    fn ui(&mut self,ui:&mut egui::Ui,env:&mut PanelEnv){
+        let ctx=&mut *env.ctx;if self.root!=Self::root(ctx)||(self.root.is_none()&&self.loaded.is_none()){self.worker=None;self.reload(ctx);}
+        self.poll(ui,ctx);ui.heading("Addressables · Build Window");ui.weak("Windows Editor / managed WebGL2. Explicit local .data builds; remote patches and arbitrary gameplay modules are separate.");
+        let busy=ctx.asset_identity_busy()||self.worker.is_some();
+        ui.horizontal_wrapped(|ui|{
+            let save=ui.add_enabled(!busy&&self.dirty()&&self.loaded.is_some(),egui::Button::new("Save"));#[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab5-save"),save.rect));if save.clicked(){self.save(ctx)}
+            let discard=ui.add_enabled(!busy,egui::Button::new("Discard / Reload"));#[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab5-discard"),discard.rect));if discard.clicked(){self.reload(ctx)}
+            if ui.add_enabled(!busy&&self.loaded.is_some(),egui::Button::new("Collect rules")).clicked(){if let Some(r)=&self.report{match addressables::collect(&self.cfg,&self.settings,r){Ok(next)=>{self.settings=next;self.changed();},Err(e)=>self.message=e}}}
+            if ui.add_enabled(!busy&&self.saved(),egui::Button::new("Analyze saved")).clicked(){self.analyze(ctx)}
+            if ctx.build_busy()&&ui.button("Cancel build").clicked(){ctx.cancel_build()}
+            if busy{ui.spinner();}
+            ui.label(if self.dirty(){"Unsaved draft"}else{"Saved"});
+        });
+        ui.label(&self.message);
+        if self.loaded.is_none(){return}
+        egui::ScrollArea::vertical().id_salt("ab5-window").show(ui,|ui|{
+            ui.add_enabled_ui(!busy,|ui|{
+                ui.columns(2,|cols|{self.group_tree(&mut cols[0],ctx);self.inspector(&mut cols[1],ctx)});
+                ui.separator();self.profile_editor(ui);
+            });
+            ui.separator();ui.heading("Build & Analyze");
+            if let Some(a)=&self.analysis{
+                ui.label(format!("{} logical bundles · {} planned archives · {} source bytes",a.plan["summary"]["logicalBundles"],a.plan["summary"]["physicalArchives"],a.plan["summary"]["sourceBytes"]));
+                if let Some(rows)=a.plan["archives"].as_array(){for row in rows{ui.small(format!("{}: {}",row["alias"],row["bundleIds"]));}}
+                if ui.small_button("Copy advisory plan JSON").clicked(){ui.ctx().copy_text(a.plan.to_string())}
+            }else{ui.weak("Analyze saved metadata to compute the checked plan; no actual packed size until Build.");}
+            if let Some(r)=&self.report{for issue in r.issues.iter().take(20){ui.colored_label(egui::Color32::YELLOW,format!("{}: {} · {}",issue.kind,issue.owner,issue.detail));}}
+            let presets=ctx.profile.project.export_presets.presets.clone();
+            let old=self.preset.clone();if !presets.iter().any(|p|p.id==self.preset){self.preset=presets.first().map(|p|p.id.clone()).unwrap_or_default();}
+            ui.add_enabled_ui(!busy,|ui|{egui::ComboBox::from_id_salt("ab5-preset").selected_text(if self.preset.is_empty(){"Choose saved GD15 preset"}else{&self.preset}).show_ui(ui,|ui|{for p in &presets{ui.selectable_value(&mut self.preset,p.id.clone(),format!("{} · {:?}",p.id,p.mode));}});});
+            if old!=self.preset{self.previous=None;self.last=None;}
+            let compatible=presets.iter().find(|p|p.id==self.preset).zip(self.profile()).is_some_and(|(p,a)|!p.size.full_baseline&&p.size.compare_to.is_none()&&a.mode==if p.mode==crate::application::build::BuildMode::Release{Mode::Release}else{Mode::Debug});
+            if !compatible{ui.weak("Choose a normal saved preset matching Addressables Debug/Release mode.");}
+            let local=self.profile().is_some_and(|p|!p.policies.iter().any(|x|x.scope==Scope::Remote));if !local{ui.weak("Remote profiles can be planned, but AB6 owns remote delivery.");}
+            let ready=!busy&&self.saved()&&self.analysis.is_some()&&!self.preset.is_empty()&&ctx.build_options.feature_profile_snapshot.is_some()&&compatible&&local;
+            ui.weak("Evaluate a clipped WebGL2 feature profile first. Build uses the Addressables profile's selected groups and the saved scene/mode from the preset.");
+            ui.horizontal_wrapped(|ui|{if ui.button("Open Export Presets").clicked(){ctx.post("open-panel",serde_json::json!({"panel":"build"}))}if ui.button("Open Feature Profiles").clicked(){ctx.post("open-panel",serde_json::json!({"panel":"feature-build-profiles"}))}});
+            ui.horizontal_wrapped(|ui|{
+                if ui.add_enabled(ready,egui::Button::new("Build Content")).clicked(){self.queue(ctx,Action::Content)}
+                if ui.add_enabled(ready,egui::Button::new("Build Player")).clicked(){self.queue(ctx,Action::Player)}
+                let prev=self.previous.as_ref().is_some_and(|p|p.player()&&p.report["presetId"]==self.preset&&p.report["profileId"]==self.settings.selected&&self.profile().is_some_and(|profile|p.report["generation"].as_u64().is_some_and(|g|g<profile.generation)));
+                if ui.add_enabled(ready&&prev,egui::Button::new("Update Previous (local)")).clicked(){self.queue(ctx,Action::UpdatePrevious)}
+                if ui.add_enabled(!busy&&!self.preset.is_empty(),egui::Button::new("Inspect previous player")).clicked(){self.inspect("player")}
+                if ui.add_enabled(!busy&&!self.preset.is_empty(),egui::Button::new("Inspect content")).clicked(){self.inspect("content")}
+            });
+            if let Some(o)=self.previous.as_ref(){ui.weak(format!("Pinned previous player generation {} · {}",o.report["generation"],o.report_sha256));
+                if ui.add_enabled(!busy,egui::Button::new("Packed Preview (exact player)")).clicked(){if let Err(e)=crate::infrastructure::build::preview_addressable_output(o){self.message=e}}
+            }
+            if let Some(out)=&self.last{
+                ui.label(format!("Published {} · {} .data archives · {} bytes",out.report["kind"],out.report["summary"]["archives"],out.report["summary"]["archiveBytes"]));
+                if let Some(n)=out.report["playerBytes"].as_u64(){ui.label(format!("Player inventory: {n} B (includes data, excludes self receipts)"));}
+                ui.weak(&out.report_sha256);if let Some(rows)=out.report["archives"].as_array(){for row in rows{ui.small(format!("{}.data  {} B",row["id"].as_str().unwrap_or("?"),row["bytes"]));}}
+                if !out.report["delta"].is_null(){ui.label(format!("Update: {} reused B · {} new B; changed {:?}, removed {:?}",out.report["delta"]["reusedBytes"],out.report["delta"]["newBytes"],out.report["delta"]["changed"],out.report["delta"]["removed"]));}
+                ui.horizontal(|ui|{if ui.button("Open output").clicked(){ctx.open_path(&out.root)}if ui.button("Copy report JSON").clicked(){ui.ctx().copy_text(out.report.to_string())}});
+            }
+            for row in ctx.export_history.iter().filter(|r|r.archived){ui.label(format!("{} · {:?} · {}",row.preset.id,row.state,row.message));}
+            if let Some(s)=ctx.build_stage(){ui.weak(s.label());}
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::infrastructure::layout_save_fixture::LayoutSaveFixture;
+    use egui::{Event,Id,Modifiers,PointerButton,Pos2,RawInput,Rect};
+    #[test]
+    fn ab5_window_pointer_save_discard_reopen_and_group_move(){
+        let f=LayoutSaveFixture::new();let mut ctx=f.open();let reg=crate::extension::registry::Registries::default();
+        let gui=egui::Context::default();let mut panel=AddressablesPanel::default();
+        let frame=|ctx:&mut EditorContext,panel:&mut AddressablesPanel,events:Vec<Event>|{
+            let mut out=gui.run_ui(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(1400.,1400.))),focused:true,events,..Default::default()},|ui|panel.ui(ui,&mut PanelEnv{ctx,reg:&reg,focused:true}));out.textures_delta.clear();
+        };
+        let click=|ctx:&mut EditorContext,panel:&mut AddressablesPanel,id:&str|{
+            let pos=gui.data(|d|d.get_temp::<Rect>(Id::new(id))).expect("AB5 control exists").center();frame(ctx,panel,vec![Event::PointerMoved(pos)]);
+            for pressed in [true,false]{frame(ctx,panel,vec![Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE}]);}
+        };
+        frame(&mut ctx,&mut panel,vec![]);frame(&mut ctx,&mut panel,vec![]);
+        let scene_before=f.bytes();let path=f.root().join("settings/asset-bundles.json");assert!(!path.exists(),"read-only opening must not create settings");
+        click(&mut ctx,&mut panel,"ab5-save");assert!(path.is_file(),"actual pointer save: {}",panel.message);
+        let prior=std::fs::read(&path).unwrap();
+        click(&mut ctx,&mut panel,"ab5-all");assert_eq!(panel.profile().unwrap().packing_mode,PackingMode::PackAll);assert_eq!(std::fs::read(&path).unwrap(),prior);
+        click(&mut ctx,&mut panel,"ab5-discard");assert_eq!(panel.profile().unwrap().packing_mode,PackingMode::PerBundle);
+        click(&mut ctx,&mut panel,"ab5-all");click(&mut ctx,&mut panel,"ab5-save");
+        let reopened=BundleStore::new(f.root().to_owned()).load().unwrap();assert_eq!(reopened.addressables.unwrap().profiles[0].packing_mode,PackingMode::PackAll);
+        click(&mut ctx,&mut panel,"ab5-custom");assert_eq!(panel.profile().unwrap().packing_mode,PackingMode::Custom);
+        panel.assign_group("main",Some("one")).unwrap();panel.assign_group("main",Some("two")).unwrap();
+        assert_eq!(panel.profile().unwrap().archive_groups,vec![ArchiveGroup{id:"two".into(),bundle_ids:vec!["main".into()]}]);
+        let folder=ctx.asset("db://assets/scenes").unwrap().clone();panel.cfg.bundles.push(BundleDefinition{id:"levels".into(),root:RecentAsset{uuid:folder.uuid,url:folder.url},dependencies:vec!["main".into()]});panel.refresh_report(&ctx);
+        panel.assign_group("levels",Some("levels-data")).unwrap();
+        frame(&mut ctx,&mut panel,vec![]);frame(&mut ctx,&mut panel,vec![]);
+        let from=gui.data(|d|d.get_temp::<Rect>(Id::new(("ab5-group","main")))).unwrap().center();
+        let to=gui.data(|d|d.get_temp::<Rect>(Id::new(("ab5-archive","levels-data")))).unwrap().center();
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(from)]);
+        frame(&mut ctx,&mut panel,vec![Event::PointerButton{pos:from,button:PointerButton::Primary,pressed:true,modifiers:Modifiers::NONE}]);
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(from+egui::vec2(15.,0.))]);
+        frame(&mut ctx,&mut panel,vec![Event::PointerMoved(to)]);
+        frame(&mut ctx,&mut panel,vec![Event::PointerButton{pos:to,button:PointerButton::Primary,pressed:false,modifiers:Modifiers::NONE}]);
+        assert_eq!(panel.profile().unwrap().archive_groups,vec![ArchiveGroup{id:"levels-data".into(),bundle_ids:vec!["levels".into(),"main".into()]}],"real drag must move physical assignment");
+        // Invalid group/name leaves draft unchanged.
+        assert!(panel.assign_group("absent",Some("two")).is_err());assert!(panel.assign_group("main",Some("../outside")).is_err());
+        click(&mut ctx,&mut panel,"ab5-save");let doc=BundleStore::new(f.root().to_owned()).load().unwrap();assert_eq!(doc.addressables.unwrap().profiles[0].archive_groups[0].id,"levels-data");
+        assert_eq!(f.bytes(),scene_before); // source never written by metadata window
+    }
+}

@@ -793,3 +793,5 @@ pub(crate) fn pin_size_baseline(root:&std::path::Path,id:&str)->Result<String,St
     }
     super::web_compilation::read_plain(&path.join("export-receipt.json"),2*1024*1024).map(crate::domain::feature_profiles::hash)
 }
+
+pub(crate) use export::addressable::{inspect_existing as inspect_addressable_output,preview as preview_addressable_output};

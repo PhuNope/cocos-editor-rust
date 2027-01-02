@@ -1,0 +1,85 @@
+//! AB5 trusted Node archive worker. Rust independently verifies all physical
+//! archive bytes and outer identity; a staged candidate is never a release.
+use crate::{application::{addressable_build::{Intent,Output},build::BuildControl,export_presets::slug},domain::content_addressables::{validate_catalog,validate_pins,archive::verify_archive},infrastructure::{asset_identity::plain_asset,fs_repos::FsAssetRepository,host_process::{RunDirectory,node_entry_path,wait_controlled_checked,diagnostics},web_compilation::read_plain}};
+use std::{fs,path::{Path,PathBuf},process::{Command,Stdio},time::Duration};
+use super::{digest,plain_dir};
+fn trusted(var:&str,dir:bool)->Result<PathBuf,String>{
+ let p=PathBuf::from(std::env::var_os(var).ok_or_else(||format!("Configure trusted {var}"))?);
+ let m=fs::symlink_metadata(&p).map_err(|e|e.to_string())?;
+ if !p.is_absolute()||!plain_asset(&m)||(if dir{!m.is_dir()}else{!m.is_file()}){return Err(format!("AB5 invalid trusted {var}"))}
+ p.canonicalize().map_err(|e|e.to_string())
+}
+fn command()->Result<Command,String>{
+ let engine=trusted("COCOS_MANAGED_GAME_ENGINE",true)?;let node=trusted("COCOS_MANAGED_GAME_NODE",false)?;
+ let entry=engine.join("scripts/content-addressables/ab5-build.mjs").canonicalize().map_err(|e|e.to_string())?;
+ if !entry.starts_with(&engine)||!fs::symlink_metadata(&entry).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("AB5 invalid trusted Engine worker".into())}
+ let mut cmd=Command::new(node);cmd.arg(node_entry_path(&entry)?).env_remove("NODE_OPTIONS").env_remove("NODE_PATH");Ok(cmd)
+}
+fn ordinary(p:&Path)->Result<PathBuf,String>{node_entry_path(&p.canonicalize().map_err(|e|e.to_string())?)}
+fn invoke(args:&[&std::ffi::OsStr],control:&BuildControl)->Result<serde_json::Value,String>{
+ control.checkpoint()?;let run=RunDirectory::create()?;let stdout=run.0.join("stdout.json");let stderr=run.0.join("stderr.txt");
+ let mut child=command()?.args(args).current_dir(&run.0).stdin(Stdio::null())
+ .stdout(fs::File::create(&stdout).map_err(|e|e.to_string())?).stderr(fs::File::create(&stderr).map_err(|e|e.to_string())?).spawn().map_err(|e|e.to_string())?;
+ let status=wait_controlled_checked(&mut child,Some(control),Duration::from_secs(180),"AB5 archive worker",||{
+ if fs::metadata(&stdout).map_or(0,|m|m.len())>4*1024*1024||fs::metadata(&stderr).map_or(0,|m|m.len())>1024*1024{return Err("AB5 subprocess output quota".into())}Ok(())})?;
+ if !status.success(){return Err(format!("AB5 blocked: {}",diagnostics(&stderr)))}
+ let raw=read_plain(&stdout,4*1024*1024)?;serde_json::from_slice(&raw).map_err(|e|format!("AB5 invalid worker response: {e}"))
+}
+fn directory(p:&Path)->Result<(),String>{let m=fs::symlink_metadata(p).map_err(|e|e.to_string())?;if !plain_asset(&m)||!m.is_dir(){return Err("AB5 linked or non-directory output".into())}Ok(())}
+fn pin_valid(pin:&str)->bool{pin.len()==64&&pin.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
+pub(crate) fn output_path(root:&Path,preset:&str,profile:&str,kind:&str)->Result<PathBuf,String>{
+ if !slug(preset)||!slug(profile)||!matches!(kind,"content"|"player"){return Err("AB5 invalid output identity".into())}
+ Ok(root.join("build/addressables").join(preset).join(profile).join(kind))
+}
+pub(super) fn prepare_parent(root:&Path,preset:&str,profile:&str,kind:&str)->Result<PathBuf,String>{
+ let out=output_path(root,preset,profile,kind)?;directory(root)?;
+ for p in [root.join("build"),root.join("build/addressables"),root.join("build/addressables").join(preset),root.join("build/addressables").join(preset).join(profile)]{plain_dir(&p)?;}
+ Ok(out)
+}
+pub(super) fn recapture(repo:&FsAssetRepository,intent:&Intent,control:&BuildControl)->Result<(),String>{
+ control.checkpoint()?;let (rev,req)=crate::infrastructure::addressables::capture(repo)?;
+ if rev.as_deref()!=Some(&intent.saved_revision)||req!=intent.request{return Err("AB5 saved settings/assets changed after Analyze; previous build retained".into())}Ok(())
+}
+fn native_verify(root:&Path,pin:&str,result:&serde_json::Value,control:&BuildControl)->Result<Output,String>{
+ directory(root)?;let raw=read_plain(&root.join("ab5-report.json"),4*1024*1024)?;let r:serde_json::Value=serde_json::from_slice(&raw).map_err(|e|e.to_string())?;
+ if !pin_valid(pin)||digest(&raw)!=pin||result["reportSha256"]!=pin||result["report"]!=r||r["version"]!=1||r["status"]!="local-archive-build-candidate"{return Err("AB5 report binding mismatch".into())}
+ let game=root.join("game");let content=if r["kind"]=="player"{directory(&game)?;game.join("content")}else if r["kind"]=="content"{root.join("content")}else{return Err("AB5 invalid output kind".into())};
+ directory(&content)?;
+ let receipt=read_plain(&content.join("ab2-receipt.json"),4*1024*1024)?;
+ if r["archiveReceiptSha256"]!=digest(&receipt){return Err("AB5 AB2 receipt hash mismatch".into())}
+ let cat_bytes=read_plain(&content.join("catalog.json"),4*1024*1024)?;let cat=validate_catalog(&cat_bytes)?;
+ let pins=validate_pins(&read_plain(&content.join("pins.json"),4*1024*1024)?,&cat)?;
+ if r["archives"]!=serde_json::to_value(&pins.archives).map_err(|e|e.to_string())?||r["profileId"].as_str().is_none()||r["packageId"]!=cat.package_id||r["packingMode"]!=cat.packing_mode||r["generation"]!=cat.generation{return Err("AB5 catalog/report mismatch".into())}
+ for route in &cat.archives{control.checkpoint()?;let pin=pins.archives.iter().find(|p|p.id==route.id).ok_or("AB5 missing archive pin")?;
+ let file=content.join(&route.alias);let m=fs::symlink_metadata(&file).map_err(|e|e.to_string())?;if !plain_asset(&m)||!m.is_file(){return Err("AB5 archive is not plain".into())}
+ verify_archive(&mut fs::File::open(file).map_err(|e|e.to_string())?,route,pin,&cat)?;}
+ Ok(Output{root:root.to_owned(),report_sha256:pin.to_owned(),report:r})
+}
+pub(super) fn verify(root:&Path,pin:&str,control:&BuildControl)->Result<Output,String>{
+ if !pin_valid(pin){return Err("AB5 invalid report pin".into())}directory(root)?;
+ let ordinary=ordinary(root)?;let v=invoke(&["verify".as_ref(),ordinary.as_os_str(),pin.as_ref()],control)?;native_verify(root,pin,&v,control)
+}
+pub(crate) fn inspect_existing(root:&Path,preset:&str,profile:&str,kind:&str)->Result<Output,String>{inspect_controlled(root,preset,profile,kind,&BuildControl::default())}
+pub(super) fn inspect_controlled(root:&Path,preset:&str,profile:&str,kind:&str,control:&BuildControl)->Result<Output,String>{
+ let out=output_path(root,preset,profile,kind)?;
+ for p in [root.to_owned(),root.join("build"),root.join("build/addressables"),root.join("build/addressables").join(preset),root.join("build/addressables").join(preset).join(profile),out.clone()]{directory(&p)?;}
+ let pin=digest(&read_plain(&out.join("ab5-report.json"),4*1024*1024)?);let result=verify(&out,&pin,control)?;
+ if result.report["presetId"]!=preset||result.report["profileId"]!=profile||result.report["kind"]!=kind{return Err("AB5 previous package identity mismatch".into())}Ok(result)
+}
+pub(super) fn stage(source:&Path,source_pin:&str,stage:&Path,intent:&Intent,previous:&Path,control:&BuildControl)->Result<Output,String>{
+ let run=RunDirectory::create()?;let req=run.0.join("request.json");fs::write(&req,crate::domain::content_addressables::planner::canonical(&intent.request)?).map_err(|e|e.to_string())?;
+ let source=ordinary(source)?;let stage=ordinary(stage)?;let req=ordinary(&req)?;
+ let mut args:Vec<&std::ffi::OsStr>=vec!["stage".as_ref(),source.as_os_str(),source_pin.as_ref(),req.as_os_str(),stage.as_os_str(),intent.action.cli().as_ref()];
+ let prior;
+ if let Some(pin)=&intent.previous_pin{prior=ordinary(previous)?;args.push(prior.as_os_str());args.push(pin.as_ref());}
+ let r=invoke(&args,control)?;let pin=r["reportSha256"].as_str().ok_or("AB5 host omitted report pin")?;
+ let v=native_verify(&stage,pin,&r,control)?;
+ if v.report["sourceReceiptSha256"]!=source_pin||v.report["sourceFingerprint"]!=intent.request.source_fingerprint||v.report["profileId"]!=intent.request.profile_id||v.report["configFingerprint"]!=crate::domain::content_addressables::planner::digest(&intent.request.config)?||v.report["action"]!=intent.action.cli(){return Err("AB5 host report does not match saved intent".into())}
+ Ok(v)
+}
+pub(crate) fn preview(output:&Output)->Result<(),String>{
+ if !output.player()||!pin_valid(&output.report_sha256){return Err("AB5 select a verified packed player".into())}
+ #[cfg(windows)]{use std::os::windows::process::CommandExt;
+ let root=ordinary(&output.root)?;command()?.arg("preview").arg(root).arg(&output.report_sha256).creation_flags(0x00000010).spawn().map_err(|e|format!("AB5 launch: {e}"))?;Ok(())}
+ #[cfg(not(windows))]{let _=output;Err("Packed Preview Editor launch is Windows-only; use trusted Node CLI".into())}
+}

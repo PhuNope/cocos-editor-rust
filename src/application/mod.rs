@@ -101,3 +101,5 @@ pub mod feature_discovery;
 pub mod feature_profiles;
 
 pub mod addressables;
+
+pub mod addressable_build;

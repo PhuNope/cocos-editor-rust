@@ -8,6 +8,7 @@ mod resources;
 mod installed;
 mod size_report;
 pub(crate) mod production_package;
+pub(crate) mod addressable;
 use sha2::{Digest,Sha256};
 use crate::{application::{asset_bundles::{self},build::{BuildControl,BuildMode,BuildReport,BuildStage},export_presets::{Request,ExportReport},ports::{AssetRepository,SceneRepository}},
     infrastructure::{asset_bundles::BundleStore,asset_identity::{self,plain_asset},fs_repos::{FsAssetRepository,FsSceneRepository,ProjectPaths}}};
@@ -74,9 +75,18 @@ fn plain_dir(path:&Path)->Result<(),String>{
 #[cfg(any(test,windows,target_os="linux"))]
 pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result<BuildReport,String>{
     let started=Instant::now();req.preset.validate()?;control.advance(BuildStage::Enumerating)?;
-    let Request{feature_profile,preset,snapshot,scene_revision,asset_types,bundle_config}=req;
+    let Request{archived,feature_profile,mut preset,snapshot,scene_revision,asset_types,bundle_config}=req;
     crate::domain::semantic::managed_authoring::reject_scene(&snapshot.scene)?;
     let repo=FsAssetRepository{paths:paths.clone(),types:asset_types,max_entries:20_000};
+    if let Some(intent)=&archived{
+        intent.validate(&preset)?;
+        if feature_profile.is_none(){return Err("AB5 needs evaluated clipped WebGL2 profile".into())}
+        addressable::recapture(&repo,intent,control)?;
+        // Exact profile-selected logical groups (including main/address roots
+        // and transitive dependencies) replace only this detached preset's
+        // pack set; never mutate the saved GD15 preset.
+        preset.bundles=intent.selected_packs()?;
+    }
     let scene_repo=FsSceneRepository{paths:paths.clone()};
     let url=snapshot.scene_url.clone().ok_or("Saved export scene required")?;
     let identities=asset_identity::Index::load(&paths.root)?;
@@ -97,6 +107,7 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     let audit=asset_bundles::build_report(&repo,&bundle_config)?;
     if (preset.size.full_baseline||preset.size.compare_to.is_some())&&clipping.is_none(){return Err("FC6 measurement baseline/comparison requires clipped WebGL2 intent".into())}
     let include=if clipping.is_some(){let selected=if preset.size.full_baseline{audit.bundles.iter().map(|b|b.id.clone()).collect()}else{preset.bundles.clone()};resources::selected_packs(&audit,&selected)?}else{crate::application::export_presets::plan_packs(&audit,&preset.bundles)?.included};
+    if archived.is_some()&&!audit.assets.iter().any(|a|a.url==url&&include.contains(&a.bundle)){return Err("AB5 startup scene group is excluded by selected Addressables profile".into())}
     let resource_plan=clipping.as_ref().map(|s|resources::evaluate(&paths.root,s,&audit,&url,&include,control)).transpose()?;
     let source_sha256=source_fingerprint(&repo,&assets,control)?;
     let comparison_settings=size_report::comparison_settings(&preset,&snapshot,&bundle_config)?;
@@ -104,18 +115,40 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
     // All paths below are created only after user requested the export.
     let build=paths.root.join("build");plain_dir(&build)?;
     let parent=build.join("exports");plain_dir(&parent)?;
-    let published=parent.join(&preset.id);
-    match fs::symlink_metadata(&published){
-        Ok(m)=>{
-            if !plain_asset(&m)||!m.is_dir(){return Err("Export destination is not a plain directory".into())}
-            let old=crate::infrastructure::web_compilation::read_plain(&published.join("export-receipt.json"),2*1024*1024).map_err(|_|"Existing destination is not an owned GD15 export; choose another preset ID")?;
-            let prior:serde_json::Value=serde_json::from_slice(&old).map_err(|_|"Existing export receipt invalid; retain previous directory")?;
-            if prior["version"]!=1||prior["target"]!="webgl2"||prior["preset"]["id"]!=preset.id{return Err("Existing destination is not an owned GD15 export".into())}
+    let published=if let Some(intent)=&archived{addressable::prepare_parent(&paths.root,&preset.id,&intent.request.profile_id,intent.action.kind())?}else{parent.join(&preset.id)};
+    let prior=if let Some(intent)=&archived{
+        match fs::symlink_metadata(&published){
+            Ok(m)=>{
+                if !plain_asset(&m)||!m.is_dir(){return Err("AB5 existing output is not a plain directory".into())}
+                let previous=addressable::inspect_controlled(&paths.root,&preset.id,&intent.request.profile_id,intent.action.kind(),control)?;
+                let p=intent.request.config.profiles.iter().find(|p|p.id==intent.request.profile_id).ok_or("AB5 selected profile removed")?;
+                if previous.report["packageId"]!=p.package_id{return Err("AB5 previous package identity differs; choose another profile".into())}
+                if intent.previous_pin.as_ref().is_some_and(|pin|pin!=&previous.report_sha256){return Err("AB5 pinned previous report changed".into())}
+                if intent.action==crate::application::addressable_build::Action::UpdatePrevious&&previous.report["generation"].as_u64().is_none_or(|g|g>=p.generation){return Err("AB5 Update Previous requires newer generation".into())}
+                Some(previous)
+            }
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{if intent.previous_pin.is_some(){return Err("AB5 pinned previous output is missing".into())}None},
+            Err(e)=>return Err(e.to_string()),
         }
-        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
-        Err(e)=>return Err(e.to_string())
-    }
-    let tx=StagedOutput::begin(&published)?;let out=tx.stage();
+    }else{
+        match fs::symlink_metadata(&published){
+            Ok(m)=>{
+                if !plain_asset(&m)||!m.is_dir(){return Err("Export destination is not a plain directory".into())}
+                let old=crate::infrastructure::web_compilation::read_plain(&published.join("export-receipt.json"),2*1024*1024).map_err(|_|"Existing destination is not an owned GD15 export; choose another preset ID")?;
+                let prior:serde_json::Value=serde_json::from_slice(&old).map_err(|_|"Existing export receipt invalid; retain previous directory")?;
+                if prior["version"]!=1||prior["target"]!="webgl2"||prior["preset"]["id"]!=preset.id{return Err("Existing destination is not an owned GD15 export".into())}
+            }
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+            Err(e)=>return Err(e.to_string())
+        }
+        None
+    };
+    let tx=StagedOutput::begin(&published)?;
+    let loose_dir;
+    let out=if archived.is_some(){
+        loose_dir=tx.stage().parent().ok_or("AB5 stage parent missing")?.join("loose");
+        fs::create_dir(&loose_dir).map_err(|e|e.to_string())?;&loose_dir
+    }else{tx.stage()};
     // Stage returns detached exact bytes; cannot launch or mutate project.
     let artifacts=crate::infrastructure::game_runtime_stage::TrustedGameStage::prepare_export_with_features(snapshot,&paths.root,&assets,preset.mode==BuildMode::Release,control,clipping.clone(),preset.size.full_baseline)?;
     let mut records=vec![];let mut total=0;
@@ -213,13 +246,35 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
         let actual=crate::infrastructure::web_compilation::read_plain(&parent.join(baseline).join("export-receipt.json"),2*1024*1024)?;
         if digest(&actual)!=c.baseline_receipt_sha256{return Err("FC6 baseline changed before publication".into())}
     }
+    if let Some(intent)=&archived{
+        let staged=addressable::stage(out,&sha,tx.stage(),intent,&published,control)?;
+        addressable::recapture(&repo,intent,control)?;
+        if source_fingerprint(&repo,&repo.scan()?,control)?!=source_sha256||scene_repo.revision(&url)?!=Some(scene_revision)||bundle_store.load()?.config!=bundle_config{return Err("AB5 source changed during archive packaging; previous output retained".into())}
+        identities.verify_current()?;
+        if let Some(i)=&feature_profile{
+            let latest=crate::infrastructure::feature_profiles::verify_build_intent(&paths.root,i,preset.mode,control)?;
+            if clipping.as_ref().is_none_or(|s|s.raw!=latest.raw){return Err("AB5 feature snapshot changed before publication".into())}
+        }
+        match &prior{
+            Some(old)=>{addressable::verify(&published,&old.report_sha256,control)?;}
+            None=>{if fs::symlink_metadata(&published).is_ok(){return Err("AB5 output appeared before publication".into())}}
+        }
+        fs::remove_dir_all(out).map_err(|e|e.to_string())?; // owned loose staging only
+        let pin=staged.report_sha256.clone();let report=staged.report.clone();
+        control.advance(BuildStage::Publishing)?;
+        tx.publish_checked(|root|addressable::verify(root,&pin,&BuildControl::default()).map(|_|()))?;
+        let data_bytes=report["summary"]["archiveBytes"].as_u64().ok_or("AB5 archive byte evidence missing")?;
+        let count=report["summary"]["sourceAssets"].as_u64().unwrap_or(0) as usize;
+        let output=crate::application::addressable_build::Output{root:published.clone(),report_sha256:pin.clone(),report};
+        return Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{archive:Some(output),preset,receipt_sha256:pin,runtime_bytes:0,resource_bytes:data_bytes,resource_count:count,total_bytes:data_bytes,launch:published,size_report:None}),warnings:vec!["AB5 archive data bytes measured. Packed Preview serves the exact separately verified player. Loose staging is not published. No remote update or device certification.".into()],..Default::default()})
+    }
     control.advance(BuildStage::Publishing)?;tx.publish()?;
     let mut size_warnings=vec![];
     if let Err(e)=measured.save(&paths.root,&preset,&sha){size_warnings.push(format!("FC6 package published; report sidecar could not be saved: {e}"))}
     size_warnings.push(format!("FC6 measured installed {} B; raw/gzip/Brotli served bodies {}/{}/{} B.",measured.summary.totals.installed_bytes,measured.summary.totals.raw_transfer_bytes,measured.summary.totals.gzip_transfer_bytes,measured.summary.totals.brotli_transfer_bytes));
 
     let launch=published.join("run-web.cmd");
-    Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{preset,receipt_sha256:sha,runtime_bytes,resource_bytes,resource_count,total_bytes:total,launch,size_report:Some(measured.summary)}),warnings:[size_warnings,vec![if feature_profile.is_some(){format!("FC4: {} kept aliases, {} unique bytes, {} unreachable source bytes, {} deduplicated bytes. Reached shader variants/font glyphs retained; native targets unqualified.",resource_count,resource_bytes,resource_plan.as_ref().map_or(0,|p|p.plan.summary.pruned_bytes),resource_plan.as_ref().map_or(0,|p|p.plan.summary.deduplicated_bytes))}else{"Managed WebGL2: no arbitrary user scripts/native platform packager. Extra resources are raw sealed files, not runtime-loaded bundles.".into()}]].concat(),..Default::default()})
+    Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{archive:None,preset,receipt_sha256:sha,runtime_bytes,resource_bytes,resource_count,total_bytes:total,launch,size_report:Some(measured.summary)}),warnings:[size_warnings,vec![if feature_profile.is_some(){format!("FC4: {} kept aliases, {} unique bytes, {} unreachable source bytes, {} deduplicated bytes. Reached shader variants/font glyphs retained; native targets unqualified.",resource_count,resource_bytes,resource_plan.as_ref().map_or(0,|p|p.plan.summary.pruned_bytes),resource_plan.as_ref().map_or(0,|p|p.plan.summary.deduplicated_bytes))}else{"Managed WebGL2: no arbitrary user scripts/native platform packager. Extra resources are raw sealed files, not runtime-loaded bundles.".into()}]].concat(),..Default::default()})
 }
 #[cfg(not(any(test,windows,target_os="linux")))]
 pub(super) fn run(_: &ProjectPaths,_:Request,_:&BuildControl)->Result<BuildReport,String>{Err("Export presets require supported Editor host".into())}
@@ -399,6 +454,55 @@ mod actual_tests{
         assert_eq!(ctx.export_history[0].state,JobState::Failed);assert!(ctx.export_history[0].message.contains("size budget exceeded"),"{}",ctx.export_history[0].message);
         assert_eq!(fs::read(out.join("export-receipt.json")).unwrap(),old);
         if let Some(path)=std::env::var_os("COCOS_FC6_EDITOR_EVIDENCE"){fs::write(path,evidence).unwrap();}
+    }
+    #[test]
+    #[ignore="requires paired Engine, exact FC2 planner, compiler and Chromium"]
+    fn actual_ab5_archive_queue_and_preview(){
+        use crate::{application::{addressable_build::{Action,Intent},feature_profiles::FeatureProfilesHost},domain::{content_addressables::planner::{Settings,PackingMode,ArchiveGroup,Entry},feature_profiles::{Profiles,BuildIntent}},infrastructure::feature_profiles::Host};
+        let root=RunDirectory::create().unwrap();let paths=ProjectPaths{root:root.0.clone()};
+        for dir in ["assets/levels","assets/ui","settings"]{fs::create_dir_all(root.0.join(dir)).unwrap();}
+        fs::write(root.0.join("assets/main.txt"),b"main data").unwrap();fs::write(root.0.join("assets/levels/level.txt"),b"level data").unwrap();fs::write(root.0.join("assets/ui/ui.txt"),b"ui data").unwrap();
+        let types=AssetTypeTable{types:[("scene","scene"),("text","txt")].into_iter().map(|(id,ext)|AssetTypeDecl{id:id.into(),label:id.into(),extensions:vec![ext.into()],icon:String::new(),color:None}).collect()};
+        let scene_repo=FsSceneRepository{paths:paths.clone()};let url="db://assets/level.scene";scene_repo.save(url,&crate::infrastructure::game_runtime_stage::generic_camera_snapshot().scene).unwrap();
+        let repo=FsAssetRepository{paths:paths.clone(),types:types.clone(),max_entries:100};repo.migrate_identities().unwrap();
+        let mut config=BundleConfig::default();for id in ["levels","ui"]{let u=format!("db://assets/{id}");config.bundles.push(BundleDefinition{id:id.into(),root:RecentAsset{uuid:repo.identity_for_url(&u).unwrap(),url:u},dependencies:vec![]});}
+        let mut settings=Settings::default();settings.profiles[0].packing_mode=PackingMode::PackAll;settings.profiles[0].package_id="ab5-fixture".into();
+        settings.entries.push(Entry{uuid:repo.identity_for_url("db://assets/levels/level.txt").unwrap(),kind:"text".into(),address:Some("level/one".into()),labels:vec!["levels".into()]});
+        let store=BundleStore::new(root.0.clone());store.save_addressables(&store.load().unwrap(),&config,&settings,&repo).unwrap();
+        let scene_uuid=repo.identity_for_url(url).unwrap();
+        let mut ctx=EditorContext::new(EditorProfile::default(),Box::new(scene_repo),Box::new(FsAssetRepository{paths:paths.clone(),types:types.clone(),max_entries:100}));
+        ctx.asset_types=types;ctx.refresh_assets();ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));ctx.set_builder(Box::new(FsBuilder{paths:paths.clone()}),Box::new(SystemLauncher));
+        let preset=Preset{id:"packed".into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid,mode:BuildMode::Release,bundles:BTreeSet::new(),size:Default::default()};
+        ctx.save_export_presets(&Catalog::default(),Catalog{version:1,presets:vec![preset]}).unwrap();
+        let catalog=Host.catalog().unwrap();let mut fp=catalog.new_profile("ab5".into()).unwrap();fp.target="web-webgl2".into();fp.architecture="browser".into();fp.distribution="static-web".into();fp.mode="release".into();
+        Host.save(&root.0,&Host.load(&root.0).unwrap(),&Profiles{version:1,profiles:vec![fp.clone()],selected:Some(fp.id.clone())},&catalog).unwrap();
+        let evaluate=|ctx:&mut EditorContext|{let s=Host.evaluate(&root.0,&fp,&catalog,None).unwrap();assert_eq!(s.receipt.discovery.open_findings,0,"{}",s.raw);ctx.build_options.feature_profile_snapshot=Some(BuildIntent{profile_id:fp.id.clone(),cache_key:s.receipt.cache_key});};
+        let build_intent=|action,pin|{let (revision,request)=crate::infrastructure::addressables::capture(&repo).unwrap();Intent{action,saved_revision:revision.unwrap(),request,previous_pin:pin}};
+        let wait=|ctx:&mut EditorContext|{let deadline=Instant::now()+std::time::Duration::from_secs(720);while ctx.poll_build(){assert!(Instant::now()<deadline,"AB5 queue timeout");std::thread::sleep(std::time::Duration::from_millis(50));}};
+        evaluate(&mut ctx);ctx.queue_addressable_export("packed",build_intent(Action::Content,None)).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);
+        let content=ctx.export_history[0].archive.clone().unwrap();assert_eq!(content.report["kind"],"content");assert_eq!(content.report["summary"]["archives"],1);
+        ctx.queue_addressable_export("packed",build_intent(Action::Player,None)).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);let player=ctx.export_history[0].archive.clone().unwrap();assert_eq!(player.report["kind"],"player");
+        assert_eq!(content.report["archives"],player.report["archives"],"content/player physical parity");assert!(player.root.join("game/content/game.data").is_file());assert!(!player.root.join("game/scene.json").exists());assert!(!root.0.join("build/exports/packed").exists());assert!(!player.root.join("loose").exists());
+        let pin=player.report_sha256.clone();
+        fn copy_fixture_dir(from:&Path,to:&Path){fs::create_dir_all(to).unwrap();for e in fs::read_dir(from).unwrap(){let e=e.unwrap();let dest=to.join(e.file_name());if e.file_type().unwrap().is_dir(){copy_fixture_dir(&e.path(),&dest)}else{assert!(e.file_type().unwrap().is_file());fs::copy(e.path(),dest).unwrap();}}}
+        if let Some(path)=std::env::var_os("COCOS_AB5_EDITOR_OUTPUT"){let p=PathBuf::from(path);copy_fixture_dir(&player.root,&p.join("pack-all"));copy_fixture_dir(&content.root,&p.join("pack-all-content"));addressable::verify(&p.join("pack-all"),&pin,&BuildControl::default()).unwrap();}
+        let node=std::env::var_os("COCOS_MANAGED_GAME_NODE").unwrap();let engine=PathBuf::from(std::env::var_os("COCOS_MANAGED_GAME_ENGINE").unwrap());
+        let evidence=std::env::var_os("COCOS_AB5_EDITOR_EVIDENCE").map(PathBuf::from).unwrap_or(root.0.join("ab5-preview.json"));
+        let mut child=std::process::Command::new(&node).arg(engine.join("scripts/content-addressables/ab5-browser.mjs")).arg(&player.root).arg(&evidence).arg(&pin).env_remove("NODE_OPTIONS").env_remove("NODE_PATH").spawn().unwrap();
+        assert!(wait_controlled_checked(&mut child,None,std::time::Duration::from_secs(150),"AB5 exact packed preview",||Ok(())).unwrap().success());
+        settings.profiles[0].generation=2;settings.profiles[0].packing_mode=PackingMode::Custom;settings.profiles[0].archive_groups=vec![ArchiveGroup{id:"frontend".into(),bundle_ids:vec!["main".into(),"ui".into()]}];
+        store.save_addressables(&store.load().unwrap(),&config,&settings,&repo).unwrap();fs::write(root.0.join("assets/levels/level.txt"),b"level data v2").unwrap();evaluate(&mut ctx);
+        ctx.queue_addressable_export("packed",build_intent(Action::UpdatePrevious,Some(pin))).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);let updated=ctx.export_history[0].archive.clone().unwrap();assert_eq!(updated.report["generation"],2);assert_eq!(updated.report["summary"]["archives"],2);assert!(updated.report["delta"]["newBytes"].as_u64().unwrap()>0);
+        fs::write(evidence.with_file_name("ab5-editor-update.json"),serde_json::to_vec_pretty(&updated.report).unwrap()).unwrap();
+        if let Some(path)=std::env::var_os("COCOS_AB5_EDITOR_OUTPUT"){let p=PathBuf::from(path);copy_fixture_dir(&updated.root,&p.join("custom"));addressable::verify(&p.join("custom"),&updated.report_sha256,&BuildControl::default()).unwrap();}
+        let previous=fs::read(updated.root.join("ab5-report.json")).unwrap();let stale=build_intent(Action::Player,None);fs::write(root.0.join("assets/levels/level.txt"),b"changed after capture").unwrap();
+        ctx.queue_addressable_export("packed",stale).unwrap();wait(&mut ctx);assert_eq!(ctx.export_history[0].state,JobState::Failed);assert_eq!(fs::read(updated.root.join("ab5-report.json")).unwrap(),previous);
+        fs::write(root.0.join("assets/levels/level.txt"),b"level data v2").unwrap();
+        ctx.queue_addressable_export("packed",build_intent(Action::Player,None)).unwrap();ctx.cancel_build();wait(&mut ctx);assert_eq!(ctx.export_history[0].state,JobState::Cancelled);assert_eq!(fs::read(updated.root.join("ab5-report.json")).unwrap(),previous);
+        println!("AB5 native Editor queue: content/player exact archive, actual Preview, custom update, stale/cancel rollback PASS.");
     }
     #[test]
     #[ignore="requires paired Engine, Node and actual Chromium"]

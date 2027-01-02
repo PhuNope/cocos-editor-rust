@@ -62,3 +62,5 @@ pub mod production_readiness;
 
 mod feature_discovery_view;
 pub mod feature_build_profiles;
+
+pub mod addressables;

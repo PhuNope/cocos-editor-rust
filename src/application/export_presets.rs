@@ -69,6 +69,7 @@ impl Catalog{
     }
 }
 pub struct Request {
+    pub archived:Option<super::addressable_build::Intent>,
     pub feature_profile:Option<crate::domain::feature_profiles::BuildIntent>,
     pub preset:Preset,
     pub snapshot:super::build::BuildSnapshot,
@@ -79,9 +80,9 @@ pub struct Request {
 #[derive(Clone,Debug,Eq,PartialEq)]
 pub enum JobState{Queued,Running,Complete,Failed,Cancelled}
 #[derive(Clone,Debug)]
-pub struct JobRow{pub preset:Preset,pub state:JobState,pub message:String,pub output:Option<PathBuf>,pub receipt_sha256:Option<String>,pub size_report:Option<SizeSummary>}
+pub struct JobRow{pub archived:bool,pub archive:Option<super::addressable_build::Output>,pub preset:Preset,pub state:JobState,pub message:String,pub output:Option<PathBuf>,pub receipt_sha256:Option<String>,pub size_report:Option<SizeSummary>}
 #[derive(Clone,Debug,Serialize,Deserialize)]
-pub struct ExportReport{pub preset:Preset,pub receipt_sha256:String,pub runtime_bytes:u64,pub resource_bytes:u64,pub resource_count:usize,pub total_bytes:u64,pub launch:PathBuf,#[serde(default)]pub size_report:Option<SizeSummary>}
+pub struct ExportReport{#[serde(default)] pub archive:Option<super::addressable_build::Output>,pub preset:Preset,pub receipt_sha256:String,pub runtime_bytes:u64,pub resource_bytes:u64,pub resource_count:usize,pub total_bytes:u64,pub launch:PathBuf,#[serde(default)]pub size_report:Option<SizeSummary>}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct SizeCategory{pub name:String,pub files:usize,pub raw_bytes:u64,pub raw_transfer_bytes:u64,pub gzip_transfer_bytes:u64,pub brotli_transfer_bytes:u64}

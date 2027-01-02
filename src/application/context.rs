@@ -2419,10 +2419,13 @@ impl EditorContext {
         store.save(SettingsScope::Project,&raw)?;
         self.profile.project=project;Ok(())
     }
-    pub(crate) fn queue_exports(&mut self,ids:&[String])->Result<(),String>{
+    pub(crate) fn queue_exports(&mut self,ids:&[String])->Result<(),String>{self.queue_exports_with_archive(ids,None)}
+    pub(crate) fn queue_addressable_export(&mut self,id:&str,intent:super::addressable_build::Intent)->Result<(),String>{self.queue_exports_with_archive(&[id.to_owned()],Some(intent))}
+    fn queue_exports_with_archive(&mut self,ids:&[String],archived:Option<super::addressable_build::Intent>)->Result<(),String>{
         let feature_profile=self.build_options.feature_profile_snapshot.clone();
         if let Some(intent)=&feature_profile{intent.validate()?;if ids.is_empty(){return Err(intent.reject())}}
         use super::export_presets::{JobRow,JobState,Request};
+        if archived.is_some()&&(feature_profile.is_none()||ids.len()!=1){return Err("AB5 requires evaluated clipped WebGL2 feature profile and one saved preset".into())}
         if self.asset_identity_busy()||self.prefab_edit_url().is_some(){return Err("Exit runtime, Prefab Stage and other build work before exporting".into())}
         if self.builder.is_none(){return Err("No build pipeline configured".into())}
         self.profile.project.export_presets.validate()?;
@@ -2443,12 +2446,13 @@ impl EditorContext {
             snapshot.runtime_systems=self.profile.project.runtime_systems.clone();
             snapshot.runtime_systems.validate()?;
             snapshot.audio_mixer=self.profile.project.audio_mixer.clone();snapshot.audio_mixer.validate()?;
-            requests.push(Request{feature_profile:feature_profile.clone(),preset,snapshot,scene_revision,asset_types:self.asset_types.clone(),bundle_config:bundles.clone()});
+            if let Some(i)=&archived{i.validate(&preset)?;}
+            requests.push(Request{archived:archived.clone(),feature_profile:feature_profile.clone(),preset,snapshot,scene_revision,asset_types:self.asset_types.clone(),bundle_config:bundles.clone()});
         }
         // Submission is all or nothing; no filesystem publication here.
         self.export_history.clear();
         for (i,request) in requests.into_iter().enumerate(){
-            self.export_history.push(JobRow{preset:request.preset.clone(),state:JobState::Queued,message:"Saved scene snapshot queued".into(),output:None,receipt_sha256:None,size_report:None});
+            self.export_history.push(JobRow{archived:request.archived.is_some(),archive:None,preset:request.preset.clone(),state:JobState::Queued,message:"Saved scene snapshot queued".into(),output:None,receipt_sha256:None,size_report:None});
             self.export_pending.push_back((i,request));
         }
         self.start_next_export();
@@ -2490,8 +2494,8 @@ impl EditorContext {
             match &result{
                 Ok(report) if report.export.is_some()=>{
                     let export=report.export.as_ref().unwrap();
-                    row.state=JobState::Complete;row.output=Some(report.out_dir.clone());row.receipt_sha256=Some(export.receipt_sha256.clone());row.size_report=export.size_report.clone();
-                    row.message=format!("{} runtime bytes + {} resource bytes · {} aliases · {} · {} ms",export.runtime_bytes,export.resource_bytes,export.resource_count,export.receipt_sha256,report.millis);
+                    row.state=JobState::Complete;row.archive=export.archive.clone();row.output=Some(report.out_dir.clone());row.receipt_sha256=Some(export.receipt_sha256.clone());row.size_report=export.size_report.clone();
+                    row.message=if let Some(a)=&export.archive{format!("AB5 {} · {} .data bytes · {} aliases · {} · {} ms",a.report["kind"],export.resource_bytes,export.resource_count,a.report_sha256,report.millis)}else{format!("{} runtime bytes + {} resource bytes · {} aliases · {} · {} ms",export.runtime_bytes,export.resource_bytes,export.resource_count,export.receipt_sha256,report.millis)};
                     for warning in &report.warnings{row.message.push_str(" · ");row.message.push_str(warning);}
                 }
                 Ok(_)=>{row.state=JobState::Failed;row.message="Missing export report".into();}

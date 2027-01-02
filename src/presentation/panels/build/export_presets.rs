@@ -191,8 +191,8 @@ impl ExportPanel{
                         }
                         if let Some(out)=&row.output{
                             if ui.small_button("Open output").clicked(){folder=Some(out.clone());}
-                            if row.state==JobState::Complete&&ui.add_enabled(!busy,egui::Button::new("Launch Web (local)")).clicked(){if let Some(sha)=&row.receipt_sha256{launch=Some((out.clone(),sha.clone()));}}
-                            if row.state==JobState::Complete&&row.preset.mode==BuildMode::Release&&!row.preset.size.full_baseline&&row.size_report.as_ref().is_some_and(|s|s.kind=="clipped")
+                            if !row.archived&&row.state==JobState::Complete&&ui.add_enabled(!busy,egui::Button::new("Launch Web (local)")).clicked(){if let Some(sha)=&row.receipt_sha256{launch=Some((out.clone(),sha.clone()));}}
+                            if !row.archived&&row.state==JobState::Complete&&row.preset.mode==BuildMode::Release&&!row.preset.size.full_baseline&&row.size_report.as_ref().is_some_and(|s|s.kind=="clipped")
                                 &&ui.add_enabled(!busy,egui::Button::new("Package FC8 (local)")).clicked(){if let Some(sha)=&row.receipt_sha256{production=Some((row.preset.id.clone(),sha.clone()));}}
                         }
                     });

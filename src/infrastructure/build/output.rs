@@ -50,7 +50,9 @@ impl StagedOutput {
         &self.stage
     }
 
-    pub(super) fn publish(mut self) -> Result<(), String> {
+    pub(super) fn publish(self) -> Result<(), String> { self.publish_checked(|_| Ok(())) }
+
+    pub(super) fn publish_checked(mut self, verify: impl FnOnce(&Path)->Result<(),String>) -> Result<(), String> {
         let had_previous = directory_exists(&self.destination)?;
         if had_previous {
             fs::rename(&self.destination, &self.backup)
@@ -69,6 +71,14 @@ impl StagedOutput {
                 self.preserve = false;
             }
             return Err(format!("Build publication failed for {}: {error}", self.destination.display()));
+        }
+        // Verify after promotion while previous verified output still exists.
+        if let Err(error)=verify(&self.destination){
+            self.preserve=true;
+            fs::rename(&self.destination,&self.stage).map_err(|e|format!("Publication verification failed: {error}; new output preserved, previous at {}: {e}",self.backup.display()))?;
+            if had_previous{fs::rename(&self.backup,&self.destination).map_err(|e|format!("Publication verification failed: {error}; previous retained at {}: {e}",self.backup.display()))?;}
+            self.preserve=false;
+            return Err(error);
         }
         // New output is visible. Any remaining backup is now safe to clean.
         self.preserve = false;
@@ -131,6 +141,14 @@ mod tests {
         assert!(transaction.publish().is_err());
         assert_eq!(fs::read_to_string(dest.join("keep")).unwrap(), "old");
         assert!(!root.0.join(".web.publish").exists());
+    }
+
+    #[test]
+    fn ab5_failed_final_verification_rolls_back_previous(){
+        let root=Root::new();let dest=root.0.join("packed");fs::create_dir(&dest).unwrap();fs::write(dest.join("old"),"previous").unwrap();
+        let tx=StagedOutput::begin(&dest).unwrap();fs::write(tx.stage().join("new"),"candidate").unwrap();
+        assert!(tx.publish_checked(|p|{assert!(p.join("new").is_file());Err("failed digest".into())}).is_err());
+        assert_eq!(fs::read_to_string(dest.join("old")).unwrap(),"previous");assert!(!dest.join("new").exists());assert!(!root.0.join(".packed.publish").exists());
     }
 
     #[test]

@@ -28,6 +28,7 @@ impl Panel for BundlePanel{
         let ctx=&mut *env.ctx;
         if !self.initialized{self.load(ctx);self.initialized=true;}
         ui.heading("Asset Bundles · Dependency Report");
+        if ui.button("Open Addressables Build Window").clicked(){ctx.post("open-panel",serde_json::json!({"panel":"addressables"}));}
         ui.label("Planning metadata and saved references only. Does not package runtime bundles or prove an asset can be deleted.");
         let dirty=self.loaded.as_ref().is_some_and(|d|d.config!=self.draft);
         let ab_dirty=self.ab_draft!=self.ab_saved;
@@ -89,7 +90,7 @@ impl Panel for BundlePanel{
         });
         if changed{self.report=None;self.ab_report=None;self.ab_request=None;}
         ui.collapsing("AB1 · Addressable groups & .data layout (advisory)",|ui|{
-            ui.weak("Saved v2 bundle metadata, UUID address/labels, collector rules, 3 archive modes. AB1 plans only. AB2 host CLI stages actual .data from sealed GD15/FC4 exports. AB4 host CLI seals an archive-backed WebGL2 player; visual build window and Preview/Build parity are AB5.");
+            ui.weak("Saved v2 bundle metadata, UUID address/labels, collector rules, 3 archive modes. AB1 plans only. AB2 host CLI stages actual .data from sealed GD15/FC4 exports. AB4 host CLI seals an archive-backed WebGL2 player; Open the Addressables Build Window for actual AB5 builds.");
             let busy=ctx.asset_identity_busy()||self.ab_job.is_some();
             let parsed=serde_json::from_str::<crate::domain::content_addressables::planner::Settings>(&self.ab_draft);
             if let Ok(mut cfg)=parsed{
@@ -133,7 +134,7 @@ impl Panel for BundlePanel{
                 }
                 if self.ab_job.is_some(){ui.spinner();}
             });
-            ui.weak("AB3 browser provider: FullFile downloads an entire verified archive; Range is explicitly partial. AB4 player uses the provider explicitly; existing loose Build remains unchanged until AB5.");
+            ui.weak("AB3 browser provider: FullFile downloads an entire verified archive; Range is explicitly partial. AB4 player uses the provider explicitly; existing loose Build remains separate; use the Addressables Build Window.");
             if ui.button("Copy default AB3 delivery policy JSON").clicked(){
                 ui.ctx().copy_text(serde_json::to_string_pretty(&crate::domain::content_addressables::network_policy::NetworkPolicy::default()).unwrap_or_default());
             }
