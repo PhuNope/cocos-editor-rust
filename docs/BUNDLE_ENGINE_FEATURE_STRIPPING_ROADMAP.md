@@ -92,3 +92,10 @@ No runtime bundle activation/player claim; next BF4.
 verified installed ESM/Blob DAG, feature and class registry, exact admission
 pins, concurrent dedup, timeout/retry and fail-closed data preflight.
 Real managed WebGL2 fixture; BF5 integrates AssetManager and Addressables.
+
+### BF5 checkpoint
+[Native AssetManager / Addressables admission](BF5_ADDRESSABLES_FEATURE_ADMISSION.md):
+independently pinned BF4 and AB2 binding, complete bundle-class closure
+preflight, ResourcePackage native loads, explicit preload and reference
+leases; actual WebGL2 fixture across three physical archive modes.
+BF6 owns saved policy and normal player packaging; JS modules stay resident.

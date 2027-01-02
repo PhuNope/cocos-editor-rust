@@ -100,3 +100,27 @@ pub fn seal_bf4(project:&std::path::Path,source:&std::path::Path,pin:&str)->Resu
  for f in r.value["files"].as_array().ok_or("BF4 output inventory")?{let rel=f["path"].as_str().ok_or("BF4 path")?;let p=out.join(rel);let b=read_plain(&p,32*1024*1024)?;if f["bytes"].as_u64()!=Some(b.len() as u64)||f["sha256"]!=format!("{:x}",Sha256::digest(&b)){return Err("BF4 output byte pin mismatch".into())}}
  Ok((out,r))
 }
+
+/// BF5 binds an exact independently verified installed BF4 and AB2 package.
+pub fn seal_bf5(project:&std::path::Path,source:&std::path::Path,pin:&str,archive:&std::path::Path,archive_pin:&str)->Result<(PathBuf,crate::domain::bundle_feature_stripping::addressable_admission::Report),String>{
+ use std::time::{SystemTime,UNIX_EPOCH};
+ use crate::domain::bundle_feature_stripping::{admission,addressable_admission};
+ let valid=|s:&str|s.len()==64&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'));
+ if !source.is_absolute()||!archive.is_absolute()||!valid(pin)||!valid(archive_pin){return Err("BF5 exact absolute input directories and SHA-256 pins required".into())}
+ for p in [source,archive]{if !fs::symlink_metadata(p).is_ok_and(|m|m.is_dir()&&plain_asset(&m)){return Err("BF5 invalid input directory".into())}}
+ let source=source.canonicalize().map_err(|e|e.to_string())?;let archive=archive.canonicalize().map_err(|e|e.to_string())?;
+ let bf4=admission::decode(&read_plain(&source.join("bf4-receipt.json"),8*1024*1024)?)?;
+ if bf4.value["fingerprint"]!=pin||format!("{:x}",Sha256::digest(read_plain(&archive.join("ab2-receipt.json"),4*1024*1024)?))!=archive_pin{return Err("BF5 input receipt pin differs".into())}
+ let mut parent=project.canonicalize().map_err(|e|e.to_string())?;for seg in ["build","bf5"]{parent.push(seg);match fs::create_dir(&parent){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}if !fs::symlink_metadata(&parent).is_ok_and(|m|m.is_dir()&&plain_asset(&m)){return Err("BF5 nonplain output".into())}}
+ let now=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();let out=node_entry_path(&parent.canonicalize().map_err(|e|e.to_string())?)?.join(format!("binding-{}-{now}",std::process::id()));
+ let run=RunDirectory::create()?;let stdout=run.0.join("bf5-result.json");let stderr=run.0.join("stderr.txt");
+ let engine=trusted(&["COCOS_MANAGED_GAME_ENGINE"],true)?;let node=trusted(&["COCOS_MANAGED_GAME_NODE","COCOS_SEMANTIC_NODE"],false)?;
+ let tool=engine.join("scripts/bundle-feature-stripping/bf5-binding-cli.mjs").canonicalize().map_err(|e|e.to_string())?;if !tool.starts_with(&engine)||!fs::symlink_metadata(&tool).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("BF5 invalid trusted host".into())}
+ let mut child=Command::new(node).arg(node_entry_path(&tool)?).arg("--seal").arg(node_entry_path(&source)?).arg(pin).arg(node_entry_path(&archive)?).arg(archive_pin).arg(&out).current_dir(&run.0).env_remove("NODE_OPTIONS").env_remove("NODE_PATH").stdin(Stdio::null()).stdout(fs::File::create(&stdout).map_err(|e|e.to_string())?).stderr(fs::File::create(&stderr).map_err(|e|e.to_string())?).spawn().map_err(|e|e.to_string())?;
+ let status=wait_controlled_checked(&mut child,None,Duration::from_secs(180),"BF5 native feature binding",||{if fs::metadata(&stdout).map_or(0,|m|m.len())>4*1024*1024+1||fs::metadata(&stderr).map_or(0,|m|m.len())>1024*1024{return Err("BF5 output quota".into())}Ok(())})?;
+ if !status.success(){return Err(format!("BF5 blocked: {}",diagnostics(&stderr)))}
+ let bytes=read_plain(&stdout,4*1024*1024+1)?;let r=addressable_admission::decode(bytes.strip_suffix(b"\n").unwrap_or(&bytes))?;
+ if r.value["bf4ReceiptFingerprint"]!=pin||r.value["archiveReceiptSha256"]!=archive_pin||r.value["compiledAbiSha256"]!=bf4.value["compiledAbiSha256"]||read_plain(&out.join("bf5-receipt.json"),4*1024*1024)?!=canonical(&r.value)?{return Err("BF5 output identity mismatch".into())}
+ for f in r.value["files"].as_array().ok_or("BF5 output inventory")?{let rel=f["path"].as_str().ok_or("BF5 path")?;let bytes=read_plain(&out.join(rel),4*1024*1024)?;if f["bytes"].as_u64()!=Some(bytes.len() as u64)||f["sha256"]!=format!("{:x}",Sha256::digest(bytes)){return Err("BF5 output byte pin mismatch".into())}}
+ Ok((out,r))
+}

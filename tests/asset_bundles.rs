@@ -195,3 +195,15 @@ fn actual_bf4_sealed_route(){
  let source=PathBuf::from(std::env::var_os("COCOS_BF4_BF3").expect("paired BF3 package"));let v:serde_json::Value=serde_json::from_slice(&fs::read(source.join("bf3-manifest.json")).unwrap()).unwrap();let pin=v["fingerprint"].as_str().unwrap();
  let f=F::new("bf4-host");let (out,r)=seal_bf4(&f.0,&source,pin).unwrap();assert_eq!(r.value["runtimeQualified"],false);assert_eq!(r.value["compiledAbiSha256"],v["abi"]["compiledAbiSha256"]);assert!(out.join("bf4-runtime.mjs").is_file());assert!(out.join("engine").is_dir());assert!(seal_bf4(&f.0,&source,&"0".repeat(64)).is_err());
 }
+
+#[test]
+#[ignore="requires paired BF5 actual installed package and AB2 archive"]
+fn actual_bf5_sealed_binding_route(){
+ use cocos_editor_rs::infrastructure::bundle_feature_discovery::seal_bf5;
+ use sha2::{Digest,Sha256};
+ let root=PathBuf::from(std::env::var_os("COCOS_BF5_EVIDENCE").expect("paired BF5 evidence")).join("qualified");
+ let engine=root.join("installed-engine");let archive=root.join("archive-per-bundle");
+ let v:serde_json::Value=serde_json::from_slice(&fs::read(engine.join("bf4-receipt.json")).unwrap()).unwrap();let pin=v["fingerprint"].as_str().unwrap();
+ let archive_pin=format!("{:x}",Sha256::digest(fs::read(archive.join("ab2-receipt.json")).unwrap()));
+ let f=F::new("bf5-host");let (out,r)=seal_bf5(&f.0,&engine,pin,&archive,&archive_pin).unwrap();assert_eq!(r.value["runtimeQualified"],false);assert_eq!(r.value["assets"],6);assert_eq!(r.value["bundles"],4);assert!(out.join("bf5-binding.json").is_file());assert!(out.join("content-addressables/ab4-resource-package.mjs").is_file());assert!(seal_bf5(&f.0,&engine,pin,&archive,&"0".repeat(64)).is_err());
+}

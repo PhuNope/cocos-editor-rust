@@ -4,7 +4,7 @@ use crate::{application::{EditorContext,addressables,asset_bundles::{BundleConfi
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone)]struct GroupDrag(String);
 #[derive(Clone)]struct Analysis{plan:serde_json::Value,request:Request,revision:String}
-enum ResultKind{Analysis(Analysis),BundleFeatures(crate::domain::bundle_feature_stripping::discovery::Report),BundleSplit(crate::domain::bundle_feature_stripping::split::Report),BundleCompiled(PathBuf,crate::domain::bundle_feature_stripping::compiled::Report),BundleAdmission(PathBuf,crate::domain::bundle_feature_stripping::admission::Report),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value),Migration(Output,serde_json::Value)}
+enum ResultKind{Analysis(Analysis),BundleFeatures(crate::domain::bundle_feature_stripping::discovery::Report),BundleSplit(crate::domain::bundle_feature_stripping::split::Report),BundleCompiled(PathBuf,crate::domain::bundle_feature_stripping::compiled::Report),BundleAdmission(PathBuf,crate::domain::bundle_feature_stripping::admission::Report),BundleBinding(PathBuf,crate::domain::bundle_feature_stripping::addressable_admission::Report),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value),Migration(Output,serde_json::Value)}
 type Worker=mpsc::Receiver<Result<ResultKind,String>>;
 #[derive(Default)]
 struct UpdateForm{
@@ -17,6 +17,7 @@ pub struct AddressablesPanel{
     bf2:Option<crate::domain::bundle_feature_stripping::split::Report>,bf2_mode:String,bf2_filter:String,
     bf3:Option<(PathBuf,crate::domain::bundle_feature_stripping::compiled::Report)>,bf3_compare:Option<bool>,
     bf4:Option<(PathBuf,crate::domain::bundle_feature_stripping::admission::Report)>,bf4_source:String,bf4_pin:String,
+    bf5:Option<(PathBuf,crate::domain::bundle_feature_stripping::addressable_admission::Report)>,bf5_source:String,bf5_pin:String,bf5_archive:String,bf5_archive_pin:String,
     root:Option<PathBuf>,loaded:Option<BundleDocument>,cfg:BundleConfig,settings:Settings,report:Option<BundleReport>,
     group:String,asset:String,query:String,generated_groups:Vec<String>,new_group:String,new_profile:String,new_archive:String,preset:String,
     entry_address:String,entry_labels:String,collector_kinds:String,collector_labels:String,collector_rule:Option<AddressRule>,
@@ -30,7 +31,7 @@ impl AddressablesPanel{
     fn changed(&mut self){self.analysis=None;self.bf1=None;self.bf2=None;self.bf3=None;}
     fn refresh_report(&mut self,ctx:&EditorContext){match build_report(ctx.assets_repo(),&self.cfg){Ok(r)=>self.report=Some(r),Err(e)=>{self.report=None;self.message=e;}}}
     fn reload(&mut self,ctx:&EditorContext){
-        self.bf1=None;self.bf2=None;self.bf3=None;self.bf4=None;self.bf4_source.clear();self.bf4_pin.clear();self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
+        self.bf1=None;self.bf2=None;self.bf3=None;self.bf4=None;self.bf4_source.clear();self.bf4_pin.clear();self.bf5=None;self.bf5_source.clear();self.bf5_pin.clear();self.bf5_archive.clear();self.bf5_archive_pin.clear();self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
         self.previous=None;self.last=None;self.observed_build_pin=None;self.retained=None;self.signed=None;self.update=UpdateForm::default();self.production=None;self.production_key.clear();self.production_name.clear();self.migration_source.clear();self.migration_pin.clear();self.migration_name.clear();self.migration=None;
         let Some(root)=&self.root else{self.message="No saved project filesystem.".into();return};
         match BundleStore::new(root.clone()).load(){
@@ -189,6 +190,23 @@ impl AddressablesPanel{
             ui.add_enabled(false,egui::Button::new("Use lazy features in Build Player")).on_disabled_hover_text("BF5 integrates AssetManager/Addressables; BF6 owns saved policy. Only HTML/WebGL2 qualified; native and WebGPU unsupported.");
         });
     }
+    fn bf5_ui(&mut self,ui:&mut egui::Ui,ctx:&mut EditorContext,busy:bool){
+        ui.collapsing("Settings / Engine Features — Addressables native admission (BF5)",|ui|{
+            ui.weak("Bind exact BF4 installed Engine and independently pinned AB2 content. Runtime features activate before native AssetManager deserialization; leases release references, not JS modules.");
+            if ui.add_enabled(self.bf4.is_some()&&!busy,egui::Button::new("Use latest sealed BF4 package")).clicked(){if let Some((p,r))=&self.bf4{self.bf5_source=p.display().to_string();self.bf5_pin=r.value["fingerprint"].as_str().unwrap_or("").into();}}
+            ui.add(egui::TextEdit::singleline(&mut self.bf5_source).hint_text("Absolute BF4 package directory"));
+            ui.add(egui::TextEdit::singleline(&mut self.bf5_pin).hint_text("BF4 receipt fingerprint"));
+            ui.add(egui::TextEdit::singleline(&mut self.bf5_archive).hint_text("Absolute AB2 content directory"));
+            ui.add(egui::TextEdit::singleline(&mut self.bf5_archive_pin).hint_text("AB2 receipt SHA-256"));
+            let ready=!busy&&!ctx.build_busy()&&self.root.is_some()&&PathBuf::from(&self.bf5_source).is_absolute()&&PathBuf::from(&self.bf5_archive).is_absolute()&&self.bf5_pin.len()==64&&self.bf5_archive_pin.len()==64;
+            if ui.add_enabled(ready,egui::Button::new("Seal native Addressables feature binding")).clicked(){
+                let root=self.root.clone().unwrap();let source=PathBuf::from(&self.bf5_source);let pin=self.bf5_pin.clone();let archive=PathBuf::from(&self.bf5_archive);let archive_pin=self.bf5_archive_pin.clone();let(tx,rx)=mpsc::channel();self.worker=Some(rx);
+                std::thread::spawn(move||{let _=tx.send(crate::infrastructure::bundle_feature_discovery::seal_bf5(&root,&source,&pin,&archive,&archive_pin).map(|(p,r)|ResultKind::BundleBinding(p,r)));});
+            }
+            if let Some((path,r))=&self.bf5{let v=&r.value;ui.label(format!("{} bundle routes · {} native assets",v["bundles"],v["assets"]));ui.weak(format!("Binding SHA: {}",v["bindingSha256"]));ui.label(path.display().to_string());ui.horizontal(|ui|{if ui.button("Open BF5 binding").clicked(){ctx.open_path(path)}if ui.button("Copy verified BF5 receipt").clicked(){ui.ctx().copy_text(v.to_string())}});}
+            ui.add_enabled(false,egui::Button::new("Use BF5 in normal Build Player")).on_disabled_hover_text("Only HTML/WebGL2. Native targets unsupported. BF6 owns persisted Build policy.");
+        });
+    }
     fn inspect(&mut self,kind:&'static str){
         let Some(root)=self.root.clone()else{return};let preset=self.preset.clone();let profile=self.settings.selected.clone();let (tx,rx)=mpsc::channel();self.worker=Some(rx);
         std::thread::spawn(move||{let _=tx.send(crate::infrastructure::build::inspect_addressable_output(&root,&preset,&profile,kind).map(ResultKind::Output));});
@@ -206,6 +224,7 @@ impl AddressablesPanel{
                 Ok(ResultKind::BundleSplit(r))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==r.value["pins"]["savedRevision"].as_str()&&r.value["pins"]["presetId"]==self.preset&&r.value["profile"]["id"]==self.settings.selected{self.bf2=Some(r);self.message="BF2 source split plan checked (no executable admission).".into();}},
                 Ok(ResultKind::BundleCompiled(path,r))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==r.value["pins"]["savedRevision"].as_str()&&r.value["pins"]["presetId"]==self.preset&&r.value["profile"]["id"]==self.settings.selected{self.bf3=Some((path,r));self.message="BF3 actual ESM engine files verified; runtime admission remains disabled.".into();}},
                 Ok(ResultKind::BundleAdmission(path,r))=>{self.bf4=Some((path,r));self.message="BF4 installed executable admission package sealed; local runtime fixture qualification separate.".into();},
+                Ok(ResultKind::BundleBinding(path,r))=>{self.bf5=Some((path,r));self.message="BF5 binding sealed; normal build policy remains unchanged.".into();},
                 Ok(ResultKind::Output(out))=>{if out.report["presetId"]==self.preset&&out.report["profileId"]==self.settings.selected{if out.player(){self.previous=Some(out.clone())}self.last=Some(out);self.message="Existing output verified. Local unsigned report pin selected.".into()}},
                 Ok(ResultKind::Retained(out))=>{self.retained=Some(out);self.message="AB6 version retained and reverified. Use its pin as base or previous.".into();},
                 Ok(ResultKind::Migration(out,r))=>{self.migration=Some((out,r));self.message="AB8 migration verified into a new directory; legacy unchanged.".into();},
@@ -415,7 +434,7 @@ impl Panel for AddressablesPanel{
             self.bf1_ui(ui,ctx,busy);
             self.bf2_ui(ui,ctx,busy);
             self.bf3_ui(ui,ctx,busy);
-            self.bf4_ui(ui,ctx,busy);
+            self.bf4_ui(ui,ctx,busy); self.bf5_ui(ui,ctx,busy);
             ui.separator();ui.heading("Build & Analyze");
             if let Some(a)=&self.analysis{
                 ui.label(format!("{} logical bundles · {} planned archives · {} source bytes",a.plan["summary"]["logicalBundles"],a.plan["summary"]["physicalArchives"],a.plan["summary"]["sourceBytes"]));

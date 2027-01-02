@@ -96,3 +96,4 @@ mod tests{
   assert!(r.targets.iter().all(|x|!x.lazy_enabled));let bad=SOURCE_JSON.replace("\"buildQualified\": false","\"buildQualified\": true");assert!(decode(&bad).is_err());
  }
 }
+pub mod addressable_admission;
