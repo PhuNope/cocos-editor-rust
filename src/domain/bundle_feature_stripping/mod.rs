@@ -97,3 +97,4 @@ mod tests{
  }
 }
 pub mod addressable_admission;
+pub mod signed_admission;

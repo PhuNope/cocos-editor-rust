@@ -122,9 +122,16 @@ pub(crate) fn sign_update(project:&Path,req:SignedUpdateRequest)->Result<(PathBu
  let base=ordinary(&req.base)?;let prior=ordinary(&req.previous)?;let candidate=ordinary(&req.candidate)?;
  // Node signer reads user-owned file directly; no key bytes in Editor logs,
  // project settings or output. Keys must be local PEM Ed25519.
+ let base_report_raw=read_plain(&req.base.join("ab5-report.json"),4*1024*1024)?;
+ if digest(&base_report_raw)!=req.base_pin{return Err("BF7 installed base receipt changed".into())}
+ let base_report:serde_json::Value=serde_json::from_slice(&base_report_raw).map_err(|e|e.to_string())?;
+ if !base_report["bf6"].is_null()&&!base_report["bf6"]["bf7WitnessSha256"].as_str().is_some_and(pin_valid){return Err("BF7 NEW_APP_REQUIRED: rebuild BF6 player with installed BF7 update support".into())}
  let request=ordinary(&req.request)?;let key=ordinary(&req.signing_key)?;
  let verb=if req.ab2_candidates{"sign-content"}else{"sign-build"};let r=invoke_for("ab6-pack.mjs",&[verb.as_ref(),base.as_os_str(),req.base_pin.as_ref(),prior.as_os_str(),req.previous_pin.as_ref(),candidate.as_os_str(),req.candidate_pin.as_ref(),request.as_os_str(),key.as_os_str(),dest.as_os_str()],&BuildControl::default())?;
  if r["manifest"]["version"]!=1||r["envelope"]["algorithm"]!="Ed25519"||r["downloadBytes"].as_u64().is_none()||!fs::symlink_metadata(dest.join("signature.json")).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("AB6 missing signed update evidence".into())}
+ let raw=read_plain(&dest.join("manifest.json"),4*1024*1024)?;let envelope=read_plain(&dest.join("signature.json"),4096)?;let m:serde_json::Value=serde_json::from_slice(&raw).map_err(|e|e.to_string())?;let sig:serde_json::Value=serde_json::from_slice(&envelope).map_err(|e|e.to_string())?;
+ if m!=r["manifest"]||sig!=r["envelope"]||sig["manifestSha256"]!=digest(&raw)||sig["manifestBytes"].as_u64()!=Some(raw.len() as u64){return Err("BF7 signed manifest readback mismatch".into())}
+ crate::domain::bundle_feature_stripping::signed_admission::validate(&base_report,&m)?;
  Ok((dest,r))
 }
 
@@ -150,4 +157,19 @@ pub(crate) fn migrate_loose(project:&Path,source:&Path,source_pin:&str,name:&str
  let migrated=verify(&target.join("player"),pin,&BuildControl::default())?;
  if migrated.report["sourceReceiptSha256"]!=source_pin||migrated.report["configFingerprint"]!=crate::domain::content_addressables::planner::digest(&request.config)?||migrated.report["sourceFingerprint"]!=request.source_fingerprint||r["manifest"]["buildReportSha256"]!=pin{return Err("AB8 migration does not match captured intent".into())}
  Ok((migrated,r))
+}
+
+#[cfg(test)]
+mod bf7_native_tests{
+ use super::*;
+ #[test]
+ #[ignore="requires real BF7 built player, generated AB2 content and local test signing key"]
+ fn actual_bf7_native_signer_route(){
+    let root=PathBuf::from(std::env::var_os("COCOS_BF7_EVIDENCE").expect("actual BF7 fixture"));
+    let info:serde_json::Value=serde_json::from_slice(&fs::read(root.join("bf7-info.json")).unwrap()).unwrap();
+    let project=RunDirectory::create().unwrap();
+    let request=SignedUpdateRequest{base:root.join("base"),base_pin:info["baseReportPin"].as_str().unwrap().into(),previous:root.join("base/game/content"),previous_pin:info["basePin"].as_str().unwrap().into(),candidate:root.join("generation-2"),candidate_pin:info["v2Pin"].as_str().unwrap().into(),request:PathBuf::from(std::env::var_os("COCOS_BF7_NATIVE_REQUEST").unwrap()),signing_key:PathBuf::from(std::env::var_os("COCOS_BF7_NATIVE_KEY").unwrap()),name:"bf7-native-signed".into(),ab2_candidates:true};
+    let (out,r)=sign_update(&project.0,request).unwrap();let a=&r["manifest"]["featureAdmission"];assert_eq!(a["compiledAbiSha256"],info["compiledAbiSha256"]);assert_eq!(a["baseBindingSha256"],info["baseBindingSha256"]);assert_eq!(a["remoteExecutableAllowed"],false);assert!(out.join("signature.json").is_file());
+    if let Some(path)=std::env::var_os("COCOS_BF7_NATIVE_REPORT"){fs::write(path,serde_json::to_vec_pretty(&r).unwrap()).unwrap();}
+ }
 }

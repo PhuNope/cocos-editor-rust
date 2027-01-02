@@ -283,8 +283,8 @@ Dependencies: {}
         }
     }
     fn updates(&mut self,ui:&mut egui::Ui,ctx:&mut EditorContext,busy:bool){
-        ui.collapsing("AB6 · Signed content updates (local)",|ui|{
-            ui.weak("Retain the exact installed and previous version before rebuilding. Only compatible raw data changes; new Engine ABI or protected native/runtime changes need a new app. No deployment.");
+        ui.collapsing("AB6 / BF7 · Signed content updates (local)",|ui|{
+            ui.weak("Retain the exact installed and previous version before rebuilding. BF7 requires a rebuilt BF6 player with installed witness; signed updates can only require authorized shipped features. New/missing Engine feature, ABI, native/runtime changes require NEW_APP_REQUIRED. Legacy AB6 remains data-only. No deployment.");
             if let Some(last)=self.last.clone(){
                 ui.horizontal_wrapped(|ui|{
                     if ui.add_enabled(!busy,egui::Button::new("Retain selected output")).clicked(){if let Some(root)=self.root.clone(){let (tx,rx)=mpsc::channel();self.worker=Some(rx);let retained_last=last.clone();std::thread::spawn(move||{let _=tx.send(crate::infrastructure::build::retain_addressable_version(&root,&retained_last).map(ResultKind::Retained));});}}
@@ -293,7 +293,7 @@ Dependencies: {}
             }
             if let Some(r)=&self.retained{ui.label(format!("Retained g{} · {}",r.report["generation"],r.root.display()));
                 ui.horizontal_wrapped(|ui|{
-                    if ui.add_enabled(r.player(),egui::Button::new("Use retained as installed base")).clicked(){self.update.base=r.root.to_string_lossy().into_owned();self.update.base_pin=r.report_sha256.clone();}
+                    if ui.add_enabled(r.player()&&(r.report["bf6"].is_null()||r.report["bf6"]["bf7WitnessSha256"].is_string())&&r.report["qualification"]["source"]["web"]["persistData"]!=false,egui::Button::new("Use retained as installed base")).on_disabled_hover_text("BF7: rebuild BF6 Player with installed ABI witness and persistent Web database.").clicked(){self.update.base=r.root.to_string_lossy().into_owned();self.update.base_pin=r.report_sha256.clone();}
                     if ui.button("Use retained as previous").clicked(){self.update.previous=r.root.to_string_lossy().into_owned();self.update.previous_pin=r.report_sha256.clone();}
                 });
             }
@@ -311,7 +311,7 @@ Dependencies: {}
                     let (tx,rx)=mpsc::channel();self.worker=Some(rx);std::thread::spawn(move||{let _=tx.send(crate::infrastructure::build::sign_addressable_update(&root,req).map(|(p,r)|ResultKind::Signed(p,r)));});
                 }}
             });
-            if let Some((path,r))=&self.signed{ui.label(format!("Signed g{} · {} changed archive bytes",r["manifest"]["generation"],r["downloadBytes"]));ui.horizontal(|ui|{if ui.button("Open signed content").clicked(){ctx.open_path(path)}if ui.button("Copy public trust policy").clicked(){ui.ctx().copy_text(r["trust"].to_string())}});}
+            if let Some((path,r))=&self.signed{ui.label(format!("Signed g{} · {} changed archive bytes",r["manifest"]["generation"],r["downloadBytes"]));let a=&r["manifest"]["featureAdmission"];if !a.is_null(){ui.weak(format!("BF7 installed ABI: {}",a["compiledAbiSha256"]));ui.weak(format!("Next binding: {}",a["nextBindingSha256"]));for row in a["required"].as_array().into_iter().flatten(){ui.label(format!("{} · features {} · installed chunks {}",row["bundleId"],row["features"],row["chunks"]));}}ui.horizontal(|ui|{if ui.button("Open signed content").clicked(){ctx.open_path(path)}if ui.button("Copy public trust policy").clicked(){ui.ctx().copy_text(r["trust"].to_string())}});}
         });
     }
     fn group_tree(&mut self,ui:&mut egui::Ui,ctx:&mut EditorContext){

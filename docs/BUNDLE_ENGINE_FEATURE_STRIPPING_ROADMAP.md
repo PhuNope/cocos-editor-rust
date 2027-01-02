@@ -106,3 +106,10 @@ versioned inherited profile/bundle policy, exact saved source Analyze and
 normal Build Player/Preview path compiling the selected Engine and binding
 verified CCDATA. Legacy omitted policy remains AB8; no fallback on policy
 conflicts. BF7 owns installed-ABI signed updates; BF8 qualification separate.
+
+### BF7 checkpoint
+[Installed ABI signed content updates](BF7_INSTALLED_ABI_SIGNED_CONTENT.md):
+signed exact compiled ABI/manifest/feature routes and next data binding,
+durable verified same-origin installed-module cache, old leases and
+generation journal; incompatible or executable demand requires new app.
+BF8 owns production qualification; native and arbitrary code stay excluded.
