@@ -89,7 +89,7 @@ impl Panel for BundlePanel{
         });
         if changed{self.report=None;self.ab_report=None;self.ab_request=None;}
         ui.collapsing("AB1 · Addressable groups & .data layout (advisory)",|ui|{
-            ui.weak("Saved v2 bundle metadata, UUID address/labels, collector rules, 3 archive modes. AB1 plans only. AB2 host CLI stages actual .data from sealed GD15/FC4 exports. Runtime switch is AB4; visual build window AB5.");
+            ui.weak("Saved v2 bundle metadata, UUID address/labels, collector rules, 3 archive modes. AB1 plans only. AB2 host CLI stages actual .data from sealed GD15/FC4 exports. AB4 host CLI seals an archive-backed WebGL2 player; visual build window and Preview/Build parity are AB5.");
             let busy=ctx.asset_identity_busy()||self.ab_job.is_some();
             let parsed=serde_json::from_str::<crate::domain::content_addressables::planner::Settings>(&self.ab_draft);
             if let Ok(mut cfg)=parsed{
@@ -133,7 +133,7 @@ impl Panel for BundlePanel{
                 }
                 if self.ab_job.is_some(){ui.spinner();}
             });
-            ui.weak("AB3 browser provider: FullFile downloads an entire verified archive; Range is explicitly partial. No game runtime switch until AB4.");
+            ui.weak("AB3 browser provider: FullFile downloads an entire verified archive; Range is explicitly partial. AB4 player uses the provider explicitly; existing loose Build remains unchanged until AB5.");
             if ui.button("Copy default AB3 delivery policy JSON").clicked(){
                 ui.ctx().copy_text(serde_json::to_string_pretty(&crate::domain::content_addressables::network_policy::NetworkPolicy::default()).unwrap_or_default());
             }

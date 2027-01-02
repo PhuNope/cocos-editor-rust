@@ -87,19 +87,21 @@ function inspectTable(table,asset,assets,catalog,found,manifest){
         }
     }
 }
-let prepared,preparedRoot;
-export function prepareNativeEventPackage(base=new URL('.',import.meta.url)){
+let prepared,preparedRoot,preparedArchive;
+export function prepareNativeEventPackage(base=new URL('.',import.meta.url),archivePackage=null){
     const root=new URL(base,location.href);
     if(root.origin!==location.origin||!['http:','https:'].includes(root.protocol)||!root.pathname.endsWith('/')||root.search||root.hash) return Promise.reject(Error('EV5 package must be same-origin HTTP(S) directory'));
-    if(prepared){if(root.href!==preparedRoot)return Promise.reject(Error('EV5 registry already scoped to another package; restart player'));return prepared;}
-    preparedRoot=root.href;
+    if(prepared){if(root.href!==preparedRoot||archivePackage!==preparedArchive)return Promise.reject(Error('EV5 registry already scoped to another package; restart player'));return prepared;}
+    preparedRoot=root.href;preparedArchive=archivePackage;
     prepared=(async()=>{
         if(typeof cc.validateEventDocument!=='function'||typeof cc.installNativeEventRuntime!=='function'||typeof cc.installNativeManagedRuntime!=='function')fail('engine lacks callable ABI');
         const manifestBytes=await bytesAt(root,'manifest.json',8*1024*1024),manifest=parse(manifestBytes),baseHash=await sha(manifestBytes);
         const {files,assets}=checkManifest(manifest);
-        const verified=new Map();
+        const verified=new Map(),nativeByPath=new Map([...assets.values()].map(a=>[a.path,a]));
         for(const f of files.values()){
-            const bytes=await bytesAt(root,f.path,f.bytes,f.bytes);
+            const native=nativeByPath.get(f.path);
+            const bytes=archivePackage&&native?await archivePackage.ReadNativeImport(native.uuid,native.classId):await bytesAt(root,f.path,f.bytes,f.bytes);
+            if(!(bytes instanceof Uint8Array)||bytes.length!==f.bytes)fail('artifact byte length '+f.path);
             if(await sha(bytes)!==f.sha256)fail('artifact hash mismatch '+f.path);
             verified.set(f.path,bytes);
         }

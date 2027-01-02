@@ -126,3 +126,5 @@ Proposed Engine modules cocos/asset/asset-manager/content-package/ (catalog, pro
 
 ### AB3 implementation checkpoint
 [AB3 provider guide](AB3_ARCHIVE_PROVIDER.md): browser-safe shared wire and receipt validation, FullFile/explicit authenticated Range, memory + IndexedDB cache, shared cancel/retry/timeout/quota, verified loopback server and actual Chromium qualification. AB2 Windows canonical-parent staging corrected. AB4 runtime AssetManager integration next.
+
+[AB4 archive runtime guide](AB4_ARCHIVE_RUNTIME.md): explicit sealed archived WebGL2 player and typed ResourcePackage. AB5 Build Window/Preview parity next.
