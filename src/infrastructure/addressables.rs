@@ -50,7 +50,7 @@ fn trusted(var:&str,dir:bool)->Result<PathBuf,String>{
     if !p.is_absolute()||!plain_asset(&m)||(if dir{!m.is_dir()}else{!m.is_file()}){return Err(format!("AB1 invalid trusted {var}"))}
     p.canonicalize().map_err(|e|e.to_string())
 }
-pub fn plan_saved(repo:&FsAssetRepository)->Result<Value,String>{
+pub fn plan_saved_with_request(repo:&FsAssetRepository)->Result<(Value,String),String>{
     let (revision,req)=capture(repo)?;
     let raw=model::canonical(&req)?;if raw.len()>4*1024*1024{return Err("AB1 request quota".into())}
     let run=RunDirectory::create()?;let request=run.0.join("ab1-request.json");let stdout=run.0.join("ab1-result.json");let stderr=run.0.join("stderr.txt");
@@ -79,5 +79,6 @@ pub fn plan_saved(repo:&FsAssetRepository)->Result<Value,String>{
     if catalog.package_id!=profile.package_id||catalog.generation!=profile.generation||Value::String(catalog.packing_mode)!=mode||v["summary"]["physicalArchives"]!=catalog.archives.len(){return Err("AB1 catalog/profile mismatch".into())}
     let (current,next)=capture(repo)?;
     if current!=revision||next!=req{return Err("AB1 source/settings changed during planning; refresh".into())}
-    Ok(v)
+    Ok((v,String::from_utf8(raw).map_err(|e|e.to_string())?))
 }
+pub fn plan_saved(repo:&FsAssetRepository)->Result<Value,String>{plan_saved_with_request(repo).map(|(v,_)|v)}

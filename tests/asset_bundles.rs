@@ -107,7 +107,7 @@ fn ab1_v1_migration_backup_collect_uuid_move_and_stale_conflict(){
 #[test]
 #[ignore="requires exact paired Engine and trusted Node runtime"]
 fn actual_ab1_saved_planner_three_modes(){
- use cocos_editor_rs::{application::addressables::collect,domain::content_addressables::planner::{Settings,Collector,AddressRule,PackingMode,ArchiveGroup},infrastructure::addressables::plan_saved};
+ use cocos_editor_rs::{application::addressables::collect,domain::content_addressables::planner::{Settings,Collector,AddressRule,PackingMode,ArchiveGroup,Request,canonical,digest},infrastructure::addressables::plan_saved_with_request};
  let f=F::new("ab1-host");f.write("Art/A.txt","same");f.write("Shared/B.txt","same");let repo=f.repo();repo.migrate_identities().unwrap();
  let cfg=BundleConfig{version:1,main_dependencies:vec![],bundles:vec![f.bundle("art","Art",&[]),f.bundle("shared","Shared",&[])]};
  let store=BundleStore::new(f.0.clone());let mut saved=store.load().unwrap();
@@ -117,7 +117,7 @@ fn actual_ab1_saved_planner_three_modes(){
  for (mode,count) in [(PackingMode::PerBundle,4),(PackingMode::PackAll,1),(PackingMode::Custom,3)]{
     meta.profiles[0].packing_mode=mode;meta.profiles[0].archive_groups=if mode==PackingMode::Custom{vec![ArchiveGroup{id:"frontend".into(),bundle_ids:vec!["art".into(),"shared".into()]}]}else{vec![]};
     saved=store.save_addressables(&saved,&cfg,&meta,&repo).unwrap();
-    let v=plan_saved(&repo).unwrap();assert_eq!(v["buildQualified"],false);assert_eq!(v["summary"]["physicalArchives"],count);
+    let (v,request)=plan_saved_with_request(&repo).unwrap();let parsed:Request=serde_json::from_str(&request).unwrap();assert_eq!(canonical(&parsed).unwrap(),request.as_bytes());assert_eq!(v["sourceFingerprint"],parsed.source_fingerprint);assert_eq!(digest(&parsed.config).unwrap(),v["configFingerprint"].as_str().unwrap());assert_eq!(v["buildQualified"],false);assert_eq!(v["summary"]["physicalArchives"],count);
     assert_eq!(v["summary"]["uniquePlannedSourceBytes"],4);plans.push(v);
  }
  assert_eq!(plans[0]["logicalFingerprint"],plans[1]["logicalFingerprint"]);

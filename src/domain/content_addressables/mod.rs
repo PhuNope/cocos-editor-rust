@@ -150,3 +150,5 @@ mod tests{
 }
 
 pub mod planner;
+
+pub mod archive;

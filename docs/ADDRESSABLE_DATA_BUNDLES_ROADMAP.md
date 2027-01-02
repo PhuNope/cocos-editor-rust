@@ -120,3 +120,6 @@ Proposed Engine modules cocos/asset/asset-manager/content-package/ (catalog, pro
 
 ### AB1 implementation checkpoint
 [AB1 guide](AB1_ADDRESSABLE_GROUPS_PLANNER.md): same-store v2 migration/backup, collector rules and detached saved config, exact Engine source-based packing layout and shared source owner, all/custom/per-bundle logical identity invariance, Rust verification, FC1/FC4 explicit address preserve. Candidate only; .data writer/readback is AB2.
+
+### AB2 implementation checkpoint
+[AB2 physical archive guide](AB2_PHYSICAL_DATA_ARCHIVES.md): sealed GD15/FC4/FC5 content, actual three-mode .data stage with bounded writer/readback and native Rust verification; no loose copies in archive artifact. No player change until AB4. AB3 provider next.
