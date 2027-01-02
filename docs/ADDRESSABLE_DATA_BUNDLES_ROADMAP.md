@@ -123,3 +123,6 @@ Proposed Engine modules cocos/asset/asset-manager/content-package/ (catalog, pro
 
 ### AB2 implementation checkpoint
 [AB2 physical archive guide](AB2_PHYSICAL_DATA_ARCHIVES.md): sealed GD15/FC4/FC5 content, actual three-mode .data stage with bounded writer/readback and native Rust verification; no loose copies in archive artifact. No player change until AB4. AB3 provider next.
+
+### AB3 implementation checkpoint
+[AB3 provider guide](AB3_ARCHIVE_PROVIDER.md): browser-safe shared wire and receipt validation, FullFile/explicit authenticated Range, memory + IndexedDB cache, shared cancel/retry/timeout/quota, verified loopback server and actual Chromium qualification. AB2 Windows canonical-parent staging corrected. AB4 runtime AssetManager integration next.

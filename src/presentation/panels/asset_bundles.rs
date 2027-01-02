@@ -133,6 +133,10 @@ impl Panel for BundlePanel{
                 }
                 if self.ab_job.is_some(){ui.spinner();}
             });
+            ui.weak("AB3 browser provider: FullFile downloads an entire verified archive; Range is explicitly partial. No game runtime switch until AB4.");
+            if ui.button("Copy default AB3 delivery policy JSON").clicked(){
+                ui.ctx().copy_text(serde_json::to_string_pretty(&crate::domain::content_addressables::network_policy::NetworkPolicy::default()).unwrap_or_default());
+            }
             if let Some(v)=&self.ab_report{
                 ui.strong(format!("{} logical bundles · {} planned .data archives · {} source bytes (not packed size)",v["summary"]["logicalBundles"],v["summary"]["physicalArchives"],v["summary"]["sourceBytes"]));
                 if let Some(rows)=v["archives"].as_array(){for row in rows{ui.label(format!("{} · {}",row["alias"].as_str().unwrap_or("?"),row["bundleIds"]));}}
