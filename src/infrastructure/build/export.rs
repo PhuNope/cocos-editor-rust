@@ -247,7 +247,7 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
         if digest(&actual)!=c.baseline_receipt_sha256{return Err("FC6 baseline changed before publication".into())}
     }
     if let Some(intent)=&archived{
-        let staged=addressable::stage(out,&sha,tx.stage(),intent,&published,control)?;
+        let staged=addressable::stage(&paths.root,out,&sha,tx.stage(),intent,&published,control)?;
         addressable::recapture(&repo,intent,control)?;
         if source_fingerprint(&repo,&repo.scan()?,control)?!=source_sha256||scene_repo.revision(&url)?!=Some(scene_revision)||bundle_store.load()?.config!=bundle_config{return Err("AB5 source changed during archive packaging; previous output retained".into())}
         identities.verify_current()?;
@@ -531,6 +531,42 @@ mod actual_tests{
         if let Some(path)=std::env::var_os("COCOS_AB8_EDITOR_EVIDENCE"){fs::write(path,serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();}
         println!("AB8 native Editor default packed, explicit diagnostic and exact migration / rollback PASS.");
 
+    }
+    #[test]
+    #[ignore="requires paired Engine, actual BF6 saved policy compile and Chromium"]
+    fn actual_bf6_saved_default_queue(){
+        use crate::{application::feature_profiles::FeatureProfilesHost,domain::{content_addressables::planner::{Settings,PackingMode,Entry,EngineFeatures,EngineBaseline,EngineFeatureMode},feature_profiles::{Profiles,BuildIntent}},infrastructure::feature_profiles::Host};
+        let root=RunDirectory::create().unwrap();let paths=ProjectPaths{root:root.0.clone()};
+        for dir in ["assets/levels","assets/ui","settings"]{fs::create_dir_all(root.0.join(dir)).unwrap();}
+        fs::write(root.0.join("assets/main.txt"),b"main data").unwrap();fs::write(root.0.join("assets/levels/level.txt"),b"level data").unwrap();fs::write(root.0.join("assets/ui/ui.txt"),b"ui data").unwrap();
+        let types=AssetTypeTable{types:[("scene","scene"),("text","txt")].into_iter().map(|(id,ext)|AssetTypeDecl{id:id.into(),label:id.into(),extensions:vec![ext.into()],icon:String::new(),color:None}).collect()};
+        let scene_repo=FsSceneRepository{paths:paths.clone()};let url="db://assets/level.scene";scene_repo.save(url,&crate::infrastructure::game_runtime_stage::generic_camera_snapshot().scene).unwrap();
+        let repo=FsAssetRepository{paths:paths.clone(),types:types.clone(),max_entries:100};repo.migrate_identities().unwrap();
+        let mut config=BundleConfig::default();for id in ["levels","ui"]{let u=format!("db://assets/{id}");config.bundles.push(BundleDefinition{id:id.into(),root:RecentAsset{uuid:repo.identity_for_url(&u).unwrap(),url:u},dependencies:vec![]});}
+        let mut settings=Settings::default();settings.profiles[0].packing_mode=PackingMode::PerBundle;settings.profiles[0].package_id="bf6-native".into();
+        settings.entries.push(Entry{uuid:repo.identity_for_url("db://assets/levels/level.txt").unwrap(),kind:"text".into(),address:Some("level/one".into()),labels:vec!["levels".into()]});
+        let mut policy=EngineFeatures{baseline:EngineBaseline::BundleLazy,..Default::default()};policy.set(Some("levels"),"audio",Some(EngineFeatureMode::Include));policy.set(Some("ui"),"graphics",Some(EngineFeatureMode::Include));settings.profiles[0].engine_features=Some(policy);
+        let store=BundleStore::new(root.0.clone());store.save_addressables(&store.load().unwrap(),&config,&settings,&repo).unwrap();
+        let scene_uuid=repo.identity_for_url(url).unwrap();
+        let mut ctx=EditorContext::new(EditorProfile::default(),Box::new(scene_repo),Box::new(FsAssetRepository{paths:paths.clone(),types:types.clone(),max_entries:100}));
+        ctx.asset_types=types;ctx.refresh_assets();ctx.set_settings_store(Box::new(FsSettingsStore::new(paths.clone())));ctx.set_builder(Box::new(FsBuilder{paths:paths.clone()}),Box::new(SystemLauncher));
+        let preset=Preset{id:"packed".into(),target:crate::application::export_presets::Target::Webgl2,scene_uuid,mode:BuildMode::Release,bundles:BTreeSet::new(),size:Default::default()};
+        ctx.save_export_presets(&Catalog::default(),Catalog{version:1,presets:vec![preset]}).unwrap();
+        let catalog=Host.catalog().unwrap();let mut fp=catalog.new_profile("ab5".into()).unwrap();fp.target="web-webgl2".into();fp.architecture="browser".into();fp.distribution="static-web".into();fp.mode="release".into();
+        Host.save(&root.0,&Host.load(&root.0).unwrap(),&Profiles{version:1,profiles:vec![fp.clone()],selected:Some(fp.id.clone())},&catalog).unwrap();
+        let evaluate=|ctx:&mut EditorContext|{let s=Host.evaluate(&root.0,&fp,&catalog,None).unwrap();assert_eq!(s.receipt.discovery.open_findings,0,"{}",s.raw);ctx.build_options.feature_profile_snapshot=Some(BuildIntent{profile_id:fp.id.clone(),cache_key:s.receipt.cache_key});};
+
+        let wait=|ctx:&mut EditorContext|{let deadline=Instant::now()+std::time::Duration::from_secs(1500);while ctx.poll_build(){assert!(Instant::now()<deadline,"BF6 queue timeout");std::thread::sleep(std::time::Duration::from_millis(50));}};
+        evaluate(&mut ctx);ctx.queue_default_exports(&["packed".into()]).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);let player=ctx.export_history[0].archive.clone().unwrap();
+        assert_eq!(player.report["bf6"]["baseline"],"bundle-lazy");assert!(player.report["bf6"]["bootBytes"].as_u64().unwrap()<player.report["bf6"]["totalEngineBytes"].as_u64().unwrap());
+        assert!(!player.root.join("game/engine/cc.js").exists());let old=fs::read(player.root.join("ab5-report.json")).unwrap();
+        let saved=store.load().unwrap();assert_eq!(saved.addressables.as_ref().unwrap().profiles[0].engine_features,settings.profiles[0].engine_features);
+        fn copy_fixture_dir(from:&Path,to:&Path){fs::create_dir_all(to).unwrap();for e in fs::read_dir(from).unwrap(){let e=e.unwrap();let dest=to.join(e.file_name());if e.file_type().unwrap().is_dir(){copy_fixture_dir(&e.path(),&dest)}else{assert!(e.file_type().unwrap().is_file());fs::copy(e.path(),dest).unwrap();}}}
+        if let Some(path)=std::env::var_os("COCOS_BF6_EDITOR_OUTPUT"){let p=PathBuf::from(path);fs::create_dir_all(&p).unwrap();copy_fixture_dir(&player.root,&p.join("player"));fs::write(p.join("report-pin.txt"),&player.report_sha256).unwrap();}
+        // A stale captured request is rejected by the existing transaction, preserving previous output.
+        let (revision,request)=crate::infrastructure::addressables::capture(&repo).unwrap();let stale=crate::application::addressable_build::Intent{action:crate::application::addressable_build::Action::Player,saved_revision:revision.unwrap(),request,previous_pin:None};
+        settings.profiles[0].engine_features.as_mut().unwrap().set(Some("levels"),"audio",Some(EngineFeatureMode::ForceBoot));store.save_addressables(&store.load().unwrap(),&config,&settings,&repo).unwrap();evaluate(&mut ctx);ctx.queue_addressable_export("packed",stale).unwrap();wait(&mut ctx);assert_eq!(ctx.export_history[0].state,JobState::Failed);assert_eq!(fs::read(player.root.join("ab5-report.json")).unwrap(),old);
     }
     #[test]
     #[ignore="requires paired Engine, Node and actual Chromium"]

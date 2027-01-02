@@ -3,7 +3,7 @@
 use crate::{application::{EditorContext,addressables,asset_bundles::{BundleConfig,BundleDefinition,BundleReport,build_report},addressable_build::{Action,Intent,Output},recent_assets::RecentAsset,Selection},domain::content_addressables::planner::{Settings,Profile,PackingMode,Entry,Collector,AddressRule,ArchiveGroup,DeliveryPolicy,Mode,Scope,Activation,Request},extension::api::{Panel,PanelEnv},infrastructure::{asset_bundles::{BundleDocument,BundleStore},fs_repos::{FsAssetRepository,ProjectPaths}}};
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone)]struct GroupDrag(String);
-#[derive(Clone)]struct Analysis{plan:serde_json::Value,request:Request,revision:String}
+#[derive(Clone)]struct Analysis{plan:serde_json::Value,request:Request,revision:String,bf6:Option<crate::domain::bundle_feature_stripping::split::Report>}
 enum ResultKind{Analysis(Analysis),BundleFeatures(crate::domain::bundle_feature_stripping::discovery::Report),BundleSplit(crate::domain::bundle_feature_stripping::split::Report),BundleCompiled(PathBuf,crate::domain::bundle_feature_stripping::compiled::Report),BundleAdmission(PathBuf,crate::domain::bundle_feature_stripping::admission::Report),BundleBinding(PathBuf,crate::domain::bundle_feature_stripping::addressable_admission::Report),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value),Migration(Output,serde_json::Value)}
 type Worker=mpsc::Receiver<Result<ResultKind,String>>;
 #[derive(Default)]
@@ -17,7 +17,7 @@ pub struct AddressablesPanel{
     bf2:Option<crate::domain::bundle_feature_stripping::split::Report>,bf2_mode:String,bf2_filter:String,
     bf3:Option<(PathBuf,crate::domain::bundle_feature_stripping::compiled::Report)>,bf3_compare:Option<bool>,
     bf4:Option<(PathBuf,crate::domain::bundle_feature_stripping::admission::Report)>,bf4_source:String,bf4_pin:String,
-    bf5:Option<(PathBuf,crate::domain::bundle_feature_stripping::addressable_admission::Report)>,bf5_source:String,bf5_pin:String,bf5_archive:String,bf5_archive_pin:String,
+    bf5:Option<(PathBuf,crate::domain::bundle_feature_stripping::addressable_admission::Report)>,bf5_source:String,bf5_pin:String,bf5_archive:String,bf5_archive_pin:String,bf6_scope:String,bf6_filter:String,
     root:Option<PathBuf>,loaded:Option<BundleDocument>,cfg:BundleConfig,settings:Settings,report:Option<BundleReport>,
     group:String,asset:String,query:String,generated_groups:Vec<String>,new_group:String,new_profile:String,new_archive:String,preset:String,
     entry_address:String,entry_labels:String,collector_kinds:String,collector_labels:String,collector_rule:Option<AddressRule>,
@@ -31,7 +31,7 @@ impl AddressablesPanel{
     fn changed(&mut self){self.analysis=None;self.bf1=None;self.bf2=None;self.bf3=None;}
     fn refresh_report(&mut self,ctx:&EditorContext){match build_report(ctx.assets_repo(),&self.cfg){Ok(r)=>self.report=Some(r),Err(e)=>{self.report=None;self.message=e;}}}
     fn reload(&mut self,ctx:&EditorContext){
-        self.bf1=None;self.bf2=None;self.bf3=None;self.bf4=None;self.bf4_source.clear();self.bf4_pin.clear();self.bf5=None;self.bf5_source.clear();self.bf5_pin.clear();self.bf5_archive.clear();self.bf5_archive_pin.clear();self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
+        self.bf1=None;self.bf2=None;self.bf3=None;self.bf4=None;self.bf4_source.clear();self.bf4_pin.clear();self.bf5=None;self.bf5_source.clear();self.bf5_pin.clear();self.bf5_archive.clear();self.bf5_archive_pin.clear();self.bf6_scope.clear();self.bf6_filter.clear();self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
         self.previous=None;self.last=None;self.observed_build_pin=None;self.retained=None;self.signed=None;self.update=UpdateForm::default();self.production=None;self.production_key.clear();self.production_name.clear();self.migration_source.clear();self.migration_pin.clear();self.migration_name.clear();self.migration=None;
         let Some(root)=&self.root else{self.message="No saved project filesystem.".into();return};
         match BundleStore::new(root.clone()).load(){
@@ -61,17 +61,18 @@ impl AddressablesPanel{
         if self.group=="main"{return}
         let id=self.group.clone();self.cfg.bundles.retain(|b|b.id!=id);self.cfg.main_dependencies.retain(|b|b!=&id);for b in &mut self.cfg.bundles{b.dependencies.retain(|d|d!=&id)}
         self.settings.collectors.retain(|c|c.bundle_id!=id);
-        for p in &mut self.settings.profiles{p.selected_bundles.retain(|b|b!=&id);p.policies.retain(|b|b.bundle_id!=id);for g in &mut p.archive_groups{g.bundle_ids.retain(|b|b!=&id)}p.archive_groups.retain(|g|!g.bundle_ids.is_empty());}
+        for p in &mut self.settings.profiles{p.selected_bundles.retain(|b|b!=&id);p.policies.retain(|b|b.bundle_id!=id);if let Some(e)=&mut p.engine_features{e.bundles.retain(|b|b.bundle_id!=id);}for g in &mut p.archive_groups{g.bundle_ids.retain(|b|b!=&id)}p.archive_groups.retain(|g|!g.bundle_ids.is_empty());}
         self.set_group("main");self.refresh_report(ctx);self.changed();
     }
     fn parse_list(raw:&str)->Vec<String>{let mut v:Vec<_>=raw.split(',').map(str::trim).filter(|x|!x.is_empty()).map(str::to_owned).collect();v.sort();v.dedup();v}
     fn analyze(&mut self,ctx:&EditorContext){
-        let Some(root)=self.root.clone()else{return};let Some(revision)=self.loaded.as_ref().and_then(BundleDocument::revision)else{return};let types=ctx.asset_types.clone();
+        let Some(root)=self.root.clone()else{return};let Some(revision)=self.loaded.as_ref().and_then(BundleDocument::revision)else{return};let types=ctx.asset_types.clone();let preset=self.preset.clone();
         let (tx,rx)=mpsc::channel();self.worker=Some(rx);self.analysis=None;
         std::thread::spawn(move||{let r=(||{let repo=FsAssetRepository{paths:ProjectPaths{root},types,max_entries:20_000};
             let (plan,raw)=crate::infrastructure::addressables::plan_saved_with_request(&repo)?;
             let request:Request=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
-            Ok(ResultKind::Analysis(Analysis{plan,request,revision}))})();let _=tx.send(r);});
+            let bf6=if request.config.profiles.iter().find(|p|p.id==request.profile_id).is_some_and(|p|p.engine_features.is_some()){Some(crate::infrastructure::bundle_feature_discovery::plan_split(&repo,&preset,&revision)?)}else{None};
+            Ok(ResultKind::Analysis(Analysis{plan,request,revision,bf6}))})();let _=tx.send(r);});
     }
     fn analyze_features(&mut self,ctx:&EditorContext){
         let Some(root)=self.root.clone()else{return};let Some(revision)=self.loaded.as_ref().and_then(BundleDocument::revision)else{return};let types=ctx.asset_types.clone();let preset=self.preset.clone();
@@ -204,8 +205,50 @@ impl AddressablesPanel{
                 std::thread::spawn(move||{let _=tx.send(crate::infrastructure::bundle_feature_discovery::seal_bf5(&root,&source,&pin,&archive,&archive_pin).map(|(p,r)|ResultKind::BundleBinding(p,r)));});
             }
             if let Some((path,r))=&self.bf5{let v=&r.value;ui.label(format!("{} bundle routes · {} native assets",v["bundles"],v["assets"]));ui.weak(format!("Binding SHA: {}",v["bindingSha256"]));ui.label(path.display().to_string());ui.horizontal(|ui|{if ui.button("Open BF5 binding").clicked(){ctx.open_path(path)}if ui.button("Copy verified BF5 receipt").clicked(){ui.ctx().copy_text(v.to_string())}});}
-            ui.add_enabled(false,egui::Button::new("Use BF5 in normal Build Player")).on_disabled_hover_text("Only HTML/WebGL2. Native targets unsupported. BF6 owns persisted Build policy.");
+            ui.add_enabled(false,egui::Button::new("Use BF5 in normal Build Player")).on_disabled_hover_text("Only HTML/WebGL2. Native targets unsupported. Configure saved policy in the BF6 section below.");
         });
+    }
+    fn bf6_ui(&mut self,ui:&mut egui::Ui,busy:bool){
+        use crate::domain::content_addressables::planner::{EngineBaseline,EngineFeatureMode,EngineFeatures,BF6_MUTABLE_FEATURES};
+        let Some(profile)=self.profile()else{return};let mut draft=profile.engine_features.clone();let original=draft.clone();
+        ui.collapsing("Settings / Engine Features — Saved stripping policy (BF6)",|ui|{
+            ui.weak("One policy per Addressables profile. Save or Discard with the rest of Addressables settings; Analyze and Build read the exact saved revision. Only HTML/WebGL2.");
+            let mut enabled=draft.is_some();if ui.add_enabled(!busy,egui::Checkbox::new(&mut enabled,"Use BF6 Engine Features in Build Player")).changed(){draft=enabled.then(EngineFeatures::default);}
+            let Some(policy)=draft.as_mut()else{ui.weak("Legacy Project Clipped (AB8). No implicit Bundle Lazy.");return};
+            ui.add_enabled_ui(!busy,|ui|{
+                egui::ComboBox::from_id_salt("bf6-baseline").selected_text(format!("{:?}",policy.baseline)).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut policy.baseline,EngineBaseline::FullEngine,"Full Engine (managed WebGL2)");
+                    ui.selectable_value(&mut policy.baseline,EngineBaseline::ProjectClipped,"Project Clipped");
+                    ui.selectable_value(&mut policy.baseline,EngineBaseline::BundleLazy,"Bundle Lazy");
+                });
+                let groups=self.groups();if !self.bf6_scope.is_empty()&&!groups.contains(&self.bf6_scope){self.bf6_scope.clear();}
+                egui::ComboBox::from_id_salt("bf6-override-scope").selected_text(if self.bf6_scope.is_empty(){"Profile baseline"}else{&self.bf6_scope}).show_ui(ui,|ui|{ui.selectable_value(&mut self.bf6_scope,String::new(),"Profile baseline");for g in groups{ui.selectable_value(&mut self.bf6_scope,g.clone(),g);}});
+                ui.add(egui::TextEdit::singleline(&mut self.bf6_filter).hint_text("Filter compiler feature"));
+                let scope=(!self.bf6_scope.is_empty()).then_some(self.bf6_scope.as_str());
+                match crate::domain::bundle_feature_stripping::embedded(){Ok(inventory)=>{
+                    egui::ScrollArea::vertical().id_salt("bf6-feature-tree").max_height(325.).show(ui,|ui|{
+                        for f in inventory.compiler.iter().filter(|f|f.id.contains(&self.bf6_filter.to_lowercase())){
+                            let mutable=BF6_MUTABLE_FEATURES.contains(&f.id.as_str());
+                            ui.horizontal(|ui|{
+                                let size=self.bf2.as_ref().and_then(|report|report.value["modes"].as_array()).and_then(|modes|modes.iter().find(|m|m["mode"]=="bundle-lazy")).and_then(|m|{let owner=m["featureOwners"].as_array()?.iter().find(|r|r["id"]==f.id)?["chunkId"].as_str()?;let chunk=m["chunks"].as_array()?.iter().find(|c|c["id"]==owner)?;Some(format!("Chunk {owner}: {} source bytes, shared (not per-feature).",chunk["sourceBytes"]))}).unwrap_or_else(||"Analyze saved policy for source size; compiled bytes measured after build.".into());
+                                ui.label(&f.id).on_hover_text(format!("{}
+Units: {}
+Dependencies: {}
+{}",f.reason,f.units.join(", "),f.dependent_modules.join(", "),size));
+                                if !mutable{ui.add_enabled(false,egui::Button::new(f.status.label())).on_disabled_hover_text(format!("Only works on HTML/WebGL2. {}",f.status.disabled_reason()));return}
+                                let mut chosen=policy.explicit(scope,&f.id);let old=chosen;
+                                let label=chosen.map(|m|m.label().to_owned()).unwrap_or_else(||if scope.is_some(){format!("Inherit ({})",policy.effective(scope,&f.id).unwrap_or_default().label())}else{"Auto".into()});
+                                egui::ComboBox::from_id_salt(("bf6-mode",scope.unwrap_or("profile"),&f.id)).selected_text(label).show_ui(ui,|ui|{
+                                    ui.selectable_value(&mut chosen,None,if scope.is_some(){"Inherit"}else{"Default Auto"});for m in [EngineFeatureMode::Auto,EngineFeatureMode::Include,EngineFeatureMode::Strip,EngineFeatureMode::ForceBoot]{ui.selectable_value(&mut chosen,Some(m),m.label());}
+                                });if old!=chosen{policy.set(scope,&f.id,chosen);}
+                            });
+                        }
+                    });
+                },Err(e)=>{ui.colored_label(egui::Color32::LIGHT_RED,e);}}
+            });
+            if let Some(r)=&self.bf2{let p=&r.value["bf6"];if !p.is_null(){ui.label(format!("Saved policy: {}",p["status"]));for c in p["conflicts"].as_array().into_iter().flatten(){ui.colored_label(egui::Color32::LIGHT_RED,format!("{} / {}: {}",c["scope"],c["feature"],c["reason"]));}if let Some(m)=r.value["modes"].as_array().and_then(|ms|ms.iter().find(|m|m["mode"]=="bundle-lazy")){ui.weak(format!("Source bytes: startup {} / total {} (not compiled size)",m["sizes"]["startupSourceBytes"],m["sizes"]["totalSourceBytes"]));}}}
+        });
+        if draft!=original{if let Some(p)=self.profile_mut(){p.engine_features=draft;}self.changed();}
     }
     fn inspect(&mut self,kind:&'static str){
         let Some(root)=self.root.clone()else{return};let preset=self.preset.clone();let profile=self.settings.selected.clone();let (tx,rx)=mpsc::channel();self.worker=Some(rx);
@@ -219,7 +262,7 @@ impl AddressablesPanel{
     fn poll(&mut self,ui:&egui::Ui,ctx:&EditorContext){
         if let Some(w)=&self.worker{match w.try_recv(){
             Ok(result)=>{self.worker=None;match result{
-                Ok(ResultKind::Analysis(a))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==Some(&a.revision)&&a.request.config==self.settings{self.generated_groups=a.plan["catalog"]["bundles"].as_array().into_iter().flatten().filter_map(|b|b["id"].as_str()).filter(|b|b.starts_with("ab-shared-")).map(str::to_owned).collect();self.analysis=Some(a);self.message="Saved layout checked; actual byte counts measured on build.".into()}},
+                Ok(ResultKind::Analysis(a))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==Some(&a.revision)&&a.request.config==self.settings{self.generated_groups=a.plan["catalog"]["bundles"].as_array().into_iter().flatten().filter_map(|b|b["id"].as_str()).filter(|b|b.starts_with("ab-shared-")).map(str::to_owned).collect();let blocked=a.bf6.as_ref().is_some_and(|r|r.value["status"]!="split-source-advisory");if let Some(r)=&a.bf6{if r.value["pins"]["presetId"]!=self.preset{self.message="BF6 preset changed; Analyze again.".into();return}self.bf2=Some(r.clone());}self.analysis=Some(a);self.message=if blocked{"BF6 saved policy has conflicts; Build blocked.".into()}else{"Saved layout and Engine Features checked; actual byte counts measured on build.".into()}}},
                 Ok(ResultKind::BundleFeatures(r))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==r.value["pins"]["savedRevision"].as_str()&&r.value["pins"]["presetId"]==self.preset&&r.value["profile"]["id"]==self.settings.selected{self.bf1=Some(r);self.message="BF1 saved bundle feature audit complete (advisory only).".into();}},
                 Ok(ResultKind::BundleSplit(r))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==r.value["pins"]["savedRevision"].as_str()&&r.value["pins"]["presetId"]==self.preset&&r.value["profile"]["id"]==self.settings.selected{self.bf2=Some(r);self.message="BF2 source split plan checked (no executable admission).".into();}},
                 Ok(ResultKind::BundleCompiled(path,r))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==r.value["pins"]["savedRevision"].as_str()&&r.value["pins"]["presetId"]==self.preset&&r.value["profile"]["id"]==self.settings.selected{self.bf3=Some((path,r));self.message="BF3 actual ESM engine files verified; runtime admission remains disabled.".into();}},
@@ -434,7 +477,7 @@ impl Panel for AddressablesPanel{
             self.bf1_ui(ui,ctx,busy);
             self.bf2_ui(ui,ctx,busy);
             self.bf3_ui(ui,ctx,busy);
-            self.bf4_ui(ui,ctx,busy); self.bf5_ui(ui,ctx,busy);
+            self.bf4_ui(ui,ctx,busy); self.bf5_ui(ui,ctx,busy); self.bf6_ui(ui,busy);
             ui.separator();ui.heading("Build & Analyze");
             if let Some(a)=&self.analysis{
                 ui.label(format!("{} logical bundles · {} planned archives · {} source bytes",a.plan["summary"]["logicalBundles"],a.plan["summary"]["physicalArchives"],a.plan["summary"]["sourceBytes"]));
@@ -445,8 +488,9 @@ impl Panel for AddressablesPanel{
             let compatible=presets.iter().find(|p|p.id==self.preset).zip(self.profile()).is_some_and(|(p,a)|!p.size.full_baseline&&p.size.compare_to.is_none()&&a.mode==if p.mode==crate::application::build::BuildMode::Release{Mode::Release}else{Mode::Debug});
             if !compatible{ui.weak("Choose a normal saved preset matching Addressables Debug/Release mode.");}
             let local=self.profile().is_some_and(|p|!p.policies.iter().any(|x|x.scope==Scope::Remote));if !local{ui.weak("Remote profiles can be planned, but AB6 owns remote delivery.");}
-            let ready=!busy&&self.saved()&&self.analysis.is_some()&&!self.preset.is_empty()&&ctx.build_options.feature_profile_snapshot.is_some()&&compatible&&local;
-            ui.weak("Evaluate a clipped WebGL2 feature profile first. Build uses the Addressables profile's selected groups and the saved scene/mode from the preset.");
+            let policy_ready=self.profile().is_none_or(|p|p.engine_features.is_none())||self.analysis.as_ref().and_then(|a|a.bf6.as_ref()).is_some_and(|r|r.value["status"]=="split-source-advisory"&&r.value["pins"]["presetId"]==self.preset);
+            let ready=!busy&&self.saved()&&self.analysis.is_some()&&policy_ready&&!self.preset.is_empty()&&ctx.build_options.feature_profile_snapshot.is_some()&&compatible&&local;
+            ui.weak("Evaluate a clipped WebGL2 resource-staging profile first. With BF6 enabled, saved Addressables Engine Features select the final executable; no fallback.");
             ui.horizontal_wrapped(|ui|{if ui.button("Open Export Presets").clicked(){ctx.post("open-panel",serde_json::json!({"panel":"build"}))}if ui.button("Open Feature Profiles").clicked(){ctx.post("open-panel",serde_json::json!({"panel":"feature-build-profiles"}))}});
             ui.horizontal_wrapped(|ui|{
                 if ui.add_enabled(ready,egui::Button::new("Build Content")).clicked(){self.queue(ctx,Action::Content)}

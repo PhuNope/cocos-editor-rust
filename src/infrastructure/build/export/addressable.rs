@@ -23,7 +23,7 @@ fn invoke_for(tool:&str,args:&[&std::ffi::OsStr],control:&BuildControl)->Result<
  control.checkpoint()?;let run=RunDirectory::create()?;let stdout=run.0.join("stdout.json");let stderr=run.0.join("stderr.txt");
  let mut child=command_for(tool)?.args(args).current_dir(&run.0).stdin(Stdio::null())
  .stdout(fs::File::create(&stdout).map_err(|e|e.to_string())?).stderr(fs::File::create(&stderr).map_err(|e|e.to_string())?).spawn().map_err(|e|e.to_string())?;
- let status=wait_controlled_checked(&mut child,Some(control),Duration::from_secs(180),"AB5 archive worker",||{
+ let status=wait_controlled_checked(&mut child,Some(control),Duration::from_secs(if args.iter().any(|a|*a==std::ffi::OsStr::new("--bf6")){1200}else{180}),"AB5/BF6 archive worker",||{
  if fs::metadata(&stdout).map_or(0,|m|m.len())>4*1024*1024||fs::metadata(&stderr).map_or(0,|m|m.len())>1024*1024{return Err("AB5 subprocess output quota".into())}Ok(())})?;
  if !status.success(){return Err(format!("AB5 blocked: {}",diagnostics(&stderr)))}
  let raw=read_plain(&stdout,4*1024*1024)?;serde_json::from_slice(&raw).map_err(|e|format!("AB5 invalid worker response: {e}"))
@@ -69,15 +69,26 @@ pub(super) fn inspect_controlled(root:&Path,preset:&str,profile:&str,kind:&str,c
  let pin=digest(&read_plain(&out.join("ab5-report.json"),4*1024*1024)?);let result=verify(&out,&pin,control)?;
  if result.report["presetId"]!=preset||result.report["profileId"]!=profile||result.report["kind"]!=kind{return Err("AB5 previous package identity mismatch".into())}Ok(result)
 }
-pub(super) fn stage(source:&Path,source_pin:&str,stage:&Path,intent:&Intent,previous:&Path,control:&BuildControl)->Result<Output,String>{
+pub(super) fn stage(project:&Path,source:&Path,source_pin:&str,stage:&Path,intent:&Intent,previous:&Path,control:&BuildControl)->Result<Output,String>{
  let run=RunDirectory::create()?;let req=run.0.join("request.json");fs::write(&req,crate::domain::content_addressables::planner::canonical(&intent.request)?).map_err(|e|e.to_string())?;
  let source=ordinary(source)?;let stage=ordinary(stage)?;let req=ordinary(&req)?;
  let mut args:Vec<&std::ffi::OsStr>=vec!["stage".as_ref(),source.as_os_str(),source_pin.as_ref(),req.as_os_str(),stage.as_os_str(),intent.action.cli().as_ref()];
  let prior;
  if let Some(pin)=&intent.previous_pin{prior=ordinary(previous)?;args.push(prior.as_os_str());args.push(pin.as_ref());}
+ let profile=intent.request.config.profiles.iter().find(|p|p.id==intent.request.profile_id).ok_or("BF6 saved profile missing")?;
+ let project_path;let ts_path;
+ if profile.engine_features.is_some(){
+    project_path=ordinary(project)?;
+    let ts=PathBuf::from(std::env::var_os("COCOS_FEATURE_TYPESCRIPT").or_else(||std::env::var_os("COCOS_SEMANTIC_TYPESCRIPT")).ok_or("BF6 requires trusted TypeScript toolchain")?);
+    if !ts.is_absolute(){return Err("BF6 absolute TypeScript toolchain required".into())}directory(&ts)?;ts_path=ordinary(&ts)?;
+    args.extend(["--bf6".as_ref(),project_path.as_os_str(),ts_path.as_os_str(),intent.saved_revision.as_ref()]);
+ }
  let r=invoke(&args,control)?;let pin=r["reportSha256"].as_str().ok_or("AB5 host omitted report pin")?;
  let v=native_verify(&stage,pin,&r,control)?;
  let profile=intent.request.config.profiles.iter().find(|p|p.id==intent.request.profile_id).ok_or("AB7 saved profile missing")?;
+ if let Some(policy)=&profile.engine_features{
+    let b=&v.report["bf6"];if b["policySha256"]!=crate::domain::content_addressables::planner::digest(policy)?||b["savedRevision"]!=intent.saved_revision||b["baseline"]!=serde_json::to_value(policy.baseline).map_err(|e|e.to_string())?||b["playerBuildQualified"]!=false||b["remoteExecutableAllowed"]!=false{return Err("BF6 exact saved policy/output mismatch; no fallback".into())}
+ }else if !v.report["bf6"].is_null(){return Err("BF6 unexpected output policy".into())}
  let q=&v.report["qualification"];let totals=&q["totals"];
  if q["source"]["web"]!=serde_json::to_value(&profile.web).map_err(|e|e.to_string())?||q["budget"]["passed"]!=true||q["source"]["sourceReceiptSha256"]!=source_pin||totals["archiveBytes"]!=v.report["summary"]["archiveBytes"]{return Err("AB7 packed qualification does not match saved Web policy".into())}
  for (name,cap) in [("installedBytes",profile.web.max_installed_bytes),("archiveBytes",profile.web.max_archive_bytes),("bootArchiveBytes",profile.web.max_boot_archive_bytes)]{if cap.is_some_and(|v|totals[name].as_u64().is_none_or(|n|n>v)){return Err(format!("AB7 packed budget exceeded: {name}"))}}

@@ -99,3 +99,10 @@ independently pinned BF4 and AB2 binding, complete bundle-class closure
 preflight, ResourcePackage native loads, explicit preload and reference
 leases; actual WebGL2 fixture across three physical archive modes.
 BF6 owns saved policy and normal player packaging; JS modules stay resident.
+
+### BF6 checkpoint
+[Saved Addressables Engine Features](BF6_SAVED_ENGINE_FEATURE_POLICY.md):
+versioned inherited profile/bundle policy, exact saved source Analyze and
+normal Build Player/Preview path compiling the selected Engine and binding
+verified CCDATA. Legacy omitted policy remains AB8; no fallback on policy
+conflicts. BF7 owns installed-ABI signed updates; BF8 qualification separate.
