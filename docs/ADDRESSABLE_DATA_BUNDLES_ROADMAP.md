@@ -130,3 +130,12 @@ Proposed Engine modules cocos/asset/asset-manager/content-package/ (catalog, pro
 [AB4 archive runtime guide](AB4_ARCHIVE_RUNTIME.md): explicit sealed archived WebGL2 player and typed ResourcePackage. AB5 Build Window/Preview parity next.
 
 [AB5 Addressables Build Window guide](AB5_ADDRESSABLES_BUILD_WINDOW.md): Windows visual authoring, exact checked build queue, Content/Player/Update Previous local and Packed Preview. AB6 signed remote updates next.
+
+## Bundle engine feature stripping
+[BF0–BF8 roadmap](BUNDLE_ENGINE_FEATURE_STRIPPING_ROADMAP.md): WebGL2
+optional feature ESM chunks, loaded on bundle demand; disabled target
+controls have reason-specific hover tooltips. Separate from AB6 data updates.
+
+[AB6 signed archive update guide](AB6_SIGNED_ARCHIVE_UPDATES.md): retained
+version, offline signed data update, verified generation/cache and rollback.
+AB7 next.

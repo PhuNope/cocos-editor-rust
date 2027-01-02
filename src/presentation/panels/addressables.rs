@@ -4,15 +4,19 @@ use crate::{application::{EditorContext,addressables,asset_bundles::{BundleConfi
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone)]struct GroupDrag(String);
 #[derive(Clone)]struct Analysis{plan:serde_json::Value,request:Request,revision:String}
-enum ResultKind{Analysis(Analysis),Output(Output)}
+enum ResultKind{Analysis(Analysis),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value)}
 type Worker=mpsc::Receiver<Result<ResultKind,String>>;
+#[derive(Default)]
+struct UpdateForm{
+ base:String,base_pin:String,previous:String,previous_pin:String,candidate:String,candidate_pin:String,request:String,key:String,output:String,ab2_candidates:bool,
+}
 #[derive(Default)]
 pub struct AddressablesPanel{
     root:Option<PathBuf>,loaded:Option<BundleDocument>,cfg:BundleConfig,settings:Settings,report:Option<BundleReport>,
     group:String,asset:String,query:String,generated_groups:Vec<String>,new_group:String,new_profile:String,new_archive:String,preset:String,
     entry_address:String,entry_labels:String,collector_kinds:String,collector_labels:String,collector_rule:Option<AddressRule>,
     selected_entry:String,selected_collector:String,message:String,analysis:Option<Analysis>,worker:Option<Worker>,
-    previous:Option<Output>,last:Option<Output>,observed_build_pin:Option<String>,
+    previous:Option<Output>,last:Option<Output>,observed_build_pin:Option<String>,retained:Option<Output>,signed:Option<(PathBuf,serde_json::Value)>,update:UpdateForm,
 }
 impl AddressablesPanel{
     fn root(ctx:&EditorContext)->Option<PathBuf>{ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned()))}
@@ -22,7 +26,7 @@ impl AddressablesPanel{
     fn refresh_report(&mut self,ctx:&EditorContext){match build_report(ctx.assets_repo(),&self.cfg){Ok(r)=>self.report=Some(r),Err(e)=>{self.report=None;self.message=e;}}}
     fn reload(&mut self,ctx:&EditorContext){
         self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
-        self.previous=None;self.last=None;self.observed_build_pin=None;
+        self.previous=None;self.last=None;self.observed_build_pin=None;self.retained=None;self.signed=None;self.update=UpdateForm::default();
         let Some(root)=&self.root else{self.message="No saved project filesystem.".into();return};
         match BundleStore::new(root.clone()).load(){
             Ok(doc)=>{self.cfg=doc.config.clone();self.settings=doc.addressables.clone().unwrap_or_default();self.loaded=Some(doc);self.group="main".into();self.asset.clear();self.message="Detached draft loaded; Save to persist v2 settings.".into();self.refresh_report(ctx);}
@@ -77,6 +81,8 @@ impl AddressablesPanel{
             Ok(result)=>{self.worker=None;match result{
                 Ok(ResultKind::Analysis(a))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==Some(&a.revision)&&a.request.config==self.settings{self.generated_groups=a.plan["catalog"]["bundles"].as_array().into_iter().flatten().filter_map(|b|b["id"].as_str()).filter(|b|b.starts_with("ab-shared-")).map(str::to_owned).collect();self.analysis=Some(a);self.message="Saved layout checked; actual byte counts measured on build.".into()}},
                 Ok(ResultKind::Output(out))=>{if out.report["presetId"]==self.preset&&out.report["profileId"]==self.settings.selected{if out.player(){self.previous=Some(out.clone())}self.last=Some(out);self.message="Existing output verified. Local unsigned report pin selected.".into()}},
+                Ok(ResultKind::Retained(out))=>{self.retained=Some(out);self.message="AB6 version retained and reverified. Use its pin as base or previous.".into();},
+                Ok(ResultKind::Signed(path,r))=>{self.signed=Some((path,r));self.message="AB6 signed data-only update exported locally. Trust policy must be provisioned separately.".into();},
                 Err(e)=>self.message=e
             }},
             Err(mpsc::TryRecvError::Disconnected)=>{self.worker=None;self.message="AB5 worker ended without evidence".into()},
@@ -85,6 +91,38 @@ impl AddressablesPanel{
         if let Some(out)=ctx.export_history.iter().filter_map(|r|r.archive.as_ref()).find(|r|r.report["presetId"]==self.preset&&r.report["profileId"]==self.settings.selected){
             if self.observed_build_pin.as_deref()!=Some(&out.report_sha256){self.observed_build_pin=Some(out.report_sha256.clone());self.last=Some(out.clone());if out.player(){self.previous=Some(out.clone());}self.message="AB5 verified local output published.".into();}
         }
+    }
+    fn updates(&mut self,ui:&mut egui::Ui,ctx:&mut EditorContext,busy:bool){
+        ui.collapsing("AB6 · Signed content updates (local)",|ui|{
+            ui.weak("Retain the exact installed and previous version before rebuilding. Only compatible raw data changes; new Engine ABI or protected native/runtime changes need a new app. No deployment.");
+            if let Some(last)=self.last.clone(){
+                ui.horizontal_wrapped(|ui|{
+                    if ui.add_enabled(!busy,egui::Button::new("Retain selected output")).clicked(){if let Some(root)=self.root.clone(){let (tx,rx)=mpsc::channel();self.worker=Some(rx);let retained_last=last.clone();std::thread::spawn(move||{let _=tx.send(crate::infrastructure::build::retain_addressable_version(&root,&retained_last).map(ResultKind::Retained));});}}
+                });
+                if ui.button("Use last build as candidate").clicked(){self.update.candidate=last.root.to_string_lossy().into_owned();self.update.candidate_pin=last.report_sha256;}
+            }
+            if let Some(r)=&self.retained{ui.label(format!("Retained g{} · {}",r.report["generation"],r.root.display()));
+                ui.horizontal_wrapped(|ui|{
+                    if ui.add_enabled(r.player(),egui::Button::new("Use retained as installed base")).clicked(){self.update.base=r.root.to_string_lossy().into_owned();self.update.base_pin=r.report_sha256.clone();}
+                    if ui.button("Use retained as previous").clicked(){self.update.previous=r.root.to_string_lossy().into_owned();self.update.previous_pin=r.report_sha256.clone();}
+                });
+            }
+            ui.add_enabled_ui(!busy,|ui|{
+                ui.checkbox(&mut self.update.ab2_candidates,"Previous & candidate are AB2 content roots (use AB2 receipt pins)");
+                for (label,path,pin) in [("Installed base (AB5 player)",&mut self.update.base,&mut self.update.base_pin),("Previous generation",&mut self.update.previous,&mut self.update.previous_pin),("Candidate build",&mut self.update.candidate,&mut self.update.candidate_pin)]{
+                    ui.label(label);ui.add(egui::TextEdit::singleline(path).hint_text("Absolute verified output directory").desired_width(f32::INFINITY));ui.add(egui::TextEdit::singleline(pin).hint_text("Exact AB5 report / AB2 receipt SHA-256").desired_width(f32::INFINITY));
+                }
+                ui.label("Signing request JSON: publisher, channel, sequence, changes [{id,path,sha256}]");ui.text_edit_singleline(&mut self.update.request);
+                ui.label("Local Ed25519 PEM signing key path (never saved to project)");ui.text_edit_singleline(&mut self.update.key);
+                ui.horizontal(|ui|{ui.label("New signed output name");ui.text_edit_singleline(&mut self.update.output);});
+                let ready=crate::application::export_presets::slug(&self.update.output)&&[&self.update.base_pin,&self.update.previous_pin,&self.update.candidate_pin].iter().all(|x|x.len()==64)&&[&self.update.base,&self.update.previous,&self.update.candidate,&self.update.request,&self.update.key].iter().all(|s|PathBuf::from(s.as_str()).is_absolute());
+                if ui.add_enabled(ready,egui::Button::new("Build signed update (local)")).clicked(){if let Some(root)=self.root.clone(){
+                    let form=&self.update;let req=crate::infrastructure::build::SignedUpdateRequest{base:PathBuf::from(&form.base),base_pin:form.base_pin.clone(),previous:PathBuf::from(&form.previous),previous_pin:form.previous_pin.clone(),candidate:PathBuf::from(&form.candidate),candidate_pin:form.candidate_pin.clone(),request:PathBuf::from(&form.request),signing_key:PathBuf::from(&form.key),name:form.output.clone(),ab2_candidates:form.ab2_candidates};
+                    let (tx,rx)=mpsc::channel();self.worker=Some(rx);std::thread::spawn(move||{let _=tx.send(crate::infrastructure::build::sign_addressable_update(&root,req).map(|(p,r)|ResultKind::Signed(p,r)));});
+                }}
+            });
+            if let Some((path,r))=&self.signed{ui.label(format!("Signed g{} · {} changed archive bytes",r["manifest"]["generation"],r["downloadBytes"]));ui.horizontal(|ui|{if ui.button("Open signed content").clicked(){ctx.open_path(path)}if ui.button("Copy public trust policy").clicked(){ui.ctx().copy_text(r["trust"].to_string())}});}
+        });
     }
     fn group_tree(&mut self,ui:&mut egui::Ui,ctx:&mut EditorContext){
         ui.heading("Groups / Assets");
@@ -264,6 +302,7 @@ impl Panel for AddressablesPanel{
                 if !out.report["delta"].is_null(){ui.label(format!("Update: {} reused B · {} new B; changed {:?}, removed {:?}",out.report["delta"]["reusedBytes"],out.report["delta"]["newBytes"],out.report["delta"]["changed"],out.report["delta"]["removed"]));}
                 ui.horizontal(|ui|{if ui.button("Open output").clicked(){ctx.open_path(&out.root)}if ui.button("Copy report JSON").clicked(){ui.ctx().copy_text(out.report.to_string())}});
             }
+            self.updates(ui,ctx,busy);
             for row in ctx.export_history.iter().filter(|r|r.archived){ui.label(format!("{} · {:?} · {}",row.preset.id,row.state,row.message));}
             if let Some(s)=ctx.build_stage(){ui.weak(s.label());}
         });

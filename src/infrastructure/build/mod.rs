@@ -795,3 +795,5 @@ pub(crate) fn pin_size_baseline(root:&std::path::Path,id:&str)->Result<String,St
 }
 
 pub(crate) use export::addressable::{inspect_existing as inspect_addressable_output,preview as preview_addressable_output};
+
+pub(crate) use export::addressable::{retain_version as retain_addressable_version,sign_update as sign_addressable_update,SignedUpdateRequest};

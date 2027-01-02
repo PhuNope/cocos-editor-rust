@@ -1,0 +1,62 @@
+# Bundle Engine Feature Stripping (BF) roadmap
+
+Requested after AB5/AB6. This is separate from FC3 static project feature
+clipping and AB6 **data-only** signed archive generations. Complete the
+Windows Editor first; HTML/WebGL2 qualification first. Do not change other
+Editor platforms or enable unproven native/runtime targets.
+
+## Goal
+
+Do not include every optional Engine feature in the boot executable. Build
+an immutable startup core and statically compiled dependency-closed Engine
+ESM chunks. Bundle metadata declares the exact feature IDs/chunks/ABI needed
+for that bundle. The loader requests and initializes missing chunks before
+any native asset deserialization, managed graph hydration or scene/prefab
+lifecycle, and shares the initialized feature across bundles. Boot-required
+features remain in core. A physical .data archive is still data-only; the
+separately sealed executable ESM module is not hidden in a .data patch.
+
+## Addressables Settings (authoritative authoring location)
+
+The feature-strip controls belong **inside Addressables Settings**, not a
+separate global Build window. Package/profile Settings → Engine Features
+defines the baseline; each logical bundle Inspector → Engine Features
+inherits it and can override exact Engine feature IDs. Feature tree shows
+category, direct/transitive dependency status, reason, resident/lazy
+placement and measured/estimated bytes separately.
+
+- Auto: infer from checked bundle and startup closure.
+- Include: explicitly preserve in that bundle's lazy Engine closure.
+- Strip: exclude from that bundle; if required by its actual graph, reject
+  the draft/Analyze/Build with the dependency chain instead of silently
+  restoring it. Package-level Strip conflicts with any required bundle
+  Include until the owner resolves it.
+- Force Boot: include as startup core resident, even if first used later.
+- Inherit/Reset override: restore selected package policy.
+- Search/filter feature tree; bulk include/strip only via explicit draft
+  changes, review required/unused/shared badges; Save/Discard persists
+  versioned Addressables settings with immutable snapshot and migration.
+- Show shared feature modules once, report which bundles request them,
+  and show native/platform-specific capability tooltip on each disabled
+  feature or mode. Global Build reads the saved Addressables policy;
+  it never overrides it behind the user's back.
+
+Supported targets have an explicit capability matrix. Disabled targets show
+a hover tooltip in Build/Addressables, e.g. `Only works on HTML/Web` or
+`WebGPU unqualified`, `Native runtime does not support dynamic engine
+modules`; never silently fall back or erase user settings. WebGL2 initial
+implementation; WebGPU, native desktop/mobile and mini-game platforms
+remain blocked until separately qualified. Do not pretend native linkers can
+unload engine classes, symbols or graphics backends.
+
+| Phase | Scope / completion evidence |
+|---|---|
+| **BF0 — Capability & source inventory** | Inspect FC3 ccbuild module graph, static imports, WASM/native dependencies, initialization order, singleton registrations, Cocos class/serialization registry, shader/physics/audio backends. Identify mandatory resident core vs truly lazy-capable vs unsupported. Editor target matrix and disabled hover tooltips. |
+| **BF1 — Bundle feature discovery** | FC1 semantic/dependency graph evaluated by saved bundle, Prefab/Variant/SO, managed refs/events, dynamic preserve and startup services. Report per-bundle direct/transitive feature demand, reasons, conflicts, shared dependencies; explicit Unknown blocks stripping, not guessed. |
+| **BF2 — Split build planner & ABI** | Startup closure + deterministic shared feature chunks; SCC/coalescing for cycles, one owner per feature, exact compiler/module/registry ABI, feature manifest and stable paths/hash; plan Full Engine, Project Clipped, Bundle Lazy (opt-in). Measure startup and total bytes separately. |
+| **BF3 — Actual compiled WebGL2 split** | ccbuild produces real static ESM core and optional chunks, not placeholder JS or arbitrary CDN code. Strip optional exports from boot where possible, reject static coupling or dynamic native symbols. Validate declarations, pinned executable hashes, build manifests; native/device targets remain disabled. |
+| **BF4 — Runtime feature registry & admission** | Initialize feature DAG exactly once (concurrent bundle dedup, cancellation, timeout/retry). Verify executable bytes against installed manifest before load; register component/class/callables/asset loaders before deserialization; wrong type/ABI/unknown feature rejects without partial activation, keep older working bundle. Runtime boot and actual lazy-load render/physics/audio fixtures. |
+| **BF5 — Native AssetManager / Addressables parity** | ResourcePackage.LoadBundle/LoadAsset/Instantiate/LoadScene preflight lazy features and dependencies before activation. Preload feature option, refs/leases, shared feature reuse. Old assets stay valid during release. JS modules cannot truly unload; document resident modules; unload safe transient resources only, no false memory claims. |
+| **BF6 — Addressables Settings / Analyze** | Package/profile Engine Features baseline and per-bundle inherited override (Auto/Include/Strip/Force Boot); feature tree and dependency/size tooltips, explicit include/strip conflicts, versioned settings Save/Discard, physical packing/Preview/Build Queue reads the same saved settings. Unsupported controls disabled with reason tooltip. No separate Build-window authority or fallback. |
+| **BF7 — Installed ABI and signed content updates** | AB6 patch can require only feature chunks shipped/authorized in original app manifest; new executable or missing feature -> NEW_APP_REQUIRED (new player rebuild), never download arbitrary engine JS from data patch. Journal/cache coexist with pinned executable chunks, offline and prior generation handles. |
+| **BF8 — Qualification & budgets** | Same game baseline FC3 vs BF: boot requests/bytes, late bundle/module requests, actual first playable frame/load latency, JS heap/GPU scope, reuse/rollback/missing feature, release artifact and Windows Editor CI. WebGL2 real regression; other targets remain unsupported until explicit evidence. |

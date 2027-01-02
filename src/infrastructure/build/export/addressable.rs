@@ -9,16 +9,19 @@ fn trusted(var:&str,dir:bool)->Result<PathBuf,String>{
  if !p.is_absolute()||!plain_asset(&m)||(if dir{!m.is_dir()}else{!m.is_file()}){return Err(format!("AB5 invalid trusted {var}"))}
  p.canonicalize().map_err(|e|e.to_string())
 }
-fn command()->Result<Command,String>{
+fn command()->Result<Command,String>{command_for("ab5-build.mjs")}
+fn command_for(tool:&str)->Result<Command,String>{
+ if !matches!(tool,"ab5-build.mjs"|"ab6-pack.mjs"){return Err("Unsupported addressables worker".into())}
  let engine=trusted("COCOS_MANAGED_GAME_ENGINE",true)?;let node=trusted("COCOS_MANAGED_GAME_NODE",false)?;
- let entry=engine.join("scripts/content-addressables/ab5-build.mjs").canonicalize().map_err(|e|e.to_string())?;
+ let entry=engine.join("scripts/content-addressables").join(tool).canonicalize().map_err(|e|e.to_string())?;
  if !entry.starts_with(&engine)||!fs::symlink_metadata(&entry).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("AB5 invalid trusted Engine worker".into())}
  let mut cmd=Command::new(node);cmd.arg(node_entry_path(&entry)?).env_remove("NODE_OPTIONS").env_remove("NODE_PATH");Ok(cmd)
 }
 fn ordinary(p:&Path)->Result<PathBuf,String>{node_entry_path(&p.canonicalize().map_err(|e|e.to_string())?)}
-fn invoke(args:&[&std::ffi::OsStr],control:&BuildControl)->Result<serde_json::Value,String>{
+fn invoke(args:&[&std::ffi::OsStr],control:&BuildControl)->Result<serde_json::Value,String>{invoke_for("ab5-build.mjs",args,control)}
+fn invoke_for(tool:&str,args:&[&std::ffi::OsStr],control:&BuildControl)->Result<serde_json::Value,String>{
  control.checkpoint()?;let run=RunDirectory::create()?;let stdout=run.0.join("stdout.json");let stderr=run.0.join("stderr.txt");
- let mut child=command()?.args(args).current_dir(&run.0).stdin(Stdio::null())
+ let mut child=command_for(tool)?.args(args).current_dir(&run.0).stdin(Stdio::null())
  .stdout(fs::File::create(&stdout).map_err(|e|e.to_string())?).stderr(fs::File::create(&stderr).map_err(|e|e.to_string())?).spawn().map_err(|e|e.to_string())?;
  let status=wait_controlled_checked(&mut child,Some(control),Duration::from_secs(180),"AB5 archive worker",||{
  if fs::metadata(&stdout).map_or(0,|m|m.len())>4*1024*1024||fs::metadata(&stderr).map_or(0,|m|m.len())>1024*1024{return Err("AB5 subprocess output quota".into())}Ok(())})?;
@@ -82,4 +85,29 @@ pub(crate) fn preview(output:&Output)->Result<(),String>{
  #[cfg(windows)]{use std::os::windows::process::CommandExt;
  let root=ordinary(&output.root)?;command()?.arg("preview").arg(root).arg(&output.report_sha256).creation_flags(0x00000010).spawn().map_err(|e|format!("AB5 launch: {e}"))?;Ok(())}
  #[cfg(not(windows))]{let _=output;Err("Packed Preview Editor launch is Windows-only; use trusted Node CLI".into())}
+}
+
+/// AB6 retained version, strictly new output. Same verified AB5 report SHA.
+pub(crate) fn retain_version(project:&Path,output:&Output)->Result<Output,String>{
+ let preset=output.report["presetId"].as_str().ok_or("AB6 preset missing")?;let profile=output.report["profileId"].as_str().ok_or("AB6 profile missing")?;
+ if !slug(preset)||!slug(profile)||!pin_valid(&output.report_sha256){return Err("AB6 invalid version identity".into())}
+ let generation=output.report["generation"].as_u64().ok_or("AB6 generation missing")?;
+ directory(project)?;let build=project.join("build");plain_dir(&build)?;let ab=build.join("addressables");plain_dir(&ab)?;let versions=ab.join("versions");plain_dir(&versions)?;
+ let preset_dir=versions.join(preset);plain_dir(&preset_dir)?;let parent=preset_dir.join(profile);plain_dir(&parent)?;
+ let dest=parent.join(format!("g{generation}-{}",&output.report_sha256[..12]));let source=ordinary(&output.root)?;let parent=ordinary(&parent)?;let out=parent.join(dest.file_name().ok_or("AB6 invalid destination")?);
+ let r=invoke_for("ab6-pack.mjs",&["retain".as_ref(),source.as_os_str(),output.report_sha256.as_ref(),out.as_os_str()],&BuildControl::default())?;
+ if r["reportSha256"]!=output.report_sha256{return Err("AB6 retained report pin differs".into())}verify(&dest,&output.report_sha256,&BuildControl::default())
+}
+pub(crate) struct SignedUpdateRequest{pub base:PathBuf,pub base_pin:String,pub previous:PathBuf,pub previous_pin:String,pub candidate:PathBuf,pub candidate_pin:String,pub request:PathBuf,pub signing_key:PathBuf,pub name:String,pub ab2_candidates:bool}
+pub(crate) fn sign_update(project:&Path,req:SignedUpdateRequest)->Result<(PathBuf,serde_json::Value),String>{
+ if !slug(&req.name)||[&req.base_pin,&req.previous_pin,&req.candidate_pin].iter().any(|x|!pin_valid(x))||[&req.base,&req.previous,&req.candidate,&req.request,&req.signing_key].iter().any(|x|!x.is_absolute()){return Err("AB6 absolute paths, exact report pins and safe output name required".into())}
+ directory(project)?;let build=project.join("build");plain_dir(&build)?;let ab=build.join("addressables");plain_dir(&ab)?;let parent=ab.join("signed-updates");plain_dir(&parent)?;
+ let dest=ordinary(&parent)?.join(&req.name);
+ let base=ordinary(&req.base)?;let prior=ordinary(&req.previous)?;let candidate=ordinary(&req.candidate)?;
+ // Node signer reads user-owned file directly; no key bytes in Editor logs,
+ // project settings or output. Keys must be local PEM Ed25519.
+ let request=ordinary(&req.request)?;let key=ordinary(&req.signing_key)?;
+ let verb=if req.ab2_candidates{"sign-content"}else{"sign-build"};let r=invoke_for("ab6-pack.mjs",&[verb.as_ref(),base.as_os_str(),req.base_pin.as_ref(),prior.as_os_str(),req.previous_pin.as_ref(),candidate.as_os_str(),req.candidate_pin.as_ref(),request.as_os_str(),key.as_os_str(),dest.as_os_str()],&BuildControl::default())?;
+ if r["manifest"]["version"]!=1||r["envelope"]["algorithm"]!="Ed25519"||r["downloadBytes"].as_u64().is_none()||!fs::symlink_metadata(dest.join("signature.json")).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("AB6 missing signed update evidence".into())}
+ Ok((dest,r))
 }
