@@ -86,3 +86,9 @@ No executable bytes/installed ABI; next BF3 actual compiled WebGL2 split.
 actual ESM, compiled graph and file/ABI verification, strict source-derived
 declarations, detached comparison and actual Chromium import oracle.
 No runtime bundle activation/player claim; next BF4.
+
+### BF4 checkpoint
+[Runtime feature registry & admission](BF4_RUNTIME_FEATURE_ADMISSION.md):
+verified installed ESM/Blob DAG, feature and class registry, exact admission
+pins, concurrent dedup, timeout/retry and fail-closed data preflight.
+Real managed WebGL2 fixture; BF5 integrates AssetManager and Addressables.

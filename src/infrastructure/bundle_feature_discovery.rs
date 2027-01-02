@@ -76,3 +76,27 @@ pub fn compile_split(repo:&FsAssetRepository,preset:&str,revision:&str,compare:b
  if !files.is_empty(){return Err("BF3 unexpected generated files".into())}
  Ok((out,r))
 }
+
+/// Seal an already compiled, independently verified BF3 package. Writes only
+/// a fresh build/bf4 child; no normal export/persistent policy is touched.
+pub fn seal_bf4(project:&std::path::Path,source:&std::path::Path,pin:&str)->Result<(PathBuf,crate::domain::bundle_feature_stripping::admission::Report),String>{
+ use std::time::{SystemTime,UNIX_EPOCH};
+ use crate::domain::bundle_feature_stripping::{compiled,admission};
+ if !source.is_absolute()||pin.len()!=64||!pin.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("BF4 exact absolute compiled package and SHA-256 pin required".into())}
+ let root=project.canonicalize().map_err(|e|e.to_string())?;let source=source.canonicalize().map_err(|e|e.to_string())?;
+ if !fs::symlink_metadata(&source).is_ok_and(|m|m.is_dir()&&plain_asset(&m)){return Err("BF4 invalid compiled directory".into())}
+ let bf3=compiled::decode(&read_plain(&source.join("bf3-manifest.json"),8*1024*1024)?)?;
+ if bf3.value["fingerprint"]!=pin{return Err("BF4 wrong compiled BF3 manifest pin".into())}
+ let mut parent=root;for seg in ["build","bf4"]{parent.push(seg);match fs::create_dir(&parent){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}if !fs::symlink_metadata(&parent).is_ok_and(|m|m.is_dir()&&plain_asset(&m)){return Err("BF4 nonplain output path".into())}}
+ let now=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
+ let out=node_entry_path(&parent.canonicalize().map_err(|e|e.to_string())?)?.join(format!("admission-{}-{now}",std::process::id()));
+ let run=RunDirectory::create()?;let stdout=run.0.join("bf4-result.json");let stderr=run.0.join("stderr.txt");
+ let engine=trusted(&["COCOS_MANAGED_GAME_ENGINE"],true)?;let node=trusted(&["COCOS_MANAGED_GAME_NODE","COCOS_SEMANTIC_NODE"],false)?;let ts=trusted(&["COCOS_FEATURE_TYPESCRIPT","COCOS_SEMANTIC_TYPESCRIPT"],true)?;
+ let tool=engine.join("scripts/bundle-feature-stripping/bf4-qualify-cli.mjs").canonicalize().map_err(|e|e.to_string())?;if !tool.starts_with(&engine)||!fs::symlink_metadata(&tool).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("BF4 invalid trusted host".into())}
+ let mut child=Command::new(node).arg(node_entry_path(&tool)?).arg("--seal").arg(node_entry_path(&source)?).arg(pin).arg(node_entry_path(&ts)?).arg(&out).current_dir(&run.0).env_remove("NODE_OPTIONS").env_remove("NODE_PATH").stdin(Stdio::null()).stdout(fs::File::create(&stdout).map_err(|e|e.to_string())?).stderr(fs::File::create(&stderr).map_err(|e|e.to_string())?).spawn().map_err(|e|format!("BF4 start: {e}"))?;
+ let status=wait_controlled_checked(&mut child,None,Duration::from_secs(180),"BF4 verified installed admission",||{if fs::metadata(&stdout).map_or(0,|m|m.len())>8*1024*1024+1||fs::metadata(&stderr).map_or(0,|m|m.len())>1024*1024{return Err("BF4 output quota".into())}Ok(())})?;
+ if !status.success(){return Err(format!("BF4 blocked: {}",diagnostics(&stderr)))}let b=read_plain(&stdout,8*1024*1024+1)?;let r=admission::decode(b.strip_suffix(b"\n").unwrap_or(&b))?;
+ if r.value["bf3Fingerprint"]!=pin||r.value["compiledAbiSha256"]!=bf3.value["abi"]["compiledAbiSha256"]||r.value["runtimeQualified"]!=false||read_plain(&out.join("bf4-receipt.json"),8*1024*1024)?!=canonical(&r.value)?{return Err("BF4 exact output identity mismatch".into())}
+ for f in r.value["files"].as_array().ok_or("BF4 output inventory")?{let rel=f["path"].as_str().ok_or("BF4 path")?;let p=out.join(rel);let b=read_plain(&p,32*1024*1024)?;if f["bytes"].as_u64()!=Some(b.len() as u64)||f["sha256"]!=format!("{:x}",Sha256::digest(&b)){return Err("BF4 output byte pin mismatch".into())}}
+ Ok((out,r))
+}

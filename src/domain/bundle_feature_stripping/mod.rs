@@ -3,6 +3,7 @@
 pub mod discovery;
 pub mod split;
 pub mod compiled;
+pub mod admission;
 use serde::Deserialize;
 use sha2::{Digest,Sha256};
 use std::{collections::BTreeSet,sync::OnceLock};

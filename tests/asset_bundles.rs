@@ -187,3 +187,11 @@ fn actual_bf3_saved_compiled_route(){
  let (out,r)=compile_split(&repo,"release",&rev,false).unwrap();assert!(out.join("bf3-manifest.json").is_file());assert_eq!(r.value["compilerQualified"],true);assert_eq!(r.value["runtimeQualified"],false);assert!(r.value["measurements"]["deferred"]["bytes"].as_u64().unwrap()>0);
  assert_eq!(fs::read(&path).unwrap(),bytes);assert_eq!(store.load().unwrap().revision(),Some(rev));
 }
+
+#[test]
+#[ignore="requires paired actual BF3 engine output and trusted Engine/Node/TS"]
+fn actual_bf4_sealed_route(){
+ use cocos_editor_rs::infrastructure::bundle_feature_discovery::seal_bf4;
+ let source=PathBuf::from(std::env::var_os("COCOS_BF4_BF3").expect("paired BF3 package"));let v:serde_json::Value=serde_json::from_slice(&fs::read(source.join("bf3-manifest.json")).unwrap()).unwrap();let pin=v["fingerprint"].as_str().unwrap();
+ let f=F::new("bf4-host");let (out,r)=seal_bf4(&f.0,&source,pin).unwrap();assert_eq!(r.value["runtimeQualified"],false);assert_eq!(r.value["compiledAbiSha256"],v["abi"]["compiledAbiSha256"]);assert!(out.join("bf4-runtime.mjs").is_file());assert!(out.join("engine").is_dir());assert!(seal_bf4(&f.0,&source,&"0".repeat(64)).is_err());
+}
