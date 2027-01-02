@@ -4,7 +4,7 @@ use crate::{application::{EditorContext,addressables,asset_bundles::{BundleConfi
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone)]struct GroupDrag(String);
 #[derive(Clone)]struct Analysis{plan:serde_json::Value,request:Request,revision:String}
-enum ResultKind{Analysis(Analysis),BundleFeatures(crate::domain::bundle_feature_stripping::discovery::Report),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value),Migration(Output,serde_json::Value)}
+enum ResultKind{Analysis(Analysis),BundleFeatures(crate::domain::bundle_feature_stripping::discovery::Report),BundleSplit(crate::domain::bundle_feature_stripping::split::Report),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value),Migration(Output,serde_json::Value)}
 type Worker=mpsc::Receiver<Result<ResultKind,String>>;
 #[derive(Default)]
 struct UpdateForm{
@@ -14,6 +14,7 @@ struct UpdateForm{
 pub struct AddressablesPanel{
     bf0:super::bundle_feature_capabilities::CapabilityView,
     bf1:Option<crate::domain::bundle_feature_stripping::discovery::Report>,bf1_scope:String,bf1_filter:String,
+    bf2:Option<crate::domain::bundle_feature_stripping::split::Report>,bf2_mode:String,bf2_filter:String,
     root:Option<PathBuf>,loaded:Option<BundleDocument>,cfg:BundleConfig,settings:Settings,report:Option<BundleReport>,
     group:String,asset:String,query:String,generated_groups:Vec<String>,new_group:String,new_profile:String,new_archive:String,preset:String,
     entry_address:String,entry_labels:String,collector_kinds:String,collector_labels:String,collector_rule:Option<AddressRule>,
@@ -24,10 +25,10 @@ impl AddressablesPanel{
     fn root(ctx:&EditorContext)->Option<PathBuf>{ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned()))}
     fn dirty(&self)->bool{self.loaded.as_ref().is_some_and(|d|d.config!=self.cfg||d.addressables.as_ref()!=Some(&self.settings))}
     fn saved(&self)->bool{self.loaded.as_ref().is_some_and(|d|d.addressables.is_some()&&!self.dirty())}
-    fn changed(&mut self){self.analysis=None;self.bf1=None;}
+    fn changed(&mut self){self.analysis=None;self.bf1=None;self.bf2=None;}
     fn refresh_report(&mut self,ctx:&EditorContext){match build_report(ctx.assets_repo(),&self.cfg){Ok(r)=>self.report=Some(r),Err(e)=>{self.report=None;self.message=e;}}}
     fn reload(&mut self,ctx:&EditorContext){
-        self.bf1=None;self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
+        self.bf1=None;self.bf2=None;self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
         self.previous=None;self.last=None;self.observed_build_pin=None;self.retained=None;self.signed=None;self.update=UpdateForm::default();self.production=None;self.production_key.clear();self.production_name.clear();self.migration_source.clear();self.migration_pin.clear();self.migration_name.clear();self.migration=None;
         let Some(root)=&self.root else{self.message="No saved project filesystem.".into();return};
         match BundleStore::new(root.clone()).load(){
@@ -38,7 +39,7 @@ impl AddressablesPanel{
     fn save(&mut self,ctx:&EditorContext){
         let result=(||{let root=Self::root(ctx).ok_or("Project filesystem unavailable")?;if Some(&root)!=self.root.as_ref(){return Err("Project changed; reload".into())}
             BundleStore::new(root).save_addressables(self.loaded.as_ref().ok_or("Reload before saving")?,&self.cfg,&self.settings,ctx.assets_repo())})();
-        match result{Ok(next)=>{self.loaded=Some(next);self.analysis=None;self.bf1=None;self.message="Addressables saved; Analyze exact saved inputs before building.".into();self.refresh_report(ctx);},Err(e)=>self.message=e}
+        match result{Ok(next)=>{self.loaded=Some(next);self.analysis=None;self.bf1=None;self.bf2=None;self.message="Addressables saved; Analyze exact saved inputs before building.".into();self.refresh_report(ctx);},Err(e)=>self.message=e}
     }
     fn profile(&self)->Option<&Profile>{self.settings.profiles.iter().find(|p|p.id==self.settings.selected)}
     fn profile_mut(&mut self)->Option<&mut Profile>{let id=self.settings.selected.clone();self.settings.profiles.iter_mut().find(|p|p.id==id)}
@@ -71,7 +72,7 @@ impl AddressablesPanel{
     }
     fn analyze_features(&mut self,ctx:&EditorContext){
         let Some(root)=self.root.clone()else{return};let Some(revision)=self.loaded.as_ref().and_then(BundleDocument::revision)else{return};let types=ctx.asset_types.clone();let preset=self.preset.clone();
-        let (tx,rx)=mpsc::channel();self.worker=Some(rx);self.bf1=None;
+        let (tx,rx)=mpsc::channel();self.worker=Some(rx);self.bf1=None;self.bf2=None;
         std::thread::spawn(move||{let repo=FsAssetRepository{paths:ProjectPaths{root},types,max_entries:20_000};let _=tx.send(crate::infrastructure::bundle_feature_discovery::analyze(&repo,&preset,&revision).map(ResultKind::BundleFeatures));});
     }
     fn bf1_ui(&mut self,ui:&mut egui::Ui,ctx:&EditorContext,busy:bool){
@@ -103,6 +104,46 @@ impl AddressablesPanel{
             for key in ["globalUnknown","globalConflicts"]{for issue in v[key].as_array().into_iter().flatten(){ui.colored_label(egui::Color32::YELLOW,format!("{} · {} · {}",issue["code"],issue["source"],issue["detail"]));}}
         });
     }
+    fn plan_split(&mut self,ctx:&EditorContext){
+        let Some(root)=self.root.clone()else{return};let Some(revision)=self.loaded.as_ref().and_then(BundleDocument::revision)else{return};let types=ctx.asset_types.clone();let preset=self.preset.clone();
+        let (tx,rx)=mpsc::channel();self.worker=Some(rx);self.bf2=None;
+        std::thread::spawn(move||{let repo=FsAssetRepository{paths:ProjectPaths{root},types,max_entries:20_000};let _=tx.send(crate::infrastructure::bundle_feature_discovery::plan_split(&repo,&preset,&revision).map(ResultKind::BundleSplit));});
+    }
+    fn bf2_ui(&mut self,ui:&mut egui::Ui,ctx:&EditorContext,busy:bool){
+        ui.collapsing("Settings / Engine Features — Split Plan & ABI (BF2)",|ui|{
+            ui.weak("Preview only: Full Engine (managed baseline), Project Clipped, Bundle Lazy opt-in preview. No compiled executable bytes, no build policy or runtime activation.");
+            if ui.add_enabled(!busy&&self.saved()&&!self.preset.is_empty(),egui::Button::new("Plan split from saved inputs")).clicked(){self.plan_split(ctx)}
+            ui.add_enabled(false,egui::Button::new("Enable Bundle Lazy")).on_disabled_hover_text("Only works on HTML/Web once BF3/BF4 qualify actual compiled modules and initialization. BF6 owns saved policy.");
+            let Some(r)=&self.bf2 else{return};let v=&r.value;
+            if !self.saved()||v["pins"]["presetId"]!=self.preset||v["profile"]["id"]!=self.settings.selected{return}
+            ui.label(format!("{} · {} Unknown · {} conflicts",v["status"],v["unknownCount"],v["conflictCount"]));
+            ui.weak(format!("Registry source ABI: {} · report {}",v["registry"]["sha256"],v["fingerprint"]));
+            if ui.button("Copy BF2 plan JSON").clicked(){ui.ctx().copy_text(v.to_string())}
+            let modes=v["modes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            egui::Grid::new("bf2-comparison").striped(true).show(ui,|ui|{
+                ui.strong("Mode");ui.strong("Startup source B");ui.strong("Total source B");ui.strong("Chunks");ui.end_row();
+                for m in modes{ui.label(m["mode"].as_str().unwrap_or("?"));ui.label(m["sizes"]["startupSourceBytes"].to_string());ui.label(m["sizes"]["totalSourceBytes"].to_string());ui.label(m["chunks"].as_array().map_or(0,Vec::len).to_string());ui.end_row();}
+            });
+            ui.weak("Source bytes: exact unique LF-normalized Engine source bytes. Compiled startup/total size unknown until BF3.");
+            if self.bf2_mode.is_empty(){self.bf2_mode="bundle-lazy".into()}
+            egui::ComboBox::from_id_salt("bf2-mode").selected_text(&self.bf2_mode).show_ui(ui,|ui|{for id in ["full-engine","project-clipped","bundle-lazy"]{ui.selectable_value(&mut self.bf2_mode,id.into(),id);}});
+            ui.add(egui::TextEdit::singleline(&mut self.bf2_filter).hint_text("Filter chunk, feature or bundle"));
+            let query=self.bf2_filter.to_lowercase();
+            let Some(m)=modes.iter().find(|m|m["mode"]==self.bf2_mode)else{return};
+            ui.label(format!("{} · Source ABI {}",m["status"],m["abi"]["sourceAbiSha256"]));
+            for issue in m["blockers"].as_array().into_iter().flatten(){ui.colored_label(egui::Color32::YELLOW,issue.as_str().unwrap_or("?"));}
+            ui.collapsing("Initialization order / dependency DAG",|ui|{
+                ui.label(m["initializationOrder"].to_string());
+                for c in m["chunks"].as_array().into_iter().flatten(){let id=c["id"].as_str().unwrap_or("?");if !id.contains(&query)&&!c["features"].to_string().contains(&query){continue}
+                    ui.collapsing(format!("{id} · {} · {} source B",c["placement"],c["sourceBytes"]),|ui|{ui.label(format!("Features: {} · depends: {}",c["features"],c["dependencies"]));ui.weak(format!("Source plan path: {}",c["path"]));ui.weak(format!("Source plan SHA: {}",c["sourcePlanSha256"]));ui.weak(format!("Boundaries: {}",c["boundaryCounts"]));for src in c["sources"].as_array().into_iter().flatten().take(12){ui.small(format!("{} · {} B",src["path"],src["bytes"]));}});
+                }
+            });
+            ui.collapsing("Feature ownership / bundle routes",|ui|{
+                for f in m["featureOwners"].as_array().into_iter().flatten(){if f["id"].as_str().unwrap_or("").contains(&query){ui.label(format!("{} → {} · {}",f["id"],f["chunkId"],f["reason"]));}}
+                for b in m["bundles"].as_array().into_iter().flatten(){if b["id"].as_str().unwrap_or("").contains(&query){ui.label(format!("{} · {} · {} source B",b["id"],b["chunks"],b["sourceBytes"]));}}
+            });
+        });
+    }
     fn inspect(&mut self,kind:&'static str){
         let Some(root)=self.root.clone()else{return};let preset=self.preset.clone();let profile=self.settings.selected.clone();let (tx,rx)=mpsc::channel();self.worker=Some(rx);
         std::thread::spawn(move||{let _=tx.send(crate::infrastructure::build::inspect_addressable_output(&root,&preset,&profile,kind).map(ResultKind::Output));});
@@ -117,6 +158,7 @@ impl AddressablesPanel{
             Ok(result)=>{self.worker=None;match result{
                 Ok(ResultKind::Analysis(a))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==Some(&a.revision)&&a.request.config==self.settings{self.generated_groups=a.plan["catalog"]["bundles"].as_array().into_iter().flatten().filter_map(|b|b["id"].as_str()).filter(|b|b.starts_with("ab-shared-")).map(str::to_owned).collect();self.analysis=Some(a);self.message="Saved layout checked; actual byte counts measured on build.".into()}},
                 Ok(ResultKind::BundleFeatures(r))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==r.value["pins"]["savedRevision"].as_str()&&r.value["pins"]["presetId"]==self.preset&&r.value["profile"]["id"]==self.settings.selected{self.bf1=Some(r);self.message="BF1 saved bundle feature audit complete (advisory only).".into();}},
+                Ok(ResultKind::BundleSplit(r))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==r.value["pins"]["savedRevision"].as_str()&&r.value["pins"]["presetId"]==self.preset&&r.value["profile"]["id"]==self.settings.selected{self.bf2=Some(r);self.message="BF2 source split plan checked (no executable admission).".into();}},
                 Ok(ResultKind::Output(out))=>{if out.report["presetId"]==self.preset&&out.report["profileId"]==self.settings.selected{if out.player(){self.previous=Some(out.clone())}self.last=Some(out);self.message="Existing output verified. Local unsigned report pin selected.".into()}},
                 Ok(ResultKind::Retained(out))=>{self.retained=Some(out);self.message="AB6 version retained and reverified. Use its pin as base or previous.".into();},
                 Ok(ResultKind::Migration(out,r))=>{self.migration=Some((out,r));self.message="AB8 migration verified into a new directory; legacy unchanged.".into();},
@@ -322,8 +364,9 @@ impl Panel for AddressablesPanel{
             let presets=ctx.profile.project.export_presets.presets.clone();
             let old=self.preset.clone();if !presets.iter().any(|p|p.id==self.preset){self.preset=presets.first().map(|p|p.id.clone()).unwrap_or_default();}
             ui.add_enabled_ui(!busy,|ui|{egui::ComboBox::from_id_salt("ab5-preset").selected_text(if self.preset.is_empty(){"Choose saved GD15 preset"}else{&self.preset}).show_ui(ui,|ui|{for p in &presets{ui.selectable_value(&mut self.preset,p.id.clone(),format!("{} · {:?}",p.id,p.mode));}});});
-            if old!=self.preset{self.previous=None;self.last=None;self.bf1=None;}
+            if old!=self.preset{self.previous=None;self.last=None;self.bf1=None;self.bf2=None;}
             self.bf1_ui(ui,ctx,busy);
+            self.bf2_ui(ui,ctx,busy);
             ui.separator();ui.heading("Build & Analyze");
             if let Some(a)=&self.analysis{
                 ui.label(format!("{} logical bundles · {} planned archives · {} source bytes",a.plan["summary"]["logicalBundles"],a.plan["summary"]["physicalArchives"],a.plan["summary"]["sourceBytes"]));

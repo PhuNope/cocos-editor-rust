@@ -74,3 +74,9 @@ Next BF1 bundle feature discovery.
 per-logical-bundle and startup scope, direct/transitive reasons, observed vs
 conservative compiler demand, shared dependencies, explicit Unknown/conflicts.
 No executable feature stripping or lazy policy authoring; next BF2.
+
+### BF2 checkpoint
+[Split planner & source ABI](BF2_SPLIT_PLANNER_ABI.md): actual saved BF1 /
+BF0 graph, deterministic core/deferred source-owner DAG, three mode
+comparisons, source ABI and planned hashes/paths, exact source byte counts.
+No executable bytes/installed ABI; next BF3 actual compiled WebGL2 split.

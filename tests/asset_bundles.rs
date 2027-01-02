@@ -153,3 +153,21 @@ fn actual_bf1_saved_bundle_scan(){
  assert_eq!(plans[0]["logicalDemand"],plans[1]["logicalDemand"]);assert_eq!(plans[1]["compilerDemand"],plans[2]["compilerDemand"]);
  assert!(analyze(&repo,"release",&"0".repeat(64)).is_err());
 }
+
+#[test]
+#[ignore="requires paired Engine, trusted Node/TypeScript and pinned ccbuild"]
+fn actual_bf2_saved_split_plan(){
+ use cocos_editor_rs::{domain::content_addressables::planner::Settings,infrastructure::bundle_feature_discovery::plan_split};
+ let f=F::new("bf2-host");
+ for (path,class) in [("Main.scene","cc.Camera"),("Levels/Level.scene","cc.AudioSource"),("Art/Art.scene","cc.Graphics")]{
+  let mut s=Scene::new(path);let root=s.root;s.node_mut(root).unwrap().components.push(Component{id:ComponentId(3),type_id:class.into(),enabled:true,props:Default::default()});f.write(path,serde_json::to_vec(&s).unwrap());
+ }
+ let repo=f.repo();repo.migrate_identities().unwrap();
+ let cfg=BundleConfig{version:1,main_dependencies:vec![],bundles:vec![f.bundle("art","Art",&[]),f.bundle("levels","Levels",&["art"])]};
+ let store=BundleStore::new(f.0.clone());let saved=store.save_addressables(&store.load().unwrap(),&cfg,&Settings::default(),&repo).unwrap();let revision=saved.revision().unwrap();
+ let project=serde_json::json!({"export_presets":{"presets":[{"id":"release","target":"webgl2","mode":"Release","scene_uuid":repo.identity_for_url("db://assets/Main.scene").unwrap(),"bundles":[]}]}});
+ let bytes=serde_json::to_vec(&project).unwrap();let path=f.0.join("settings/project.json");fs::write(&path,&bytes).unwrap();
+ let r=plan_split(&repo,"release",&revision).unwrap().value;assert_eq!(r["status"],"split-source-advisory");assert_eq!(r["lazyEnabled"],false);
+ let m=&r["modes"][2];assert!(m["sizes"]["startupSourceBytes"].as_u64().unwrap()<m["sizes"]["totalSourceBytes"].as_u64().unwrap());
+ assert!(m["featureOwners"].as_array().unwrap().iter().any(|x|x["id"]=="audio"&&x["chunkId"]!="boot"));assert_eq!(fs::read(path).unwrap(),bytes);assert_eq!(store.load().unwrap().revision(),Some(revision));
+}
