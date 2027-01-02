@@ -113,3 +113,12 @@ signed exact compiled ABI/manifest/feature routes and next data binding,
 durable verified same-origin installed-module cache, old leases and
 generation journal; incompatible or executable demand requires new app.
 BF8 owns production qualification; native and arbitrary code stay excluded.
+
+### BF8 checkpoint
+[Local WebGL2 qualification & performance budgets](BF8_WEBGL2_QUALIFICATION_BUDGETS.md):
+same pinned FC3/Project Clipped/Bundle Lazy game and archives, actual
+cold Chromium frames and response payload, late/repeated load/lease checks,
+bounded optional renderer heap, worst-sample caps, exact local candidate
+or blocked report. Paired Windows and BF7 signed rollback regression.
+Managed WebGL2 only; device, native, WebGPU and production certification
+remain unqualified. BF0–BF8 roadmap complete within this scope.

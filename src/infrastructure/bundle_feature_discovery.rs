@@ -124,3 +124,46 @@ pub fn seal_bf5(project:&std::path::Path,source:&std::path::Path,pin:&str,archiv
  for f in r.value["files"].as_array().ok_or("BF5 output inventory")?{let rel=f["path"].as_str().ok_or("BF5 path")?;let bytes=read_plain(&out.join(rel),4*1024*1024)?;if f["bytes"].as_u64()!=Some(bytes.len() as u64)||f["sha256"]!=format!("{:x}",Sha256::digest(bytes)){return Err("BF5 output byte pin mismatch".into())}}
  Ok((out,r))
 }
+
+/// Run a detached BF8 measured qualification on independently pinned Release
+/// output folders. The existing Build Queue and saved policy are not changed.
+pub fn qualify_bf8(project:&std::path::Path,inputs:[String;6],caps:serde_json::Value,samples:u32)->Result<(PathBuf,crate::domain::bundle_feature_stripping::qualification::Report),String>{
+ use crate::domain::bundle_feature_stripping::qualification;
+ use std::time::{SystemTime,UNIX_EPOCH};
+ qualification::budget(&caps)?;
+ if !(1..=5).contains(&samples){return Err("BF8 sample count 1–5".into())}
+ for i in [0usize,2,4]{let p=std::path::Path::new(&inputs[i]);if !p.is_absolute()||!fs::symlink_metadata(p).is_ok_and(|m|m.is_dir()&&plain_asset(&m)){return Err("BF8 requires absolute plain input folders".into())}let pin=&inputs[i+1];if pin.len()!=64||!pin.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err("BF8 requires exact independent input SHA-256 pins".into())}}
+ let mut parent=project.canonicalize().map_err(|e|e.to_string())?;
+ for seg in ["build","bf8"]{parent.push(seg);match fs::create_dir(&parent){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())};if !fs::symlink_metadata(&parent).is_ok_and(|m|m.is_dir()&&plain_asset(&m)){return Err("BF8 invalid output parent".into())}}
+ let stamp=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();let out=node_entry_path(&parent)?.join(format!("qualification-{}-{stamp}",std::process::id()));
+ let engine=trusted(&["COCOS_MANAGED_GAME_ENGINE"],true)?;let node=trusted(&["COCOS_MANAGED_GAME_NODE","COCOS_SEMANTIC_NODE"],false)?;let chrome=trusted(&["COCOS_MANAGED_GAME_CHROME","COCOS_TEST_CHROME"],false)?;
+ let tool=engine.join("scripts/bundle-feature-stripping/bf8-qualify.mjs").canonicalize().map_err(|e|e.to_string())?;
+ if !tool.starts_with(&engine)||!fs::symlink_metadata(&tool).is_ok_and(|m|m.is_file()&&plain_asset(&m)){return Err("BF8 invalid trusted worker".into())}
+ let run=RunDirectory::create()?;let budget_file=run.0.join("budget.json");let stdout=run.0.join("output.json");let stderr=run.0.join("stderr.txt");fs::write(&budget_file,canonical(&caps)?).map_err(|e|e.to_string())?;
+ let mut cmd=Command::new(node);cmd.arg(node_entry_path(&tool)?);
+ for (i,input) in inputs.iter().enumerate(){if i%2==0{cmd.arg(node_entry_path(&PathBuf::from(input))?);}else{cmd.arg(input);}}
+ let mut child=cmd.arg(&out).arg(node_entry_path(&budget_file)?).arg(samples.to_string()).env("COCOS_TEST_CHROME",node_entry_path(&chrome)?).current_dir(&run.0).env_remove("NODE_OPTIONS").env_remove("NODE_PATH").stdin(Stdio::null()).stdout(fs::File::create(&stdout).map_err(|e|e.to_string())?).stderr(fs::File::create(&stderr).map_err(|e|e.to_string())?).spawn().map_err(|e|format!("BF8 worker start: {e}"))?;
+ let status=wait_controlled_checked(&mut child,None,Duration::from_secs(1200),"BF8 qualification",||{if fs::metadata(&stdout).map_or(0,|m|m.len())>8*1024*1024+1||fs::metadata(&stderr).map_or(0,|m|m.len())>1024*1024{return Err("BF8 output quota".into())}Ok(())})?;
+ if !status.success()&&status.code()!=Some(2){return Err(format!("BF8 blocked: {}",diagnostics(&stderr)))}
+ let raw=read_plain(&out.join("bf8-report.json"),8*1024*1024)?;let stdout_bytes=read_plain(&stdout,8*1024*1024+1)?;
+ if stdout_bytes.strip_suffix(b"\n").unwrap_or(&stdout_bytes)!=raw{return Err("BF8 disk/stdout mismatch".into())}
+ let pin=String::from_utf8(read_plain(&out.join("report-pin.txt"),128)?).map_err(|e|e.to_string())?;let r=qualification::decode(&raw,pin.trim())?;
+ if r.passed!=status.success()||r.value["budget"]!=caps||r.value["sampleCount"]!=samples||r.value["sourcePin"]!=inputs[1]||r.value["residentPin"]!=inputs[3]||r.value["lazyPin"]!=inputs[5]{return Err("BF8 worker result does not match request".into())}
+ let candidate=out.join("candidate").join("ab5-report.json");
+ if r.passed{if format!("{:x}",Sha256::digest(read_plain(&candidate,8*1024*1024)?))!=inputs[5]{return Err("BF8 local candidate pin mismatch".into())}}else if out.join("candidate").exists(){return Err("BF8 blocked output contains candidate".into())}
+ Ok((out,r))
+}
+
+#[cfg(test)]
+mod bf8_native_tests{
+ use super::*;
+ #[test]#[ignore="requires actual BF8 evidence and configured Chromium"]
+ fn actual_bf8_native_qualification_route(){
+  let evidence=PathBuf::from(std::env::var_os("COCOS_BF8_EVIDENCE").expect("BF8 exact evidence folder"));
+  let pins:serde_json::Value=serde_json::from_slice(&fs::read(evidence.join("inputs.json")).unwrap()).unwrap();
+  let inputs=[evidence.join("loose").to_string_lossy().into_owned(),pins["sourcePin"].as_str().unwrap().to_owned(),evidence.join("resident").to_string_lossy().into_owned(),pins["residentPin"].as_str().unwrap().to_owned(),evidence.join("qualification/candidate").to_string_lossy().into_owned(),pins["lazyPin"].as_str().unwrap().to_owned()];
+  let child=RunDirectory::create().unwrap();let (out,r)=qualify_bf8(&child.0,inputs,pins["budget"].clone(),1).unwrap();
+  assert!(r.passed);assert_eq!(r.value["metrics"]["repeatRequests"],0);assert!(r.comparison().unwrap().len()>10);
+  fs::copy(out.join("bf8-report.json"),evidence.join("bf8-editor-report.json")).unwrap();
+ }
+}

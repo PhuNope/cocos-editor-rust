@@ -4,14 +4,17 @@ use crate::{application::{EditorContext,addressables,asset_bundles::{BundleConfi
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone)]struct GroupDrag(String);
 #[derive(Clone)]struct Analysis{plan:serde_json::Value,request:Request,revision:String,bf6:Option<crate::domain::bundle_feature_stripping::split::Report>}
-enum ResultKind{Analysis(Analysis),BundleFeatures(crate::domain::bundle_feature_stripping::discovery::Report),BundleSplit(crate::domain::bundle_feature_stripping::split::Report),BundleCompiled(PathBuf,crate::domain::bundle_feature_stripping::compiled::Report),BundleAdmission(PathBuf,crate::domain::bundle_feature_stripping::admission::Report),BundleBinding(PathBuf,crate::domain::bundle_feature_stripping::addressable_admission::Report),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value),Migration(Output,serde_json::Value)}
+enum ResultKind{Analysis(Analysis),BundleFeatures(crate::domain::bundle_feature_stripping::discovery::Report),BundleSplit(crate::domain::bundle_feature_stripping::split::Report),BundleCompiled(PathBuf,crate::domain::bundle_feature_stripping::compiled::Report),BundleAdmission(PathBuf,crate::domain::bundle_feature_stripping::admission::Report),BundleBinding(PathBuf,crate::domain::bundle_feature_stripping::addressable_admission::Report),BundleQualification(PathBuf,crate::domain::bundle_feature_stripping::qualification::Report),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value),Migration(Output,serde_json::Value)}
 type Worker=mpsc::Receiver<Result<ResultKind,String>>;
 #[derive(Default)]
 struct UpdateForm{
  base:String,base_pin:String,previous:String,previous_pin:String,candidate:String,candidate_pin:String,request:String,key:String,output:String,ab2_candidates:bool,
 }
+struct BF8Form{inputs:[String;6],caps:String,samples:u32}
+impl Default for BF8Form{fn default()->Self{Self{inputs:Default::default(),caps:"{\n  \"bootEngineRegressionBytes\": 0,\n  \"repeatRequests\": 0\n}".into(),samples:3}}}
 #[derive(Default)]
 pub struct AddressablesPanel{
+    bf8_form:BF8Form,bf8:Option<(PathBuf,crate::domain::bundle_feature_stripping::qualification::Report)>,
     bf0:super::bundle_feature_capabilities::CapabilityView,
     bf1:Option<crate::domain::bundle_feature_stripping::discovery::Report>,bf1_scope:String,bf1_filter:String,
     bf2:Option<crate::domain::bundle_feature_stripping::split::Report>,bf2_mode:String,bf2_filter:String,
@@ -31,7 +34,7 @@ impl AddressablesPanel{
     fn changed(&mut self){self.analysis=None;self.bf1=None;self.bf2=None;self.bf3=None;}
     fn refresh_report(&mut self,ctx:&EditorContext){match build_report(ctx.assets_repo(),&self.cfg){Ok(r)=>self.report=Some(r),Err(e)=>{self.report=None;self.message=e;}}}
     fn reload(&mut self,ctx:&EditorContext){
-        self.bf1=None;self.bf2=None;self.bf3=None;self.bf4=None;self.bf4_source.clear();self.bf4_pin.clear();self.bf5=None;self.bf5_source.clear();self.bf5_pin.clear();self.bf5_archive.clear();self.bf5_archive_pin.clear();self.bf6_scope.clear();self.bf6_filter.clear();self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
+        self.bf1=None;self.bf2=None;self.bf3=None;self.bf4=None;self.bf4_source.clear();self.bf4_pin.clear();self.bf5=None;self.bf5_source.clear();self.bf5_pin.clear();self.bf5_archive.clear();self.bf5_archive_pin.clear();self.bf6_scope.clear();self.bf6_filter.clear();self.bf8=None;self.bf8_form=BF8Form::default();self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
         self.previous=None;self.last=None;self.observed_build_pin=None;self.retained=None;self.signed=None;self.update=UpdateForm::default();self.production=None;self.production_key.clear();self.production_name.clear();self.migration_source.clear();self.migration_pin.clear();self.migration_name.clear();self.migration=None;
         let Some(root)=&self.root else{self.message="No saved project filesystem.".into();return};
         match BundleStore::new(root.clone()).load(){
@@ -208,6 +211,35 @@ impl AddressablesPanel{
             ui.add_enabled(false,egui::Button::new("Use BF5 in normal Build Player")).on_disabled_hover_text("Only HTML/WebGL2. Native targets unsupported. Configure saved policy in the BF6 section below.");
         });
     }
+    fn bf8_ui(&mut self,ui:&mut egui::Ui,busy:bool){
+        ui.collapsing("Settings / Engine Features — Qualification & Budgets (BF8)",|ui|{
+            ui.weak("Compare the same pinned FC3 Release source, packed Project Clipped control and Bundle Lazy output. Cold Chromium, actual WebGL2 frame, identity payload bytes, late loads, repeat leases. A passing detached local candidate is not device or production certification.");
+            ui.add_enabled_ui(!busy,|ui|{
+                for (i,label) in ["FC3 source folder","FC3 export receipt SHA-256","Project Clipped player folder","Project Clipped AB5 report SHA-256","Bundle Lazy player folder","Bundle Lazy AB5 report SHA-256"].iter().enumerate(){ui.label(*label);ui.add(egui::TextEdit::singleline(&mut self.bf8_form.inputs[i]).desired_width(f32::INFINITY));}
+                if let Some(last)=self.last.as_ref().filter(|o|o.player()){
+                    let baseline=last.report["bf6"]["baseline"].as_str();
+                    if matches!(baseline,Some("project-clipped"|"bundle-lazy"))&&ui.button("Use selected pinned output").clicked(){let i=if baseline==Some("project-clipped"){2}else{4};self.bf8_form.inputs[i]=last.root.to_string_lossy().into_owned();self.bf8_form.inputs[i+1]=last.report_sha256.clone();}
+                }
+                ui.label("Maxima (JSON; omitted = no cap). Identity bytes, elapsed ms, renderer JS heap; unavailable capped measurements fail.");
+                ui.add(egui::TextEdit::multiline(&mut self.bf8_form.caps).desired_rows(5).desired_width(f32::INFINITY));
+                ui.label("Caps: bootRequests, bootBytes, bootEngineRequests, bootEngineBytes, bootArchiveRequests, bootArchiveBytes; late equivalents; repeatRequests, repeatBytes, firstPlayableMs, lateLoadMs, repeatLoadMs, jsHeapBytes, installedBytes, bootEngineRegressionBytes, bootRegressionBytes, firstPlayableRegressionMs.");
+                ui.horizontal(|ui|{ui.label("Cold runs per mode");ui.add(egui::DragValue::new(&mut self.bf8_form.samples).range(1..=5));});
+                if ui.button("Run BF8 qualification (local)").clicked(){
+                    let caps=serde_json::from_str::<serde_json::Value>(&self.bf8_form.caps).map_err(|e|e.to_string()).and_then(|v|{crate::domain::bundle_feature_stripping::qualification::budget(&v)?;Ok(v)});
+                    match (self.root.clone(),caps){(Some(root),Ok(caps))=>{let inputs=self.bf8_form.inputs.clone();let samples=self.bf8_form.samples;let(tx,rx)=mpsc::channel();self.worker=Some(rx);self.bf8=None;std::thread::spawn(move||{let _=tx.send(crate::infrastructure::bundle_feature_discovery::qualify_bf8(&root,inputs,caps,samples).map(|(p,r)|ResultKind::BundleQualification(p,r)));});},(_,Err(e))=>self.message=e,_=>self.message="No saved project".into()}
+                }
+            });
+            if let Some((path,r))=&self.bf8{ui.colored_label(if r.passed{egui::Color32::LIGHT_GREEN}else{egui::Color32::LIGHT_RED},if r.passed{"Local qualified candidate"}else{"Budget blocked — no candidate"});ui.weak(path.display().to_string());ui.label(format!("Browser: {} · {} samples",r.value["browser"],r.value["sampleCount"]));
+                if let Ok(rows)=r.comparison(){egui::ScrollArea::horizontal().id_salt("bf8-comparison-scroll").show(ui,|ui|{egui::Grid::new("bf8-comparison").striped(true).show(ui,|ui|{for h in ["Worst sampled metric","FC3 loose","Project Clipped","Bundle Lazy"]{ui.strong(h);}ui.end_row();for (label,cells) in rows{ui.label(label);for v in cells{ui.label(if v.is_null(){"N/A".into()}else{v.to_string()});}ui.end_row();}});});}
+                ui.collapsing("Budget metrics (Bundle Lazy)",|ui|{
+                if let Some(metrics)=r.value["metrics"].as_object(){egui::Grid::new("bf8-metrics").striped(true).show(ui,|ui|{for (k,v) in metrics{ui.label(k);ui.label(if v.is_null(){"Unavailable".into()}else{v.to_string()});ui.end_row();}});}
+                });
+                for issue in r.value["result"]["violations"].as_array().into_iter().flatten(){ui.colored_label(egui::Color32::LIGHT_RED,format!("{}: {} > {}",issue["metric"],issue["actual"],issue["max"]));}
+                ui.weak("GPU bytes unavailable; native, WebGPU and other device targets not qualified.");
+                if ui.button("Copy BF8 report JSON").clicked(){ui.ctx().copy_text(r.value.to_string());}if ui.button("Copy report fingerprint").clicked(){ui.ctx().copy_text(r.value["fingerprint"].as_str().unwrap_or("").to_owned());}
+            }
+        });
+    }
     fn bf6_ui(&mut self,ui:&mut egui::Ui,busy:bool){
         use crate::domain::content_addressables::planner::{EngineBaseline,EngineFeatureMode,EngineFeatures,BF6_MUTABLE_FEATURES};
         let Some(profile)=self.profile()else{return};let mut draft=profile.engine_features.clone();let original=draft.clone();
@@ -268,6 +300,7 @@ Dependencies: {}
                 Ok(ResultKind::BundleCompiled(path,r))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==r.value["pins"]["savedRevision"].as_str()&&r.value["pins"]["presetId"]==self.preset&&r.value["profile"]["id"]==self.settings.selected{self.bf3=Some((path,r));self.message="BF3 actual ESM engine files verified; runtime admission remains disabled.".into();}},
                 Ok(ResultKind::BundleAdmission(path,r))=>{self.bf4=Some((path,r));self.message="BF4 installed executable admission package sealed; local runtime fixture qualification separate.".into();},
                 Ok(ResultKind::BundleBinding(path,r))=>{self.bf5=Some((path,r));self.message="BF5 binding sealed; normal build policy remains unchanged.".into();},
+                Ok(ResultKind::BundleQualification(path,r))=>{self.message=if r.passed{"BF8 local qualification passed; exact candidate copied."}else{"BF8 budget blocked; report retained, no candidate."}.into();self.bf8=Some((path,r));},
                 Ok(ResultKind::Output(out))=>{if out.report["presetId"]==self.preset&&out.report["profileId"]==self.settings.selected{if out.player(){self.previous=Some(out.clone())}self.last=Some(out);self.message="Existing output verified. Local unsigned report pin selected.".into()}},
                 Ok(ResultKind::Retained(out))=>{self.retained=Some(out);self.message="AB6 version retained and reverified. Use its pin as base or previous.".into();},
                 Ok(ResultKind::Migration(out,r))=>{self.migration=Some((out,r));self.message="AB8 migration verified into a new directory; legacy unchanged.".into();},
@@ -477,7 +510,7 @@ impl Panel for AddressablesPanel{
             self.bf1_ui(ui,ctx,busy);
             self.bf2_ui(ui,ctx,busy);
             self.bf3_ui(ui,ctx,busy);
-            self.bf4_ui(ui,ctx,busy); self.bf5_ui(ui,ctx,busy); self.bf6_ui(ui,busy);
+            self.bf4_ui(ui,ctx,busy); self.bf5_ui(ui,ctx,busy); self.bf6_ui(ui,busy); self.bf8_ui(ui,busy);
             ui.separator();ui.heading("Build & Analyze");
             if let Some(a)=&self.analysis{
                 ui.label(format!("{} logical bundles · {} planned archives · {} source bytes",a.plan["summary"]["logicalBundles"],a.plan["summary"]["physicalArchives"],a.plan["summary"]["sourceBytes"]));
