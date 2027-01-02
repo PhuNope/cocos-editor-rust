@@ -171,3 +171,19 @@ fn actual_bf2_saved_split_plan(){
  let m=&r["modes"][2];assert!(m["sizes"]["startupSourceBytes"].as_u64().unwrap()<m["sizes"]["totalSourceBytes"].as_u64().unwrap());
  assert!(m["featureOwners"].as_array().unwrap().iter().any(|x|x["id"]=="audio"&&x["chunkId"]!="boot"));assert_eq!(fs::read(path).unwrap(),bytes);assert_eq!(store.load().unwrap().revision(),Some(revision));
 }
+
+#[test]
+#[ignore="requires paired Engine, trusted Node/TypeScript, pinned ccbuild"]
+fn actual_bf3_saved_compiled_route(){
+ use cocos_editor_rs::{domain::content_addressables::planner::Settings,infrastructure::bundle_feature_discovery::compile_split};
+ let f=F::new("bf3-host");
+ for (path,class) in [("Main.scene","cc.Camera"),("Levels/Level.scene","cc.AudioSource")]{
+  let mut s=Scene::new(path);let root=s.root;s.node_mut(root).unwrap().components.push(Component{id:ComponentId(3),type_id:class.into(),enabled:true,props:Default::default()});f.write(path,serde_json::to_vec(&s).unwrap());
+ }
+ let repo=f.repo();repo.migrate_identities().unwrap();let cfg=BundleConfig{version:1,main_dependencies:vec![],bundles:vec![f.bundle("levels","Levels",&[])]};
+ let store=BundleStore::new(f.0.clone());let saved=store.save_addressables(&store.load().unwrap(),&cfg,&Settings::default(),&repo).unwrap();let rev=saved.revision().unwrap();
+ let project=serde_json::json!({"export_presets":{"presets":[{"id":"release","target":"webgl2","mode":"Release","scene_uuid":repo.identity_for_url("db://assets/Main.scene").unwrap(),"bundles":[]}]}});
+ let path=f.0.join("settings/project.json");let bytes=serde_json::to_vec(&project).unwrap();fs::write(&path,&bytes).unwrap();
+ let (out,r)=compile_split(&repo,"release",&rev,false).unwrap();assert!(out.join("bf3-manifest.json").is_file());assert_eq!(r.value["compilerQualified"],true);assert_eq!(r.value["runtimeQualified"],false);assert!(r.value["measurements"]["deferred"]["bytes"].as_u64().unwrap()>0);
+ assert_eq!(fs::read(&path).unwrap(),bytes);assert_eq!(store.load().unwrap().revision(),Some(rev));
+}

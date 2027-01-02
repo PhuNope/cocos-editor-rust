@@ -36,3 +36,43 @@ fn scan(repo:&FsAssetRepository,preset:&str,expected_revision:&str,split:bool)->
 }
 pub fn analyze(repo:&FsAssetRepository,preset:&str,revision:&str)->Result<Report,String>{discovery::decode(&scan(repo,preset,revision,false)?)}
 pub fn plan_split(repo:&FsAssetRepository,preset:&str,revision:&str)->Result<crate::domain::bundle_feature_stripping::split::Report,String>{crate::domain::bundle_feature_stripping::split::decode(&scan(repo,preset,revision,true)?)}
+
+/// Explicit detached compile into a fresh project build/bf3 child. No normal
+/// player export/policy mutation. Recheck saved inputs and every emitted byte.
+pub fn compile_split(repo:&FsAssetRepository,preset:&str,revision:&str,compare:bool)->Result<(PathBuf,crate::domain::bundle_feature_stripping::compiled::Report),String>{
+ use std::time::{SystemTime,UNIX_EPOCH};
+ use crate::domain::bundle_feature_stripping::compiled;
+ let (rev,req)=capture(repo)?;if rev.as_deref()!=Some(revision)||!crate::application::export_presets::slug(preset){return Err("BF3 saved settings/preset changed; Reload".into())}
+ let root=repo.paths.root.canonicalize().map_err(|e|e.to_string())?;
+ let project=||read_plain(&root.join("settings/project.json"),4*1024*1024);let before=project()?;
+ let raw=canonical(&json!({"version":1,"target":"web-webgl2","presetId":preset,"savedRevision":revision,"addressables":req}))?;
+ if raw.len()>4*1024*1024{return Err("BF3 request quota".into())}
+ let mut parent=root.clone();for seg in ["build","bf3"]{parent.push(seg);match fs::create_dir(&parent){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
+  if !fs::symlink_metadata(&parent).is_ok_and(|m|m.is_dir()&&plain_asset(&m)){return Err("BF3 nonplain output parent".into())}}
+ let stamp=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
+ let out=node_entry_path(&parent.canonicalize().map_err(|e|e.to_string())?)?.join(format!("{preset}-{}-{stamp}",std::process::id()));
+ let run=RunDirectory::create()?;let input=run.0.join("bf3-request.json");let stdout=run.0.join("bf3-result.json");let stderr=run.0.join("stderr.txt");fs::write(&input,raw).map_err(|e|e.to_string())?;
+ let engine=trusted(&["COCOS_MANAGED_GAME_ENGINE"],true)?;let node=trusted(&["COCOS_MANAGED_GAME_NODE","COCOS_SEMANTIC_NODE"],false)?;let ts=trusted(&["COCOS_FEATURE_TYPESCRIPT","COCOS_SEMANTIC_TYPESCRIPT"],true)?;
+ let tool=engine.join("scripts/bundle-feature-stripping/bf3-compiled-cli.mjs").canonicalize().map_err(|e|e.to_string())?;
+ if !tool.starts_with(&engine)||!fs::symlink_metadata(&tool).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("BF3 invalid trusted compiler".into())}
+ let mut cmd=Command::new(node);cmd.arg(node_entry_path(&tool)?).arg("--compile").arg(node_entry_path(&root)?).arg(node_entry_path(&ts)?).arg(node_entry_path(&input.canonicalize().map_err(|e|e.to_string())?)?).arg(&out);if !compare{cmd.arg("--split-only");}
+ if std::env::var_os("COCOS_BF0_CCBUILD").is_none(){cmd.env("COCOS_BF0_CCBUILD",node_entry_path(&engine)?.join("node_modules/@cocos/ccbuild"));}
+ let mut child=cmd.current_dir(&run.0).env_remove("NODE_OPTIONS").env_remove("NODE_PATH").stdin(Stdio::null()).stdout(fs::File::create(&stdout).map_err(|e|e.to_string())?).stderr(fs::File::create(&stderr).map_err(|e|e.to_string())?).spawn().map_err(|e|format!("BF3 compiler start: {e}"))?;
+ let status=wait_controlled_checked(&mut child,None,Duration::from_secs(1500),"BF3 actual compiled split",||{if fs::metadata(&stdout).map_or(0,|m|m.len())>8*1024*1024+1||fs::metadata(&stderr).map_or(0,|m|m.len())>1024*1024{return Err("BF3 output quota".into())}Ok(())})?;
+ if !status.success(){return Err(format!("BF3 blocked: {}",diagnostics(&stderr)))}
+ let bytes=read_plain(&stdout,8*1024*1024+1)?;let r=compiled::decode(bytes.strip_suffix(b"\n").unwrap_or(&bytes))?;
+ let p=&r.value["pins"];if p["savedRevision"]!=revision||p["presetId"]!=preset||p["sourceFingerprint"]!=req.source_fingerprint||p["configFingerprint"]!=digest(&req.config)?||r.value["profile"]["id"]!=req.profile_id||p["projectSettingsSha256"]!=format!("{:x}",Sha256::digest(&before)){return Err("BF3 result input mismatch".into())}
+ let (after,next)=capture(repo)?;if after!=rev||next!=req||project()?!=before{return Err("BF3 inputs changed; compiled output not selected".into())}
+ let disk=read_plain(&out.join("bf3-manifest.json"),8*1024*1024)?;if disk!=canonical(&r.value)?{return Err("BF3 output manifest mismatch".into())}
+ fn walk(root:&std::path::Path,dir:&std::path::Path,rows:&mut std::collections::BTreeMap<String,(u64,String)>,total:&mut u64)->Result<(),String>{
+  for e in fs::read_dir(dir).map_err(|e|e.to_string())?{let p=e.map_err(|e|e.to_string())?.path();let m=fs::symlink_metadata(&p).map_err(|e|e.to_string())?;if !plain_asset(&m){return Err("BF3 nonplain generated file".into())}
+   if m.is_dir(){walk(root,&p,rows,total)?;}else if m.is_file(){let rel=p.strip_prefix(root).map_err(|e|e.to_string())?.to_string_lossy().replace('\\',"/");if rel=="bf3-manifest.json"{continue}
+    let b=read_plain(&p,32*1024*1024)?;*total+=b.len() as u64;if *total>128*1024*1024||rows.len()>=1024{return Err("BF3 generated package quota".into())}rows.insert(rel,(b.len() as u64,format!("{:x}",Sha256::digest(&b))));
+   }else{return Err("BF3 invalid output file".into())}
+  }Ok(())
+ }
+ let mut files=std::collections::BTreeMap::new();walk(&out,&out,&mut files,&mut 0)?;
+ for row in r.value["files"].as_array().ok_or("BF3 files")?{let name=row["path"].as_str().ok_or("BF3 path")?;let (bytes,sha)=files.remove(name).ok_or("BF3 missing output file")?;if row["bytes"].as_u64()!=Some(bytes)||row["sha256"]!=sha{return Err("BF3 generated file pin mismatch".into())}}
+ if !files.is_empty(){return Err("BF3 unexpected generated files".into())}
+ Ok((out,r))
+}

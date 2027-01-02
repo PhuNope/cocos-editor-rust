@@ -80,3 +80,9 @@ No executable feature stripping or lazy policy authoring; next BF2.
 BF0 graph, deterministic core/deferred source-owner DAG, three mode
 comparisons, source ABI and planned hashes/paths, exact source byte counts.
 No executable bytes/installed ABI; next BF3 actual compiled WebGL2 split.
+
+### BF3 checkpoint
+[Actual compiled WebGL2 split](BF3_COMPILED_WEBGL2_SPLIT.md): pinned ccbuild
+actual ESM, compiled graph and file/ABI verification, strict source-derived
+declarations, detached comparison and actual Chromium import oracle.
+No runtime bundle activation/player claim; next BF4.

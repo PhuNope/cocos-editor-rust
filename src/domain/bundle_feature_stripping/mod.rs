@@ -2,6 +2,7 @@
 //! policy or enableable lazy execution is introduced before BF1–BF6.
 pub mod discovery;
 pub mod split;
+pub mod compiled;
 use serde::Deserialize;
 use sha2::{Digest,Sha256};
 use std::{collections::BTreeSet,sync::OnceLock};
