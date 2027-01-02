@@ -68,3 +68,9 @@ boot source overlap/SCCs, source/registry/initialization/backend witnesses,
 read-only Addressables Settings target matrix and disabled hover controls.
 Source candidates only; no executable-split or lazy runtime qualification.
 Next BF1 bundle feature discovery.
+
+### BF1 checkpoint
+[Saved bundle feature discovery](BF1_BUNDLE_FEATURE_DISCOVERY.md): advisory
+per-logical-bundle and startup scope, direct/transitive reasons, observed vs
+conservative compiler demand, shared dependencies, explicit Unknown/conflicts.
+No executable feature stripping or lazy policy authoring; next BF2.

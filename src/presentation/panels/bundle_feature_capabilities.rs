@@ -63,8 +63,8 @@ mod tests{
  use super::*;
  #[test]fn bf0_target_widgets_are_really_disabled(){
     let gui=egui::Context::default();let r=bf::embedded().unwrap();let mut count=0;
-    let _=gui.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1400.,700.))),..Default::default()},|ui|{
+    let mut out=gui.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1400.,700.))),..Default::default()},|ui|{
         for t in &r.targets{let response=disabled_target(ui,t);assert!(!response.enabled());assert!(!t.tooltip.is_empty());count+=1;}
-    });assert_eq!(count,9);
+    });out.textures_delta.clear();assert_eq!(count,9);
  }
 }

@@ -1,5 +1,6 @@
 //! BF0 immutable Engine-owned capability inventory. No build flags, saved
 //! policy or enableable lazy execution is introduced before BF1–BF6.
+pub mod discovery;
 use serde::Deserialize;
 use sha2::{Digest,Sha256};
 use std::{collections::BTreeSet,sync::OnceLock};

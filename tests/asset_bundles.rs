@@ -125,3 +125,31 @@ fn actual_ab1_saved_planner_three_modes(){
  assert_eq!(plans[0]["catalog"]["assets"],plans[2]["catalog"]["assets"]);
  if let Some(p)=std::env::var_os("COCOS_AB1_EVIDENCE"){fs::write(p,serde_json::to_vec_pretty(&plans).unwrap()).unwrap();}
 }
+
+#[test]
+#[ignore="requires exact paired Engine, trusted Node and TypeScript 5.8.3"]
+fn actual_bf1_saved_bundle_scan(){
+ use cocos_editor_rs::{domain::content_addressables::planner::{Settings,PackingMode,ArchiveGroup},infrastructure::bundle_feature_discovery::analyze};
+ let f=F::new("bf1-host");
+ for (path,class) in [("Main.scene","cc.Camera"),("Levels/Level.scene","cc.AudioSource"),("Art/Art.scene","cc.Graphics")]{
+  let mut s=Scene::new(path);let root=s.root;s.node_mut(root).unwrap().components.push(Component{id:ComponentId(3),type_id:class.into(),enabled:true,props:Default::default()});f.write(path,serde_json::to_vec(&s).unwrap());
+ }
+ f.write("Art/A.txt","same");f.write("Levels/B.txt","same");
+ let repo=f.repo();repo.migrate_identities().unwrap();
+ let cfg=BundleConfig{version:1,main_dependencies:vec![],bundles:vec![f.bundle("art","Art",&[]),f.bundle("levels","Levels",&["art"])]};
+ let store=BundleStore::new(f.0.clone());let mut saved=store.load().unwrap();
+ let project=serde_json::json!({"export_presets":{"presets":[{"id":"release","target":"webgl2","mode":"Release","scene_uuid":repo.identity_for_url("db://assets/Main.scene").unwrap(),"bundles":[]}]}});
+ let project_path=f.0.join("settings/project.json");let bytes=serde_json::to_vec(&project).unwrap();fs::write(&project_path,&bytes).unwrap();
+ let mut meta=Settings::default();let mut plans=vec![];
+ for mode in [PackingMode::PerBundle,PackingMode::PackAll,PackingMode::Custom]{
+  meta.profiles[0].packing_mode=mode;meta.profiles[0].archive_groups=if mode==PackingMode::Custom{vec![ArchiveGroup{id:"frontend".into(),bundle_ids:vec!["main".into(),"art".into()]}]}else{vec![]};
+  saved=store.save_addressables(&saved,&cfg,&meta,&repo).unwrap();let revision=saved.revision().unwrap();
+  let r=analyze(&repo,"release",&revision).unwrap().value;assert_eq!(r["layoutStatus"],"checked");assert_eq!(r["stripAllowed"],false);
+  assert_eq!(r["discoveryComplete"],true,"{}",r);assert!(!r["startup"]["requiredFeatures"].as_array().unwrap().iter().any(|x|x=="audio"));
+  let l=r["bundles"].as_array().unwrap().iter().find(|x|x["id"]=="levels").unwrap();assert!(l["directFeatures"].as_array().unwrap().iter().any(|x|x=="audio"));
+  assert!(l["transitiveFeatures"].as_array().unwrap().iter().any(|x|x=="renderer-2d"));
+  assert_eq!(fs::read(&project_path).unwrap(),bytes);assert_eq!(store.load().unwrap().revision(),Some(revision));plans.push(r);
+ }
+ assert_eq!(plans[0]["logicalDemand"],plans[1]["logicalDemand"]);assert_eq!(plans[1]["compilerDemand"],plans[2]["compilerDemand"]);
+ assert!(analyze(&repo,"release",&"0".repeat(64)).is_err());
+}

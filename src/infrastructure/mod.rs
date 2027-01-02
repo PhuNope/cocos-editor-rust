@@ -111,3 +111,4 @@ pub mod feature_profiles;
 pub(crate) mod feature_physical;
 
 pub mod addressables;
+pub mod bundle_feature_discovery;
