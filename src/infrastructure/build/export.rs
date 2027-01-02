@@ -261,12 +261,15 @@ pub(super) fn run(paths:&ProjectPaths,req:Request,control:&BuildControl)->Result
         }
         fs::remove_dir_all(out).map_err(|e|e.to_string())?; // owned loose staging only
         let pin=staged.report_sha256.clone();let report=staged.report.clone();
-        control.advance(BuildStage::Publishing)?;
-        tx.publish_checked(|root|addressable::verify(root,&pin,&BuildControl::default()).map(|_|()))?;
         let data_bytes=report["summary"]["archiveBytes"].as_u64().ok_or("AB5 archive byte evidence missing")?;
         let count=report["summary"]["sourceAssets"].as_u64().unwrap_or(0) as usize;
+        let installed=report["qualification"]["totals"]["installedBytes"].as_u64().ok_or("AB7 packed size evidence missing")?;
+        if report["qualification"]["budget"]["passed"]!=true||installed<data_bytes{return Err("AB7 packed size budget/report mismatch".into())}
+        control.advance(BuildStage::Publishing)?;
+        tx.publish_checked(|root|addressable::verify(root,&pin,&BuildControl::default()).map(|_|()))?;
+
         let output=crate::application::addressable_build::Output{root:published.clone(),report_sha256:pin.clone(),report};
-        return Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{archive:Some(output),preset,receipt_sha256:pin,runtime_bytes:0,resource_bytes:data_bytes,resource_count:count,total_bytes:data_bytes,launch:published,size_report:None}),warnings:vec!["AB5 archive data bytes measured. Packed Preview serves the exact separately verified player. Loose staging is not published. No remote update or device certification.".into()],..Default::default()})
+        return Ok(BuildReport{out_dir:published.clone(),millis:started.elapsed().as_millis(),export:Some(ExportReport{archive:Some(output),preset,receipt_sha256:pin,runtime_bytes:installed-data_bytes,resource_bytes:data_bytes,resource_count:count,total_bytes:installed,launch:published,size_report:None}),warnings:vec!["AB7 packed payload size and budgets measured, exact Packed Preview; loose staging not published. Device qualification is separate.".into()],..Default::default()})
     }
     control.advance(BuildStage::Publishing)?;tx.publish()?;
     let mut size_warnings=vec![];
@@ -502,6 +505,13 @@ mod actual_tests{
         ctx.queue_addressable_export("packed",stale).unwrap();wait(&mut ctx);assert_eq!(ctx.export_history[0].state,JobState::Failed);assert_eq!(fs::read(updated.root.join("ab5-report.json")).unwrap(),previous);
         fs::write(root.0.join("assets/levels/level.txt"),b"level data v2").unwrap();
         ctx.queue_addressable_export("packed",build_intent(Action::Player,None)).unwrap();ctx.cancel_build();wait(&mut ctx);assert_eq!(ctx.export_history[0].state,JobState::Cancelled);assert_eq!(fs::read(updated.root.join("ab5-report.json")).unwrap(),previous);
+        // AB7 actual packed cap must fail before publication; previous output is exact.
+        settings.profiles[0].web.max_archive_bytes=Some(1);
+        store.save_addressables(&store.load().unwrap(),&config,&settings,&repo).unwrap();evaluate(&mut ctx);
+        ctx.queue_addressable_export("packed",build_intent(Action::Player,None)).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Failed);assert!(ctx.export_history[0].message.contains("packed size budget exceeded"));
+        assert_eq!(fs::read(updated.root.join("ab5-report.json")).unwrap(),previous);
+
         println!("AB5 native Editor queue: content/player exact archive, actual Preview, custom update, stale/cancel rollback PASS.");
     }
     #[test]

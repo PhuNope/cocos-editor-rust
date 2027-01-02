@@ -4,7 +4,7 @@ use crate::{application::{EditorContext,addressables,asset_bundles::{BundleConfi
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone)]struct GroupDrag(String);
 #[derive(Clone)]struct Analysis{plan:serde_json::Value,request:Request,revision:String}
-enum ResultKind{Analysis(Analysis),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value)}
+enum ResultKind{Analysis(Analysis),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value)}
 type Worker=mpsc::Receiver<Result<ResultKind,String>>;
 #[derive(Default)]
 struct UpdateForm{
@@ -16,7 +16,7 @@ pub struct AddressablesPanel{
     group:String,asset:String,query:String,generated_groups:Vec<String>,new_group:String,new_profile:String,new_archive:String,preset:String,
     entry_address:String,entry_labels:String,collector_kinds:String,collector_labels:String,collector_rule:Option<AddressRule>,
     selected_entry:String,selected_collector:String,message:String,analysis:Option<Analysis>,worker:Option<Worker>,
-    previous:Option<Output>,last:Option<Output>,observed_build_pin:Option<String>,retained:Option<Output>,signed:Option<(PathBuf,serde_json::Value)>,update:UpdateForm,
+    previous:Option<Output>,last:Option<Output>,observed_build_pin:Option<String>,retained:Option<Output>,signed:Option<(PathBuf,serde_json::Value)>,update:UpdateForm,production_name:String,production_key:String,production:Option<(PathBuf,serde_json::Value)>,
 }
 impl AddressablesPanel{
     fn root(ctx:&EditorContext)->Option<PathBuf>{ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned()))}
@@ -26,7 +26,7 @@ impl AddressablesPanel{
     fn refresh_report(&mut self,ctx:&EditorContext){match build_report(ctx.assets_repo(),&self.cfg){Ok(r)=>self.report=Some(r),Err(e)=>{self.report=None;self.message=e;}}}
     fn reload(&mut self,ctx:&EditorContext){
         self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
-        self.previous=None;self.last=None;self.observed_build_pin=None;self.retained=None;self.signed=None;self.update=UpdateForm::default();
+        self.previous=None;self.last=None;self.observed_build_pin=None;self.retained=None;self.signed=None;self.update=UpdateForm::default();self.production=None;self.production_key.clear();self.production_name.clear();
         let Some(root)=&self.root else{self.message="No saved project filesystem.".into();return};
         match BundleStore::new(root.clone()).load(){
             Ok(doc)=>{self.cfg=doc.config.clone();self.settings=doc.addressables.clone().unwrap_or_default();self.loaded=Some(doc);self.group="main".into();self.asset.clear();self.message="Detached draft loaded; Save to persist v2 settings.".into();self.refresh_report(ctx);}
@@ -82,6 +82,7 @@ impl AddressablesPanel{
                 Ok(ResultKind::Analysis(a))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==Some(&a.revision)&&a.request.config==self.settings{self.generated_groups=a.plan["catalog"]["bundles"].as_array().into_iter().flatten().filter_map(|b|b["id"].as_str()).filter(|b|b.starts_with("ab-shared-")).map(str::to_owned).collect();self.analysis=Some(a);self.message="Saved layout checked; actual byte counts measured on build.".into()}},
                 Ok(ResultKind::Output(out))=>{if out.report["presetId"]==self.preset&&out.report["profileId"]==self.settings.selected{if out.player(){self.previous=Some(out.clone())}self.last=Some(out);self.message="Existing output verified. Local unsigned report pin selected.".into()}},
                 Ok(ResultKind::Retained(out))=>{self.retained=Some(out);self.message="AB6 version retained and reverified. Use its pin as base or previous.".into();},
+                Ok(ResultKind::Production(path,r))=>{self.production=Some((path,r));self.message="AB7 local production package sealed and reverified.".into();},
                 Ok(ResultKind::Signed(path,r))=>{self.signed=Some((path,r));self.message="AB6 signed data-only update exported locally. Trust policy must be provisioned separately.".into();},
                 Err(e)=>self.message=e
             }},
@@ -204,6 +205,18 @@ impl AddressablesPanel{
             let prev=p.clone();
             ui.horizontal_wrapped(|ui|{ui.label("Package");ui.add(egui::TextEdit::singleline(&mut p.package_id).desired_width(120.));ui.label("Generation");ui.add(egui::DragValue::new(&mut p.generation).range(1..=9_007_199_254_740_991u64));
                 ui.radio_value(&mut p.mode,Mode::Debug,"Debug");ui.radio_value(&mut p.mode,Mode::Release,"Release");});
+            let web_panel=ui.collapsing("Settings / Web",|ui|{
+                let persist=ui.checkbox(&mut p.web.persist_data,"Persist .data to IndexedDB (default)");
+                #[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab7-persist-data"),persist.rect));
+                #[cfg(not(test))]let _=persist;
+                ui.weak(if p.web.persist_data{"Verified disk cache; warm reload can reuse archives. Signed updates retain durable anti-replay journal."}else{"RAM only. Reload downloads again. Signed update admission disabled (requires durable anti-replay). Existing database is not cleared."});
+                ui.label("Only works on HTML/Web (WebGL2 qualified target)");
+                for (label,cap) in [("Installed payload budget (bytes)",&mut p.web.max_installed_bytes),("All .data budget (bytes)",&mut p.web.max_archive_bytes),("Boot archive closure budget (bytes)",&mut p.web.max_boot_archive_bytes)]{
+                    ui.horizontal(|ui|{let mut on=cap.is_some();if ui.checkbox(&mut on,label).changed(){*cap=on.then_some(1024*1024*1024);}if let Some(v)=cap.as_mut(){ui.add(egui::DragValue::new(v).range(0..=1024*1024*1024u64));}});
+                }
+            });
+            #[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab7-web-settings"),web_panel.header_response.rect));
+            #[cfg(not(test))]let _=web_panel;
             ui.horizontal_wrapped(|ui|{ui.label("Packing");let before=p.packing_mode;
                 let per=ui.radio_value(&mut p.packing_mode,PackingMode::PerBundle,"Per Bundle (default)");#[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab5-per"),per.rect));#[cfg(not(test))]let _=per;
                 let all=ui.radio_value(&mut p.packing_mode,PackingMode::PackAll,"Pack All");#[cfg(test)]ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("ab5-all"),all.rect));#[cfg(not(test))]let _=all;
@@ -295,8 +308,29 @@ impl Panel for AddressablesPanel{
             if let Some(o)=self.previous.as_ref(){ui.weak(format!("Pinned previous player generation {} · {}",o.report["generation"],o.report_sha256));
                 if ui.add_enabled(!busy,egui::Button::new("Packed Preview (exact player)")).clicked(){if let Err(e)=crate::infrastructure::build::preview_addressable_output(o){self.message=e}}
             }
-            if let Some(out)=&self.last{
+            if let Some(out)=self.last.clone(){
                 ui.label(format!("Published {} · {} .data archives · {} bytes",out.report["kind"],out.report["summary"]["archives"],out.report["summary"]["archiveBytes"]));
+                if let Some(t)=out.report["qualification"]["totals"].as_object(){
+                    ui.label(format!("Packed installed: {} B · boot archive closure: {} B · full identity transfer: {} B",t["installedBytes"],t["bootArchiveBytes"],t["rawTransferBytes"]));
+                    ui.weak(format!("Encoded full-inventory comparison (not served): gzip {} B, Brotli {} B",t["gzipTransferBytes"],t["brotliTransferBytes"]));
+                    ui.weak("Memory: sample actual browser via CocosAddressableProfiler.Sample(); GPU unknown.");
+                }
+                ui.collapsing("AB7 / Production package (local)",|ui|{
+                    ui.label("Release only; optional Ed25519 PEM. No deployment or native device certification.");
+                    let input_match=self.analysis.as_ref().is_some_and(|a|a.plan["configFingerprint"]==out.report["configFingerprint"]&&a.plan["sourceFingerprint"]==out.report["sourceFingerprint"])&&self.saved();
+                    ui.weak(if input_match{"Addressables input fingerprints match the saved analysis; browser/device qualification is separate."}else{"Selected output is pinned, but current Addressables inputs are not confirmed. Analyze/rebuild for current project readiness."});
+                    if let Some(reason)=out.report["qualification"]["source"]["fc8BlockedReason"].as_str(){ui.weak(reason);}
+
+                    ui.text_edit_singleline(&mut self.production_name);
+                    ui.add(egui::TextEdit::singleline(&mut self.production_key).hint_text("Absolute PEM path (empty = unsigned)"));
+                    let ready=!busy&&out.player()&&!out.report["qualification"]["source"]["fc8"].is_null()&&crate::application::export_presets::slug(&self.production_name);
+                    if ui.add_enabled(ready,egui::Button::new("Package verified player")).clicked(){if let Some(root)=self.root.clone(){
+                        let out=out.clone();let name=self.production_name.clone();let key=(!self.production_key.trim().is_empty()).then(||PathBuf::from(&self.production_key));
+                        let (tx,rx)=mpsc::channel();self.worker=Some(rx);
+                        std::thread::spawn(move||{let _=tx.send(crate::infrastructure::build::package_addressable_production(&root,&out,&name,key.as_deref()).map(|(p,r)|ResultKind::Production(p,r)));});
+                    }}
+                    if let Some((path,r))=&self.production{ui.label(path.display().to_string());ui.label(format!("Manifest SHA: {}",r["manifestSha256"]));ui.label(format!("Signer: {}",r["manifest"]["signerSha256"]));}
+                });
                 if let Some(n)=out.report["playerBytes"].as_u64(){ui.label(format!("Player inventory: {n} B (includes data, excludes self receipts)"));}
                 ui.weak(&out.report_sha256);if let Some(rows)=out.report["archives"].as_array(){for row in rows{ui.small(format!("{}.data  {} B",row["id"].as_str().unwrap_or("?"),row["bytes"]));}}
                 if !out.report["delta"].is_null(){ui.label(format!("Update: {} reused B · {} new B; changed {:?}, removed {:?}",out.report["delta"]["reusedBytes"],out.report["delta"]["newBytes"],out.report["delta"]["changed"],out.report["delta"]["removed"]));}
@@ -350,6 +384,15 @@ mod tests{
         // Invalid group/name leaves draft unchanged.
         assert!(panel.assign_group("absent",Some("two")).is_err());assert!(panel.assign_group("main",Some("../outside")).is_err());
         click(&mut ctx,&mut panel,"ab5-save");let doc=BundleStore::new(f.root().to_owned()).load().unwrap();assert_eq!(doc.addressables.unwrap().profiles[0].archive_groups[0].id,"levels-data");
+        // Real checkbox: detached until Save, then reopen the RAM-only policy.
+        let before=std::fs::read(&path).unwrap();
+        click(&mut ctx,&mut panel,"ab7-web-settings");
+        for _ in 0..15{frame(&mut ctx,&mut panel,vec![]);}
+        click(&mut ctx,&mut panel,"ab7-persist-data");
+        assert!(!panel.profile().unwrap().web.persist_data);assert_eq!(std::fs::read(&path).unwrap(),before);
+        click(&mut ctx,&mut panel,"ab5-save");
+        assert!(!BundleStore::new(f.root().to_owned()).load().unwrap().addressables.unwrap().profiles[0].web.persist_data);
+        click(&mut ctx,&mut panel,"ab5-discard");assert!(!panel.profile().unwrap().web.persist_data);
         assert_eq!(f.bytes(),scene_before); // source never written by metadata window
     }
 }

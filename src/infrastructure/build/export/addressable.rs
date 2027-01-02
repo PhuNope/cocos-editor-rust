@@ -11,7 +11,7 @@ fn trusted(var:&str,dir:bool)->Result<PathBuf,String>{
 }
 fn command()->Result<Command,String>{command_for("ab5-build.mjs")}
 fn command_for(tool:&str)->Result<Command,String>{
- if !matches!(tool,"ab5-build.mjs"|"ab6-pack.mjs"){return Err("Unsupported addressables worker".into())}
+ if !matches!(tool,"ab5-build.mjs"|"ab6-pack.mjs"|"ab7-package.mjs"){return Err("Unsupported addressables worker".into())}
  let engine=trusted("COCOS_MANAGED_GAME_ENGINE",true)?;let node=trusted("COCOS_MANAGED_GAME_NODE",false)?;
  let entry=engine.join("scripts/content-addressables").join(tool).canonicalize().map_err(|e|e.to_string())?;
  if !entry.starts_with(&engine)||!fs::symlink_metadata(&entry).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("AB5 invalid trusted Engine worker".into())}
@@ -77,6 +77,11 @@ pub(super) fn stage(source:&Path,source_pin:&str,stage:&Path,intent:&Intent,prev
  if let Some(pin)=&intent.previous_pin{prior=ordinary(previous)?;args.push(prior.as_os_str());args.push(pin.as_ref());}
  let r=invoke(&args,control)?;let pin=r["reportSha256"].as_str().ok_or("AB5 host omitted report pin")?;
  let v=native_verify(&stage,pin,&r,control)?;
+ let profile=intent.request.config.profiles.iter().find(|p|p.id==intent.request.profile_id).ok_or("AB7 saved profile missing")?;
+ let q=&v.report["qualification"];let totals=&q["totals"];
+ if q["source"]["web"]!=serde_json::to_value(&profile.web).map_err(|e|e.to_string())?||q["budget"]["passed"]!=true||q["source"]["sourceReceiptSha256"]!=source_pin||totals["archiveBytes"]!=v.report["summary"]["archiveBytes"]{return Err("AB7 packed qualification does not match saved Web policy".into())}
+ for (name,cap) in [("installedBytes",profile.web.max_installed_bytes),("archiveBytes",profile.web.max_archive_bytes),("bootArchiveBytes",profile.web.max_boot_archive_bytes)]{if cap.is_some_and(|v|totals[name].as_u64().is_none_or(|n|n>v)){return Err(format!("AB7 packed budget exceeded: {name}"))}}
+
  if v.report["sourceReceiptSha256"]!=source_pin||v.report["sourceFingerprint"]!=intent.request.source_fingerprint||v.report["profileId"]!=intent.request.profile_id||v.report["configFingerprint"]!=crate::domain::content_addressables::planner::digest(&intent.request.config)?||v.report["action"]!=intent.action.cli(){return Err("AB5 host report does not match saved intent".into())}
  Ok(v)
 }
@@ -110,4 +115,16 @@ pub(crate) fn sign_update(project:&Path,req:SignedUpdateRequest)->Result<(PathBu
  let verb=if req.ab2_candidates{"sign-content"}else{"sign-build"};let r=invoke_for("ab6-pack.mjs",&[verb.as_ref(),base.as_os_str(),req.base_pin.as_ref(),prior.as_os_str(),req.previous_pin.as_ref(),candidate.as_os_str(),req.candidate_pin.as_ref(),request.as_os_str(),key.as_os_str(),dest.as_os_str()],&BuildControl::default())?;
  if r["manifest"]["version"]!=1||r["envelope"]["algorithm"]!="Ed25519"||r["downloadBytes"].as_u64().is_none()||!fs::symlink_metadata(dest.join("signature.json")).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("AB6 missing signed update evidence".into())}
  Ok((dest,r))
+}
+
+/// AB7 local production publication, exact AB7 report pin, optional local PEM.
+pub(crate) fn package_production(project:&Path,output:&Output,name:&str,key:Option<&Path>)->Result<(PathBuf,serde_json::Value),String>{
+ if !slug(name)||!output.player()||output.report["qualification"]["source"]["fc8"].is_null(){return Err("AB7 requires measured clipped Release packed player and valid output name".into())}
+ directory(project)?;let build=project.join("build");plain_dir(&build)?;let ab=build.join("addressables");plain_dir(&ab)?;let parent=ab.join("production");plain_dir(&parent)?;
+ let target=parent.join(name);let source=ordinary(&output.root)?;let dest=ordinary(&parent)?.join(name);
+ let mut args:Vec<&std::ffi::OsStr>=vec!["package".as_ref(),source.as_os_str(),output.report_sha256.as_ref(),dest.as_os_str()];
+ let pem;if let Some(k)=key{if !k.is_absolute(){return Err("AB7 explicit absolute PEM path required".into())}pem=ordinary(k)?;args.push(pem.as_os_str());}
+ let r=invoke_for("ab7-package.mjs",&args,&BuildControl::default())?;
+ if r["manifest"]["buildReportSha256"]!=output.report_sha256||!r["manifestSha256"].as_str().is_some_and(pin_valid){return Err("AB7 production report pin mismatch".into())}
+ Ok((target,r))
 }

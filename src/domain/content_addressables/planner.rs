@@ -40,8 +40,17 @@ pub struct ArchiveGroup{pub id:String,pub bundle_ids:Vec<String>}
 pub struct Profile{
     pub id:String,pub package_id:String,pub generation:u64,pub mode:Mode,pub packing_mode:PackingMode,pub pack_all_name:String,
     pub selected_bundles:Vec<String>,pub archive_groups:Vec<ArchiveGroup>,pub policies:Vec<DeliveryPolicy>,
+    #[serde(default,skip_serializing_if="WebSettings::is_default")]pub web:WebSettings,
 }
-impl Default for Profile{fn default()->Self{Self{id:"default".into(),package_id:"main".into(),generation:1,mode:Mode::Release,packing_mode:PackingMode::PerBundle,pack_all_name:"game".into(),selected_bundles:vec![],archive_groups:vec![],policies:vec![]}}}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct WebSettings{pub persist_data:bool,pub max_installed_bytes:Option<u64>,pub max_archive_bytes:Option<u64>,pub max_boot_archive_bytes:Option<u64>}
+impl Default for WebSettings{fn default()->Self{Self{persist_data:true,max_installed_bytes:None,max_archive_bytes:None,max_boot_archive_bytes:None}}}
+impl WebSettings{
+    pub fn is_default(&self)->bool{self==&Self::default()}
+    pub fn validate(&self)->Result<()>{check([self.max_installed_bytes,self.max_archive_bytes,self.max_boot_archive_bytes].into_iter().flatten().all(|v|v<=1024*1024*1024),"AB7 Web packed size budget bounds")}
+}
+impl Default for Profile{fn default()->Self{Self{id:"default".into(),package_id:"main".into(),generation:1,mode:Mode::Release,packing_mode:PackingMode::PerBundle,pack_all_name:"game".into(),selected_bundles:vec![],archive_groups:vec![],policies:vec![],web:WebSettings::default()}}}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Settings{pub version:u32,pub entries:Vec<Entry>,pub collectors:Vec<Collector>,pub profiles:Vec<Profile>,pub selected:String}
@@ -58,6 +67,7 @@ impl Settings{
         unique(&self.profiles,16,|p|&p.id,|p|slug(&p.id)&&slug(&p.package_id)&&p.generation>0&&p.generation<=SAFE&&slug(&p.pack_all_name))?;
         check(self.profiles.iter().any(|p|p.id==self.selected),"AB1 selected profile missing")?;
         for p in &self.profiles{
+            p.web.validate()?;
             unique(&p.selected_bundles,65,|b|b,|b|known(b))?;
             unique(&p.policies,65,|b|&b.bundle_id,|b|known(&b.bundle_id)&&slug(&b.channel))?;
             unique(&p.archive_groups,128,|g|&g.id,|g|slug(&g.id)&&!g.bundle_ids.is_empty())?;
@@ -94,6 +104,14 @@ pub fn digest<T:Serialize>(x:&T)->Result<String>{use sha2::{Sha256,Digest};Ok(fo
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn ab7_web_cache_and_budget_roundtrip(){
+        let mut p=Profile::default();let old=serde_json::to_value(&p).unwrap();assert!(old.get("web").is_none());
+        p.web.persist_data=false;p.web.max_archive_bytes=Some(123);let v=serde_json::to_value(&p).unwrap();assert_eq!(v["web"]["persistData"],false);
+        assert_eq!(serde_json::from_value::<Profile>(v).unwrap(),p);
+        assert_eq!(serde_json::from_value::<Profile>(old).unwrap().web,WebSettings::default());
+        p.web.max_archive_bytes=Some(u64::MAX);assert!(p.web.validate().is_err());
+    }
     #[test]
     fn ab1_shared_config_and_request_dto(){
         let g:serde_json::Value=serde_json::from_str(include_str!("../../../tests/fixtures/ab1/ab1-golden.json")).unwrap();

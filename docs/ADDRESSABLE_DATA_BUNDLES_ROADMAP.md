@@ -139,3 +139,9 @@ controls have reason-specific hover tooltips. Separate from AB6 data updates.
 [AB6 signed archive update guide](AB6_SIGNED_ARCHIVE_UPDATES.md): retained
 version, offline signed data update, verified generation/cache and rollback.
 AB7 next.
+
+[AB7 packed production qualification](AB7_PACKED_PRODUCTION_QUALIFICATION.md):
+Addressables Settings / Web persistence toggle and exact packed byte budgets,
+FC6 actual payload totals, FC8 local signed production packaging/readback,
+active resource profiler and real WebGL2 cold/warm browser qualification.
+AB8 regression/migration/docs next. WR and BF remain separate scopes.
