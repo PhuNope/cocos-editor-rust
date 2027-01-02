@@ -1086,3 +1086,5 @@ See [FC8 guide](docs/FC8_PRODUCTION_PACKAGING_GUIDE.md). Full managed WebGL2 can
 [Detailed roadmap](docs/ADDRESSABLE_DATA_BUNDLES_ROADMAP.md): per-bundle .data default, all selected bundles as one .data or custom group assignments, YooAsset-inspired runtime management and Unity Addressables-like Build Window. Refines CP/FC without alternative runtime. Planning only; WebGL2 actual player and Windows Editor first, no code/release/deploy.
 
 AB0 implementation checkpoint: standalone Rust/Engine shared canonical CCDATA v1 header, index, catalog and root pin contracts; 50 shared golden vectors, actual prior loose WebGL2 cold/reload audit. AB1 is next, archive writer/loader/UI not implemented. See docs/AB0_CONTRACT_AND_SOURCE_AUDIT.md.
+
+AB1 checkpoint: same bundle settings v2 migration/backup and addressable/collector/packing metadata, exact captured source Engine planner and advisory panel. No .data build switch or Addressables full build window; AB2 writer/readback next. [AB1 guide](docs/AB1_ADDRESSABLE_GROUPS_PLANNER.md).

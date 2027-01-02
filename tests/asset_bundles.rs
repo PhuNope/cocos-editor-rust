@@ -6,7 +6,7 @@ struct F(PathBuf);
 impl F{
  fn new(tag:&str)->Self{let p=std::env::temp_dir().join(format!("gd4e-{}-{tag}",std::process::id()));let _=fs::remove_dir_all(&p);
  for folder in ["assets/Levels","assets/Art","assets/Shared","assets/Levels/Nested","assets/editor"]{fs::create_dir_all(p.join(folder)).unwrap();}Self(p)}
- fn types()->AssetTypeTable{serde_json::from_value(serde_json::json!({"types":[{"id":"scene","label":"Scene","extensions":["scene"]},{"id":"prefab","label":"Prefab","extensions":["prefab"]},{"id":"texture","label":"Texture","extensions":["png"]},{"id":"model","label":"Model","extensions":["gltf","glb"]},{"id":"material","label":"Material","extensions":["mtl"]},{"id":"effect","label":"Effect","extensions":["effect"]}]})).unwrap()}
+ fn types()->AssetTypeTable{serde_json::from_value(serde_json::json!({"types":[{"id":"scene","label":"Scene","extensions":["scene"]},{"id":"prefab","label":"Prefab","extensions":["prefab"]},{"id":"texture","label":"Texture","extensions":["png"]},{"id":"model","label":"Model","extensions":["gltf","glb"]},{"id":"material","label":"Material","extensions":["mtl"]},{"id":"effect","label":"Effect","extensions":["effect"]},{"id":"text","label":"Text","extensions":["txt"]}]})).unwrap()}
  fn repo(&self)->FsAssetRepository{FsAssetRepository{paths:ProjectPaths{root:self.0.clone()},types:Self::types(),max_entries:200}}
  fn write(&self,path:&str,bytes:impl AsRef<[u8]>){fs::write(self.0.join("assets").join(path),bytes).unwrap()}
  fn bundle(&self,id:&str,folder:&str,deps:&[&str])->BundleDefinition{let url=format!("db://assets/{folder}");BundleDefinition{id:id.into(),root:RecentAsset{uuid:self.repo().identity_for_url(&url).unwrap(),url},dependencies:deps.iter().map(|s|s.to_string()).collect()}}
@@ -78,4 +78,50 @@ fn report_export_exclusive_and_never_adds_unregistered_asset(){
  assert!(cocos_editor_rs::infrastructure::asset_bundles::export_report(&f.0,&dest,&report).is_err());
  assert_eq!(fs::read(dest).unwrap(),original);
  let rejected=f.0.join("assets/report.json");assert!(cocos_editor_rs::infrastructure::asset_bundles::export_report(&f.0,&rejected,&report).is_err());assert!(!rejected.exists());
+}
+
+#[test]
+fn ab1_v1_migration_backup_collect_uuid_move_and_stale_conflict(){
+ use cocos_editor_rs::{application::addressables::collect,domain::content_addressables::planner::{Settings,Collector,AddressRule,PackingMode,ArchiveGroup}};
+ let f=F::new("ab1-migrate");f.write("Art/A.txt","same");f.write("Shared/B.txt","same");let repo=f.repo();repo.migrate_identities().unwrap();
+ let store=BundleStore::new(f.0.clone());let original=store.load().unwrap();let mut cfg=BundleConfig::default();
+ cfg.bundles=vec![f.bundle("art","Art",&[]),f.bundle("shared","Shared",&[])];
+ let v1=store.save(&original,&cfg,&repo).unwrap();let path=f.0.join("settings/asset-bundles.json");let old=fs::read(&path).unwrap();
+ let mut meta=Settings::default();meta.collectors=vec![Collector{bundle_id:"art".into(),kinds:vec!["text".into()],address_rule:AddressRule::RelativePath,labels:vec!["ui".into()]}];
+ let meta=collect(&cfg,&meta,&build_report(&repo,&cfg).unwrap()).unwrap();
+ assert_eq!(meta.entries.len(),1);assert_eq!(meta.entries[0].address.as_deref(),Some("Art/A.txt"));
+ assert_eq!(fs::read(&path).unwrap(),old);
+ let mut meta=meta;meta.profiles[0].packing_mode=PackingMode::Custom;meta.profiles[0].archive_groups=vec![ArchiveGroup{id:"frontend".into(),bundle_ids:vec!["art".into(),"shared".into()]}];
+ let saved=store.save_addressables(&v1,&cfg,&meta,&repo).unwrap();
+ let backup=f.0.join("settings").join(format!("asset-bundles.v1.{}.bak",v1.revision().unwrap()));assert_eq!(fs::read(backup).unwrap(),old);
+ assert_eq!(store.load().unwrap().addressables.as_ref(),Some(&meta));assert_eq!(store.load().unwrap().config,cfg);
+ assert!(store.save_addressables(&v1,&cfg,&meta,&repo).is_err());
+ let moved=repo.rename("db://assets/Art/A.txt","Renamed.txt").unwrap();assert!(moved.ends_with("Renamed.txt"));
+ let repeated=collect(&cfg,&meta,&build_report(&repo,&cfg).unwrap()).unwrap();assert_eq!(repeated,meta);
+ // Unrelated old v1 editor save preserves the whole v2 section.
+ let mut next=cfg.clone();next.main_dependencies=vec!["art".into()];
+ let saved=store.save(&saved,&next,&repo).unwrap();assert_eq!(saved.addressables.as_ref(),Some(&meta));
+ let mut removed=next.clone();removed.bundles.retain(|b|b.id!="shared");
+ let before=fs::read(&path).unwrap();assert!(store.save(&saved,&removed,&repo).is_err());assert_eq!(fs::read(&path).unwrap(),before);
+}
+#[test]
+#[ignore="requires exact paired Engine and trusted Node runtime"]
+fn actual_ab1_saved_planner_three_modes(){
+ use cocos_editor_rs::{application::addressables::collect,domain::content_addressables::planner::{Settings,Collector,AddressRule,PackingMode,ArchiveGroup},infrastructure::addressables::plan_saved};
+ let f=F::new("ab1-host");f.write("Art/A.txt","same");f.write("Shared/B.txt","same");let repo=f.repo();repo.migrate_identities().unwrap();
+ let cfg=BundleConfig{version:1,main_dependencies:vec![],bundles:vec![f.bundle("art","Art",&[]),f.bundle("shared","Shared",&[])]};
+ let store=BundleStore::new(f.0.clone());let mut saved=store.load().unwrap();
+ let mut meta=Settings::default();meta.collectors=vec![Collector{bundle_id:"art".into(),kinds:vec!["text".into()],address_rule:AddressRule::RelativePath,labels:vec!["ui".into()]},Collector{bundle_id:"shared".into(),kinds:vec!["text".into()],address_rule:AddressRule::Uuid,labels:vec![]}];
+ meta=collect(&cfg,&meta,&build_report(&repo,&cfg).unwrap()).unwrap();
+ let mut plans=vec![];
+ for (mode,count) in [(PackingMode::PerBundle,4),(PackingMode::PackAll,1),(PackingMode::Custom,3)]{
+    meta.profiles[0].packing_mode=mode;meta.profiles[0].archive_groups=if mode==PackingMode::Custom{vec![ArchiveGroup{id:"frontend".into(),bundle_ids:vec!["art".into(),"shared".into()]}]}else{vec![]};
+    saved=store.save_addressables(&saved,&cfg,&meta,&repo).unwrap();
+    let v=plan_saved(&repo).unwrap();assert_eq!(v["buildQualified"],false);assert_eq!(v["summary"]["physicalArchives"],count);
+    assert_eq!(v["summary"]["uniquePlannedSourceBytes"],4);plans.push(v);
+ }
+ assert_eq!(plans[0]["logicalFingerprint"],plans[1]["logicalFingerprint"]);
+ assert_eq!(plans[1]["logicalFingerprint"],plans[2]["logicalFingerprint"]);
+ assert_eq!(plans[0]["catalog"]["assets"],plans[2]["catalog"]["assets"]);
+ if let Some(p)=std::env::var_os("COCOS_AB1_EVIDENCE"){fs::write(p,serde_json::to_vec_pretty(&plans).unwrap()).unwrap();}
 }

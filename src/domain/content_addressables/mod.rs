@@ -148,3 +148,5 @@ mod tests{
     #[test]
     fn ab0_invalid_utf8_limits(){assert!(validate_catalog(&[0xff,0xfe]).is_err());assert!(validate_catalog(&vec![b' ';4*1024*1024+1]).is_err());assert!(parse_header(&[0;63],63).is_err());}
 }
+
+pub mod planner;

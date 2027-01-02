@@ -109,3 +109,5 @@ pub mod feature_discovery;
 pub mod feature_profiles;
 
 pub(crate) mod feature_physical;
+
+pub mod addressables;

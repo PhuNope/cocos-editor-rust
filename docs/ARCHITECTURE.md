@@ -1,5 +1,8 @@
 # Architecture
 
+AB1: checked v2 same-store bundle metadata with explicit v1 hash backup, stable UUID address/labels/collector, saved three-mode archive profiles and Engine-owned source-only planner. Explicit address roots retained by FC1/FC4; no .data writer/load switch. See docs/AB1_ADDRESSABLE_GROUPS_PLANNER.md. AB2 physical writer next.
+
+
 AB0–AB8 planned: Addressables-style content build, YooAsset source review and independent logical bundle -> physical .data grouping (per-bundle default after qualification, all, custom). See docs/ADDRESSABLE_DATA_BUNDLES_ROADMAP.md. Reuse CP/FC/GD15/AssetManager; no loose-file fallback or actual build switch until real archive/load gates. Windows Editor only; no auto publish/release.
 
 

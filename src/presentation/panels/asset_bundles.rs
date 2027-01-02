@@ -4,7 +4,9 @@ use egui::Ui;
 #[derive(Default)]
 pub struct BundlePanel{
     loaded:Option<BundleDocument>,draft:BundleConfig,report:Option<Result<BundleReport,String>>,
-    name:String,selected_bundle:String,selected_asset:String,search:String,message:String,initialized:bool
+    name:String,selected_bundle:String,selected_asset:String,search:String,message:String,initialized:bool,
+    ab_draft:String,ab_saved:String,ab_report:Option<serde_json::Value>,
+    ab_job:Option<(std::path::PathBuf,std::sync::mpsc::Receiver<Result<serde_json::Value,String>>)>
 }
 impl BundlePanel{
     fn store(ctx:&crate::application::EditorContext)->Result<BundleStore,String>{
@@ -14,7 +16,9 @@ impl BundlePanel{
     fn load(&mut self,ctx:&crate::application::EditorContext){
         self.report=None;
         match Self::store(ctx).and_then(|s|s.load()){
-            Ok(doc)=>{self.draft=doc.config.clone();self.loaded=Some(doc);self.message="Loaded bundle metadata".into();},
+            Ok(doc)=>{self.draft=doc.config.clone();
+                let ab=doc.addressables.clone().unwrap_or_default();self.ab_draft=serde_json::to_string_pretty(&ab).unwrap_or_default();self.ab_saved=self.ab_draft.clone();self.ab_report=None;
+                self.loaded=Some(doc);self.message="Loaded bundle metadata".into();},
             Err(e)=>{self.loaded=None;self.message=e;}
         }
     }
@@ -26,9 +30,20 @@ impl Panel for BundlePanel{
         ui.heading("Asset Bundles · Dependency Report");
         ui.label("Planning metadata and saved references only. Does not package runtime bundles or prove an asset can be deleted.");
         let dirty=self.loaded.as_ref().is_some_and(|d|d.config!=self.draft);
+        let ab_dirty=self.ab_draft!=self.ab_saved;
+        if let Some((root,job))=&self.ab_job{
+            let result=job.try_recv();
+            match result{
+                Ok(r)=>{let current=ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned()));
+                    if current.as_ref()==Some(root)&&!dirty&&!ab_dirty{match r{Ok(v)=>{self.ab_report=Some(v);self.message="AB1 source-only layout ready".into();},Err(e)=>self.message=e,}}
+                    self.ab_job=None;},
+                Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.ab_job=None;self.message="AB1 worker ended without evidence".into();},
+                Err(std::sync::mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(std::time::Duration::from_millis(150)),
+            }
+        }
         ui.horizontal_wrapped(|ui|{
-            if ui.button(if dirty{"Discard draft / Reload"}else{"Reload metadata"}).clicked(){self.load(ctx);}
-            if ui.add_enabled(self.loaded.is_some()&&dirty&&!ctx.asset_identity_busy(),egui::Button::new("Save Bundle Definitions")).clicked(){
+            if ui.button(if dirty||ab_dirty{"Discard draft / Reload"}else{"Reload metadata"}).clicked(){self.load(ctx);}
+            if ui.add_enabled(self.loaded.is_some()&&dirty&&!ab_dirty&&!ctx.asset_identity_busy()&&self.ab_job.is_none(),egui::Button::new("Save Bundle Definitions")).clicked(){
                 let result=Self::store(ctx).and_then(|s|s.save(self.loaded.as_ref().unwrap(),&self.draft,ctx.assets_repo()));
                 match result{Ok(doc)=>{self.loaded=Some(doc);self.report=None;self.message="Bundle definitions saved".into();},Err(e)=>self.message=e}
             }
@@ -72,7 +87,58 @@ impl Panel for BundlePanel{
                 if ui.checkbox(&mut on,id).changed(){if on{dependencies.push(id.clone());dependencies.sort();}else{dependencies.retain(|d|d!=id);}changed=true;}
             }
         });
-        if changed{self.report=None;}
+        if changed{self.report=None;self.ab_report=None;}
+        ui.collapsing("AB1 · Addressable groups & .data layout (advisory)",|ui|{
+            ui.weak("Saved v2 bundle metadata, UUID address/labels, collector rules, 3 archive modes. No physical archive, runtime loader or build switch. Full visual Addressables window is AB5.");
+            let busy=ctx.asset_identity_busy()||self.ab_job.is_some();
+            let parsed=serde_json::from_str::<crate::domain::content_addressables::planner::Settings>(&self.ab_draft);
+            if let Ok(mut cfg)=parsed{
+                if let Some(p)=cfg.profiles.iter_mut().find(|p|p.id==cfg.selected){
+                    use crate::domain::content_addressables::planner::PackingMode;
+                    let previous=p.packing_mode;
+                    ui.horizontal_wrapped(|ui|{ui.label(format!("Profile: {}",p.id));
+                        ui.radio_value(&mut p.packing_mode,PackingMode::PerBundle,"Per Bundle (Default)");
+                        ui.radio_value(&mut p.packing_mode,PackingMode::PackAll,"Pack All");
+                        ui.radio_value(&mut p.packing_mode,PackingMode::Custom,"Custom");
+                    });
+                    if previous!=p.packing_mode{
+                        if p.packing_mode!=PackingMode::Custom&&!p.archive_groups.is_empty(){self.message="AB1 non-custom mode cannot hide archive groups. Clear groups explicitly in draft or keep Custom.".into();}
+                        else if let Ok(raw)=serde_json::to_string_pretty(&cfg){self.ab_draft=raw;self.ab_report=None;}
+                    }
+                }
+            }
+            ui.weak("Edit named profiles, archiveGroups {id,bundleIds}, selectedBundles, policies and entries in detached JSON. Collect adds missing addresses without renaming existing ones. Default profile uses PerBundle.");
+            if ui.add(egui::TextEdit::multiline(&mut self.ab_draft).code_editor().desired_rows(9).desired_width(f32::INFINITY)).changed(){self.ab_report=None;}
+            ui.horizontal_wrapped(|ui|{
+                if ui.add_enabled(!busy,egui::Button::new("Collect Draft Rules")).clicked(){
+                    let result=(||{let meta:crate::domain::content_addressables::planner::Settings=serde_json::from_str(&self.ab_draft).map_err(|e|e.to_string())?;
+                        let report=build_report(ctx.assets_repo(),&self.draft)?;
+                        let collected=crate::application::addressables::collect(&self.draft,&meta,&report)?;
+                        serde_json::to_string_pretty(&collected).map_err(|e|e.to_string())})();
+                    match result{Ok(raw)=>{self.ab_draft=raw;self.ab_report=None;self.message="AB1 collected detached entries; Save to persist".into();},Err(e)=>self.message=e}
+                }
+                if ui.add_enabled(!busy,egui::Button::new("Save AB1 + Bundle Definitions")).clicked(){
+                    let result=(||{let meta=serde_json::from_str(&self.ab_draft).map_err(|e|e.to_string())?;
+                        Self::store(ctx)?.save_addressables(self.loaded.as_ref().ok_or("AB1 settings unavailable")?,&self.draft,&meta,ctx.assets_repo())})();
+                    match result{Ok(doc)=>{self.loaded=Some(doc);self.ab_saved=self.ab_draft.clone();self.ab_report=None;self.report=None;self.message="AB1 saved (v1 backup retained if migrated)".into();},Err(e)=>self.message=e}
+                }
+                let saved=self.loaded.as_ref().is_some_and(|d|d.addressables.is_some()&&d.config==self.draft)&&self.ab_draft==self.ab_saved;
+                if ui.add_enabled(!busy&&saved,egui::Button::new("Analyze Saved AB1 Layout")).clicked(){
+                    if let Some(root)=ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned())){
+                        let (tx,rx)=std::sync::mpsc::channel();self.ab_job=Some((root.clone(),rx));self.ab_report=None;
+                        let types=ctx.asset_types.clone();
+                        std::thread::spawn(move||{let repo=crate::infrastructure::fs_repos::FsAssetRepository{paths:crate::infrastructure::fs_repos::ProjectPaths{root},types,max_entries:20_000};
+                            let _=tx.send(crate::infrastructure::addressables::plan_saved(&repo));});
+                    }
+                }
+                if self.ab_job.is_some(){ui.spinner();}
+            });
+            if let Some(v)=&self.ab_report{
+                ui.strong(format!("{} logical bundles · {} planned .data archives · {} source bytes (not packed size)",v["summary"]["logicalBundles"],v["summary"]["physicalArchives"],v["summary"]["sourceBytes"]));
+                if let Some(rows)=v["archives"].as_array(){for row in rows{ui.label(format!("{} · {}",row["alias"].as_str().unwrap_or("?"),row["bundleIds"]));}}
+                if ui.button("Copy AB1 Plan JSON").clicked(){ui.ctx().copy_text(serde_json::to_string_pretty(v).unwrap_or_default());}
+            }
+        });
         ui.separator();
         let Some(report)=&self.report else{ui.weak("Audit Draft to inspect the current saved-file dependency graph.");return};
         let report=match report{Ok(r)=>r,Err(e)=>{ui.colored_label(egui::Color32::LIGHT_RED,e);return;}};

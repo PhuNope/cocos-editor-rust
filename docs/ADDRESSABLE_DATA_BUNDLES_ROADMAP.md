@@ -117,3 +117,6 @@ Proposed Engine modules cocos/asset/asset-manager/content-package/ (catalog, pro
 
 ### AB0 implementation checkpoint
 [AB0 contract and source audit](AB0_CONTRACT_AND_SOURCE_AUDIT.md): pure shared canonical DTO/header/index/pin validation and golden cases, actual prior loose V2 baseline probe, documented AssetManager/boot/CRP/FC5 seams. No archive writer, physical layout producer, Addressables UI or runtime loader switch. AB1 planner/collector/profile next.
+
+### AB1 implementation checkpoint
+[AB1 guide](AB1_ADDRESSABLE_GROUPS_PLANNER.md): same-store v2 migration/backup, collector rules and detached saved config, exact Engine source-based packing layout and shared source owner, all/custom/per-bundle logical identity invariance, Rust verification, FC1/FC4 explicit address preserve. Candidate only; .data writer/readback is AB2.
