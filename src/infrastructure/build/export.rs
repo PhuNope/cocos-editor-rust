@@ -482,10 +482,12 @@ mod actual_tests{
         let evaluate=|ctx:&mut EditorContext|{let s=Host.evaluate(&root.0,&fp,&catalog,None).unwrap();assert_eq!(s.receipt.discovery.open_findings,0,"{}",s.raw);ctx.build_options.feature_profile_snapshot=Some(BuildIntent{profile_id:fp.id.clone(),cache_key:s.receipt.cache_key});};
         let build_intent=|action,pin|{let (revision,request)=crate::infrastructure::addressables::capture(&repo).unwrap();Intent{action,saved_revision:revision.unwrap(),request,previous_pin:pin}};
         let wait=|ctx:&mut EditorContext|{let deadline=Instant::now()+std::time::Duration::from_secs(720);while ctx.poll_build(){assert!(Instant::now()<deadline,"AB5 queue timeout");std::thread::sleep(std::time::Duration::from_millis(50));}};
+        assert!(ctx.queue_default_exports(&["packed".into()]).unwrap_err().contains("no loose fallback"));
         evaluate(&mut ctx);ctx.queue_addressable_export("packed",build_intent(Action::Content,None)).unwrap();wait(&mut ctx);
         assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);
         let content=ctx.export_history[0].archive.clone().unwrap();assert_eq!(content.report["kind"],"content");assert_eq!(content.report["summary"]["archives"],1);
-        ctx.queue_addressable_export("packed",build_intent(Action::Player,None)).unwrap();wait(&mut ctx);
+        ctx.queue_default_exports(&["packed".into()]).unwrap();wait(&mut ctx);
+        assert!(ctx.export_history[0].archived,"AB8 saved Addressables must select packed player");
         assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);let player=ctx.export_history[0].archive.clone().unwrap();assert_eq!(player.report["kind"],"player");
         assert_eq!(content.report["archives"],player.report["archives"],"content/player physical parity");assert!(player.root.join("game/content/game.data").is_file());assert!(!player.root.join("game/scene.json").exists());assert!(!root.0.join("build/exports/packed").exists());assert!(!player.root.join("loose").exists());
         let pin=player.report_sha256.clone();
@@ -512,7 +514,23 @@ mod actual_tests{
         assert_eq!(ctx.export_history[0].state,JobState::Failed);assert!(ctx.export_history[0].message.contains("packed size budget exceeded"));
         assert_eq!(fs::read(updated.root.join("ab5-report.json")).unwrap(),previous);
 
-        println!("AB5 native Editor queue: content/player exact archive, actual Preview, custom update, stale/cancel rollback PASS.");
+        // AB8 explicit diagnostic loose route remains independent; migrate exact
+        // sealed prior export using current saved metadata without deleting it.
+        settings.profiles[0].web.max_archive_bytes=None;
+        store.save_addressables(&store.load().unwrap(),&config,&settings,&repo).unwrap();
+        let old_catalog=ctx.profile.project.export_presets.clone();let mut next=old_catalog.clone();
+        next.presets[0].bundles=["main".into(),"levels".into(),"ui".into()].into_iter().collect();
+        ctx.save_export_presets(&old_catalog,next).unwrap();evaluate(&mut ctx);
+        ctx.queue_exports(&["packed".into()]).unwrap();wait(&mut ctx);
+        assert_eq!(ctx.export_history[0].state,JobState::Complete,"{}",ctx.export_history[0].message);assert!(!ctx.export_history[0].archived);
+        let loose=ctx.export_history[0].output.clone().unwrap();let loose_pin=ctx.export_history[0].receipt_sha256.clone().unwrap();let raw=fs::read(loose.join("export-receipt.json")).unwrap();
+        let (_,request)=crate::infrastructure::addressables::capture(&repo).unwrap();
+        let (migration,manifest)=addressable::migrate_loose(&root.0,&loose,&loose_pin,"ab8-migrated",&request).unwrap();
+        assert!(migration.player());assert_eq!(manifest["manifest"]["legacySourceRetained"],true);assert_eq!(fs::read(loose.join("export-receipt.json")).unwrap(),raw);
+        assert!(addressable::migrate_loose(&root.0,&loose,&loose_pin,"ab8-migrated",&request).is_err());assert_eq!(fs::read(updated.root.join("ab5-report.json")).unwrap(),previous);
+        if let Some(path)=std::env::var_os("COCOS_AB8_EDITOR_EVIDENCE"){fs::write(path,serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();}
+        println!("AB8 native Editor default packed, explicit diagnostic and exact migration / rollback PASS.");
+
     }
     #[test]
     #[ignore="requires paired Engine, Node and actual Chromium"]

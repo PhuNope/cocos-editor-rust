@@ -2420,6 +2420,27 @@ impl EditorContext {
         self.profile.project=project;Ok(())
     }
     pub(crate) fn queue_exports(&mut self,ids:&[String])->Result<(),String>{self.queue_exports_with_archive(ids,None)}
+    /// AB8 normal Editor build action: explicit saved Addressables metadata
+    /// selects packed output. Never silently fall back on an admission error.
+    pub(crate) fn queue_default_exports(&mut self,ids:&[String])->Result<(),String>{
+        use crate::infrastructure::{asset_bundles::BundleStore,fs_repos::{FsAssetRepository,ProjectPaths}};
+        let root=self.asset_repo.absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned())).ok_or("Project filesystem unavailable")?;
+        let doc=BundleStore::new(root.clone()).load()?;
+        if doc.addressables.is_none(){return self.queue_exports(ids)} // legacy/unmigrated project, labelled separately
+        if ids.len()!=1{return Err("AB8 packed default: choose one saved export preset (FC6 loose diagnostic is separate)".into())}
+        let id=&ids[0];let preset=self.profile.project.export_presets.presets.iter().find(|p|&p.id==id).ok_or("Saved export preset missing")?;
+        if preset.size.full_baseline||preset.size.compare_to.is_some(){return Err("AB8 FC6 baseline/comparison requires explicit Loose Diagnostic Build".into())}
+        if self.build_options.feature_profile_snapshot.is_none(){return Err("AB8 evaluate a clipped WebGL2 Feature Profile; no loose fallback".into())}
+        let repo=FsAssetRepository{paths:ProjectPaths{root},types:self.asset_types.clone(),max_entries:20_000};
+        let (revision,request)=crate::infrastructure::addressables::capture(&repo)?;
+        let intent=super::addressable_build::Intent{action:super::addressable_build::Action::Player,saved_revision:revision.ok_or("AB8 saved metadata required")?,request,previous_pin:None};
+        self.queue_addressable_export(id,intent)
+    }
+    pub(crate) fn has_saved_addressables(&self)->Result<bool,String>{
+        let root=self.asset_repo.absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned())).ok_or("Project filesystem unavailable")?;
+        Ok(crate::infrastructure::asset_bundles::BundleStore::new(root).load()?.addressables.is_some())
+    }
+
     pub(crate) fn queue_addressable_export(&mut self,id:&str,intent:super::addressable_build::Intent)->Result<(),String>{self.queue_exports_with_archive(&[id.to_owned()],Some(intent))}
     fn queue_exports_with_archive(&mut self,ids:&[String],archived:Option<super::addressable_build::Intent>)->Result<(),String>{
         let feature_profile=self.build_options.feature_profile_snapshot.clone();

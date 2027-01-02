@@ -145,3 +145,10 @@ Addressables Settings / Web persistence toggle and exact packed byte budgets,
 FC6 actual payload totals, FC8 local signed production packaging/readback,
 active resource profiler and real WebGL2 cold/warm browser qualification.
 AB8 regression/migration/docs next. WR and BF remain separate scopes.
+
+[AB8 complete workflow, migration and qualification guide](AB8_ADDRESSABLES_QUALIFICATION_GUIDE.md):
+saved Addressables metadata selects the normal packed player build route,
+legacy diagnostic remains explicit, non-destructive pinned migration for
+older qualified exports, actual nonempty boot/lazy/shared/data-only DLC
+fixture, same-source browser and signed regression benchmark. Native
+platforms, WR, BF, codecs/encryption and chunk delta remain separate.

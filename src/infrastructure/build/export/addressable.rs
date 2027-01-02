@@ -11,7 +11,7 @@ fn trusted(var:&str,dir:bool)->Result<PathBuf,String>{
 }
 fn command()->Result<Command,String>{command_for("ab5-build.mjs")}
 fn command_for(tool:&str)->Result<Command,String>{
- if !matches!(tool,"ab5-build.mjs"|"ab6-pack.mjs"|"ab7-package.mjs"){return Err("Unsupported addressables worker".into())}
+ if !matches!(tool,"ab5-build.mjs"|"ab6-pack.mjs"|"ab7-package.mjs"|"ab8-migrate.mjs"){return Err("Unsupported addressables worker".into())}
  let engine=trusted("COCOS_MANAGED_GAME_ENGINE",true)?;let node=trusted("COCOS_MANAGED_GAME_NODE",false)?;
  let entry=engine.join("scripts/content-addressables").join(tool).canonicalize().map_err(|e|e.to_string())?;
  if !entry.starts_with(&engine)||!fs::symlink_metadata(&entry).is_ok_and(|m|plain_asset(&m)&&m.is_file()){return Err("AB5 invalid trusted Engine worker".into())}
@@ -127,4 +127,16 @@ pub(crate) fn package_production(project:&Path,output:&Output,name:&str,key:Opti
  let r=invoke_for("ab7-package.mjs",&args,&BuildControl::default())?;
  if r["manifest"]["buildReportSha256"]!=output.report_sha256||!r["manifestSha256"].as_str().is_some_and(pin_valid){return Err("AB7 production report pin mismatch".into())}
  Ok((target,r))
+}
+
+pub(crate) fn migrate_loose(project:&Path,source:&Path,source_pin:&str,name:&str,request:&crate::domain::content_addressables::planner::Request)->Result<(Output,serde_json::Value),String>{
+ if !slug(name)||!pin_valid(source_pin)||!source.is_absolute(){return Err("AB8 requires absolute old loose export, exact receipt pin, new migration name".into())}
+ directory(project)?;let build=project.join("build");plain_dir(&build)?;let ab=build.join("addressables");plain_dir(&ab)?;let parent=ab.join("migrations");plain_dir(&parent)?;
+ let run=RunDirectory::create()?;let req=run.0.join("request.json");fs::write(&req,crate::domain::content_addressables::planner::canonical(request)?).map_err(|e|e.to_string())?;
+ let source=ordinary(source)?;let request_path=ordinary(&req)?;let target=parent.join(name);let dest=ordinary(&parent)?.join(name);
+ let r=invoke_for("ab8-migrate.mjs",&["migrate".as_ref(),source.as_os_str(),source_pin.as_ref(),request_path.as_os_str(),dest.as_os_str()],&BuildControl::default())?;
+ let pin=r["buildReportSha256"].as_str().ok_or("AB8 build pin missing")?;
+ let migrated=verify(&target.join("player"),pin,&BuildControl::default())?;
+ if migrated.report["sourceReceiptSha256"]!=source_pin||migrated.report["configFingerprint"]!=crate::domain::content_addressables::planner::digest(&request.config)?||migrated.report["sourceFingerprint"]!=request.source_fingerprint||r["manifest"]["buildReportSha256"]!=pin{return Err("AB8 migration does not match captured intent".into())}
+ Ok((migrated,r))
 }

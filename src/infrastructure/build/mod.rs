@@ -799,3 +799,5 @@ pub(crate) use export::addressable::{inspect_existing as inspect_addressable_out
 pub(crate) use export::addressable::{retain_version as retain_addressable_version,sign_update as sign_addressable_update,SignedUpdateRequest};
 
 pub(crate) use export::addressable::package_production as package_addressable_production;
+
+pub(crate) use export::addressable::migrate_loose as migrate_addressable_loose;

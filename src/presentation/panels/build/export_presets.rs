@@ -173,10 +173,24 @@ impl ExportPanel{
                     if ui.checkbox(&mut on,format!("{} · {:?}",p.id,p.mode)).changed(){if on{self.marked.insert(p.id.clone());}else{self.marked.remove(&p.id);}}
                 }
                 let can_queue=self.base.as_ref()==Some(&self.draft)&&!self.marked.is_empty();
-                if ui.add_enabled(can_queue,egui::Button::new(if clipping{"Build Clipped Selected Presets"}else{"Build Selected Presets"})).clicked(){
+                let saved_addressables=ctx.has_saved_addressables();
+                let packed=saved_addressables.as_ref().is_ok_and(|v|*v);
+                let label=if packed{"Build Packed Player (.data)"}else if clipping{"Build legacy clipped presets"}else{"Build legacy loose presets"};
+                if ui.add_enabled(can_queue&&saved_addressables.is_ok(),egui::Button::new(label)).clicked(){
                     let ids:Vec<_>=ctx.profile.project.export_presets.presets.iter().filter(|p|self.marked.contains(&p.id)).map(|p|p.id.clone()).collect();
-                    match ctx.queue_exports(&ids){Ok(())=>self.message="Export queue started".into(),Err(e)=>self.message=e}
+                    match ctx.queue_default_exports(&ids){Ok(())=>self.message=if packed{"Addressables packed queue started".into()}else{"Legacy export queue started".into()},Err(e)=>self.message=e}
                 }
+                if packed{
+                    ui.weak("Saved Addressables selects the packed route. Admission failure never falls back to loose files.");
+                    if ui.add_enabled(can_queue,egui::Button::new("Loose Diagnostic Build (FC6 / compatibility)")).on_hover_text("Explicit separate legacy artifact; not a packed runtime fallback").clicked(){
+                        let ids:Vec<_>=ctx.profile.project.export_presets.presets.iter().filter(|p|self.marked.contains(&p.id)).map(|p|p.id.clone()).collect();
+                        match ctx.queue_exports(&ids){Ok(())=>self.message="Explicit loose diagnostic queue started".into(),Err(e)=>self.message=e}
+                    }
+                }else if saved_addressables.is_ok(){
+                    ui.weak("No saved Addressables settings; save the default PerBundle profile to enable packed builds.");
+                    if ui.button("Open Addressables").clicked(){ctx.post("open-panel",serde_json::json!({"panel":"addressables"}));}
+                }else if let Err(e)=saved_addressables{ui.colored_label(egui::Color32::LIGHT_RED,e);}
+
                 if dirty{ui.weak("Save or discard the draft before starting a build.");}
             });
             if !self.message.is_empty(){ui.label(&self.message);}
@@ -192,6 +206,8 @@ impl ExportPanel{
                         if let Some(out)=&row.output{
                             if ui.small_button("Open output").clicked(){folder=Some(out.clone());}
                             if !row.archived&&row.state==JobState::Complete&&ui.add_enabled(!busy,egui::Button::new("Launch Web (local)")).clicked(){if let Some(sha)=&row.receipt_sha256{launch=Some((out.clone(),sha.clone()));}}
+                            if row.archived&&row.state==JobState::Complete&&ui.add_enabled(!busy&&row.archive.as_ref().is_some_and(|a|a.player()),egui::Button::new("Packed Preview (exact player)")).clicked(){if let Some(a)=&row.archive{if let Err(e)=crate::infrastructure::build::preview_addressable_output(a){self.message=e}}}
+
                             if !row.archived&&row.state==JobState::Complete&&row.preset.mode==BuildMode::Release&&!row.preset.size.full_baseline&&row.size_report.as_ref().is_some_and(|s|s.kind=="clipped")
                                 &&ui.add_enabled(!busy,egui::Button::new("Package FC8 (local)")).clicked(){if let Some(sha)=&row.receipt_sha256{production=Some((row.preset.id.clone(),sha.clone()));}}
                         }

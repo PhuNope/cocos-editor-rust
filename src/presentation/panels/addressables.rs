@@ -4,7 +4,7 @@ use crate::{application::{EditorContext,addressables,asset_bundles::{BundleConfi
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone)]struct GroupDrag(String);
 #[derive(Clone)]struct Analysis{plan:serde_json::Value,request:Request,revision:String}
-enum ResultKind{Analysis(Analysis),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value)}
+enum ResultKind{Analysis(Analysis),Output(Output),Retained(Output),Signed(PathBuf,serde_json::Value),Production(PathBuf,serde_json::Value),Migration(Output,serde_json::Value)}
 type Worker=mpsc::Receiver<Result<ResultKind,String>>;
 #[derive(Default)]
 struct UpdateForm{
@@ -16,7 +16,7 @@ pub struct AddressablesPanel{
     group:String,asset:String,query:String,generated_groups:Vec<String>,new_group:String,new_profile:String,new_archive:String,preset:String,
     entry_address:String,entry_labels:String,collector_kinds:String,collector_labels:String,collector_rule:Option<AddressRule>,
     selected_entry:String,selected_collector:String,message:String,analysis:Option<Analysis>,worker:Option<Worker>,
-    previous:Option<Output>,last:Option<Output>,observed_build_pin:Option<String>,retained:Option<Output>,signed:Option<(PathBuf,serde_json::Value)>,update:UpdateForm,production_name:String,production_key:String,production:Option<(PathBuf,serde_json::Value)>,
+    previous:Option<Output>,last:Option<Output>,observed_build_pin:Option<String>,retained:Option<Output>,signed:Option<(PathBuf,serde_json::Value)>,update:UpdateForm,production_name:String,production_key:String,production:Option<(PathBuf,serde_json::Value)>,migration_source:String,migration_pin:String,migration_name:String,migration:Option<(Output,serde_json::Value)>,
 }
 impl AddressablesPanel{
     fn root(ctx:&EditorContext)->Option<PathBuf>{ctx.assets_repo().absolute_path("db://assets").and_then(|p|p.parent().map(|p|p.to_owned()))}
@@ -26,7 +26,7 @@ impl AddressablesPanel{
     fn refresh_report(&mut self,ctx:&EditorContext){match build_report(ctx.assets_repo(),&self.cfg){Ok(r)=>self.report=Some(r),Err(e)=>{self.report=None;self.message=e;}}}
     fn reload(&mut self,ctx:&EditorContext){
         self.root=Self::root(ctx);self.loaded=None;self.report=None;self.analysis=None;self.generated_groups.clear();self.selected_entry.clear();self.selected_collector.clear();
-        self.previous=None;self.last=None;self.observed_build_pin=None;self.retained=None;self.signed=None;self.update=UpdateForm::default();self.production=None;self.production_key.clear();self.production_name.clear();
+        self.previous=None;self.last=None;self.observed_build_pin=None;self.retained=None;self.signed=None;self.update=UpdateForm::default();self.production=None;self.production_key.clear();self.production_name.clear();self.migration_source.clear();self.migration_pin.clear();self.migration_name.clear();self.migration=None;
         let Some(root)=&self.root else{self.message="No saved project filesystem.".into();return};
         match BundleStore::new(root.clone()).load(){
             Ok(doc)=>{self.cfg=doc.config.clone();self.settings=doc.addressables.clone().unwrap_or_default();self.loaded=Some(doc);self.group="main".into();self.asset.clear();self.message="Detached draft loaded; Save to persist v2 settings.".into();self.refresh_report(ctx);}
@@ -82,6 +82,7 @@ impl AddressablesPanel{
                 Ok(ResultKind::Analysis(a))=>{if self.saved()&&self.loaded.as_ref().and_then(BundleDocument::revision).as_deref()==Some(&a.revision)&&a.request.config==self.settings{self.generated_groups=a.plan["catalog"]["bundles"].as_array().into_iter().flatten().filter_map(|b|b["id"].as_str()).filter(|b|b.starts_with("ab-shared-")).map(str::to_owned).collect();self.analysis=Some(a);self.message="Saved layout checked; actual byte counts measured on build.".into()}},
                 Ok(ResultKind::Output(out))=>{if out.report["presetId"]==self.preset&&out.report["profileId"]==self.settings.selected{if out.player(){self.previous=Some(out.clone())}self.last=Some(out);self.message="Existing output verified. Local unsigned report pin selected.".into()}},
                 Ok(ResultKind::Retained(out))=>{self.retained=Some(out);self.message="AB6 version retained and reverified. Use its pin as base or previous.".into();},
+                Ok(ResultKind::Migration(out,r))=>{self.migration=Some((out,r));self.message="AB8 migration verified into a new directory; legacy unchanged.".into();},
                 Ok(ResultKind::Production(path,r))=>{self.production=Some((path,r));self.message="AB7 local production package sealed and reverified.".into();},
                 Ok(ResultKind::Signed(path,r))=>{self.signed=Some((path,r));self.message="AB6 signed data-only update exported locally. Trust policy must be provisioned separately.".into();},
                 Err(e)=>self.message=e
@@ -336,6 +337,27 @@ impl Panel for AddressablesPanel{
                 if !out.report["delta"].is_null(){ui.label(format!("Update: {} reused B · {} new B; changed {:?}, removed {:?}",out.report["delta"]["reusedBytes"],out.report["delta"]["newBytes"],out.report["delta"]["changed"],out.report["delta"]["removed"]));}
                 ui.horizontal(|ui|{if ui.button("Open output").clicked(){ctx.open_path(&out.root)}if ui.button("Copy report JSON").clicked(){ui.ctx().copy_text(out.report.to_string())}});
             }
+            ui.collapsing("AB8 · Migrate existing sealed loose export",|ui|{
+                ui.weak("Read-only source, exact SHA-256, saved analyzed Addressables settings; builds a NEW archived player. Never deletes old export.");
+                ui.add(egui::TextEdit::singleline(&mut self.migration_source).hint_text("Absolute legacy GD15 export directory"));
+                ui.add(egui::TextEdit::singleline(&mut self.migration_pin).hint_text("Exact export-receipt.json SHA-256"));
+                ui.add(egui::TextEdit::singleline(&mut self.migration_name).hint_text("New migration name"));
+                let ready=!busy&&self.saved()&&self.analysis.is_some()&&PathBuf::from(&self.migration_source).is_absolute()&&self.migration_pin.len()==64&&crate::application::export_presets::slug(&self.migration_name);
+                if ui.add_enabled(ready,egui::Button::new("Migrate verified export")).clicked(){if let (Some(root),Some(a))=(self.root.clone(),self.analysis.clone()){
+                    let source=PathBuf::from(&self.migration_source);let pin=self.migration_pin.clone();let name=self.migration_name.clone();let types=ctx.asset_types.clone();
+                    let (tx,rx)=mpsc::channel();self.worker=Some(rx);std::thread::spawn(move||{
+                        let result=(||{let repo=FsAssetRepository{paths:ProjectPaths{root:root.clone()},types,max_entries:20_000};
+                            let (rev,req)=crate::infrastructure::addressables::capture(&repo)?;
+                            if rev.as_deref()!=Some(&a.revision)||req!=a.request{return Err("AB8 Analyze snapshot is stale".into())}
+                            crate::infrastructure::build::migrate_addressable_loose(&root,&source,&pin,&name,&req).map(|(o,r)|ResultKind::Migration(o,r))
+                        })();let _=tx.send(result);
+                    });
+                }}
+                if let Some((out,r))=&self.migration{ui.label(format!("Migration SHA: {}",r["manifestSha256"]));ui.label(out.root.display().to_string());
+                    if ui.button("Open migrated player").clicked(){ctx.open_path(&out.root)}
+                    if ui.add_enabled(!busy,egui::Button::new("Preview migrated player")).clicked(){if let Err(e)=crate::infrastructure::build::preview_addressable_output(out){self.message=e}}
+                }
+            });
             self.updates(ui,ctx,busy);
             for row in ctx.export_history.iter().filter(|r|r.archived){ui.label(format!("{} · {:?} · {}",row.preset.id,row.state,row.message));}
             if let Some(s)=ctx.build_stage(){ui.weak(s.label());}
